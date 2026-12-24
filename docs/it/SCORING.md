@@ -21,7 +21,7 @@ I valori assenti o NULL di subject_sharpness, subject_prominence, subject_placem
 | Priorità | Categoria | Metodo di rilevamento |
 |----------|----------|------------------|
 | 8 | `art` | Tag: painting, statue, drawing, cartoon, anime |
-| 10 | `astro` | Tag: aurora, astrophotography, stars, milky way, E luminanza media ≤ 0.30 |
+| 10 | `astro` | Tag: aurora, astrophotography, stars, milky way, galaxy, nebula, E luminanza media ≤ 0.30 |
 | 15 | `concert` | Tag: concert |
 | 35 | `group_portrait` | Rapporto volto ≥ 5% E is_group_portrait |
 | 42 | `silhouette` | Ha un volto E `is_silhouette` (il volto più grande è scuro su un ambiente più chiaro) |
@@ -44,7 +44,7 @@ Sui profili con tagging CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando il l
 **Silhouette.** `is_silhouette` deriva da una regola di pixel basata sul volto (vedi [Filtri booleani](#filtri-booleani)), non da un tag.
 
 - Quando `exposure.silhouette_detection` è `true` (il predefinito), l'aggregato di una silhouette salta la penalità di clipping.
-- Una scansione memorizza `exposure_score` con la penalità di clipping. `--recompute-average` lo ricalcola senza penalità per ogni foto contrassegnata `is_silhouette`, qualunque sia il valore di `exposure.silhouette_detection`.
+- `exposure_score` viene memorizzato senza la penalità di clipping per ogni foto contrassegnata `is_silhouette`, qualunque sia il valore di `exposure.silhouette_detection`. Per le foto scansionate con la versione 1.34.0 o precedente, la toglie `--recompute-average`.
 - Per ricavare di nuovo i flag di una libreria esistente, esegui `python facet.py --recompute-silhouette`, poi `--recompute-average` due volte (vedi [COMMANDS.md](COMMANDS.md)).
 
 **Astro.** Una foto deve avere un tag astro *e* una luminanza media di al massimo 0.30 (`luminance_max`). Una scena luminosa etichettata `aurora` o `stars` non è astro, e una foto senza luminanza memorizzata non corrisponde mai. Se il tuo `scoring_config.json` ha un proprio array `categories`, aggiungi tu stesso `"luminance_max": 0.30` a `astro.filters`; `python facet.py --doctor` ti avvisa quando manca.

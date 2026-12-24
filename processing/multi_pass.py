@@ -32,7 +32,7 @@ from db.person_centroids import flush_centroids_safely
 from db.scoring_overrides import get_photo_scoring_overrides
 from db.tags import sort_by_stored_vectors
 from exiftool.exiftool_batch import EXIF_META_COLUMNS
-from models.model_manager import UNIFIED_MEMORY_ACCELERATOR, ModelManager
+from models.model_manager import UNIFIED_MEMORY_ACCELERATOR, ModelManager, card_gb
 from models.tagger import VisionTagSorter, build_vision_tag_sorter
 from processing import stage_timing
 from processing.routing import (
@@ -282,14 +282,6 @@ def tagging_model_to_key(tagging_model, default=None):
     return entry[0] if entry else default
 
 
-def _card_gb(model_manager) -> float:
-    """The size of the card the models run on, or 0.0 when they use system RAM.
-
-    ``detect_vram`` reports a CUDA card also when ``FACET_DEVICE=cpu`` keeps the models off it.
-    """
-    return model_manager.detect_vram() if getattr(model_manager, 'device', None) == 'cuda' else 0.0
-
-
 class ChunkedMultiPassProcessor:
     """
     Orchestrates sequential model passes with image caching.
@@ -426,7 +418,7 @@ class ChunkedMultiPassProcessor:
 
         # VRAM detection and pass grouping
         _ensure_imports()
-        self.available_vram = _card_gb(model_manager)
+        self.available_vram = card_gb(model_manager, getattr(model_manager, 'device', None))
         self.accelerator = ModelManager.detect_accelerator()
         self.pass_groups = None
 
@@ -2625,7 +2617,6 @@ class ChunkedMultiPassProcessor:
             # Extract normalized scores
             tech_sharpness = sharpness.get('normalized', 5.0)
             color_score = color.get('normalized', 5.0)
-            exposure_score = histogram.get('exposure_score', 5.0)
 
             # Composition was computed in _load_images (pure function of pixels + config).
             # Read it only where a value is missing, so a value a pass already supplied
@@ -2708,7 +2699,7 @@ class ChunkedMultiPassProcessor:
             # Store technical scores back in data for _save_results
             data['tech_sharpness'] = tech_sharpness
             data['color_score'] = color_score
-            data['exposure_score'] = exposure_score
+            data['exposure_score'] = metrics['exposure_score']
 
     def _iter_saveable(self, results: Dict, images: Dict):
         """Yield (path, data) for result rows that pass the shared save guards."""
@@ -3067,7 +3058,8 @@ def run_single_pass(paths: List[str], pass_name: str, scorer, model_manager) -> 
             quality_model = quality_config.get('model', 'auto')
 
             if quality_model == 'auto':
-                model_name = model_manager.select_quality_model(_card_gb(model_manager))
+                model_name = model_manager.select_quality_model(
+                    card_gb(model_manager, getattr(model_manager, 'device', None)))
             elif quality_model in pyiqa_models:
                 model_name = quality_model
             else:

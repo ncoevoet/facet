@@ -1,5 +1,6 @@
 """Exact retry scope and refusal before scanner/model/database initialization."""
 
+import errno
 import json
 import os
 from contextlib import contextmanager
@@ -425,3 +426,46 @@ os._exit(0)
     except psutil.NoSuchProcess:
         pass
     assert {path.name for path in tmp_path.iterdir()} == before
+
+
+def _windows_error(code):
+    error = OSError(errno.EINVAL, 'as Windows says it')
+    error.winerror = code
+    return error
+
+
+@pytest.fixture
+def retry_of_an_unreadable_photo(failed_run, monkeypatch):
+    db, unreadable, second = failed_run
+    with sqlite3.connect(db) as conn:
+        conn.execute("UPDATE scan_failures SET scan_run_id = 1")
+    conn.close()
+
+    def capture(call, error):
+        real = getattr(Path, call)
+
+        def refuse(self, *args, **kwargs):
+            if self == unreadable:
+                raise error
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, call, refuse)
+        return capture_retry_plan(db, None, 1), unreadable, second
+    return capture
+
+
+@pytest.mark.parametrize('error', [PermissionError(errno.EACCES, 'Permission denied'), _windows_error(1920)])
+def test_a_photo_that_cannot_be_read_stops_the_retry(retry_of_an_unreadable_photo, error):
+    with pytest.raises(RetryPlanError):
+        retry_of_an_unreadable_photo('stat', error)
+
+
+@pytest.mark.parametrize('call, error', [
+    ('resolve', RuntimeError('Symlink loop')),   # Python <= 3.12
+    ('stat', OSError(errno.ELOOP, 'Too many levels of symbolic links')),
+    ('stat', _windows_error(1921)),
+])
+def test_a_link_that_leads_back_to_itself_is_left_out_of_the_retry(retry_of_an_unreadable_photo, call, error):
+    plan, loop, second = retry_of_an_unreadable_photo(call, error)
+    assert retry_plan_paths(plan) == [second]
+    assert {item['path']: item['omission'] for item in plan['files']} == {str(loop): 'missing', str(second): None}

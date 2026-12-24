@@ -18,6 +18,7 @@ import numpy as np
 from config.category_filter import SORTED_VISION_TAGS
 from models.weights import pretrained_model_path
 from utils import bytes_to_embedding, string_to_tags, tags_to_string
+from utils.held_files import replace_file
 from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.tagger")
@@ -246,7 +247,7 @@ def _write_vectors(path, key, vectors):
         stored = vectors.cpu()
         with open(temp_path, 'wb') as out:
             torch.save({'key': key, 'vectors': stored, 'sha256': _vector_digest(stored)}, out)
-        os.replace(temp_path, path)
+        replace_file(temp_path, path, cache=True)
     except Exception as e:
         note_error(e)
         logger.debug("Text vector cache not written to %s: %s", path, e)

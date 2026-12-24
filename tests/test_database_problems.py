@@ -154,6 +154,17 @@ def test_a_read_only_library(library, caplog):
     _assert_complete(library)
 
 
+def test_a_lock_file_that_cannot_be_written(library, monkeypatch, caplog):
+    lock_file = Path(library).parent / '.facet_cache' / 'library.lock'
+    lock_file.mkdir(parents=True)   # opening it fails as a read-only file does
+    line = _refused(caplog, _database_py, monkeypatch, library)
+    assert str(lock_file) in line and 'write access' in line
+    assert facet.LIBRARY_LOCK_OVERRIDE_FLAG not in line   # an option of facet.py only
+    lock_file.rmdir()
+    _upgrade(library)
+    _assert_complete(library)
+
+
 def test_a_folder_that_does_not_exist(tmp_path, monkeypatch, caplog):
     missing = tmp_path / 'typo'
     line = _refused(caplog, _database_py, monkeypatch, str(missing / 'library.db'), '--stats-info')

@@ -354,7 +354,8 @@ def test_reexport_after_gps_reset_drops_the_manual_marker(tmp_path):
     Image.new('RGB', (20, 20), 'blue').save(image)
     write_metadata(str(image), XmpRating.from_row(dict(gps_manually_set=1, gps_latitude=48.85, gps_longitude=2.35)))
     assert parse_sidecar(str(image) + '.xmp')['gps'] == (48.85, 2.35)
-    write_metadata(str(image), XmpRating.from_row(dict(gps_latitude=10.0, gps_longitude=20.0)))
+    write_metadata(str(image), XmpRating.from_row(dict(gps_latitude=10.0, gps_longitude=20.0,
+                                                      past_locations=[(48.85, 2.35)])))
     assert parse_sidecar(str(image) + '.xmp')['gps'] is None
     conn = database(tmp_path)
     conn.execute('INSERT INTO photos(path,gps_latitude,gps_longitude) VALUES (?,10,20)', (str(image),))

@@ -18,6 +18,7 @@ import pytest
 from api import config as api_config, page_query
 from api.routers.albums import _compute_smart_album_cover
 from api.types import VALID_SORT_COLS
+from db.schema import table_exists
 from tests.conftest import _TEST_DB_FILE, photo_names as _names
 
 PREFIX = "/album-null-sort/"
@@ -277,6 +278,11 @@ def test_manual_album_lists_equal_photos_by_path(column, direction, seed_photos_
 
 def _cover_statement(album_id):
     """The statement that picks the cover, and how it reads ``photos``."""
+    # A test that starts the app leaves the statistics of its few photos here, and with those of four
+    # photos SQLite 3.45 sorts instead of following the index.
+    with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+        if table_exists(conn, "sqlite_stat1"):
+            conn.execute("DELETE FROM sqlite_stat1")
     with sqlite3.connect(_TEST_DB_FILE.name) as conn:
         conn.row_factory = sqlite3.Row
         album = conn.execute("SELECT * FROM albums WHERE id = ?", (album_id,)).fetchone()

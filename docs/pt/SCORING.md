@@ -21,7 +21,7 @@ Os valores ausentes ou NULL de subject_sharpness, subject_prominence, subject_pl
 | Prioridade | Categoria | Método de Detecção |
 |----------|----------|------------------|
 | 8 | `art` | Tags: painting, statue, drawing, cartoon, anime |
-| 10 | `astro` | Tags: aurora, astrophotography, stars, milky way, E luminância média ≤ 0.30 |
+| 10 | `astro` | Tags: aurora, astrophotography, stars, milky way, galaxy, nebula, E luminância média ≤ 0.30 |
 | 15 | `concert` | Tags: concert |
 | 35 | `group_portrait` | Proporção de rosto ≥ 5% E is_group_portrait |
 | 42 | `silhouette` | Tem rosto E `is_silhouette` (o maior rosto é escuro contra um entorno mais claro) |
@@ -44,7 +44,7 @@ Nos perfis com tagging CLIP (`legacy`/`8gb`, e `12gb`/`16gb`/`24gb` quando o seu
 **Silhueta.** `is_silhouette` vem de uma regra de pixels baseada no rosto (veja [Filtros Booleanos](#filtros-booleanos)), não de uma tag.
 
 - Com `exposure.silhouette_detection` em `true` (o padrão), o agregado de uma silhueta ignora a penalidade de recorte.
-- Uma varredura armazena `exposure_score` com a penalidade de recorte. `--recompute-average` o recalcula sem ela para toda foto marcada `is_silhouette`, seja qual for o valor de `exposure.silhouette_detection`.
+- O `exposure_score` de toda foto marcada `is_silhouette` é armazenado sem a penalidade de recorte, seja qual for o valor de `exposure.silhouette_detection`. Nas fotos varridas com a versão 1.34.0 ou anterior, `--recompute-average` a remove.
 - Para rederivar os sinalizadores de uma biblioteca existente, execute `python facet.py --recompute-silhouette` e depois `--recompute-average` duas vezes (veja [COMMANDS.md](COMMANDS.md)).
 
 **Astro.** Uma foto precisa de uma tag astro *e* de uma luminância média de no máximo 0.30 (`luminance_max`). Uma cena clara etiquetada como `aurora` ou `stars` não é astro, e uma foto sem luminância armazenada nunca corresponde. Se o seu `scoring_config.json` tem seu próprio array `categories`, adicione você mesmo `"luminance_max": 0.30` a `astro.filters`; `python facet.py --doctor` avisa quando ele está ausente.

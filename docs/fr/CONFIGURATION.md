@@ -2871,6 +2871,8 @@ Choisit où s'exécute le modèle vision-langage de légendes/tags. `local` (par
 
 Le backend pilote les légendes (`--generate-captions` et `/api/caption`), la critique VLM (`/api/critique?mode=vlm`), le re-tagging VLM (`--recompute-tags-vlm`) et le départage des moments narratifs. Une requête distante en échec ne fait échouer que cette photo (journalisé, ni tags ni légende). Le tagging pendant le scan utilise toujours le tagueur du profil ; lancez `--recompute-tags-vlm` pour appliquer un backend distant à une bibliothèque existante.
 
+Les photos sont réduites à environ 0,4 mégapixel avant l'envoi, la même limite que pour les modèles intégrés Qwen3 et Qwen3.5. Avec Ollama, Facet désactive aussi la réflexion (thinking) du modèle, qui épuiserait la courte réponse. Les serveurs `openai_compatible` n'ont pas de champ commun pour cela : désactivez la réflexion sur le serveur si le modèle l'active par défaut (vLLM : `--default-chat-template-kwargs '{"enable_thinking": false}'`).
+
 ## Attributs de distorsion
 
 Étiquettes de distorsion indicatives. `--recompute-distortions` compare l'embedding CLIP/SigLIP stocké de chaque photo avec des invites de défauts courants (flou de bougé, dominante de couleur, accentuation excessive, …) et stocke les plus probables. Elles n'affectent jamais le score ; elles apparaissent comme pastilles d'avertissement dans la boîte de dialogue de critique.

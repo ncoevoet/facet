@@ -14,6 +14,7 @@ from models import tagger  # noqa: E402
 from models.distortion_classifier import (  # noqa: E402
     BUILTIN_ATTRIBUTES, DistortionClassifier, NEGATIVE_TEMPLATE, POSITIVE_TEMPLATE)
 from models.prompt_scorer import build_prompt_matrix  # noqa: E402
+from utils import held_files  # noqa: E402
 
 TEXTS = ("a photo of sea", "a photo of hills")
 FILE_NAME = "tag_vectors_open_clip_ViT_L_14.pt"
@@ -44,6 +45,7 @@ def cache_dir(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "open_clip", fake)
     monkeypatch.setattr(tagger, "_get_tokenizer", _tokenizer())
     monkeypatch.setattr(tagger, "pretrained_model_path", lambda name: tmp_path / name)
+    monkeypatch.setattr(held_files, "HELD_SECONDS", 0)
     return tmp_path
 
 

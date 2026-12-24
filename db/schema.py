@@ -1170,6 +1170,15 @@ PHOTO_DATE_CORRECTIONS_COLUMNS = [
     ('corrected_date', 'TEXT NOT NULL'),
 ]
 
+# Manual locations a photo had and no longer has: replaced by another one, reset or undone. NULL for
+# both is a location that was cleared by hand. A sidecar can still hold one, and only a library that
+# had it may take it out. See db/past_locations.py.
+PHOTO_PAST_LOCATIONS_COLUMNS = [
+    ('photo_path', 'TEXT NOT NULL REFERENCES photos(path) ON DELETE CASCADE'),
+    ('latitude', 'REAL'),
+    ('longitude', 'REAL'),
+]
+
 # What became of a photo's file after Facet trashed or moved it, or after the
 # user confirmed it is gone from disk. A side table rather than a column on
 # `photos`: the row itself stays so the decisions and comparisons that train the
@@ -1378,6 +1387,7 @@ _MIGRATED_TABLES = [
     ('photo_file_state', PHOTO_FILE_STATE_COLUMNS),
     ('photo_camera_dates', PHOTO_CAMERA_DATES_COLUMNS),
     ('photo_date_corrections', PHOTO_DATE_CORRECTIONS_COLUMNS),
+    ('photo_past_locations', PHOTO_PAST_LOCATIONS_COLUMNS),
     ('panorama_run_cache', PANORAMA_RUN_CACHE_COLUMNS),
     ('face_reextract_snapshot', FACE_REEXTRACT_SNAPSHOT_COLUMNS),
     ('scan_runs', SCAN_RUNS_COLUMNS),
@@ -1785,6 +1795,19 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             UPDATE photo_date_corrections SET photo_path=NEW.path WHERE photo_path=OLD.path;
             END""")
 
+        # Create photo_past_locations (manual locations a photo no longer has); filled by a trigger
+        # that comes after the sweep below, for the same reason.
+        conn.execute(_build_create_table_sql('photo_past_locations', PHOTO_PAST_LOCATIONS_COLUMNS,
+                                             ['PRIMARY KEY (photo_path, latitude, longitude)']))
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_past_locations_photo_delete
+            AFTER DELETE ON photos BEGIN
+            DELETE FROM photo_past_locations WHERE photo_path=OLD.path;
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_past_locations_photo_move
+            AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
+            UPDATE photo_past_locations SET photo_path=NEW.path WHERE photo_path=OLD.path;
+            END""")
+
         # Create panorama_run_cache table (derived; rebuilt by one panorama pass)
         conn.execute(_build_create_table_sql(
             'panorama_run_cache', PANORAMA_RUN_CACHE_COLUMNS
@@ -1860,6 +1883,17 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
                 AND (NEW.date_taken IS NOT OLD.date_taken OR COALESCE(NEW.date_manually_set, 0)=0) BEGIN
             INSERT OR IGNORE INTO photo_date_corrections(photo_path, corrected_date)
             VALUES (NEW.path, OLD.date_taken);
+            END""")
+        # The same for a manual location. A cleared one is NULL, which a primary key never finds twice.
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_past_locations_left
+            AFTER UPDATE OF gps_latitude, gps_longitude, gps_manually_set ON photos
+            WHEN OLD.gps_manually_set=1
+                AND (NEW.gps_latitude IS NOT OLD.gps_latitude OR NEW.gps_longitude IS NOT OLD.gps_longitude
+                     OR COALESCE(NEW.gps_manually_set, 0)=0) BEGIN
+            INSERT INTO photo_past_locations(photo_path, latitude, longitude)
+            SELECT NEW.path, OLD.gps_latitude, OLD.gps_longitude
+            WHERE NOT EXISTS (SELECT 1 FROM photo_past_locations WHERE photo_path=NEW.path
+                              AND latitude IS OLD.gps_latitude AND longitude IS OLD.gps_longitude);
             END""")
 
         # An unchanged library is not clustered again. New and removed faces show in the ids; a

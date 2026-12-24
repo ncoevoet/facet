@@ -2875,6 +2875,8 @@ Sceglie dove viene eseguito il modello visione-linguaggio per didascalie/tag. `l
 
 Il backend gestisce le didascalie (`--generate-captions` e `/api/caption`), la critica VLM (`/api/critique?mode=vlm`), il ri-tagging VLM (`--recompute-tags-vlm`) e lo spareggio VLM dei momenti narrativi. Una richiesta remota non riuscita fa fallire solo quella foto (registrata nel log, nessun tag o didascalia). Il tagging durante la scansione usa ancora il tagger del profilo; esegui `--recompute-tags-vlm` per applicare un backend remoto a una libreria esistente.
 
+Le foto vengono ridotte a circa 0,4 megapixel prima dell'invio, lo stesso limite dei modelli integrati Qwen3 e Qwen3.5. Con Ollama, Facet disattiva anche il ragionamento (thinking) del modello, che consumerebbe la breve risposta. I server `openai_compatible` non hanno un campo comune per questo: disattiva il ragionamento sul server se il modello lo ha attivo per impostazione predefinita (vLLM: `--default-chat-template-kwargs '{"enable_thinking": false}'`).
+
 ## Distortion Attributes
 
 Etichette indicative di distorsione. `--recompute-distortions` confronta l'embedding CLIP/SigLIP memorizzato di ogni foto con prompt per i difetti comuni (sfocatura da movimento, dominante di colore, eccessiva nitidezza, …) e memorizza quelli probabili. Non influiscono mai sul punteggio; appaiono come chip di avviso nella finestra di critica.

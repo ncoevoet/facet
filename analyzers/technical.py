@@ -278,13 +278,10 @@ class TechnicalAnalyzer:
         spread_bonus = min(4.0, spread / 20.0)  # Reward dynamic range
         bimodality_penalty = max(0, bimodality - 1.0) * 0.6  # Penalize harsh contrast
 
-        # Clipping penalty is always part of the scan-time exposure score. Whether a
-        # silhouette is exempt is decided later, from the face-aware is_silhouette flag
-        # (detect_silhouette needs the face boxes, which do not exist yet):
-        # update_all_aggregates re-derives exposure_score from the final stored flag.
         clipping_penalty = shadow_mass * 4.0 + highlight_mass * 5.0
+        unpenalized = 7.0 - luminance_penalty + spread_bonus - bimodality_penalty
 
-        exposure_score = max(0, min(10.0, 7.0 - luminance_penalty + spread_bonus - bimodality_penalty - clipping_penalty))
+        exposure_score = max(0, min(10.0, unpenalized - clipping_penalty))
 
         return {
             'histogram_bytes': histogram_bytes,
@@ -292,6 +289,9 @@ class TechnicalAnalyzer:
             'mean_luminance': round(mean_luminance, 4),
             'bimodality': round(bimodality, 4),
             'exposure_score': round(exposure_score, 2),
+            # Without the clipping penalty. Only the faces tell a silhouette, and they are
+            # not known here: build_scoring_metrics picks one of the two.
+            'silhouette_exposure_score': round(max(0, min(10.0, unpenalized)), 2),
             'shadow_clipped': shadow_clipped,
             'highlight_clipped': highlight_clipped,
             'channel_clip_shadow_pct': channel_clip_shadow,

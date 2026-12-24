@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from utils.cpu_limit import library_threads
+from utils.held_files import replace_file
 
 logger = logging.getLogger("facet.fast_load")
 
@@ -334,7 +335,7 @@ class WarmModelLedger:
             tmp = f'{self._path}.{os.getpid()}.tmp'
             with open(tmp, 'w', encoding='utf-8') as f:
                 json.dump(sorted(names), f)
-            os.replace(tmp, self._path)
+            replace_file(tmp, self._path, cache=True)
         except OSError as e:
             logger.debug("Could not record warm models at %s: %s", self._path, e)
 

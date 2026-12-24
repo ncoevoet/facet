@@ -27,6 +27,7 @@ import mimetypes
 import os
 import shutil
 import tempfile
+import unicodedata
 import xml.etree.ElementTree as ET
 from email.utils import formatdate
 from urllib.parse import quote, unquote, urlsplit
@@ -128,12 +129,22 @@ def _inbox_root(cfg: dict) -> str:
     return root
 
 
+def _refuse_control_characters(path: str) -> None:
+    """Answer 400 for a path with a line break or another control character."""
+    if any(unicodedata.category(character) == "Cc" for character in path):
+        raise HTTPException(status_code=400, detail="Invalid path")
+
+
 def _gate(request: Request):
-    """Enforce feature enablement (404) then Basic auth (401); return (cfg, root)."""
+    """Enforce feature enablement (404), Basic auth (401) and a clean path (400); return (cfg, root).
+
+    The path is checked as requested: an older Starlette drops a line break at its very end.
+    """
     cfg = _upload_config()
     if not _feature_enabled(cfg):
         raise HTTPException(status_code=404, detail="Upload feature is disabled")
     _check_auth(request, cfg)
+    _refuse_control_characters(request.scope["path"])
     return cfg, _inbox_root(cfg)
 
 
@@ -142,10 +153,10 @@ def _resolve(root: str, subpath: str) -> str:
 
     ``subpath`` is already URL-decoded by the router. Containment is enforced by
     canonicalising with ``realpath`` (which normalises ``..`` and resolves
-    symlinks) and re-asserting the result stays under the inbox root.
+    symlinks) and re-asserting the result stays under the inbox root. A name with a
+    line break or another control character answers 400.
     """
-    if subpath and "\x00" in subpath:
-        raise HTTPException(status_code=400, detail="Invalid path")
+    _refuse_control_characters(subpath)
     candidate = os.path.join(root, subpath) if subpath else root
     real = os.path.realpath(candidate)
     if real != root and not real.startswith(root + os.sep):

@@ -6,6 +6,7 @@ delegation, and the resolve_vlm_config un-gate on low-VRAM profiles.
 """
 
 import base64
+import io
 import json
 import random
 import re
@@ -110,6 +111,7 @@ class TestOllamaRequest:
         assert body["model"] == "qwen2.5vl"
         assert body["prompt"] == "Describe this."
         assert body["stream"] is False
+        assert body["think"] is False
         assert body["options"]["num_predict"] == 42
         assert len(body["images"]) == 1
         # the image is valid base64 of a JPEG
@@ -135,6 +137,8 @@ class TestOpenAIRequest:
         body = json.loads(request.data)
         assert body["model"] == "vlm-model"
         assert body["max_tokens"] == 64
+        # OpenAI rejects fields it does not know, so no switch for thinking is sent
+        assert set(body) == {"model", "messages", "max_tokens", "temperature"}
         content = body["messages"][0]["content"]
         assert content[0] == {"type": "text", "text": "Caption it."}
         assert content[1]["type"] == "image_url"
@@ -148,6 +152,63 @@ class TestOpenAIRequest:
             out = backend.generate(_image(), "p", 8)
         assert out == ""
         assert "Authorization" not in recorder["request"].headers
+
+
+# --- Size of the sent picture ----------------------------------------------
+
+_REMOTE_CONFIGS = {
+    "ollama": {"type": "ollama", "ollama": {"base_url": "http://h:1", "model": "m"}},
+    "openai_compatible": {"type": "openai_compatible",
+                          "openai_compatible": {"base_url": "http://h:1/v1", "model": "m"}},
+}
+
+
+def _sent_picture(request):
+    body = json.loads(request.data)
+    if "images" in body:
+        encoded = body["images"][0]
+    else:
+        encoded = body["messages"][0]["content"][1]["image_url"]["url"].split(",", 1)[1]
+    return PIL.Image.open(io.BytesIO(base64.b64decode(encoded)))
+
+
+@pytest.mark.parametrize("backend", _REMOTE_CONFIGS)
+class TestSentPictureSize:
+    def _send(self, backend, ask):
+        tagger = vb.create_remote_vlm_tagger({"vlm_backend": _REMOTE_CONFIGS[backend]}, None)
+        recorder = {}
+        answer = {"response": "lake", "choices": [{"message": {"content": "lake"}}]}
+        with mock.patch.object(vb.urllib_request, "urlopen", _capture_urlopen(recorder, answer)):
+            ask(tagger)
+        return _sent_picture(recorder["request"])
+
+    @pytest.mark.parametrize("ask", [
+        lambda tagger, image: tagger.tag_batch([image]),
+        lambda tagger, image: tagger.generate(image, "Describe this photo.", max_new_tokens=100),
+    ], ids=["tags", "caption"])
+    @pytest.mark.parametrize("size", [(3120, 2080), (2080, 3120)])
+    def test_a_large_photo_is_reduced_to_the_local_limit(self, backend, ask, size):
+        from models.vlm_tagger import DEFAULT_MAX_PIXELS
+
+        sent = self._send(backend, lambda tagger: ask(tagger, PIL.Image.new("RGB", size)))
+
+        width, height = sent.size
+        assert 0.99 * DEFAULT_MAX_PIXELS < width * height <= DEFAULT_MAX_PIXELS
+        assert width / height == pytest.approx(size[0] / size[1], rel=0.01)
+
+    def test_decoded_pixels_and_other_modes_are_reduced(self, backend):
+        np = pytest.importorskip("numpy")
+        from models.vlm_tagger import DEFAULT_MAX_PIXELS
+        from utils.photo_pixels import PhotoPixels
+
+        for photo in (PhotoPixels(np.zeros((1200, 1800, 3), np.uint8)), PIL.Image.new("P", (1800, 1200)),
+                      PIL.Image.new("RGBA", (1800, 1200))):
+            sent = self._send(backend, lambda tagger, photo=photo: tagger.tag_batch([photo]))
+            assert sent.width * sent.height <= DEFAULT_MAX_PIXELS
+
+    def test_a_small_photo_keeps_its_size(self, backend):
+        sent = self._send(backend, lambda tagger: tagger.tag_batch([PIL.Image.new("RGB", (640, 427))]))
+        assert sent.size == (640, 427)
 
 
 # --- Error surfacing -------------------------------------------------------

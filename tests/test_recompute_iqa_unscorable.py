@@ -182,7 +182,7 @@ def _pass(facet, models, counters=None):
     return counters
 
 
-def _recompute(db_path, monkeypatch, fake_pass=None):
+def _recompute(db_path, monkeypatch, fake_pass=None, accelerator="cuda"):
     """Run ``recompute_iqa_from_thumbnails`` with the model passes replaced; return the passes."""
     from models.model_manager import ModelManager
     from processing.scorer import Facet
@@ -195,12 +195,19 @@ def _recompute(db_path, monkeypatch, fake_pass=None):
             fake_pass(counters)
 
     monkeypatch.setattr(ModelManager, "detect_vram", staticmethod(lambda: 24.0))
-    monkeypatch.setattr(ModelManager, "detect_accelerator", staticmethod(lambda: "cuda"))
+    monkeypatch.setattr(ModelManager, "detect_accelerator", staticmethod(lambda: accelerator))
     monkeypatch.setattr(ModelManager, "detect_system_ram_gb", staticmethod(lambda: 32.0))
     monkeypatch.setattr(Facet, "_iqa_model_vram_gb", lambda self, name: 1.0)
     monkeypatch.setattr(Facet, "_run_iqa_pass", _record)
     _facet(db_path).recompute_iqa_from_thumbnails()
     return executed
+
+
+@pytest.mark.parametrize("accelerator, passes", [("cuda", 1), (None, 3)])
+def test_the_memory_of_a_card_the_models_do_not_use_plans_no_pass(db, monkeypatch, accelerator, passes):
+    """``FACET_DEVICE=cpu`` on a PC with a card: ``detect_vram`` still reports the card."""
+    _insert(db, [_photo()])
+    assert len(_recompute(db, monkeypatch, accelerator=accelerator)) == passes
 
 
 # ---------------------------------------------------------------------------

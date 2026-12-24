@@ -679,7 +679,7 @@ def test_incremental_export_upgrades_destination_gps_schema(tmp_path):
     export_viewer_db(src, out, thumbnail_size=320, verbose=False)
     with sqlite3.connect(out) as conn:
         # Simulate a pre-history schema: its columns had no revision triggers.
-        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'organization_%' OR name='photo_date_corrections_left')").fetchall():
+        for (trigger,) in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger' AND (name LIKE 'organization_%' OR name IN ('photo_date_corrections_left', 'photo_past_locations_left'))").fetchall():
             conn.execute(f'DROP TRIGGER "{trigger}"')
         conn.execute('ALTER TABLE photos DROP COLUMN gps_manually_set')
         conn.execute('DROP TABLE saved_places')

@@ -21,7 +21,7 @@ Los valores ausentes o NULL de subject_sharpness, subject_prominence, subject_pl
 | Prioridad | Categoría | Método de detección |
 |----------|----------|------------------|
 | 8 | `art` | Etiquetas: painting, statue, drawing, cartoon, anime |
-| 10 | `astro` | Etiquetas: aurora, astrophotography, stars, milky way, Y luminancia media ≤ 0.30 |
+| 10 | `astro` | Etiquetas: aurora, astrophotography, stars, milky way, galaxy, nebula, Y luminancia media ≤ 0.30 |
 | 15 | `concert` | Etiquetas: concert |
 | 35 | `group_portrait` | Proporción facial ≥ 5% Y is_group_portrait |
 | 42 | `silhouette` | Tiene rostro Y `is_silhouette` (el rostro más grande es oscuro frente a un entorno más claro) |
@@ -44,7 +44,7 @@ En los perfiles con etiquetado CLIP (`legacy`/`8gb`, y `12gb`/`16gb`/`24gb` cuan
 **Silueta.** `is_silhouette` sale de una regla de píxeles basada en el rostro (ver [Filtros booleanos](#filtros-booleanos)), no de una etiqueta.
 
 - Cuando `exposure.silhouette_detection` es `true` (el valor por defecto), el agregado de una silueta omite la penalización por recorte.
-- Un escaneo almacena `exposure_score` con la penalización por recorte. `--recompute-average` lo recalcula sin la penalización para toda foto marcada `is_silhouette`, diga lo que diga `exposure.silhouette_detection`.
+- El `exposure_score` de toda foto marcada `is_silhouette` se almacena sin la penalización por recorte, diga lo que diga `exposure.silhouette_detection`. En las fotos escaneadas con la versión 1.34.0 o anterior, la quita `--recompute-average`.
 - Para volver a derivar los indicadores de una biblioteca existente, ejecuta `python facet.py --recompute-silhouette` y luego `--recompute-average` dos veces (consulta [COMMANDS.md](COMMANDS.md)).
 
 **Astro.** Una foto necesita una etiqueta astro *y* una luminancia media de como máximo 0.30 (`luminance_max`). Una escena luminosa etiquetada como `aurora` o `stars` no es astro, y una foto sin luminancia almacenada nunca coincide. Si tu `scoring_config.json` tiene su propio array `categories`, añade tú mismo `"luminance_max": 0.30` a `astro.filters`; `python facet.py --doctor` te avisa cuando falta.

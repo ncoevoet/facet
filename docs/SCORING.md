@@ -21,7 +21,7 @@ Missing subject_sharpness, subject_prominence, subject_placement, bg_separation 
 | Priority | Category | Detection Method |
 |----------|----------|------------------|
 | 8 | `art` | Tags: painting, statue, drawing, cartoon, anime |
-| 10 | `astro` | Tags: aurora, astrophotography, stars, milky way, AND mean luminance ≤ 0.30 |
+| 10 | `astro` | Tags: aurora, astrophotography, stars, milky way, galaxy, nebula, AND mean luminance ≤ 0.30 |
 | 15 | `concert` | Tags: concert |
 | 35 | `group_portrait` | Face ratio ≥ 5% AND is_group_portrait |
 | 42 | `silhouette` | Has face AND `is_silhouette` (the largest face is dark against a brighter surround) |
@@ -44,7 +44,7 @@ On the CLIP-tagging profiles (`legacy`/`8gb`, and `12gb`/`16gb`/`24gb` when thei
 **Silhouette.** `is_silhouette` comes from a face-aware pixel rule (see [Boolean Filters](#boolean-filters)), not from a tag.
 
 - When `exposure.silhouette_detection` is `true` (the default), a silhouette's aggregate skips the clipping penalty.
-- A scan stores `exposure_score` with the clipping penalty. `--recompute-average` recomputes it without the penalty for every photo flagged `is_silhouette`, whatever `exposure.silhouette_detection` says.
+- The `exposure_score` of every photo flagged `is_silhouette` is stored without the clipping penalty, whatever `exposure.silhouette_detection` says. Photos scanned with 1.34.0 or earlier get this from `--recompute-average`.
 - To re-derive the flags of an existing library, run `python facet.py --recompute-silhouette`, then `--recompute-average` twice (see [COMMANDS.md](COMMANDS.md)).
 
 **Astro.** A photo needs an astro tag *and* a mean luminance of at most 0.30 (`luminance_max`). A bright scene tagged `aurora` or `stars` is not astro, and a photo with no stored luminance never matches. If your `scoring_config.json` has its own `categories` array, add `"luminance_max": 0.30` to `astro.filters` yourself; `python facet.py --doctor` tells you when it is missing.

@@ -21,7 +21,7 @@ Les valeurs absentes ou NULL de subject_sharpness, subject_prominence, subject_p
 | Priorité | Catégorie | Méthode de détection |
 |----------|----------|------------------|
 | 8 | `art` | Tags : painting, statue, drawing, cartoon, anime |
-| 10 | `astro` | Tags : aurora, astrophotography, stars, milky way, ET luminance moyenne ≤ 0.30 |
+| 10 | `astro` | Tags : aurora, astrophotography, stars, milky way, galaxy, nebula, ET luminance moyenne ≤ 0.30 |
 | 15 | `concert` | Tags : concert |
 | 35 | `group_portrait` | Ratio visage ≥ 5 % ET is_group_portrait |
 | 42 | `silhouette` | A un visage ET `is_silhouette` (le plus grand visage est sombre sur un environnement plus clair) |
@@ -44,7 +44,7 @@ Sur les profils à étiquetage CLIP (`legacy`/`8gb`, et `12gb`/`16gb`/`24gb` qua
 **Silhouette.** `is_silhouette` provient d'une règle de pixels fondée sur le visage (voir [Filtres booléens](#filtres-booléens)), pas d'une étiquette.
 
 - Quand `exposure.silhouette_detection` vaut `true` (valeur par défaut), l'agrégat d'une silhouette ignore la pénalité d'écrêtage.
-- Un scan stocke `exposure_score` avec la pénalité d'écrêtage. `--recompute-average` le recalcule sans elle pour toute photo marquée `is_silhouette`, quelle que soit la valeur de `exposure.silhouette_detection`.
+- `exposure_score` est stocké sans la pénalité d'écrêtage pour toute photo marquée `is_silhouette`, quelle que soit la valeur de `exposure.silhouette_detection`. Pour les photos scannées avec la version 1.34.0 ou une version antérieure, c'est `--recompute-average` qui l'enlève.
 - Pour recalculer les drapeaux d'une bibliothèque existante, lancez `python facet.py --recompute-silhouette`, puis `--recompute-average` deux fois (voir [COMMANDS.md](COMMANDS.md)).
 
 **Astro.** Une photo doit avoir une étiquette astro *et* une luminance moyenne d'au plus 0.30 (`luminance_max`). Une scène lumineuse étiquetée `aurora` ou `stars` n'est pas astro, et une photo sans luminance stockée ne correspond jamais. Si votre `scoring_config.json` a son propre tableau `categories`, ajoutez vous-même `"luminance_max": 0.30` à `astro.filters` ; `python facet.py --doctor` vous prévient quand il manque.

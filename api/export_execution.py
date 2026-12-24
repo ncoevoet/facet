@@ -13,7 +13,7 @@ from api import config, sidecar_jobs
 from api.database import get_db
 from api.export_preview import (
     _companions, _credential_generation, _current_packet_ownership, _digest, _identity, _json, _policy, confirm_export_snapshot,
-    export_metadata, verify_export_preview, _packet_ownership,
+    export_metadata, location_history, verify_export_preview, _packet_ownership,
 )
 from api.models.export_preview import ExportPreviewRequest
 from api.path_validation import resolve_photo_disk_path
@@ -181,7 +181,7 @@ class _Execution:
                 _changed()
             planned = preview_metadata_write(original['path'], rating, overwrite=self.request.overwrite)
             metadata = export_metadata(conn, row, rating, self.owner, planned=planned)
-            if _digest(metadata) != _digest(item['metadata']):
+            if _digest(metadata) != _digest(item['metadata']) or location_history(rating) != item.get('location_history'):
                 _changed()
             if (planned['sidecar'] != item['target'] or planned['writer'] != item['writer']
                     or planned.get('tool_identity') != item['tool_identity']

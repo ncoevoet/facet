@@ -13,13 +13,15 @@ path; the ``upload`` block is patched in place on ``api.config._FULL_CONFIG``
 (the object ``_upload_config`` reads at call time), never via ``mock.patch``.
 """
 
+import base64
 import os
 import sys
 import xml.etree.ElementTree as ET
 
 import pytest
+from fastapi import HTTPException, Request
 
-from api.routers.webdav import _TMP_PREFIX, _TMP_SUFFIX
+from api.routers.webdav import _TMP_PREFIX, _TMP_SUFFIX, _gate
 
 USER = "phone"
 PASSWORD = "s3cret-upload-pass"
@@ -250,6 +252,17 @@ class TestMove:
         assert resp.status_code == 403
         assert (inbox / "src.jpg").exists()
 
+    @pytest.mark.parametrize("name", ["evil%0A.jpg", "evil.jpg%0A", "evil%0D.jpg", "evil%1F.jpg", "evil%7F.jpg",
+                                      "evil%C2%85.jpg"])
+    def test_move_to_a_name_with_a_control_character_400(self, client, inbox, name):
+        (inbox / "src.jpg").write_bytes(b"payload")
+        resp = client.request(
+            "MOVE", "/dav/src.jpg", auth=AUTH,
+            headers={"Destination": f"http://testserver/dav/{name}"},
+        )
+        assert resp.status_code == 400
+        assert os.listdir(inbox) == ["src.jpg"]
+
     def test_move_missing_source_404(self, client, inbox):
         resp = client.request(
             "MOVE", "/dav/ghost.jpg", auth=AUTH,
@@ -351,9 +364,31 @@ class TestContainment:
         resp = client.request("PROPFIND", "/dav/escape2", auth=AUTH, headers={"Depth": "1"})
         assert resp.status_code == 403
 
-    def test_null_byte_path_400(self, client, inbox):
-        resp = client.request("PUT", "/dav/%00evil.jpg", auth=AUTH, content=b"x")
+    @pytest.mark.parametrize("character", ["%00", "%0D", "%1F", "%7F"])
+    def test_control_character_in_path_400(self, client, inbox, character):
+        resp = client.request("PUT", f"/dav/{character}evil.jpg", auth=AUTH, content=b"x")
         assert resp.status_code == 400
+        assert os.listdir(inbox) == []
+
+    @pytest.mark.parametrize("method", ["OPTIONS", "PROPFIND", "MKCOL", "PUT", "MOVE", "DELETE", "GET", "HEAD"])
+    @pytest.mark.parametrize("path", ["/dav/a.jpg%0A", "/dav%0A"])
+    def test_a_line_break_at_the_end_of_the_url_is_refused(self, client, inbox, method, path):
+        """An older router drops it, so the request reached ``a.jpg``; a newer one has no route for it (404)."""
+        (inbox / "a.jpg").write_bytes(b"payload")
+        resp = client.request(method, path, auth=AUTH, content=b"x",
+                              headers={"Destination": "http://testserver/dav/b.jpg"})
+        assert resp.status_code in (400, 404)
+        assert os.listdir(inbox) == ["a.jpg"]
+        assert (inbox / "a.jpg").read_bytes() == b"payload"
+
+    def test_the_path_is_refused_as_requested_whatever_the_router_made_of_it(self, inbox):
+        """The test above passes on a newer router without this check; an install may have an older one."""
+        credentials = base64.b64encode(f"{USER}:{PASSWORD}".encode())
+        request = Request({"type": "http", "method": "PUT", "path": "/dav/a.jpg\n",
+                           "headers": [(b"authorization", b"Basic " + credentials)]})
+        with pytest.raises(HTTPException) as refused:
+            _gate(request)
+        assert refused.value.status_code == 400
 
 
 # --- GET / HEAD ------------------------------------------------------------
