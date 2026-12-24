@@ -64,8 +64,8 @@ Before you approve, check that:
 - a new test fails without the fix ([Tests](../CONTRIBUTING.md#tests)). If the PR does not show this,
   check it locally;
 - a behaviour change updates the English docs in `docs/` and adds a CHANGELOG entry. The translated
-  docs (`docs/<lang>/`, `README.<lang>.md`) are left to the maintainer, but UI strings must exist in all
-  seven `i18n/translations/` files, which CI checks;
+  docs (`docs/<lang>/`, `README.<lang>.md`) are left to the maintainer, but UI strings must exist in every
+  `i18n/translations/` file, which CI checks;
 - a new or changed endpoint comes with a regenerated `client/src/app/core/api/schema.d.ts`
   (`npm run gen:api`). CI fails if it is stale.
 

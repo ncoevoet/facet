@@ -36,7 +36,7 @@ from api.db_helpers import (
     CAPTURE_DATE_MISSING_SQL,
     get_existing_columns, get_cached_count_async,
     get_cached_hidden_aggregates_async, snapshot_count_token, _add_tag_filter, _add_tag_groups,
-    get_art_tags_from_config, build_hide_clauses,
+    get_art_tags_from_config, build_hide_clauses, _manual_tag_match_key,
     hide_toggle_params,
     split_photo_tags, attach_person_data_async, sanitize_float_values,
     get_visibility_clause, get_photos_from_clause, get_preference_columns,
@@ -53,11 +53,14 @@ from api.types import (
 )
 from metric_columns import SCORE_RANGE_COLUMNS
 from score_presence import score_presence_policies
-from api.visual_similarity import find_visual_page, iter_batches
+from api.visual_similarity import find_visual_page, iter_batches, ranking_for
 from db.ai_edits import attach_ai_edit_sources_async
+from db.camera_dates import attach_capture_times_async
 from db.preview_versions import attach_preview_versions_async
 from db.metadata_provenance import photo_provenance
 from api.related_files import related_files
+from api.shared_assets import CAPTURE_EDIT_FIELDS
+from utils.file_types import file_type_clause, parse_file_types, raw_companion_clause
 from utils.histogram import HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE, unpack_histogram, unpack_histograms
 from utils.sequence import BRACKET as BRACKET_KIND
 
@@ -197,6 +200,28 @@ def _membership(outer: str, key: str, source: str, condition: str, correlated: b
     return f"{outer} IN (SELECT {key} FROM {source} WHERE {condition})"
 
 
+def _add_album_tags_filter(where_clauses, sql_params, album_tags: str, conn, include_manual=True, *, correlated=False):
+    """Narrow to photos that carry EVERY listed album tag (an album's Set and Photographer pull-downs).
+
+    ``require_tags`` matches any one of its tags, so it cannot combine a set with a
+    photographer. A tag that is not marked as an album tag matches nothing. Neither does
+    a share-link request (``include_manual=False``): it must not probe private manual
+    tags, and ignoring the filter would show more than it asked for. ``correlated`` is
+    for a query pinned to one photo; see ``_membership``.
+    """
+    from api.db_helpers import is_album_tags_available, is_manual_tags_available
+    tags = [t.strip() for t in album_tags.split(',') if t.strip()]
+    if not tags:
+        return
+    if not include_manual or not is_manual_tags_available(conn) or not is_album_tags_available(conn):
+        where_clauses.append("0")
+        return
+    for tag in tags:
+        where_clauses.append(_membership(
+            'photos.path', 'm.photo_path', 'photo_manual_tags m JOIN album_tags a ON a.tag = m.tag', 'm.tag = ?', correlated))
+        sql_params.append(_manual_tag_match_key(tag))
+
+
 def _apply_search_filter(where_clauses, sql_params, term: str, conn, include_manual=True, *, correlated=False):
     """Apply the gallery free-text search filter.
 
@@ -327,6 +352,10 @@ def _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=
     if params.get('search'):
         _apply_search_filter(where_clauses, sql_params, params['search'], conn, include_manual=include_manual,
                              correlated=correlated_search)
+
+    if params.get('album_tags'):
+        _add_album_tags_filter(where_clauses, sql_params, params['album_tags'], conn, include_manual,
+                               correlated=correlated_search)
 
     _add_tag_filter(
         where_clauses, sql_params,
@@ -543,6 +572,15 @@ def _apply_color_quality_filters(where_clauses, sql_params, params):
             sql_params.append(hi)
 
 
+def _apply_file_filters(where_clauses, sql_params, params):
+    """Apply the file-type (path extension) and Has-RAW-companion filters."""
+    for clause, clause_params in (file_type_clause(parse_file_types(params.get('file_type'))),
+                                  raw_companion_clause(params.get('raw_companion'))):
+        if clause:
+            where_clauses.append(clause)
+            sql_params.extend(clause_params)
+
+
 def _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_id, stack_owner=None, *, logical=False):
     """Apply visibility, top picks, aggregate minimum, and hide blinks/bursts/duplicates."""
     vis_sql, vis_params = get_visibility_clause(user_id)
@@ -551,8 +589,8 @@ def _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_i
 
     if params.get('min_aggregate'):
         try:
-            where_clauses.append("aggregate >= ?")
             sql_params.append(float(params['min_aggregate']))
+            where_clauses.append("aggregate >= ?")
         except ValueError:
             pass
 
@@ -778,7 +816,7 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
     ``include_manual=False`` makes the tag filter and the text search AI-only:
     a share-link request must not be able to probe the owner's manual tags.
     ``single_photo=True`` is for a caller that pins the query to one path: the
-    text search and the file-state filter then probe their side tables per row
+    text search, the album tags and the file-state filter then probe their side tables per row
     instead of resolving every match in the library first (see ``_apply_search_filter``).
     """
     # Stack ownership is trusted execution context, never a filter value. Smart
@@ -798,6 +836,7 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
     _apply_score_range_filters(where_clauses, sql_params, params, user_id, preference_columns)
     _apply_exif_range_filters(where_clauses, sql_params, params)
     _apply_color_quality_filters(where_clauses, sql_params, params)
+    _apply_file_filters(where_clauses, sql_params, params)
     _apply_date_album_geo_filters(where_clauses, sql_params, params, logical=logical)
     _apply_set_scope_filter(where_clauses, sql_params, params)
     if params.get('stack_id'):
@@ -959,15 +998,17 @@ async def gallery_scope_sql_async(conn, filters, user_id, exclude=None, prepared
 @router.get("/api/photo", response_model=Photo, response_model_exclude_unset=True)
 async def api_photo(
     path: str = Query(...),
-    token: Optional[str] = Query(None, description="Share token: hides the owner's manual tags"),
+    token: Optional[str] = Query(
+        None, description="Share token: hides the owner's manual tags and capture-time correction"),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Get a single photo by path (same shape as gallery items). Async.
 
     A request carrying a share ``token`` never receives ``manual_tags`` (they
-    are private annotations), whether or not the caller also holds an edition
-    session. The token is advisory here, only ever narrowing the response; the
-    shared-album list is the primary share surface.
+    are private annotations) nor how the capture time was corrected, whether or
+    not the caller also holds an edition session. The token is advisory here,
+    only ever narrowing the response; the shared-album list is the primary share
+    surface.
     """
     try:
         async with get_async_db() as conn:
@@ -999,6 +1040,11 @@ async def api_photo(
             await cur.close()
             photo['category_override'] = override['category_override'] if override else None
             await attach_ai_edit_sources_async(conn, [photo])
+            if token is None:
+                await attach_capture_times_async(conn, [photo])
+            else:
+                for key in CAPTURE_EDIT_FIELDS:
+                    photo.pop(key, None)
 
             # A deliberate model decline is evidence only for the stored scan
             # fingerprint, never a guess based on face_count or a NULL score.
@@ -1311,18 +1357,9 @@ async def api_review_progress(
     qp['show_rejected'] = '0'
     try:
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical,
-                    file_state=_logical_file_state(qp))
-            pref = {field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical else get_preference_columns(user_id)
+            logical, from_clause, where_str, params = await open_view_async(conn, qp, user, "review progress")
+            pref = ({field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical
+                    else get_preference_columns(user.user_id if user else None))
             rejected = f"COALESCE({pref['is_rejected']}, 0)"
             kept = f"COALESCE({pref['is_kept']}, 0)"
             cur = await conn.execute(
@@ -1360,17 +1397,7 @@ async def api_photos_count(
     try:
         token = await snapshot_count_token()
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, all_params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
-                    file_state=_logical_file_state(qp))
+            _, from_clause, where_str, all_params = await open_view_async(conn, qp, user, 'gallery selection')
             total = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token
             )
@@ -1427,17 +1454,7 @@ async def api_photos_paths(
     try:
         token = await snapshot_count_token()
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, all_params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
-                    file_state=_logical_file_state(qp))
+            _, from_clause, where_str, all_params = await open_view_async(conn, qp, user, 'gallery selection')
             # LIMIT one past the cap: enough to KNOW the view is oversized
             # without ever materialising the list it would have returned. The
             # exact count for the message is only paid for on the refusal path.
@@ -1527,6 +1544,27 @@ async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, 
     return candidates, _with_semantic_clause(where_str), [*params, candidates.paths_json]
 
 
+async def open_view_async(conn, qp, user, label):
+    """Start the read of one gallery view: ``(logical, from_clause, where_str, params)``.
+
+    Opens the transaction that keeps every statement of the read on one state of the library,
+    and applies the view's semantic search. ``label`` names the surface in the log.
+    """
+    from api.logical_collection import enabled_async
+
+    await conn.execute('BEGIN')
+    logical = await enabled_async(conn)
+    user_id = user.user_id if user else None
+    from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
+    semantic_q, threshold = _semantic_params(qp)
+    if semantic_q is not None:
+        _require_semantic_search_enabled()
+        _, where_str, params = await _apply_semantic_gate(
+            conn, semantic_q, threshold, user_id, where_str, params, label, logical=logical,
+            file_state=_logical_file_state(qp))
+    return logical, from_clause, where_str, params
+
+
 def _with_semantic_clause(where_str: str) -> str:
     return f"{where_str} AND{_SEMANTIC_CLAUSE}" if where_str else f" WHERE{_SEMANTIC_CLAUSE}"
 
@@ -1543,6 +1581,7 @@ async def _assemble_gallery_rows(rows, conn, user_id) -> list[dict]:
     from api.logical_reviews import attach_async as attach_logical_reviews
     await attach_logical_reviews(conn, photos, user_id)
     await attach_ai_edit_sources_async(conn, photos)
+    await attach_capture_times_async(conn, photos)
     return photos
 
 
@@ -1812,6 +1851,7 @@ async def _enrich_similar_with_full_rows_async(page_results, conn, user_id):
     await cur.close()
     photos = split_photo_tags(rows, VIEWER_CONFIG['display']['tags_per_photo'])
     await attach_person_data_async(photos, conn)
+    await attach_capture_times_async(conn, photos)
     sanitize_float_values(photos)
     path_to_photo = {p['path']: p for p in photos}
     ordered = []
@@ -1854,14 +1894,15 @@ def _find_similar_visual(conn, source, photo_path, min_similarity, vis_sql, vis_
 _SIMILAR_BATCH = 2048
 
 
-def _best_matches(conn, scored, min_similarity):
-    """The 500 best result dicts from ``(path, similarity)`` pairs, ties in given order.
-
-    The display fields are read for those 500 photos only.
-    """
+def _best_matches(scored, min_similarity):
+    """The 500 best of the ``(path, similarity)`` pairs, rounded, ties in given order."""
     matches = [(path, round(sim, 4)) for path, sim in scored if sim >= min_similarity]
     matches.sort(key=lambda match: match[1], reverse=True)
-    del matches[500:]
+    return matches[:500]
+
+
+def _match_results(conn, matches):
+    """The result dicts of ``(path, similarity)`` pairs, with the display fields read for these photos only."""
     rows = conn.execute(
         "SELECT path, filename, date_taken, aggregate, aesthetic FROM photos"
         " WHERE path IN (SELECT value FROM json_each(?))",
@@ -1894,13 +1935,27 @@ def _row_dots(left, right):
     return (left[:, None, :] @ right[:, :, None])[:, 0, 0]
 
 
-def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_params):
-    """Find photos with similar color palette using histogram intersection + saturation/luminance."""
+def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_params, offset, limit,
+                        change_token):
+    """One page of the ranking by colour, as ``(page, total, message)``, cached like the visual one."""
+    ranking = ranking_for(
+        'color', (str(_database.DEFAULT_DB_PATH), change_token), photo_path, min_similarity, vis_sql, vis_params,
+        lambda: _rank_color(conn, source, photo_path, min_similarity, vis_sql, vis_params))
+    if ranking is None:
+        return [], 0, 'no_histogram'
+    return _match_results(conn, ranking[offset:offset + limit]), len(ranking), None
+
+
+def _rank_color(conn, source, photo_path, min_similarity, vis_sql, vis_params):
+    """The best ``(path, similarity)`` pairs by histogram intersection + saturation/luminance.
+
+    ``None`` when the source has no histogram.
+    """
     import numpy as np
 
     src_decoded = unpack_histogram(source.get('histogram_data'))
     if src_decoded is None:
-        return [], 'no_histogram'
+        return None
 
     src_mono = source.get('is_monochrome', 0)
     src_sat = source.get('mean_saturation', 0) or 0
@@ -1960,14 +2015,14 @@ def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_p
         lum_parts.append(np.array([r['mean_luminance'] or 0 for r in kept], dtype=np.float64))
 
     if not paths:
-        return [], None
+        return []
 
     # Saturation and luminance distance (0..1, inverted)
     sat_sim = np.maximum(0.0, 1.0 - np.abs(src_sat - np.concatenate(sat_parts)) / 10.0)
     lum_sim = np.maximum(0.0, 1.0 - np.abs(src_lum - np.concatenate(lum_parts)) / 10.0)
     hist_sim = np.concatenate(rgb_parts if use_rgb else luma_parts)
     sim = hist_sim * 0.7 + sat_sim * 0.1 + lum_sim * 0.1 + mono_bonus * 0.1
-    return _best_matches(conn, zip(paths, sim.tolist()), min_similarity), None
+    return _best_matches(zip(paths, sim.tolist()), min_similarity)
 
 
 def _find_similar_person(conn, source, photo_path, min_similarity, vis_sql, vis_params, user_id=None):
@@ -2052,7 +2107,7 @@ def _find_similar_person(conn, source, photo_path, min_similarity, vis_sql, vis_
 
     # ``min_similarity`` applies to the rounded value in this mode.
     rounded = ((path, round(sim, 4)) for path, sim in photo_sims.items())
-    return _best_matches(conn, rounded, min_similarity), None
+    return _match_results(conn, _best_matches(rounded, min_similarity)), None
 
 
 # Mode-specific default min_similarity values
@@ -2125,9 +2180,9 @@ async def api_similar_photos(
                         return _find_similar_visual(sync_conn, source, photo_path, effective_min_sim,
                                                     vis_sql, vis_params, offset, limit, change_token)
                     if mode == 'color':
-                        results, message = _find_similar_color(sync_conn, source, photo_path, effective_min_sim, vis_sql, vis_params)
-                    else:
-                        results, message = _find_similar_person(sync_conn, source, photo_path, effective_min_sim, vis_sql, vis_params, user_id=user_id)
+                        return _find_similar_color(sync_conn, source, photo_path, effective_min_sim,
+                                                   vis_sql, vis_params, offset, limit, change_token)
+                    results, message = _find_similar_person(sync_conn, source, photo_path, effective_min_sim, vis_sql, vis_params, user_id=user_id)
                     return results[offset:offset + limit], len(results), message
 
             page_results, total_count, message = await asyncio.to_thread(_run_similarity)

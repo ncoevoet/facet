@@ -495,20 +495,28 @@ class TestOutOfMemory:
         card.config = None
 
         def build(config, device):
-            built.append(types.SimpleNamespace(available=bool(built)))
+            built.append(types.SimpleNamespace(available=bool(built), missing=False))
             return built[-1]
 
         monkeypatch.setattr("models.model_manager.build_face_analyzer", build)
         load = card.load_model_only
-        card.load_model_only = lambda name: (
-            ModelManager._load_insightface(card) if name == "insightface" else load(name))
+
+        def load_model_only(name):
+            if name != "insightface":
+                return load(name)
+            analyzer = ModelManager._load_insightface(card)
+            if analyzer is None:
+                note_error(MemoryError())  # as the real load_model_only does
+            return analyzer
+
+        card.load_model_only = load_model_only
 
         def during(chunk, name):
             if name == "insightface":
                 used.append(card.models[name].available)
 
         _scan(monkeypatch, card, during=during)
-        assert used == [False, True, True] and len(built) == 3 and len(log(STOPPED)) == 1
+        assert used == [True, True] and len(built) == 3 and len(log(STOPPED)) == 1
 
     def test_a_face_landmarker_out_of_memory_loads_when_the_step_starts_again(self, monkeypatch, tmp_path):
         """One landmarker serves the whole process, so one marked as failed would stay unused for good."""

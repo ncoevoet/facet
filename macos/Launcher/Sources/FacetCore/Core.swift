@@ -71,11 +71,11 @@ public enum InstallLocation: Equatable {
 }
 
 public enum Translations {
-    public static let supported = ["en", "de", "es", "fr", "it", "pt", "zh"]
+    public static let supported = ["en", "de", "es", "fr", "it", "pt", "zh", "ja", "ko"]
 
     public static func language(preferred: [String]) -> String {
         for identifier in preferred {
-            let code = String(identifier.prefix(2)).lowercased()
+            let code = identifier.prefix { $0 != "-" && $0 != "_" }.lowercased()
             if supported.contains(code) { return code }
         }
         return "en"

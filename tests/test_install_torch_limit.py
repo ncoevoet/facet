@@ -1,6 +1,6 @@
-"""The package lists, install.sh and the manual torch command carry the same upper limit.
+"""The package lists, install.sh and the manual commands carry the same upper limits for PyTorch and OpenCV.
 
-The reason for the limit is in requirements.txt. The files are read as text, so the check
+The reasons for the limits are in requirements.txt. The files are read as text, so the check
 also runs where bash does not.
 """
 
@@ -17,6 +17,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 LIMITS = [Requirement(part) for part in shlex.split(diagnostics._TORCH_PACKAGES)]
 DOCS = [ROOT / "docs" / lang / "INSTALLATION.md" for lang in ("", "de", "es", "fr", "it", "pt", "zh")]
+
+#: pyiqa asks for the headless build without a limit, so a limit on one build would not hold.
+HEADLESS_OPENCV = "opencv-python-headless>=4.8.0,<5"
+OPENCV = ["opencv-python>=4.8.0,<5", HEADLESS_OPENCV]
 
 
 def _install_commands(path):
@@ -46,9 +50,22 @@ def test_requirements_txt_and_pyproject_carry_the_limit():
     lines = (ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
     project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     dependencies = re.search(r"^dependencies = \[(.*?)^\]", project, re.MULTILINE | re.DOTALL).group(1)
-    for limit in LIMITS:
+    for limit in [*LIMITS, *OPENCV]:
         assert str(limit) in lines
         assert f'"{limit}",' in dependencies
+
+
+def test_the_ci_tests_run_on_the_limited_opencv():
+    assert HEADLESS_OPENCV in (ROOT / "requirements.ci.txt").read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.cross_file
+@pytest.mark.parametrize("path", [doc.with_name("DEPLOYMENT.md") for doc in DOCS], ids=lambda path: path.parent.name)
+def test_every_documented_viewer_install_limits_opencv(path):
+    commands = [line for line in path.read_text(encoding="utf-8").splitlines() if "opencv" in line and "install" in line]
+    assert len(commands) == 3
+    for command in commands:
+        assert f"'{HEADLESS_OPENCV}'" in command
 
 
 @pytest.mark.cross_file

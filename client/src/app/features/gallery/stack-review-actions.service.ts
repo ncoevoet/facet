@@ -35,8 +35,8 @@ export class StackReviewActionsService {
     if (!current() || photo.path !== path) return false;
     let receipt: number | undefined;
     if (!photo.is_rejected) {
-      const result = await firstValueFrom(this.api.post<components['schemas']['BatchReviewResponse']>(
-        '/photos/batch_review', { photo_paths: [path], decision: 'rejected' }));
+      const result = await this.undo.track(firstValueFrom(this.api.post<components['schemas']['BatchReviewResponse']>(
+        '/photos/batch_review', { photo_paths: [path], decision: 'rejected' })));
       if (!current()) return false;
       if (result.count !== 1) throw new Error('Photo is no longer writable');
       receipt = result.undo_entry_id ?? undefined;

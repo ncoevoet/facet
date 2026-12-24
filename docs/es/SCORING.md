@@ -96,7 +96,7 @@ Ejemplo: `sports` (prioridad 71) tiene `shutter_speed_max: 0.02`. Un fotograma d
 
 **Las fotos existentes conservan sus etiquetas.** Un cambio de vocabulario solo afecta al etiquetado nuevo; ejecuta `python facet.py --recompute-tags` para aplicarlo a la biblioteca.
 
-**En `legacy` y `8gb`, solo las dos etiquetas más fuertes deciden la categoría.** CLIP ordena las etiquetas de una foto por similitud y llena la lista hasta `max_tags`, así que las últimas suelen ser suposiciones poco fiables. Todas se conservan para la búsqueda y los filtros, pero `required_tags` y `excluded_tags` solo miran las dos primeras. Las etiquetas de un modelo de visión y las del etiquetador SigLIP 2 cuentan todas, como antes. Las fotos etiquetadas antes de esta regla mantienen su categoría hasta que ejecutes `python facet.py --recompute-tags` y después `python facet.py --recompute-average`; con estos perfiles, ninguno de los dos comandos lee los archivos de las fotos.
+**En `legacy` y `8gb`, solo las dos etiquetas más fuertes deciden la categoría.** CLIP ordena las etiquetas de una foto por similitud y llena la lista hasta `max_tags`, así que las últimas suelen ser suposiciones poco fiables. Todas se conservan para la búsqueda y los filtros, pero `required_tags` y `excluded_tags` solo miran las dos primeras. Con `tag_match_mode: "all"`, `required_tags` mira todas las etiquetas. Las etiquetas de un modelo de visión y las del etiquetador SigLIP 2 cuentan todas, como antes. Las fotos etiquetadas antes de esta regla mantienen su categoría hasta que ejecutes `python facet.py --recompute-tags` y después `python facet.py --recompute-average`; con estos perfiles, ninguno de los dos comandos lee los archivos de las fotos.
 
 ### Reordenar la prioridad global
 
@@ -275,7 +275,7 @@ Reglas de reintento de cada comando: [Modelos de calidad complementarios](COMMAN
 
 - Rellénala con `python scripts/compute_aesthetic_clip.py --db <path>`.
 - Evalúa el rendimiento con `python scripts/benchmark_aesthetic.py --db <path> --ava AVA.txt --photo-dir <dir>`.
-- SRCC con AVA ≈ 0.52 en el conjunto `ava_test/` de 500 fotos (frente a 0.94 de `aesthetic_iaa`). Úsala como prefiltro barato o cuando TOPIQ-IAA no esté disponible.
+- SRCC con AVA ≈ 0.52 en el conjunto `ava_test/` de 500 fotos. `aesthetic_iaa` alcanza 0.94 ahí, pero 458 de esas fotos estaban en sus datos de entrenamiento: en las otras 42 alcanza 0.69, y su cifra publicada para las fotos de prueba de AVA es [0.79](https://github.com/chaofengc/IQA-PyTorch/blob/main/tests/IAA_benchmark_results.csv). Usa `aesthetic_clip` como prefiltro barato o cuando TOPIQ-IAA no esté disponible.
 
 ## Etiquetas de categoría (vocabulario CLIP)
 
@@ -352,6 +352,9 @@ Muestra:
 - Distribuciones de puntuación por categoría
 - Análisis de correlación de pesos
 - Ajustes sugeridos
+- Categorías cuya media está lejos de la media general, solo a título informativo
+
+Una media no demuestra que una categoría esté mal puntuada: sus fotos pueden ser realmente más flojas o mejores. Para mover una categoría entera, edita su `modifiers.bonus`.
 
 #### 2. Ajustar los pesos
 

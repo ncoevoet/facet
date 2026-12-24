@@ -65,7 +65,7 @@ def test_prepublication_refusal_preserves_previous_receipt_and_cleans_temporary(
     jobs._write(path, {'version': 1})
     previous = path.read_bytes()
     attempted = []
-    def refuse(temporary, destination):
+    def refuse(temporary, destination, held_wait):
         assert destination == path
         attempted.append(temporary)
         # The replacement was staged under its own name, never over the receipt.

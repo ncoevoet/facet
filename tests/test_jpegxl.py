@@ -734,7 +734,6 @@ def test_existing_non_jxl_conversions_do_not_wait_for_jxl_slots(
     response = jxl_client.get('/image', params={'path': str(path)})
     assert response.status_code == 200
     assert Image.open(BytesIO(response.content)).size == (40, 24)
-    assert thumbnails._convert_nonraw_cached.cache_info().maxsize == 32
     thumbnails._convert_nonraw_cached.cache_clear()
 
 

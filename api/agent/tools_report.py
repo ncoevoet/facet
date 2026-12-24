@@ -20,7 +20,7 @@ from api.agent.live_updates import WriteSink
 from api.agent.limits import encoded_size
 from api.agent.runtime import run_tool
 from api.agent.tools_common import READ_ANNOTATIONS, register_tool
-from api.agent.tools_culling import CULLING_ROUTES, normalise_window
+from api.agent.tools_culling import CULLING_ROUTES, group_size, normalise_window
 from api.agent.tools_write import WRITE_TOOL_LEVELS
 from api.agent.tools_read import SearchFilters, _hide_defaults
 from api.models.gallery import query_value
@@ -113,7 +113,7 @@ def register_report_tools(server: MCPServer, app: Any, client: InternalClient,
                     "album_id": scope.get("album_id"),
                     "date_from": since, "date_to": until})
                 sets_note = None if groups["ok"] else "the darkroom feed could not be read"
-                sets = [{"type": g.get("type"), "group_id": g.get("group_id"), "photo_count": len(g.get("photos") or []),
+                sets = [{"type": g.get("type"), "group_id": g.get("group_id"), "photo_count": group_size(g),
                          "keeper_best_path": g.get("keeper_best_path")}
                         for g in ((groups["data"] or {}).get("groups") or [])[:SETS_MAX]] if groups["ok"] else None
             basis = {"counts": "every filter given, minus the hide toggles (hidden members are counted)",

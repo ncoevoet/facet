@@ -2,11 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import en from '../../../../../i18n/translations/en.json';
 import fr from '../../../../../i18n/translations/fr.json';
-import de from '../../../../../i18n/translations/de.json';
-import es from '../../../../../i18n/translations/es.json';
-import italian from '../../../../../i18n/translations/it.json';
-import pt from '../../../../../i18n/translations/pt.json';
-import zh from '../../../../../i18n/translations/zh.json';
+import { SHIPPED_BUNDLES } from '../../../testing/shipped-bundles';
 import contract from '../../core/agent/ui-tools.schema.json';
 import { I18nService } from '../../core/services/i18n.service';
 import { DEFAULT_FILTERS, SMART_ALBUM_EXCLUDE_KEYS } from './gallery-filters.util';
@@ -28,7 +24,7 @@ describe('Shared filter label coverage', () => {
     }
   });
 
-  it.each(Object.entries({ en, fr, de, es, it: italian, pt, zh }))('names every persisted and proposed field using existing %s translations', (_lang, bundle) => {
+  it.each(Object.entries(SHIPPED_BUNDLES))('names every persisted and proposed field using existing %s translations', (_lang, bundle) => {
     const proposed = contract.tools.find(tool => tool.name === 'ui_set_gallery_filters')!.inputSchema.properties.patch!.properties!;
     const keys = new Set([...Object.keys(DEFAULT_FILTERS).filter(key => !SMART_ALBUM_EXCLUDE_KEYS.has(key)), ...Object.keys(proposed)]);
     for (const key of keys) {
@@ -70,6 +66,16 @@ describe('Typed album rule values', () => {
     const pipe = make(en);
     expect(pipe.transform('7,8', 'person_id')).toBe('Alice, Person #8');
     expect(pipe.transform('7, 99,8', 'person_id')).toBe('Alice, Person #99, Person #8');
+  });
+
+  it('renders the file-type list and Has-RAW-companion choice as their translated labels', () => {
+    const pipe = make(en);
+    expect(pipe.transform('jpeg,raw', 'file_type')).toBe(`${en.gallery.file_types.jpeg}, ${en.gallery.file_types.raw}`);
+    expect(pipe.transform('heif, other', 'file_type')).toBe(`${en.gallery.file_types.heif}, ${en.gallery.file_types.other}`);
+    expect(pipe.transform('raw, JPEG', 'file_type')).toBe(`${en.gallery.file_types.raw}, ${en.gallery.file_types.jpeg}`);
+    expect(pipe.transform('jpeg,tiff', 'file_type')).toBe(`${en.gallery.file_types.jpeg}, tiff`);
+    expect(pipe.transform('yes', 'raw_companion')).toBe(en.gallery.raw_companions.yes);
+    expect(pipe.transform('no', 'raw_companion')).toBe(en.gallery.raw_companions.no);
   });
 
   it('translates known choices only and preserves literal or unknown values', () => {

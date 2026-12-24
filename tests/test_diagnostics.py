@@ -14,7 +14,7 @@ from unittest import mock
 import pytest
 
 from config.scoring_config import ScoringConfig
-from diagnostics import _info, _ok, _section, _warn, run_doctor
+from diagnostics import _info, _ok, _report_sqlite, _section, _warn, run_doctor
 from analyzers.face_blendshapes import MEDIAPIPE_PIN
 from tests._mediapipe_probe_stub import stub_mediapipe_probe  # noqa: F401
 from utils import system_memory
@@ -118,6 +118,7 @@ class TestRunDoctorNoPaths:
         out = capsys.readouterr().out
         assert "not found" in out
         assert "Python" in out
+        assert f"SQLite: {sqlite3.sqlite_version}" in out
 
     def test_defaults(self, capsys):
         """run_doctor uses default paths when called with None."""
@@ -379,6 +380,38 @@ class TestDoctorTorchCompileStatus:
             capsys, tmp_path, "/usr/bin/cc", {"TORCH_COMPILE_DISABLE": "1"})
         assert "torch.compile: disabled" in out
         assert "TORCH_COMPILE_DISABLE" in out
+
+
+class TestDoctorSQLite:
+    """--doctor names SQLite, with a hint when it may have the WAL-reset bug."""
+
+    @staticmethod
+    def _report(monkeypatch, capsys, version, *, platform="win32", prefix="no-such-prefix"):
+        numbers = tuple(int(part) for part in version.split("."))
+        monkeypatch.setattr("diagnostics.sqlite3", types.SimpleNamespace(
+            sqlite_version=version, sqlite_version_info=numbers))
+        monkeypatch.setattr("diagnostics.sys", types.SimpleNamespace(platform=platform, base_prefix=str(prefix)))
+        _report_sqlite()
+        return capsys.readouterr().out
+
+    # https://www.sqlite.org/wal.html#walresetbug: fixed in 3.51.3, and in 3.44.6 and 3.50.7 of the older series.
+    @pytest.mark.parametrize("version", ["3.37.2", "3.44.5", "3.45.1", "3.50.6", "3.51.0", "3.51.2"])
+    def test_an_older_version_gets_a_hint_and_no_warning(self, monkeypatch, capsys, version):
+        out = self._report(monkeypatch, capsys, version)
+        assert out.startswith(f"  [--] SQLite: {version} may have a rare fault")
+        assert out.count("\n") == 1
+
+    @pytest.mark.parametrize("version", ["3.44.6", "3.44.7", "3.50.7", "3.50.8", "3.51.3", "3.53.0", "4.0.0"])
+    def test_a_fixed_version_is_ok(self, monkeypatch, capsys, version):
+        assert self._report(monkeypatch, capsys, version) == f"  [OK] SQLite: {version}\n"
+
+    def test_the_advice_fits_where_python_comes_from(self, monkeypatch, capsys, tmp_path):
+        (tmp_path / "conda-meta").mkdir()
+        assert 'conda install "sqlite>=3.51.3"' in self._report(
+            monkeypatch, capsys, "3.51.0", platform="linux", prefix=tmp_path)
+        assert "Your distribution's updates" in self._report(monkeypatch, capsys, "3.45.1", platform="linux")
+        for system in ("win32", "darwin"):
+            assert "uv python install 3.12 --upgrade" in self._report(monkeypatch, capsys, "3.49.1", platform=system)
 
 
 class TestDoctorOpenVINO:

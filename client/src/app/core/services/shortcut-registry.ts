@@ -29,12 +29,25 @@ export const SHORTCUT_REGISTRY = [
 
 export type ShortcutActionId = (typeof SHORTCUT_REGISTRY)[number]['id'];
 
-/** Ctrl/Cmd+Z presses the snackbar's Undo while one is showing (UndoService).
- *  Fixed, not remappable; listed on every page that offers a snackbar Undo. */
+/** Ctrl/Cmd+Z presses the snackbar's Undo while one is showing, or cancels a
+ *  culling decision still counting down, and otherwise reverts the newest
+ *  history entry that is not yet reverted (UndoService, HistoryUndoService).
+ *  Fixed, not remappable: the keymap dialog maps only unmodified keys and every
+ *  remappable handler stands down while Ctrl/Cmd is held, so neither chord can
+ *  collide with a remapped key on any page. */
 export const UNDO_SHORTCUT_ROW = { keys: ['⌘/Ctrl', 'Z'], labelKey: I18N.shortcuts.undo };
+
+/** Ctrl/Cmd+Shift+Z re-applies the newest change undone from the history. Listed
+ *  wherever the Undo row is. */
+export const REDO_SHORTCUT_ROW = { keys: ['⌘/Ctrl', 'Shift', 'Z'], labelKey: I18N.shortcuts.redo };
 
 export function shortcutAction(id: ShortcutActionId): ShortcutAction {
   return SHORTCUT_REGISTRY.find(a => a.id === id)!;
+}
+
+/** Z zooms the photo page to actual pixels, unless the user gave Z to an action of that page. */
+export function photoZoomKeyFree(map: Record<ShortcutActionId, string>): boolean {
+  return !SHORTCUT_REGISTRY.some(a => (a.scopes as readonly ShortcutScope[]).includes('photo') && map[a.id] === 'z');
 }
 
 /** Whether two actions are ever live on the same page, so must not share a

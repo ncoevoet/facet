@@ -39,7 +39,7 @@ describe('shared regroup editor through Material, Router and HTTP', () => {
       { provide: AuthService, useValue: { identity, isEdition: edition } },
       { provide: I18nService, useValue: { translations: signal({}), t: (key: string, params?: Record<string, unknown>) => key + (params ? ' ' + JSON.stringify(params) : '') } },
       { provide: GalleryStore, useValue: { pinnedPaths: signal(null), refreshPaths: refresh, restoreSelection: vi.fn() } },
-      { provide: UndoService, useValue: { register } },
+      { provide: UndoService, useValue: { register, track: <T>(work: Promise<T>) => work } },
     ] });
     http = TestBed.inject(HttpTestingController);
     fixture = TestBed.createComponent(HostComponent); fixture.detectChanges();

@@ -10,6 +10,7 @@ import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { Album, AlbumService } from '../../core/services/album.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { AssistantChangesService, AssistantChangeBatch } from '../../core/agent/assistant-changes.service';
 import { I18N } from '../../core/i18n/keys';
 import {
@@ -403,41 +404,6 @@ describe('GalleryStore', () => {
     });
   });
 
-  describe('rating-only preview Undo', () => {
-    it('writes stars only and preserves a newer favorite and Keep decision', async () => {
-      vi.mocked(TestBed.inject(AuthService).isEdition).mockReturnValue(true);
-      store.photos.set([makePhoto({ path: '/a', star_rating: 3, is_favorite: true, is_kept: true })]);
-      vi.spyOn(store, 'refreshReviewResults').mockResolvedValue();
-      const restored = await store.restoreRatingSnapshot(new Map([['/a', { star_rating: 1, is_favorite: false, is_kept: false, is_rejected: false }]]), 3);
-      expect(restored).toBe(true);
-      expect(apiPost.mock.calls).toEqual([['/photos/batch_rating', { photo_paths: ['/a'], rating: 1 }]]);
-      expect(store.photos()[0]).toMatchObject({ star_rating: 1, is_favorite: true, is_kept: true });
-    });
-
-    it('stops Undo rating groups when the owner changes after a confirmed request', async () => {
-      vi.mocked(TestBed.inject(AuthService).isEdition).mockReturnValue(true);
-      store.photos.set([makePhoto({ path: '/a', star_rating: 3 }), makePhoto({ path: '/b', star_rating: 3 })]);
-      apiPost.mockImplementation(() => { authIdentity.set('bob'); return of({ count: 1 }); });
-      const flags = { is_favorite: false, is_kept: false, is_rejected: false };
-      expect(await store.restoreRatingSnapshot(new Map([['/a', { ...flags, star_rating: 1 }], ['/b', { ...flags, star_rating: 2 }]]), 3)).toBe(false);
-      expect(apiPost).toHaveBeenCalledOnce();
-    });
-
-    it('refuses a newer rating in a later Undo group after an earlier group completes', async () => {
-      vi.mocked(TestBed.inject(AuthService).isEdition).mockReturnValue(true);
-      store.photos.set([makePhoto({ path: '/a', star_rating: 3 }), makePhoto({ path: '/b', star_rating: 3 })]);
-      vi.spyOn(store, 'refreshReviewResults').mockResolvedValue();
-      apiPost.mockImplementation(() => {
-        store.photos.update(photos => photos.map(photo => photo.path === '/b' ? { ...photo, star_rating: 5 } : photo));
-        return of({ count: 1 });
-      });
-      const flags = { is_favorite: false, is_kept: false, is_rejected: false };
-      expect(await store.restoreRatingSnapshot(new Map([['/a', { ...flags, star_rating: 1 }], ['/b', { ...flags, star_rating: 2 }]]), 3)).toBe(false);
-      expect(apiPost).toHaveBeenCalledOnce();
-      expect(store.photos().find(photo => photo.path === '/b')?.star_rating).toBe(5);
-    });
-  });
-
   describe('task display presets', () => {
     const saved = new Map<string, string | null>();
     beforeEach(() => {
@@ -619,17 +585,6 @@ describe('GalleryStore', () => {
   });
 
   describe('review refresh ownership', () => {
-    it('does not use another principal removed-photo cache for Undo', async () => {
-      store.filters.update(f => ({ ...f, review_status: 'undecided' }));
-      store.photos.set([makePhoto({ path: '/alice', is_kept: true })]);
-      apiGet.mockReturnValue(of(makePhotosResponse({ photos: [] })));
-      await store.refreshReviewResults();
-      authIdentity.set('bob');
-      apiPost.mockClear();
-      await store.restoreSnapshot(new Map([['/alice', { is_kept: false, is_rejected: false, is_favorite: false, star_rating: null }]]));
-      expect(apiPost.mock.calls.some(([url]) => url === '/photos/batch_review')).toBe(false);
-      expect(store.photos()).toEqual([]);
-    });
     it.each([false, true])('discards old-principal refill/rebuild responses (rebuild=%s)', async rebuild => {
       const pending = new Subject<PhotosResponse>();
       apiGet.mockImplementation((url: string) => url === '/photos' ? pending : of({}));
@@ -2192,6 +2147,12 @@ describe('gallery session query (nav-icon return)', () => {
     expect(stored).toMatchObject({ sort: 'date_taken', blinks_only: 'true' });
   });
 
+  it('leaves the Set and Photographer filters behind with their album', () => {
+    sessionStorage.setItem('facet_gallery_session_query',
+      JSON.stringify({ album_id: '7', album_set: 'club/fair/opening', photographer: 'photographer[lee]', camera: 'Canon' }));
+    expect(store.readGallerySessionQuery()).toEqual({ camera: 'Canon' });
+  });
+
   it('applySessionQuery merges the saved query into filters and syncs the URL', async () => {
     apiGet.mockReturnValue(of(makePhotosResponse()));
     sessionStorage.setItem('facet_gallery_session_query',
@@ -2600,6 +2561,7 @@ describe('gallery session query (nav-icon return)', () => {
         case '/filter_options/cameras': return { cameras: [[`${who} camera`, 1]] };
         case '/filter_options/lenses': return { lenses: [[`${who} lens`, 1]] };
         case '/filter_options/tags': return { tags: [[`${who} tag`, 1]] };
+        case '/album_tags': case '/album_tags/facets': return { tags: [{ tag: `${who}/album`, count: 1 }] };
         case '/filter_options/persons': return { persons: [[id, `${who} person`, 1]] };
         case '/filter_options/patterns': return { patterns: [[`${who} pattern`, 1]] };
         case '/filter_options/colors': return { temps: [[`${who} temp`, 1]], hue_buckets: [[`${who} hue`, 1]] };
@@ -2630,6 +2592,7 @@ describe('gallery session query (nav-icon return)', () => {
       expect(shownCameras()).toEqual(['a camera']);
       expect(store.shownLenses().map(l => l.value)).toEqual(['a lens']);
       expect(store.shownTags().map(t => t.value)).toEqual(['a tag']);
+      expect(store.shownAlbumTags()).toEqual([{ value: 'a/album', count: 1 }]);
       expect(store.shownPersons().map(p => p.id)).toEqual([2]);
       expect(store.shownPatterns().map(p => p.value)).toEqual(['a pattern']);
       expect(store.shownColorTemps().map(c => c.value)).toEqual(['a temp']);
@@ -2654,6 +2617,67 @@ describe('gallery session query (nav-icon return)', () => {
       expect(folderCalls()).toEqual([]);
       await store.loadFilterOptions();
       expect(shownCameras()).toEqual(['a camera']);
+    });
+
+    it('reads the types of a folder again when the gallery opens on it once more', async () => {
+      await openFolder(A);
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/type_counts' ? of({ types: [{ id: 'new', label: 'New', count: 9 }] }) : respond(path, params));
+      store.initializing.set(true);
+      await store.loadTypeCounts();
+      store.initializing.set(false);
+      await store.loadFilterOptions();
+      expect(store.shownTypes().map(t => t.id)).toEqual(['new']);
+    });
+
+    it('ignores a late answer of the earlier visit when the gallery opens on the folder once more', async () => {
+      const slow = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/persons' && params?.['path_prefix'] === A ? slow : respond(path, params));
+      await openFolder(A);
+      apiGet.mockImplementation(respond);
+      store.initializing.set(true);
+      await store.loadTypeCounts();
+      slow.next({ persons: [[9, 'late person', 1]] }); slow.complete(); await settle();
+      store.initializing.set(false);
+      await store.loadFilterOptions();
+      expect(store.shownTypes().map(t => t.id)).toEqual(['a']);
+      expect(store.shownPersons().map(p => p.id)).toEqual([2]);
+    });
+
+    it('reads only the tag lists again after a tag write, the folder ones too', async () => {
+      await openFolder(A);
+      apiGet.mockClear();
+      const revision = store.tagsRevision();
+      await store.reloadTagOptions();
+      expect(apiGet.mock.calls.map(call => call[0]).sort()).toEqual(
+        ['/album_tags', '/album_tags/facets', '/filter_options/tags', '/filter_options/tags']);
+      expect(store.albumTags()).toEqual([{ value: 'library/album', count: 1 }]);
+      expect(store.tagsRevision()).toBe(revision + 1);
+    });
+
+    it('keeps the tag lists read after a tag write when an older option load answers last', async () => {
+      const slowTags = new Subject<object>(), slowAlbumTags = new Subject<object>();
+      apiGet.mockImplementation((path: string, params?: Params) =>
+        path === '/filter_options/tags' ? slowTags : path === '/album_tags' ? slowAlbumTags : respond(path, params));
+      const oldLoad = store.loadFilterOptions();
+      apiGet.mockImplementation((path: string) => of(answers('new', 4)(path)));
+      await store.reloadTagOptions();
+      slowTags.next({ tags: [['old tag', 1]] }); slowTags.complete();
+      slowAlbumTags.next({ tags: [{ tag: 'old/album', count: 1 }] }); slowAlbumTags.complete();
+      await oldLoad;
+      expect(store.tags()).toEqual([{ value: 'new tag', count: 1 }]);
+      expect(store.albumTags()).toEqual([{ value: 'new/album', count: 1 }]);
+    });
+
+    it('knows a chosen album tag from a content tag, also in a folder without it', async () => {
+      expect(store.selectedTagIsAlbumTag()).toBe(false);
+      await store.updateFilter('tag', 'library tag');
+      expect(store.selectedTagIsAlbumTag()).toBe(false);
+      await store.updateFilter('tag', 'library/album');
+      expect(store.selectedTagIsAlbumTag()).toBe(true);
+      await openFolder(A);
+      expect(store.selectedTagIsAlbumTag()).toBe(true);
     });
 
     it('drops the folder lists as soon as the folder is cleared', async () => {
@@ -2840,10 +2864,13 @@ describe('gallery session query (nav-icon return)', () => {
     it('clears previously loaded private options and ranges on an account change', () => {
       TestBed.tick();
       store.cameras.set([{ value: 'Alice camera', count: 10 }]);
+      store.tags.set([{ value: 'alice tag', count: 10 }]);
+      store.albumTags.set([{ value: 'alice/event', count: 10 }]);
       store.persons.set([{ id: 1, name: 'Alice person', face_count: 10 }]);
       store.metricRanges.set({ min_aesthetic: { column: 'aesthetic', min: 1, max: 9, buckets: [1] } });
       authIdentity.set('bob'); TestBed.tick();
       expect(store.cameras()).toEqual([]); expect(store.persons()).toEqual([]); expect(store.metricRanges()).toEqual({});
+      expect(store.tags()).toEqual([]); expect(store.albumTags()).toEqual([]);
     });
 
     it('refuses stale options after credentials change without changing the account identity', async () => {
@@ -4135,6 +4162,47 @@ describe('GalleryStore optimistic mutations', () => {
     ]);
   });
 
+  it.each<[string, (store: GalleryStore) => Promise<unknown>]>([
+    ['rating', s => s.setRating('/a.jpg', 5)],
+    ['favourite', s => s.toggleFavorite('/a.jpg')],
+    ['reject', s => s.toggleRejected('/a.jpg')],
+    ['batch', s => s.batchReject(['/a.jpg', '/b.jpg'])],
+  ])('makes Ctrl/Cmd+Z wait for a %s still on its way', async (_name, write) => {
+    const response = new Subject<unknown>();
+    apiPost.mockReturnValue(response);
+    (TestBed.inject(ApiService).get as Mock).mockReturnValue(of(makePhotosResponse()));
+    const writing = write(store);
+    let saved: boolean | null = null;
+    const settling = TestBed.inject(UndoService).settle().then(result => { saved = result; });
+    await new Promise(resolve => setTimeout(resolve));
+    expect(apiPost).toHaveBeenCalledTimes(1);
+    expect(saved).toBeNull();
+    response.next({ count: 2 });
+    response.complete();
+    await settling;
+    expect(saved).toBe(true);
+    await writing;
+  });
+
+  it('makes Ctrl/Cmd+Z wait for every request of a batch, not only the one on its way', async () => {
+    const responses = [new Subject<unknown>(), new Subject<unknown>()];
+    apiPost.mockReturnValueOnce(responses[0]).mockReturnValueOnce(responses[1]);
+    (TestBed.inject(ApiService).get as Mock).mockReturnValue(of(makePhotosResponse()));
+    const writing = store.batchReject(Array.from({ length: 1001 }, (_, i) => `/p${i}.jpg`));
+    let saved: boolean | null = null;
+    void TestBed.inject(UndoService).settle().then(result => { saved = result; });
+    for (const [index, response] of responses.entries()) {
+      await new Promise(resolve => setTimeout(resolve));
+      expect(apiPost).toHaveBeenCalledTimes(index + 1);
+      expect(saved).toBeNull();
+      response.next({ count: 1 });
+      response.complete();
+    }
+    await writing;
+    await new Promise(resolve => setTimeout(resolve));
+    expect(saved).toBe(true);
+  });
+
   it('records a new person as recent only after creating it with assigned faces', async () => {
     vi.spyOn(TestBed.inject(AuthService), 'isEdition').mockReturnValue(true);
     const history = TestBed.inject(PersonAssignmentHistoryService);
@@ -4243,7 +4311,7 @@ describe('GalleryStore optimistic mutations', () => {
     expect(result?.snapshot.get('/a.jpg')?.is_kept).toBe(false);
   });
 
-  it('reloads Needs review from page one after saving, and Undo restores a removed keeper', async () => {
+  it('reloads Needs review from page one after saving', async () => {
     store.photos.update(photos => photos.map(p => ({ ...p, is_kept: false })));
     store.filters.set({ ...DEFAULT_FILTERS, review_status: 'undecided', page: 3 });
     const get = TestBed.inject(ApiService).get as Mock;
@@ -4253,17 +4321,58 @@ describe('GalleryStore optimistic mutations', () => {
     expect(store.filters().page).toBe(1);
     expect(store.total()).toBe(1);
     expect(result?.snapshot.get('/a.jpg')).toMatchObject({ is_kept: false, star_rating: 3 });
-    await store.restoreSnapshot(result!.snapshot);
-    expect(apiPost).toHaveBeenCalledWith('/photos/batch_review', { photo_paths: ['/a.jpg'], decision: 'undecided' });
   });
 
   it('Undo restores kept plus favorite and stars after rejection', async () => {
     store.photos.set([makePhoto({ path: '/a.jpg', is_kept: true, is_favorite: true, star_rating: 4 })]);
     const result = await store.batchReject(['/a.jpg']);
     expect(store.photos()[0]).toMatchObject({ is_kept: false, is_rejected: true });
-    await store.restoreSnapshot(result!.snapshot);
-    expect(apiPost).toHaveBeenCalledWith('/photos/batch_review', { photo_paths: ['/a.jpg'], decision: 'kept' });
+    apiPost.mockReturnValue(of({ changed: 1, paths: ['/a.jpg'] }));
+    await store.revertBatch(7, result!.snapshot);
     expect(store.photos()[0]).toMatchObject({ is_kept: true, is_rejected: false, is_favorite: true, star_rating: 4 });
+  });
+
+  it('reports the history entry of a batch sent in one request, and none for a split one', async () => {
+    apiPost.mockReturnValue(of({ count: 1, undo_entry_id: 7 }));
+    expect((await store.batchReview(['/a.jpg'], 'kept'))?.undoEntryId).toBe(7);
+    apiPost.mockReturnValue(of({ count: 1 }));
+    expect((await store.batchReview(['/a.jpg'], 'undecided'))?.undoEntryId).toBeUndefined();
+    apiPost.mockReturnValue(of({ count: 1000, undo_entry_id: 8 }));
+    const split = await store.batchReview(Array.from({ length: 1001 }, (_, i) => `/p${i}.jpg`), 'kept');
+    expect(split?.undoEntryId).toBeUndefined();
+  });
+
+  it('undoes a batch by reverting its history entry, never by writing the old values back', async () => {
+    store.photos.set([makePhoto({ path: '/a.jpg', is_kept: true, is_favorite: true, star_rating: 4 })]);
+    apiPost.mockReturnValue(of({ count: 1, undo_entry_id: 7 }));
+    const result = await store.batchReject(['/a.jpg']);
+    const restored = vi.fn();
+    store.organizationRestored$.subscribe(restored);
+    apiPost.mockClear();
+    apiPost.mockReturnValue(of({ changed: 1, paths: ['/a.jpg'] }));
+    await store.revertBatch(7, result!.snapshot);
+    expect(apiPost.mock.calls.filter(([url]) => url !== '/photos/keeper_hints')).toEqual([['/organization_history/7/revert', {}]]);
+    expect(store.photos()[0]).toMatchObject({ is_kept: true, is_rejected: false, is_favorite: true, star_rating: 4 });
+    expect(restored).toHaveBeenCalledOnce();
+  });
+
+  it('restores only the photos the revert names: the batch did not change the others', async () => {
+    store.photos.set([makePhoto({ path: '/a.jpg', star_rating: 4 }), makePhoto({ path: '/b.jpg', star_rating: 1 })]);
+    apiPost.mockReturnValue(of({ count: 2, undo_entry_id: 7 }));
+    const result = await store.batchRating(['/a.jpg', '/b.jpg'], 5);
+    const record = vi.spyOn(TestBed.inject(UserActivityJournal), 'record');
+    apiPost.mockReturnValue(of({ changed: 1, paths: ['/a.jpg'] }));
+    await store.revertBatch(7, result!.snapshot);
+    expect(store.photos().map(p => p.star_rating)).toEqual([4, 5]);
+    expect(record).toHaveBeenCalledExactlyOnceWith('review', ['/a.jpg'], 'undo');
+  });
+
+  it('leaves the photos alone when the server refuses to revert the batch', async () => {
+    apiPost.mockReturnValue(of({ count: 1, undo_entry_id: 7 }));
+    const result = await store.batchReview(['/a.jpg'], 'kept');
+    apiPost.mockReturnValue(throwError(() => ({ status: 409 })));
+    await expect(store.revertBatch(7, result!.snapshot)).rejects.toEqual({ status: 409 });
+    expect(store.photos()[0].is_kept).toBe(true);
   });
 
   it('single-photo review never targets the selected whole view', async () => {
@@ -4280,22 +4389,15 @@ describe('GalleryStore optimistic mutations', () => {
     expect(refresh).toHaveBeenCalledOnce();
   });
 
-  it('Undo restores rejection with the same cleared metadata as other reject actions', async () => {
-    store.photos.set([makePhoto({ path: '/a.jpg', is_kept: false, is_rejected: true, is_favorite: true, star_rating: 4 })]);
-    const result = await store.batchReview(['/a.jpg'], 'kept');
-    await store.restoreSnapshot(result!.snapshot);
-    expect(apiPost).toHaveBeenLastCalledWith('/photos/batch_review', { photo_paths: ['/a.jpg'], decision: 'rejected' });
-    expect(store.photos()[0]).toMatchObject({ is_kept: false, is_rejected: true, is_favorite: false, star_rating: null });
-  });
-
   it('refills only the tail of 1100 loaded rows and keeps nextPage contiguous', async () => {
     const all = Array.from({ length: 1300 }, (_, i) => makePhoto({ path: `/p${i}.jpg`, is_kept: false }));
     store.photos.set(all.slice(0, 1100));
     store.filters.set({ ...DEFAULT_FILTERS, review_status: 'undecided', page: 18 });
     let remaining = all.slice(3);
-    apiPost.mockImplementation((url: string, body: { decision?: string }) => {
-      if (url === '/photos/batch_review' && body.decision === 'undecided') remaining = all;
-      return of({});
+    apiPost.mockImplementation((url: string) => {
+      if (url !== '/organization_history/7/revert') return of({});
+      remaining = all;
+      return of({ changed: 3, paths: all.slice(0, 3).map(p => p.path) });
     });
     const get = TestBed.inject(ApiService).get as Mock;
     get.mockImplementation((_url: string, params: { page: number; per_page: number }) => of(makePhotosResponse({ photos: remaining.slice((params.page - 1) * params.per_page, params.page * params.per_page), total: remaining.length, has_more: params.page * params.per_page < remaining.length })));
@@ -4306,7 +4408,7 @@ describe('GalleryStore optimistic mutations', () => {
     expect(apiPost).toHaveBeenCalledWith('/photos/keeper_hints', { paths: remaining.slice(1088, 1152).map(p => p.path) });
     await store.nextPage();
     expect(store.photos().map(p => p.path)).toEqual(remaining.slice(0, 1216).map(p => p.path));
-    await store.restoreSnapshot(result!.snapshot);
+    await store.revertBatch(7, result!.snapshot);
     expect(store.photos().map(p => p.path)).toEqual(all.slice(0, 1216).map(p => p.path));
     expect(snackOpen).not.toHaveBeenCalled();
   });
@@ -4370,24 +4472,6 @@ describe('GalleryStore optimistic mutations', () => {
     await store.updateFilter('review_status', 'undecided');
     expect(store.filters()).toMatchObject({ similar_to: '', semanticQuery: '', search: 'beach', album_id: '3' });
     expect(get).toHaveBeenCalledWith('/photos', expect.objectContaining({ review_status: 'undecided' }));
-  });
-
-  it('keeps the earliest removed photos available for Undo with more than 1000 loaded', async () => {
-    const photos = Array.from({ length: 1100 }, (_, i) => makePhoto({ path: `/p${i}.jpg`, is_kept: false }));
-    store.photos.set(photos);
-    store.filters.set({ ...DEFAULT_FILTERS, review_status: 'undecided', per_page: 1200 });
-    const get = TestBed.inject(ApiService).get as Mock;
-    get.mockReturnValue(of(makePhotosResponse({ photos: photos.slice(3), total: 1097 })));
-    const result = await store.batchReview(photos.slice(0, 3).map(photo => photo.path), 'kept');
-    await store.restoreSnapshot(result!.snapshot);
-    expect(apiPost).toHaveBeenCalledWith('/photos/batch_review', {
-      photo_paths: ['/p0.jpg', '/p1.jpg', '/p2.jpg'], decision: 'undecided',
-    });
-  });
-
-  it('notifies when an Undo photo is no longer available instead of claiming restoration', async () => {
-    await store.restoreSnapshot(new Map([['/missing.jpg', { is_favorite: false, is_rejected: false, is_kept: false, star_rating: null }]]));
-    expect(snackOpen).toHaveBeenCalledWith('errors.action_failed', '', expect.anything());
   });
 
   it('rolls back a failed review decision', async () => {
@@ -4756,144 +4840,25 @@ describe('GalleryStore optimistic mutations', () => {
   });
 });
 
-describe('GalleryStore restoreSnapshot', () => {
+describe('GalleryStore review filter and ranked modes', () => {
   let store: GalleryStore;
-  let apiPost: Mock;
-  let snackOpen: Mock;
 
   beforeEach(() => {
-    apiPost = vi.fn(() => of({}));
-    snackOpen = vi.fn();
     TestBed.configureTestingModule({
       providers: [
         GalleryStore,
-        { provide: ApiService, useValue: { get: vi.fn(), post: apiPost } },
+        { provide: ApiService, useValue: { get: vi.fn(), post: vi.fn(() => of({})) } },
         { provide: Router, useValue: { navigate: vi.fn(), events: NEVER } },
         { provide: ActivatedRoute, useValue: { snapshot: { queryParams: {} } } },
         { provide: AuthService, useValue: { status: signal({ user_id: 'alice', edition_authenticated: true }), identity: () => '0|', isEdition: vi.fn(() => false) } },
         { provide: AlbumService, useValue: { list: vi.fn(() => of({ albums: [] })), update: vi.fn(() => of({})) } },
-        { provide: MatSnackBar, useValue: { open: snackOpen } },
+        { provide: MatSnackBar, useValue: { open: vi.fn() } },
         { provide: I18nService, useValue: { t: (k: string) => k } },
       ],
     });
     store = TestBed.inject(GalleryStore);
   });
 
-  it('undoes a batch reject: clears rejected, restores favorite and rating', async () => {
-    store.photos.set([
-      makePhoto({ path: '/a.jpg', is_rejected: true, is_favorite: false, star_rating: null }),
-      makePhoto({ path: '/b.jpg', is_rejected: true, is_favorite: false, star_rating: null }),
-    ]);
-    const snap = new Map([
-      ['/a.jpg', { is_favorite: true, is_rejected: false, star_rating: 4 }],
-      ['/b.jpg', { is_favorite: false, is_rejected: false, star_rating: null }],
-    ]);
-
-    await store.restoreSnapshot(snap);
-
-    const calls = apiPost.mock.calls.map(c => [c[0], c[1]]);
-    expect(calls).toContainEqual(['/photo/toggle_rejected', { photo_path: '/a.jpg' }]);
-    expect(calls).toContainEqual(['/photo/toggle_rejected', { photo_path: '/b.jpg' }]);
-    expect(calls).toContainEqual(['/photos/batch_favorite', { photo_paths: ['/a.jpg'] }]);
-    expect(calls).toContainEqual(['/photos/batch_rating', { photo_paths: ['/a.jpg'], rating: 4 }]);
-    expect(store.photos()[0].is_rejected).toBe(false);
-    expect(store.photos()[0].is_favorite).toBe(true);
-    expect(store.photos()[0].star_rating).toBe(4);
-    expect(store.photos()[1].is_rejected).toBe(false);
-  });
-
-  it('undoes a batch favorite: un-favorites only previously-unfavorited photos', async () => {
-    store.photos.set([
-      makePhoto({ path: '/a.jpg', is_favorite: true }),
-      makePhoto({ path: '/b.jpg', is_favorite: true }),
-    ]);
-    const snap = new Map([
-      ['/a.jpg', { is_favorite: true, is_rejected: false, star_rating: null }],
-      ['/b.jpg', { is_favorite: false, is_rejected: false, star_rating: null }],
-    ]);
-
-    await store.restoreSnapshot(snap);
-
-    const calls = apiPost.mock.calls.map(c => [c[0], c[1]]);
-    expect(calls).toEqual([['/photo/toggle_favorite', { photo_path: '/b.jpg' }]]);
-    expect(store.photos()[0].is_favorite).toBe(true);
-    expect(store.photos()[1].is_favorite).toBe(false);
-  });
-
-  it('no-ops when state already matches the snapshot', async () => {
-    store.photos.set([makePhoto({ path: '/a.jpg', is_favorite: false, is_rejected: false, star_rating: null })]);
-    await store.restoreSnapshot(new Map([
-      ['/a.jpg', { is_favorite: false, is_rejected: false, star_rating: null }],
-    ]));
-    expect(apiPost).not.toHaveBeenCalled();
-  });
-
-  // Undo replays the same `photo_paths` endpoints the batch writes use, and the
-  // server caps that field at BATCH_PATHS_PER_REQUEST: an unchunked replay of a
-  // large snapshot 422s and the whole undo reports as failed. The gallery's own
-  // caller stays under the cap (UNDO_MAX_PHOTOS = 500), but the store is public.
-  describe('a snapshot larger than the server cap', () => {
-    const paths = Array.from({ length: 1500 }, (_, i) => `/p${i}.jpg`);
-
-    const sentTo = (endpoint: string) =>
-      apiPost.mock.calls
-        .filter(c => c[0] === endpoint)
-        .map(c => (c[1] as { photo_paths: string[] }).photo_paths);
-
-    it('splits a re-reject into one request per chunk, none over the cap', async () => {
-      store.photos.set(paths.map(path => makePhoto({ path, is_rejected: false })));
-
-      await store.restoreSnapshot(new Map(
-        paths.map(path => [path, { is_favorite: false, is_rejected: true, star_rating: null }]),
-      ));
-
-      const chunks = sentTo('/photos/batch_review');
-      expect(chunks.map(c => c.length)).toEqual([1000, 500]);
-      expect(chunks.flat()).toEqual(paths);
-    });
-
-    it('splits the favorite and rating replays too, carrying the rating on each', async () => {
-      store.photos.set(paths.map(path =>
-        makePhoto({ path, is_rejected: false, is_favorite: false, star_rating: null })));
-
-      await store.restoreSnapshot(new Map(
-        paths.map(path => [path, { is_favorite: true, is_rejected: false, star_rating: 4 }]),
-      ));
-
-      expect(sentTo('/photos/batch_favorite').map(c => c.length)).toEqual([1000, 500]);
-      expect(sentTo('/photos/batch_rating').map(c => c.length)).toEqual([1000, 500]);
-      expect(apiPost.mock.calls
-        .filter(c => c[0] === '/photos/batch_rating')
-        .every(c => (c[1] as { rating: number }).rating === 4)).toBe(true);
-    });
-  });
-
-  it('reverts only the photos whose restore call succeeded, and notifies on partial failure', async () => {
-    store.photos.set([
-      makePhoto({ path: '/a.jpg', is_rejected: true, is_favorite: false, star_rating: null }),
-      makePhoto({ path: '/b.jpg', is_rejected: true, is_favorite: false, star_rating: null }),
-    ]);
-    const snap = new Map([
-      ['/a.jpg', { is_favorite: false, is_rejected: false, star_rating: null }],
-      ['/b.jpg', { is_favorite: false, is_rejected: false, star_rating: null }],
-    ]);
-    // /b.jpg's inverse call fails server-side; /a.jpg's succeeds.
-    apiPost.mockImplementation((url: string, body: { photo_path?: string }) => {
-      if (url === '/photo/toggle_rejected' && body.photo_path === '/b.jpg') {
-        return throwError(() => new Error('boom'));
-      }
-      return of({});
-    });
-
-    await store.restoreSnapshot(snap);
-
-    // /a.jpg's call succeeded server-side, so local state is reverted to match.
-    expect(store.photos().find(p => p.path === '/a.jpg')!.is_rejected).toBe(false);
-    // /b.jpg's call failed server-side (still rejected there), so local state must
-    // NOT be blindly reverted to "unrejected" -- that would disagree with the server.
-    expect(store.photos().find(p => p.path === '/b.jpg')!.is_rejected).toBe(true);
-    expect(snackOpen).toHaveBeenCalled();
-  });
   it.each(['semanticQuery', 'similar_to'] as const)('activating %s clears review filtering through both update APIs', async key => {
     vi.spyOn(store, 'loadPhotos').mockResolvedValue();
     const value = key === 'semanticQuery' ? 'sunset' : '/a.jpg';

@@ -18,7 +18,7 @@ performance. Pick the one that fits you.
 
 | Your situation | Go to |
 |----------------|-------|
-| Windows, macOS or Linux, in a container | [Install with Docker](#install-with-docker) |
+| Windows, Linux or an Intel Mac, in a container | [Install with Docker](#install-with-docker) |
 | Windows, macOS or Linux, without containers | [Install without Docker](#install-without-docker) |
 | A Mac with Apple silicon, without a terminal | [macOS app](#macos-app) |
 | A NAS, or a server you want to reach from other machines | [Deployment](DEPLOYMENT.md) |
@@ -333,6 +333,12 @@ docker compose up -d                                             # restart on it
 - Started with a `-f` list? Give every command the same list, or [set it once in `.env`](#more-photo-folders-and-local-overrides).
 - `git pull` refuses because you edited a compose file, for example its `image:` line? Run
   `git stash`, then `git pull`, then `git stash pop`.
+- The scan log says `Permission denied` for a model? An earlier command ran as root (a plain
+  `exec`, without `-u facet`) and left model files that only root can change. Give them to
+  `facet`, once:
+  ```bash
+  docker compose exec -u root facet chown -R facet:facet /home/facet/.cache /home/facet/.insightface /app/pretrained_models
+  ```
 
 **Linux or macOS, from a clone.** Stop the viewer, then:
 
@@ -352,6 +358,12 @@ Facet and duplicate its `library` folder first.
 The copy is written next to the library as `photo_scores_pro.db.backup-<time>`; the last three are
 kept. The first start of a new version can take a few minutes on a large library while it converts
 it: see [Upgrading from 1.33 or earlier](DEPLOYMENT.md#upgrading-from-133-or-earlier).
+
+**To go back,** stop Facet and install the older version first (in a clone, for example
+`git checkout v1.33.1`, then `bash install.sh`): a new version would convert the library again at its next
+start. Then delete `photo_scores_pro.db-wal` and `photo_scores_pro.db-shm` if they are there, and copy the
+backup over `photo_scores_pro.db`. Left there by an upgrade that was killed, the two files would damage it.
+In a clone, run `git checkout master` before the next `git pull`.
 
 ## First run: what to expect
 
@@ -499,8 +511,8 @@ chmod 664 facet-config/scoring_config.json
 ```
 
 The file stays yours and editable, and Facet's writes keep it that way. Alternatives:
-`podman unshare chown` to edit a container-owned file, or `--userns=keep-id` (or a compose
-`user:` override) so the container user *is* you.
+`podman unshare chown` to edit a container-owned file, or with Podman
+`--userns=keep-id:uid=1000,gid=1000` so the container user *is* you.
 
 > **Warning — upgrading from an older compose file.** Earlier versions mounted
 > `- ./scoring_config.json:/app/scoring_config.json`. The shipped compose file no longer
@@ -538,13 +550,15 @@ Three images are published:
 
 | Image | Contents | Unpacked |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Slim CPU build | 3.34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. RTX 50-series); default for `8gb`/`12gb`/`16gb`/`24gb` | 7.4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); see [Older NVIDIA card](#older-nvidia-card-maxwell-pascal-volta) | 8.1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Slim CPU build | 3.63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. RTX 50-series); default for `8gb`/`12gb`/`16gb`/`24gb` | 10.5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); see [Older NVIDIA card](#older-nvidia-card-maxwell-pascal-volta) | 8.8 GB |
 
 - Both CUDA images ship `onnxruntime-gpu` (1.26.0, CUDA 12) instead of `onnxruntime`, so
   face detection runs on the GPU. The CPU image keeps `onnxruntime`.
-- All three are `linux/amd64` only. On ARM, build locally with `docker compose build`.
+- All three are `linux/amd64` only. Docker on ARM is not supported yet, a local build included
+  ([why](DEPLOYMENT.md#running-the-published-image)). On an Apple Silicon Mac,
+  [install without Docker](#install-without-docker).
 - `docker compose build` (or `up --build`) builds from this repository. Build args:
   `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (see the `Dockerfile`).
@@ -902,8 +916,8 @@ Sizes are decimal (GB = 10⁹ bytes, MB = 10⁶ bytes).
 Totals per profile (download): `legacy` 3.79 GB · `8gb` 3.79 GB · `12gb`/`16gb` 11.41 GB ·
 `24gb` 16.18 GB · `24gb` with Qwen2-VL composition about 11.3 GB (commercial mode only, see note 1; SigLIP 2, Qwen2-VL, Q-ReAlign and the commercial face models). Q-ReAlign, when on, adds 2.24 GB to the other totals.
 
-The Docker images themselves, before any model download: `latest` 3.34 GB unpacked,
-`latest-cuda` 7.4 GB, `latest-cuda-legacy` 8.1 GB
+The Docker images themselves, before any model download: `latest` 3.63 GB unpacked,
+`latest-cuda` 10.5 GB, `latest-cuda-legacy` 8.8 GB
 ([Deployment › Image size](DEPLOYMENT.md#image-size)). Compressed download sizes are not
 measured yet.
 
@@ -942,7 +956,7 @@ restricted network), download the file and place it at `pretrained_models/samp_n
 | `tqdm` | Progress bars |
 | `exifread` | EXIF metadata extraction |
 | `insightface` | Face detection and recognition |
-| `transformers`, `accelerate` | SigLIP/BiRefNet/VLM models (8gb+ profiles) |
+| `transformers`, `accelerate`, `jinja2` | SigLIP/BiRefNet/VLM models (8gb+ profiles) |
 | `scipy` | Scientific computing |
 | `hdbscan` | Face clustering (pulls in scikit-learn) |
 | `reverse_geocoder` | Reverse geocoding for GPS |

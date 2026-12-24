@@ -18,7 +18,7 @@ rendimiento. Elige la que te encaje.
 
 | Tu situación | Ve a |
 |----------------|-------|
-| Windows, macOS o Linux, en un contenedor | [Instalar con Docker](#instalar-con-docker) |
+| Windows, Linux o un Mac con Intel, en un contenedor | [Instalar con Docker](#instalar-con-docker) |
 | Windows, macOS o Linux, sin contenedores | [Instalar sin Docker](#instalar-sin-docker) |
 | Un Mac con Apple Silicon, sin terminal | [App para macOS](#app-para-macos) |
 | Un NAS, o un servidor al que quieras acceder desde otras máquinas | [Despliegue](DEPLOYMENT.md) |
@@ -336,6 +336,12 @@ docker compose up -d                                             # reinicia con 
 - ¿Lo iniciaste con una lista de `-f`? Da la misma lista a cada comando, o [defínela una vez en `.env`](#más-carpetas-de-fotos-y-anulaciones-locales).
 - ¿`git pull` se niega porque editaste un archivo compose, por ejemplo su línea `image:`? Ejecuta
   `git stash`, luego `git pull` y luego `git stash pop`.
+- ¿El registro del escaneo indica `Permission denied` para un modelo? Un comando anterior se ejecutó como
+  root (un `exec` simple, sin `-u facet`) y dejó archivos de modelos que solo root puede modificar.
+  Asígnaselos a `facet`, una sola vez:
+  ```bash
+  docker compose exec -u root facet chown -R facet:facet /home/facet/.cache /home/facet/.insightface /app/pretrained_models
+  ```
 
 **Linux o macOS, desde un clon.** Detén el visor y después:
 
@@ -355,6 +361,12 @@ Facet y duplica antes su carpeta `library`.
 La copia se escribe junto a la biblioteca como `photo_scores_pro.db.backup-<time>`; se conservan las
 tres últimas. El primer arranque de una versión nueva puede tardar unos minutos en una biblioteca
 grande mientras la convierte: consulta [Actualizar desde la 1.33 o anterior](DEPLOYMENT.md#actualizar-desde-la-133-o-anterior).
+
+**Para volver atrás,** detén Facet e instala primero la versión anterior (en un clon, por ejemplo
+`git checkout v1.33.1` y luego `bash install.sh`): una versión nueva volvería a convertir la biblioteca en su
+próximo arranque. Después borra `photo_scores_pro.db-wal` y `photo_scores_pro.db-shm` si están ahí y copia
+la copia de seguridad sobre `photo_scores_pro.db`. Si se quedan ahí tras una actualización interrumpida, esos
+dos archivos dañan la biblioteca. En un clon, ejecuta `git checkout master` antes del próximo `git pull`.
 
 ## Primera ejecución: qué esperar
 
@@ -502,8 +514,8 @@ chmod 664 facet-config/scoring_config.json
 ```
 
 El archivo sigue siendo tuyo y editable, y las escrituras de Facet lo mantienen así. Alternativas:
-`podman unshare chown` para editar un archivo propiedad del contenedor, o `--userns=keep-id` (o un
-`user:` de compose) para que el usuario del contenedor *seas tú*.
+`podman unshare chown` para editar un archivo propiedad del contenedor, o, con Podman,
+`--userns=keep-id:uid=1000,gid=1000` para que el usuario del contenedor *seas tú*.
 
 > **Advertencia — actualización desde un archivo compose antiguo.** Las versiones anteriores montaban
 > `- ./scoring_config.json:/app/scoring_config.json`. El archivo compose incluido ya no lo
@@ -541,13 +553,15 @@ Se publican tres imágenes:
 
 | Imagen | Contenido | Descomprimida |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Compilación ligera para CPU | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predeterminada para `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); ver [Tarjeta NVIDIA más antigua](#tarjeta-nvidia-más-antigua-maxwell-pascal-volta) | 8,1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Compilación ligera para CPU | 3,63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, incl. serie RTX 50); predeterminada para `8gb`/`12gb`/`16gb`/`24gb` | 10,5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); ver [Tarjeta NVIDIA más antigua](#tarjeta-nvidia-más-antigua-maxwell-pascal-volta) | 8,8 GB |
 
 - Las dos imágenes CUDA incluyen `onnxruntime-gpu` (1.26.0, CUDA 12) en lugar de `onnxruntime`, de modo que
   la detección de rostros se ejecuta en la GPU. La imagen de CPU conserva `onnxruntime`.
-- Las tres son únicamente `linux/amd64`. En ARM, compila en local con `docker compose build`.
+- Las tres son únicamente `linux/amd64`. Docker en ARM todavía no es compatible, tampoco con una
+  compilación local ([por qué](DEPLOYMENT.md#ejecutar-la-imagen-publicada)). En un Mac con Apple Silicon,
+  [instala sin Docker](#instalar-sin-docker).
 - `docker compose build` (o `up --build`) compila desde este repositorio. Argumentos de compilación:
   `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (consulta el `Dockerfile`).
@@ -905,8 +919,8 @@ Los tamaños son decimales (GB = 10⁹ bytes, MB = 10⁶ bytes).
 Totales por perfil (descarga): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
 `24gb` 16,18 GB · `24gb` con composición Qwen2-VL unos 11,3 GB (solo modo comercial, ver nota 1; SigLIP 2, Qwen2-VL, Q-ReAlign y los modelos de rostros comerciales). Q-ReAlign, si está activado, añade 2,24 GB a los demás totales.
 
-Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,34 GB descomprimida,
-`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
+Las propias imágenes Docker, antes de cualquier descarga de modelos: `latest` 3,63 GB descomprimida,
+`latest-cuda` 10,5 GB, `latest-cuda-legacy` 8,8 GB
 ([Despliegue › Tamaño de la imagen](DEPLOYMENT.md#tamaño-de-la-imagen)). Los tamaños de descarga comprimidos aún no se han
 medido.
 
@@ -945,7 +959,7 @@ restringida), descarga el archivo y colócalo en `pretrained_models/samp_net.pth
 | `tqdm` | Barras de progreso |
 | `exifread` | Extracción de metadatos EXIF |
 | `insightface` | Detección y reconocimiento de rostros |
-| `transformers`, `accelerate` | Modelos SigLIP/BiRefNet/VLM (perfiles 8gb+) |
+| `transformers`, `accelerate`, `jinja2` | Modelos SigLIP/BiRefNet/VLM (perfiles 8gb+) |
 | `scipy` | Computación científica |
 | `hdbscan` | Agrupación de rostros (incluye scikit-learn) |
 | `reverse_geocoder` | Geocodificación inversa para GPS |

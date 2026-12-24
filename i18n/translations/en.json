@@ -265,7 +265,8 @@
     "folder": "Folder",
     "copy_folder": "Copy folder path",
     "artist": "Artist",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Write metadata to file",
@@ -1545,7 +1546,9 @@
         "star_rating_range": "Your star rating (0–5).",
         "quality_tier": "Quality grade derived from the aggregate score: excellent, good, fair or poor.",
         "color_temp": "Overall colour cast of the photo: warm, cool or neutral.",
-        "hue_bucket": "Dominant hue of the photo, grouped into eight colour families."
+        "hue_bucket": "Dominant hue of the photo, grouped into eight colour families.",
+        "file_type": "The photo's file format, read from its extension. Pick several to show any of them.",
+        "raw_companion": "JPEG and HEIF photos with a RAW of the same name in the same folder (the scan scores only the JPEG/HEIF and skips that RAW). Photos not yet checked match neither choice until their folder is scanned again or --backfill-raw-companions runs."
       },
       "pins": {
         "title": "Pinned controls",
@@ -1625,6 +1628,18 @@
       "warm": "Warm",
       "cool": "Cool",
       "neutral": "Neutral"
+    },
+    "file_type": "File type",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Other"
+    },
+    "raw_companion": "Has RAW companion",
+    "raw_companions": {
+      "yes": "Yes",
+      "no": "No"
     },
     "hue": "Hue",
     "hue_buckets": {
@@ -2401,6 +2416,7 @@
     "find_more_merge_all": "Merge all",
     "find_more_merge_named_title": "Merge {name}?",
     "find_more_merge_named_message": "All {count} faces of {name} move to {target}, and {name} is removed. A merge cannot be undone.",
+    "find_more_merge_takes_name_message": "All {count} faces of {name} move here, and this person takes the name {name}. A merge cannot be undone.",
     "find_more_merge_error": "Could not merge the group",
     "find_more_none_closest": "No faces look like {name} (closest: {percent}%).",
     "find_more_try_loose": "Try Loose",
@@ -3448,6 +3464,8 @@
     "load_failed": "Could not load the map photos. Pan or zoom to retry."
   },
   "photo_detail": {
+    "actual_pixels": "Zoom to actual pixels (1:1)",
+    "file_shown": "File shown",
     "retry_face_boxes": "Retry loading face boxes",
     "retry_object_boxes": "Retry loading object boxes",
     "copy_image": "Copy image",
@@ -3666,6 +3684,20 @@
     "error": "Could not update the tag. Check it and try again.",
     "already_present": "This tag is already on the photo."
   },
+  "album_tags": {
+    "group": "Album tags",
+    "content_group": "Content tags",
+    "label": "Album tag",
+    "set_label": "Set",
+    "photographer_label": "Photographer",
+    "mark_hint": "Used to organise albums (event, part, photographer). Applies to this tag on every photo and keeps it off the photo page.",
+    "mark_preview": "“{tag}” becomes an album tag on every photo that carries it.",
+    "unmark_preview": "“{tag}” stops being an album tag and shows as a normal tag again.",
+    "mark_only": "Change only the mark",
+    "mark_updated": "Album tag mark updated",
+    "ai_name": "This name is also an automatic tag that says what photos show, so it cannot be an album tag. Nothing was changed. Choose another name.",
+    "added": "Added as an album tag. Album tags are not listed here."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Scoring category",
@@ -3771,7 +3803,11 @@
   "undo": {
     "action": "Undo",
     "restored": "Action undone",
-    "restore_failed": "Could not undo"
+    "restore_failed": "Could not undo",
+    "history_undone": "Undone: {kind} · Photos: {count}",
+    "history_redone": "Redone: {kind} · Photos: {count}",
+    "history_nothing_to_undo": "Nothing to undo in the history",
+    "history_nothing_to_redo": "Nothing to redo in the history"
   },
   "cull": {
     "file_preview": {
@@ -3875,7 +3911,9 @@
     "key_reserved": "That key is reserved",
     "stack": "Stack selected photos (editing only)",
     "quick_stack": "Quick stack selection (existing stack members open the editor)",
-    "undo": "Undo (while the Undo bar is showing)",
+    "actual_pixels": "Zoom to actual pixels, or back to Fit",
+    "undo": "Undo (the Undo bar's action or a culling decision counting down, otherwise the latest change in the history)",
+    "redo": "Redo the latest change undone from the history",
     "unassigned": "Unassigned",
     "stack_hint": "Stack photos ({key})",
     "keymap_title": "Customize shortcuts"
@@ -4074,6 +4112,8 @@
       "remove_tags": "Removed tags",
       "restore_weight_snapshot": "Restored scoring weights",
       "set_caption": "Set a caption",
+      "set_annotations": "Saved an overlay",
+      "clear_annotations": "Cleared an overlay",
       "set_favorite": "Changed a favorite",
       "set_rating": "Rated",
       "set_rejected": "Rejected",
@@ -4131,7 +4171,7 @@
     "use_file": "Use file date",
     "preview": "Preview",
     "apply": "Apply correction ({count})",
-    "hint": "Shift stored camera walltime; no timezone or daylight-saving inference. Originals stay unchanged until explicit metadata export.",
+    "hint": "Shift the capture time; the camera's own time is kept beside the correction. No timezone or daylight-saving inference. Originals stay unchanged until explicit metadata export.",
     "mode_shift": "Shift by",
     "mode_exact": "Set exact time",
     "mode": "Correction mode",
@@ -4153,7 +4193,13 @@
     "reference": "Reference photo:",
     "exact_label_set": "Capture date and time",
     "invalid_set": "Enter a valid date and time; select at most 1000 photos.",
-    "summary_set": "Set photos without a capture date to {amount}; dated photos keep theirs"
+    "summary_set": "Set photos without a capture date to {amount}; dated photos keep theirs",
+    "corrected_time": "Corrected time",
+    "camera_time": "Camera time",
+    "camera_time_unknown": "not recorded",
+    "offset_tooltip": "Correction applied to the camera time",
+    "already_corrected": "{count} photos already have a corrected time: the shift adds to it.",
+    "already_corrected_one": "1 photo already has a corrected time: the shift adds to it."
   },
   "organization_history": {
     "title": "Organization history",
@@ -4185,7 +4231,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Photo stack",
     "limits_title": "What history can restore",
-    "limits": "Up to 50 recent entries for this account. Review fields, location, capture date and manual stacks are supported. Manual tags, exports and file moves are not undone here. Short Undo is separate and limited to its snapshot.",
+    "limits": "Up to 50 recent entries for this account. Review fields, location, capture date and manual stacks are supported. Manual tags, exports and file moves are not undone here.",
     "reload": "Reload history",
     "preview_action": "Restore…",
     "restore_preview": "Puts this photo back to its earlier values. If it changed since, nothing is restored.",
@@ -4532,5 +4578,17 @@
     "waiting": "Another Facet job is using the library. The upgrade starts when that job ends.",
     "no_space": "There is not enough free disk space next to the database. Free some space: Facet tries again every 30 seconds. The log says how much it needs.",
     "failed": "The upgrade did not work. Facet tries again every 30 seconds. The log says what went wrong."
+  },
+  "photo_annotations": {
+    "title": "Annotations",
+    "show": "Show annotations",
+    "hide": "Hide annotations",
+    "retry": "Retry loading annotations",
+    "other_shape": "Made for a picture of another shape, so they are not drawn on this photo.",
+    "shown_count": "{shown} of {total} shown",
+    "show_scores": "Show scores",
+    "show_members": "Show members",
+    "score": "Score",
+    "reset": "Reset to the plugin's defaults"
   }
 }

@@ -21,7 +21,7 @@ _SECOND_SORT_COLS = {'tech_sharpness': 'aesthetic', 'aesthetic': 'aggregate', 'f
 # Ascending sorts whose text matches an ascending index (or, for ``aggregate``, no index).
 _PATH_ASCENDING = ('aggregate', 'date_taken', 'date_added', 'aesthetic_iaa')
 
-_FILTER_COLS = ('category', 'camera_model', 'lens_model', 'composition_pattern', 'narrative_moment',
+_FILTER_COLS = ('category', 'camera_model', 'lens_model', 'composition_pattern', 'narrative_moment', 'raw_companion',
                 'date_taken', 'iso', 'f_stop', 'focal_length') + tuple(c[0] for c in SCORE_RANGE_COLUMNS)
 _PAGE_STEP_RE = re.compile(r'(SCAN|SEARCH) (TABLE )?photos\b')
 

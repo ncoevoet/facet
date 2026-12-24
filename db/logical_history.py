@@ -8,7 +8,7 @@ import json
 
 from db import logical_review as review
 from db.logical_assets import AssetConflict, _members
-from db.organization_history import MAX_BYTES, MAX_ENTRIES, MAX_PHOTOS, snapshot, split_parts, store_parts, FIELDS as PHYSICAL_FIELDS
+from db.organization_history import MAX_BYTES, MAX_ENTRIES, MAX_PHOTOS, revert_origin, snapshot, split_parts, store_parts, FIELDS as PHYSICAL_FIELDS
 
 FIELDS = ('star_rating', 'is_favorite', 'is_rejected', 'is_kept')
 
@@ -27,7 +27,7 @@ def capture(conn, asset_id, owner, file_labels):
                 values=[state['values'][field] for field in FIELDS], overrides=overrides)
 
 
-def record(conn, actor, owner, before, after, *, physical_before=None):
+def record(conn, actor, owner, before, after, *, physical_before=None, origin='action', reverts=None):
     if not conn.in_transaction or not isinstance(actor, str) or not isinstance(owner, str):
         raise AssetConflict('A scoped history transaction is required')
     changes = []
@@ -55,14 +55,14 @@ def record(conn, actor, owner, before, after, *, physical_before=None):
     except ValueError as exc:
         raise AssetConflict('Logical history entry is too large') from exc
     with review._transaction(conn):
-        return store_parts(conn, actor, 'logical_review', owner, parts, max_entries=MAX_ENTRIES)
+        return store_parts(conn, actor, 'logical_review', owner, parts, max_entries=MAX_ENTRIES, origin=origin, reverts=reverts)
 
 
 def restore(conn, actor, owner, entry_id, file_labels, *, visibility_sql, visibility_params=()):
     """Preflight every member/clock/input before restoring one whole receipt."""
     if not conn.in_transaction:
         raise AssetConflict('A history write transaction is required')
-    entry = conn.execute('SELECT payload,reverted FROM organization_history '
+    entry = conn.execute('SELECT payload,reverted,origin FROM organization_history '
                          "WHERE id=? AND owner=? AND scope=? AND kind='logical_review'", (entry_id, actor, owner)).fetchone()
     if not entry or entry[1]:
         raise AssetConflict('Logical history entry unavailable')
@@ -112,6 +112,6 @@ def restore(conn, actor, owner, entry_id, file_labels, *, visibility_sql, visibi
                 conn.execute(f'UPDATE photos SET {",".join(f"{field}=?" for field in fields)} WHERE path=?',
                              [*change['before'], change['path']])
         restored = {key: capture(conn, key, owner, file_labels) for key in current}
-        record(conn, actor, owner, current, restored, physical_before=physical_current)
+        record(conn, actor, owner, current, restored, physical_before=physical_current, origin=revert_origin(entry[2]), reverts=entry_id)
         conn.execute('UPDATE organization_history SET reverted=1 WHERE id=?', (entry_id,))
     return len(changes)

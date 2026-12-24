@@ -16,6 +16,11 @@ FIELDS = {
 # The values of a ``stack`` change, in the order ``db.stacks`` records them.
 STACK_FIELDS = ('stack_id', 'cover_path', 'position')
 MAX_ENTRIES = 50
+# What recorded an entry: an ordinary action, or a revert. A revert records the
+# state it replaced as a new entry, so reverting an action records an 'undo' and
+# reverting an 'undo' records a 'redo' (which a later undo treats like an action).
+ORIGINS = ('action', 'undo', 'redo')
+_ORIGIN_COLUMN = f"origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN {ORIGINS})"
 MAX_PHOTOS = 1000
 MAX_BYTES = 1024 * 1024
 
@@ -51,11 +56,20 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if not conn.execute('SELECT 1 FROM organization_clock').fetchone():
         conn.execute('INSERT INTO organization_clock VALUES (1,0)')
     _init_revisions(conn)
-    conn.execute("""CREATE TABLE IF NOT EXISTS organization_history (
+    conn.execute(f"""CREATE TABLE IF NOT EXISTS organization_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, kind TEXT NOT NULL,
         scope TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
         payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB)) <= 1048576),
-        part INTEGER NOT NULL, parts INTEGER NOT NULL, reverted INTEGER NOT NULL DEFAULT 0)""")
+        part INTEGER NOT NULL, parts INTEGER NOT NULL, reverted INTEGER NOT NULL DEFAULT 0,
+        {_ORIGIN_COLUMN},
+        reverts INTEGER)""")
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(organization_history)')}
+    if 'origin' not in columns:
+        # Entries recorded before reverts were labelled read as actions.
+        conn.execute(f'ALTER TABLE organization_history ADD COLUMN {_ORIGIN_COLUMN}')
+    if 'reverts' not in columns:
+        # The id of the entry a revert restored; NULL for an action and for older reverts.
+        conn.execute('ALTER TABLE organization_history ADD COLUMN reverts INTEGER')
     conn.execute('CREATE INDEX IF NOT EXISTS organization_history_owner ON organization_history(owner,id DESC)')
     # Direct external SQLite writers may not enable FK enforcement. Remove all
     # scopes on deletion anyway, so recreating the same path cannot reuse a revision.
@@ -130,15 +144,24 @@ def encode(value: Any) -> str:
     return json.dumps(value, ensure_ascii=True, separators=(',', ':'), allow_nan=False)
 
 
+def revert_origin(origin: str) -> str:
+    """The origin of the entry a revert of an entry with ``origin`` records."""
+    return 'redo' if origin == 'undo' else 'undo'
+
+
 def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
-           before: dict[str, dict[str, Any]]) -> list[int]:
+           before: dict[str, dict[str, Any]], *, origin: str = 'action',
+           reverts: int | None = None) -> list[int]:
     after = snapshot(conn, kind, scope, list(before))
     present = {path: old for path, old in before.items() if path in after}
     if all(old['values'] == after[path]['values'] for path, old in present.items()):
         return []
     # Whole-stack Undo must include unchanged retained members too. A stack
     # action cannot be split: each part would restore incomplete membership.
-    changes = [dict(path=path, before=old['values'], after=after[path]['values'], revision=after[path]['revision'])
+    # from_revision is the photo's revision before the edit: with revision (after it)
+    # it lets a revert chain prove nothing else wrote in between (RestorableWalk).
+    changes = [dict(path=path, before=old['values'], after=after[path]['values'], revision=after[path]['revision'],
+                    from_revision=old['revision'])
                for path, old in present.items() if kind == 'stack' or old['values'] != after[path]['values']]
     # Parts preserve existing unbounded filtered-review edits. A single photo
     # that cannot be represented is rejected; the enclosing edit rolls back.
@@ -149,7 +172,7 @@ def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
         parts.append(changes)
     else:
         parts = split_parts(changes, max_photos=MAX_PHOTOS, max_bytes=MAX_BYTES)
-    return store_parts(conn, owner, kind, scope, parts, max_entries=MAX_ENTRIES)
+    return store_parts(conn, owner, kind, scope, parts, max_entries=MAX_ENTRIES, origin=origin, reverts=reverts)
 
 
 def split_parts(changes: list[dict[str, Any]], *, max_photos: int, max_bytes: int) -> list[list[dict[str, Any]]]:
@@ -172,15 +195,74 @@ def split_parts(changes: list[dict[str, Any]], *, max_photos: int, max_bytes: in
 
 
 def store_parts(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
-                parts: list[list[dict[str, Any]]], *, max_entries: int) -> list[int]:
+                parts: list[list[dict[str, Any]]], *, max_entries: int, origin: str = 'action',
+                reverts: int | None = None) -> list[int]:
     """Store prevalidated receipt parts within the caller's transaction."""
     entries: list[int] = []
     for index, part in enumerate(parts, 1):
-        cursor = conn.execute('INSERT INTO organization_history(owner,kind,scope,payload,part,parts) VALUES (?,?,?,?,?,?)',
-                     (owner, kind, scope, encode(part), index, len(parts)))
+        cursor = conn.execute('INSERT INTO organization_history(owner,kind,scope,payload,part,parts,origin,reverts) VALUES (?,?,?,?,?,?,?,?)',
+                     (owner, kind, scope, encode(part), index, len(parts), origin, reverts))
         entry_id = cursor.lastrowid
         if entry_id is None:
             raise ValueError('Organization history entry ID is unavailable')
         entries.append(entry_id)
     conn.execute('DELETE FROM organization_history WHERE owner=? AND id NOT IN (SELECT id FROM organization_history WHERE owner=? ORDER BY id DESC LIMIT ?)', (owner, owner, max_entries))
     return entries
+
+
+class RestorableWalk:
+    """Which history entries can still be restored, asked entry by entry, newest first.
+
+    Undoing B after A writes A's after-state back, but under a new revision, so a
+    plain revision check would refuse to undo A next. The walk sets the undone change
+    aside instead: from the revert record it goes to the entry that was restored (B),
+    and from there to the state B started from, its before values and from_revision.
+    Values and revisions must match at every step, so a change that is still in force
+    (a redone one included) or a write that history did not record ends it.
+    """
+
+    def __init__(self, current: dict[tuple[str, str, str], tuple[Any, Any]] | None = None) -> None:
+        # Per photo, the (values, revision) an older entry must have left to be restorable,
+        # or the id of the undone entry to reach first, or None once nothing older can be.
+        # A photo not seen yet counts as unchanged since its newest entry.
+        self._states: dict[tuple[str, str, str], Any] = dict(current or {})
+
+    def restorable(self, entry: sqlite3.Row, changes: list[dict[str, Any]]) -> bool:
+        grouped = entry['kind'] == 'logical_review'
+        holds = not entry['reverted']
+        for change in changes:
+            if grouped:
+                # Restored under an exact check: any later change refuses it, undone or not. The
+                # plain photos reviewed together with a group share their revision with 'review'.
+                key = (('logical_review', entry['scope'], change['asset_id']) if 'asset_id' in change
+                       else ('review', entry['scope'], change['path']))
+                holds = holds and key not in self._states
+                self._states[key] = None
+                continue
+            key = (entry['kind'], entry['scope'], change['path'])
+            left = (change['after'], change['revision'])
+            state = self._states.setdefault(key, left)
+            holds = holds and state == left
+            if state == left:
+                self._states[key] = entry['reverts']
+            elif state == entry['id']:
+                # Entries recorded before from_revision existed do not say where they started:
+                # None is no photo's revision, so nothing older matches.
+                self._states[key] = (change['before'], change.get('from_revision'))
+        return holds
+
+
+def can_restore(conn: sqlite3.Connection, entry: sqlite3.Row, changes: list[dict[str, Any]],
+                current: dict[str, dict[str, Any]]) -> bool:
+    """Whether ``current`` (each photo's values and revision) is what ``entry`` left,
+    once the later changes that were undone are set aside. Not for ``logical_review``."""
+    kind, scope = entry['kind'], entry['scope']
+    if entry['reverted']:
+        return False
+    if all((current[c['path']]['values'], current[c['path']]['revision']) == (c['after'], c['revision']) for c in changes):
+        return True
+    walk = RestorableWalk({(kind, scope, path): (state['values'], state['revision']) for path, state in current.items()})
+    for later in conn.execute('SELECT * FROM organization_history WHERE owner=? AND kind=? AND scope=? AND id>? ORDER BY id DESC',
+                              (entry['owner'], kind, scope, entry['id'])):
+        walk.restorable(later, json.loads(later['payload']))
+    return walk.restorable(entry, changes)

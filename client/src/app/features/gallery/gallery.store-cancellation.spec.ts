@@ -65,7 +65,7 @@ describe('GalleryStore read cancellation with HttpClient', () => {
       { provide: ScanService, useValue: { canLaunch: signal(false) } },
       { provide: MatDialog, useValue: {} }, { provide: MatBottomSheet, useValue: {} },
       { provide: LiveAnnouncer, useValue: { announce: vi.fn() } },
-      { provide: PhotoActionsService, useValue: {} }, { provide: UndoService, useValue: {} },
+      { provide: PhotoActionsService, useValue: {} }, { provide: UndoService, useValue: { track: <T>(work: Promise<T>) => work } },
       { provide: SequenceOverrideService, useValue: {} },
       { provide: PageHelpService, useValue: { setDescription: vi.fn() } },
       { provide: AlbumService, useValue: { update: vi.fn(() => of({})) } },
@@ -840,7 +840,7 @@ describe('GalleryStore read cancellation with HttpClient', () => {
     const write = request('/photos/batch_review');
     events.next(new NavigationStart(1, '/photo?path=/a.jpg'));
     store.parkListingReads();
-    write.flush({ count: 1 });
+    write.flush({ count: 1, undo_entry_id: 7 });
     await keeping;
     const resuming = store.resumeListingReads();
     request('/photos/review_progress').flush(COUNTS);
@@ -848,11 +848,8 @@ describe('GalleryStore read cancellation with HttpClient', () => {
     request('/photos').flush(EMPTY_PAGE);
     await resuming;
     expect(store.photos()).toEqual([]);
-    const undo = store.restoreSnapshot(snapshot);
-    let reset!: TestRequest;
-    await vi.waitFor(() => { reset = request('/photos/batch_review'); });
-    expect(reset.request.body).toEqual({ photo_paths: ['/a.jpg'], decision: 'undecided' });
-    reset.flush({ count: 1 });
+    const undo = store.revertBatch(7, snapshot);
+    request('/organization_history/7/revert').flush({ changed: 1, paths: ['/a.jpg'] });
     let restored!: TestRequest;
     await vi.waitFor(() => { restored = request('/photos'); });
     for (const progress of http.match(r => r.url === '/api/photos/review_progress')) {

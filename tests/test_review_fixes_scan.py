@@ -88,11 +88,7 @@ class TestFaceWeightsLoadFailure:
         analyzer = PermissiveFaceAnalyzer()
         analyzer.available = False
         res = analyzer.analyze_faces(np.zeros((8, 8, 3), dtype=np.uint8))
-        assert res['face_details'] is None             # keep the stored faces
-        assert res['face_count'] == 0
-        for key in ('face_quality', 'eye_sharpness', 'face_sharpness',
-                    'raw_eye_sharpness', 'is_blink', 'max_face_confidence'):
-            assert res[key] is None, key
+        assert res and not any(value is not None for value in res.values()), res
 
     def test_multi_pass_face_pass_stores_null_for_unknown_faces(self):
         from utils.photo_pixels import PhotoPixels
@@ -109,6 +105,26 @@ class TestFaceWeightsLoadFailure:
         assert res['face_details'] is None
         assert res['face_quality'] is None and res['is_blink'] is None
         assert res['eye_sharpness'] is None and res['face_sharpness'] is None
+        assert res['face_count'] is None and res['face_ratio'] is None and res['is_group_portrait'] is None
+
+    def test_a_single_image_with_unknown_faces_stores_null(self, tmp_path):
+        from analyzers.main_faces import unknown_faces_result
+        from PIL import Image as PilImage
+        from config import ScoringConfig
+        from pathlib import Path
+        from processing.scorer import Facet
+        from tests.test_silhouette_rule import TestSingleImageSite
+        scorer = TestSingleImageSite()._scorer(tmp_path)
+        scorer.face_analyzer.analyze_faces = lambda img_cv: unknown_faces_result()
+        scorer.config = ScoringConfig(str(Path(__file__).resolve().parents[1] / 'config' / 'scoring_config.default.json'), validate=False)
+        scorer.calculate_aggregate_logic = Facet.calculate_aggregate_logic.__get__(scorer)
+        scorer._determine_photo_category = Facet._determine_photo_category
+        frame = np.random.default_rng(0).integers(0, 255, (60, 80, 3), dtype=np.uint8)
+        res = scorer.score_photo_from_pil(PilImage.fromarray(frame), frame[:, :, ::-1].copy(), str(tmp_path / 'single.png'))
+        unknown = ('face_count', 'face_ratio', 'face_quality', 'eye_sharpness', 'face_sharpness', 'is_group_portrait',
+                   'is_blink', 'face_details')
+        assert {name: res[name] for name in unknown} == dict.fromkeys(unknown)
+        assert 0 < res['aggregate'] <= 10
 
 
 # ---------------------------------------------------------------------------

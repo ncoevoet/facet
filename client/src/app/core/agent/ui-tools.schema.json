@@ -384,6 +384,29 @@
       ]
     },
     {
+      "id": "photo_overlays",
+      "summary": "Read, store or remove the overlay data a plugin keeps for a photo (sky labels, for example)",
+      "tools": [
+        {
+          "name": "get_annotations",
+          "required_level": "readonly"
+        },
+        {
+          "name": "set_annotations",
+          "required_level": "edition"
+        },
+        {
+          "name": "clear_annotations",
+          "required_level": "edition"
+        }
+      ],
+      "when": [
+        "detail",
+        "gallery",
+        "selection"
+      ]
+    },
+    {
       "id": "junk_sweep",
       "summary": "Review junk-sweep candidates (shown on the junk page with show=true) and reject or keep them",
       "tools": [
@@ -669,6 +692,7 @@
   },
   "smart_album_exclude_keys": [
     "album_id",
+    "album_set",
     "burst_group_id",
     "duplicate_group_id",
     "gps_lat",
@@ -685,6 +709,7 @@
     "page",
     "panel_activation",
     "per_page",
+    "photographer",
     "search_threshold",
     "semanticQuery",
     "sequence_group_id",
@@ -878,6 +903,14 @@
                   "integer",
                   "number",
                   "boolean",
+                  "null"
+                ]
+              },
+              "file_type": {
+                "description": "Any of, comma-separated: jpeg, raw, heif, other. Null clears.",
+                "maxLength": 4096,
+                "type": [
+                  "string",
                   "null"
                 ]
               },
@@ -1658,6 +1691,18 @@
                   "null"
                 ]
               },
+              "raw_companion": {
+                "description": "A same-name RAW beside a JPEG or HEIF. Null clears.",
+                "enum": [
+                  "yes",
+                  "no",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "review_status": {
                 "description": "Review decision: undecided, kept, or rejected; null clears the filter.",
                 "enum": [
@@ -2313,5 +2358,5 @@
       "name": "ui_show_comparison"
     }
   ],
-  "version": "bb20479c3f88065e"
+  "version": "b694b9871b56ad91"
 }

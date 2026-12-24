@@ -1,5 +1,6 @@
 [
   "album_id",
+  "album_tags",
   "blinks_only",
   "burst_group_id",
   "burst_only",
@@ -18,6 +19,7 @@
   "faces_need_names",
   "favorites_only",
   "file_state",
+  "file_type",
   "gps_lat",
   "gps_lng",
   "gps_radius_km",
@@ -128,6 +130,7 @@
   "person_match",
   "quality",
   "quality_tier",
+  "raw_companion",
   "require_tags",
   "review_status",
   "score_presence",

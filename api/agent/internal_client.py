@@ -29,6 +29,7 @@ from api.access_key import ACCESS_KEY_ENV, ACCESS_KEY_HEADER
 from api.agent import tokens
 from api.agent.live_updates import LIVE_SINK_OVERRIDE
 from api.auth import create_access_token
+from api.db_helpers import LIBRARY_BUSY_DETAIL
 from api.types import FILTER_OPTIONS_OVERFLOW_HEADER
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,7 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     "filter_options.cameras": RouteSpec("GET", "/api/filter_options/cameras", "readonly"),
     "filter_options.lenses": RouteSpec("GET", "/api/filter_options/lenses", "readonly"),
     "filter_options.tags": RouteSpec("GET", "/api/filter_options/tags", "readonly"),
+    "album_tags": RouteSpec("GET", "/api/album_tags", "readonly"),
     "filter_options.persons": RouteSpec("GET", "/api/filter_options/persons", "readonly"),
     "filter_options.patterns": RouteSpec("GET", "/api/filter_options/patterns", "readonly"),
     "filter_options.categories": RouteSpec("GET", "/api/filter_options/categories", "readonly"),
@@ -118,6 +120,9 @@ ROUTE_ALLOWLIST: Mapping[str, RouteSpec] = MappingProxyType({
     "reset_location": RouteSpec("DELETE", "/api/photo/gps", "edition", write=True),
     "reset_capture_date": RouteSpec("DELETE", "/api/photo/capture_date", "edition", write=True),
     "set_caption": RouteSpec("PUT", "/api/caption", "edition", write=True),
+    "annotations.get": RouteSpec("GET", "/api/photo/annotations", "readonly"),
+    "annotations.set": RouteSpec("PUT", "/api/photo/annotations", "edition", write=True),
+    "annotations.clear": RouteSpec("DELETE", "/api/photo/annotations", "edition", write=True),
     "export_metadata": RouteSpec("POST", "/api/export/sidecars", "edition", write=True),
     "create_album": RouteSpec("POST", "/api/albums", "edition", write=True),
     "get_album": RouteSpec("GET", "/api/albums/{album_id}", "readonly"),
@@ -189,10 +194,20 @@ def validation_issues(ex: ValidationError) -> list[dict]:
 CONFIG_REFUSAL_MARKERS = ("viewer.", "disabled", "not enabled")
 # A 412 whose detail names a server cap ("... over the ceiling of N; narrow ...") is a size refusal.
 TOO_LARGE_MARKER = "over the ceiling of"
+# A refusal that waiting solves, though nothing holds the library ("Search model is busy ...").
+RETRY_MARKER = "try again in a moment"
+
+
+def unavailable(message: str) -> dict:
+    """What a route said it could not do, in its own words: a switched-off feature stays off, a busy model
+    asks for a retry, a failure does not."""
+    if _is_config_refusal(message):
+        return err("feature_disabled", message)
+    return err("library_busy" if RETRY_MARKER in message else "upstream_error", message)
 
 
 def _is_config_refusal(message: str) -> bool:
-    """A 403 whose detail names an operator's configuration ("OS-trash is disabled", "Scan feature
+    """A 403 or 503 whose detail names an operator's configuration ("OS-trash is disabled", "Scan feature
     not enabled", "set viewer.edition_password ...") is a switch that is off, not a missing right."""
     return any(marker in message for marker in CONFIG_REFUSAL_MARKERS)
 
@@ -200,7 +215,7 @@ def _is_config_refusal(message: str) -> bool:
 def _status_to_error(status: int, detail: Any) -> dict:
     message = detail if isinstance(detail, str) else "Request refused"
     issues = detail if isinstance(detail, list) else None
-    if status == 403 and _is_config_refusal(message):
+    if status in (403, 503) and _is_config_refusal(message):
         return err("feature_disabled", message)
     if status in (401, 403):
         return err("forbidden_level", message)
@@ -215,9 +230,12 @@ def _status_to_error(status: int, detail: Any) -> dict:
                    **({"issues": issues} if issues else {}))
     if status == 429:
         return err("rate_limited", message)
-    if status == 503:
+    if status == 503 and message == LIBRARY_BUSY_DETAIL:
         return err("library_busy", "The library is busy; retry in a moment")
     logger.warning("Agent upstream call failed with HTTP %s: %s", status, detail)
+    # A route words its 503 for the user; a 500 carries no such text.
+    if status == 503 and isinstance(detail, str):
+        return unavailable(message)
     return err("upstream_error", "The server could not complete the request")
 
 
@@ -305,9 +323,11 @@ class InternalClient:
         timeout: float = 30.0,
     ) -> dict:
         failure, response, resolved = await self._send(grant, tool, query, path_args, json, timeout)
+        # This DELETE has no body: its query is what names the photo for the live update.
+        sent = query if tool == "annotations.clear" else json
         if response is None:
             if failure and failure.get("error") == "outcome_unknown":
-                await self._notify_write(resolved, tool, json, None)
+                await self._notify_write(resolved, tool, sent, None)
             return failure
         try:
             body = response.json() if response.content else None
@@ -317,7 +337,7 @@ class InternalClient:
             detail = body.get("detail") if isinstance(body, dict) else None
             return _status_to_error(response.status_code, detail)
         if self._allowlist[tool].write:
-            await self._notify_write(resolved, tool, json, body)
+            await self._notify_write(resolved, tool, sent, body)
         if tool in _FILTER_OPTIONS_PROBED and response.headers.get(FILTER_OPTIONS_OVERFLOW_HEADER) == "1":
             return ok(body, truncated=True)
         return ok(body)

@@ -845,6 +845,19 @@ def test_heif_conversion_uses_shared_loader():
         thumbnails._convert_nonraw_cached.cache_clear()
 
 
+def test_full_size_conversions_keep_the_last_five_pictures():
+    from api.routers import thumbnails
+
+    thumbnails._convert_nonraw_cached.cache_clear()
+    try:
+        with mock.patch.object(thumbnails, '_encode_nonraw_jpeg', side_effect=lambda path, _: path.encode()) as convert:
+            for path in 'abcde' 'abcde' 'f' 'bcdef' 'a':
+                assert thumbnails._convert_nonraw_cached(path, 1.0) == path.encode()
+        assert [call.args[0] for call in convert.call_args_list] == list('abcdefa')
+    finally:
+        thumbnails._convert_nonraw_cached.cache_clear()
+
+
 @pytest.mark.skipif(not image_loading._heif_available, reason='pillow-heif not installed')
 def test_heif_conversion_matches_what_the_scanner_scored():
     """The browser JPEG and the scored buffer must come from one decode.

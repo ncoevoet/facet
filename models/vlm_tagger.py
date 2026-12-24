@@ -469,15 +469,16 @@ Tags:"""
         with PrepareAhead(sub_batches, self._prepare_inputs, device=device, gate=gate) as ahead:
             for i, sub_batch in enumerate(sub_batches):
                 try:
-                    batch_results = self._tag_sub_batch(functools.partial(ahead.take, i), max_tags)
-                    results.extend(batch_results)
+                    results.extend(self._tag_sub_batch(functools.partial(ahead.take, i), max_tags))
+                    continue
                 except RuntimeError as ex:
                     if not is_out_of_memory_error(ex):
                         raise
                     note_error(ex)
                     logger.warning("OOM on batch of %d, falling back to sequential...", len(sub_batch))
-                    clear_device_cache(device)
-                    results.extend(self._tag_one_by_one(sub_batch, max_tags, device))
+                # After the handler: the error held the failed batch's tensors until here.
+                clear_device_cache(device)
+                results.extend(self._tag_one_by_one(sub_batch, max_tags, device))
 
         return results
 
@@ -488,12 +489,13 @@ Tags:"""
         for image in images:
             try:
                 results.append(self.tag_image(image, max_tags))
+                continue
             except RuntimeError as ex:
                 if not is_out_of_memory_error(ex):
                     raise
                 logger.warning("OOM on single image, skipping...")
-                clear_device_cache(device)
-                results.append([])
+            clear_device_cache(device)
+            results.append([])
         return results
 
     def _tag_batch_remote(self, images: List[PhotoPixels | PIL.Image.Image], max_tags: int) -> List[List[str]]:

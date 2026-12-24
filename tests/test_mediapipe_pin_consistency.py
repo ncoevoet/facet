@@ -15,6 +15,8 @@ from packaging.version import Version
 
 from analyzers.face_blendshapes import MEDIAPIPE_PIN
 
+pytestmark = pytest.mark.cross_file
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 DOCKERFILE_PIN = re.compile(r"^ARG MEDIAPIPE_VERSION=(\S+)$", re.MULTILINE)

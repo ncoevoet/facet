@@ -149,7 +149,7 @@ Passa il puntatore su una foto per vedere il dettaglio del punteggio e i dati EX
 - **PWA installabile** — manifest dell'app web + service worker: installa nella schermata principale, shell dell'app offline
 - **Galleria virtualizzata** — renderizza solo una manciata di nodi DOM indipendentemente dalle dimensioni della libreria, così lo scorrimento resta veloce con oltre 100k foto
 - **Scansioni riprendibili** — le scansioni interrotte riprendono (`--resume`), i file falliti vengono tracciati e ritentabili (`--retry-failed`), il progresso viene trasmesso all'interfaccia web
-- **7 lingue nell'interfaccia** — l'interfaccia è disponibile in inglese, francese, tedesco, spagnolo, italiano, portoghese brasiliano e cinese semplificato (简体中文); la documentazione è disponibile in tutte le sette lingue
+- **9 lingue nell'interfaccia** — l'interfaccia è disponibile in inglese, francese, tedesco, spagnolo, italiano, portoghese brasiliano, cinese semplificato (简体中文), giapponese (日本語) e coreano (한국어); la documentazione è disponibile nelle prime sette
 - **Multi-utente** — directory, valutazioni e accesso basato sui ruoli per utente
 - **Plugin e webhook** — azioni personalizzate attivate dagli eventi di punteggio
 - **Scansione dall'interfaccia web** — avvia le scansioni dal browser (superadmin in modalità multiutente; accesso di modifica su un'installazione a utente singolo con password di modifica)
@@ -197,7 +197,7 @@ Il punteggio estetico è basato su modelli ed è approssimativo; aspettati di do
 
 ## Avvio rapido
 
-### Docker (consigliato)
+### Docker (consigliato su Linux, Windows e Mac Intel)
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

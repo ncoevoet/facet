@@ -103,6 +103,8 @@ export interface Photo {
   tags_list: string[];
   /** Tags the user typed by hand, sorted. Always on the wire (`[]` when none); never shown on a share link. */
   manual_tags: string[];
+  /** Album (organisation) tags: event, part, photographer. Kept off the photo page's tag list. */
+  album_tags?: string[];
   is_monochrome?: boolean | null;
   is_silhouette?: boolean | null;
   /** Worst-channel share of pixels pinned to bin 0 / bin 255, as a percentage.
@@ -110,6 +112,9 @@ export interface Photo {
    *  predates the per-channel format — which is NOT the same as "clean". */
   channel_clip_shadow_pct?: number | null;
   channel_clip_highlight_pct?: number | null;
+  /** RAW of the same name beside this JPEG/HEIF: its file name, or `'yes'` when several accounts
+   *  share the library; `''` = checked, none; `null`/absent = unknown or not a JPEG/HEIF. */
+  raw_companion?: string | null;
   // Metadata
   date_taken: string | null;
   /** When the row was first scanned into the library (ISO UTC). Null for a photo
@@ -180,6 +185,14 @@ export interface Photo {
   gps_longitude?: number | null;
   /** 1 when the capture date was corrected in the viewer; rescans then keep it. */
   date_manually_set?: number | null;
+  /** The camera's own capture time. Equals `date_taken` while not corrected; kept beside a
+   *  correction (null when it was never recorded). */
+  date_taken_camera?: string | null;
+  /** The correction, corrected minus camera time, as text, e.g. `+3m`, `-9h41m`; null when not corrected or
+   *  the camera time is unknown. All capture times are local walltimes, zone unknown. */
+  time_correction?: string | null;
+  /** The same correction in seconds. */
+  time_correction_seconds?: number | null;
   /** 1 when the location was set in the viewer; rescans then keep it. */
   gps_manually_set?: number | null;
 }
@@ -247,7 +260,8 @@ export type PhotoFlagCoverage = AssertNever<Exclude<PhotoBooleanField, PhotoFlag
 
 /** Whether the photo carries any EXIF field a viewer shows. */
 export function hasExifFields(p: Photo): boolean {
-  return !!(p.camera_model || p.lens_model || p.focal_length || p.f_stop || p.shutter_speed || p.iso);
+  return !!(p.camera_model || p.lens_model || p.focal_length || p.f_stop || p.shutter_speed || p.iso
+    || p.raw_companion);
 }
 
 /** Whether the photo carries a stored file fact (size) the EXIF tab shows; 0 marks an edited photo the next scan scores again. Dimensions and path are on nearly every row and would pin the tab. */

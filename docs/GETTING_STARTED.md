@@ -12,8 +12,8 @@ the details for each.
 
 ### 1. Pick an install path
 
-Docker is the shortest route on Windows, macOS and Linux; a native install is for people
-who prefer no containers. [Which install is for me?](INSTALLATION.md#which-install-is-for-me)
+Docker is the shortest route on Windows, Linux and Intel Macs; a native install is for Macs with
+Apple Silicon and for people who prefer no containers. [Which install is for me?](INSTALLATION.md#which-install-is-for-me)
 has the table.
 
 Two things trip people up with containers:

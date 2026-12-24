@@ -36,7 +36,10 @@ check(InstallLocation.of(imageDir) == .diskImage, "a read-only image outside /Vo
 hdiutil(["detach", imageDir])
 try? FileManager.default.removeItem(atPath: imageDir + ".dmg")
 check(Translations.language(preferred: ["fr-FR", "en"]) == "fr", "preferred language is used")
-check(Translations.language(preferred: ["ja-JP"]) == "en", "unsupported language falls back to English")
+check(Translations.language(preferred: ["sv-SE"]) == "en", "unsupported language falls back to English")
+check(Translations.language(preferred: ["ja-JP"]) == "ja", "a Japanese Mac gets Japanese")
+check(Translations.language(preferred: ["ko-KR"]) == "ko", "a Korean Mac gets Korean")
+check(Translations.language(preferred: ["kok-IN"]) == "en", "Konkani is not Korean")
 let table: [String: Any] = ["macos_app": ["menu": ["open": "Open {name}", "empty": ""]]]
 check(Translations.lookup("macos_app.menu.open", in: table) == "Open {name}", "nested lookup")
 check(Translations.lookup("macos_app.menu.empty", in: table) == nil, "empty entry counts as missing")

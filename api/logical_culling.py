@@ -79,7 +79,7 @@ def read_culling_labels(conn, user_id, paths, *, include_kept=False):
         labels = read_labels(conn, user_id, paths, include_kept=include_kept)
         if has_groups(conn):
             rows = {path: {'path': path} for path in paths}
-            logical_export.attach(conn, rows, user_id)
+            logical_export.attach(conn, rows, user_id, reviewed=False)
             for path, row in rows.items():
                 if '_logical_review' in row:
                     labels[path] = Labels(row['star_rating'] or 0, row['is_favorite'] or 0,
@@ -96,6 +96,6 @@ def authority_snapshot(conn, user_id, paths):
     if not has_groups(conn):
         return []
     rows = {path: {'path': path} for path in paths}
-    logical_export.attach(conn, rows, user_id)
+    logical_export.attach(conn, rows, user_id, reviewed=False)
     guards = {guard['asset_id']: guard for row in rows.values() if (guard := logical_export.guard(row)) is not None}
     return [guards[key] for key in sorted(guards)]

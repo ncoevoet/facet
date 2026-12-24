@@ -4,6 +4,7 @@ The existing OS library lock owns admission and crash recovery. JSON receipts
 are diagnostic state, not a second source of lock ownership. Plans and receipts stay private in the library cache; request credentials
 are never persisted; cancellation stops between complete files.
 """
+from contextlib import suppress
 import json
 import logging
 import os
@@ -29,12 +30,19 @@ _ERROR_CODES = {METADATA_REPAIR_MESSAGE: 'metadata_repair', WRITE_FAILURE_MESSAG
                 PREVIEW_CHANGED_MESSAGE: 'preview_changed'}
 
 
-_RECEIPT_OPEN_ATTEMPTS = 5
-_RECEIPT_OPEN_RETRY_SECONDS = 0.01
+_RECEIPT_RETRY_SECONDS = 0.01
+_RECEIPT_MISSING_SECONDS = 0.04
+_RECEIPT_LOCKED_SECONDS = 2.0
+# ERROR_SHARING_VIOLATION, and ERROR_UNABLE_TO_REMOVE_REPLACED: the receipt could not be replaced and is unchanged.
+_RECEIPT_HELD_ERRORS = (32, 1175)
 
 
 class JobNotFound(LookupError):
     """No export job or plan with this ID belongs to the caller."""
+
+
+class ReceiptBusy(Exception):
+    """Another program holds the receipt open; the job may well exist, so ask again."""
 
 
 class ExportConditionsChanged(RuntimeError):
@@ -65,20 +73,49 @@ def _path(db_path, job_id):
     return _directory(db_path) / (job_id + '.json')
 
 
-def _write(path, state):
+def _write(path, state, held_wait=None):
     # NamedTemporaryFile is closed before replace for Windows. Both files are
     # confined to the app-owned cache folder; the mode keeps receipts private.
     fd, temporary = tempfile.mkstemp(dir=path.parent, suffix='.tmp')
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as handle:
             json.dump(state, handle, ensure_ascii=False)
-        _replace_receipt(temporary, path)
+        _replace_receipt(temporary, path, held_wait)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
 
 
-def _replace_receipt(temporary, path):
+def _write_progress(path, state):
+    """A held receipt neither stops nor delays an export: the next write brings it up to date."""
+    try:
+        _write(path, state, held_wait=[0])
+    except OSError as ex:
+        if getattr(ex, 'winerror', None) not in _RECEIPT_HELD_ERRORS:
+            raise
+
+
+def _wait_for_receipt(attempt, held_wait=None):
+    """``attempt()``, again and again while Windows says that the receipt is missing or in use.
+
+    While progress is published its name can be missing for an instant, so a reader must
+    not call the job unknown at once. A virus scanner or a backup can hold it for longer.
+    ``held_wait`` is a list with the seconds left for held receipts, which several calls can share.
+    """
+    held = held_wait or [_RECEIPT_LOCKED_SECONDS]
+    left = {2: [_RECEIPT_MISSING_SECONDS]} | dict.fromkeys(_RECEIPT_HELD_ERRORS, held)
+    while True:
+        try:
+            return attempt()
+        except OSError as ex:
+            wait = left.get(getattr(ex, 'winerror', None), [0])
+            if wait[0] <= 0:
+                raise
+            time.sleep(_RECEIPT_RETRY_SECONDS)
+            wait[0] -= _RECEIPT_RETRY_SECONDS
+
+
+def _replace_receipt(temporary, path, held_wait=None):
     if os.name != 'nt':
         os.replace(temporary, path)
         return
@@ -93,19 +130,22 @@ def _replace_receipt(temporary, path):
     replace.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
                         wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID]
     replace.restype = wintypes.BOOL
-    if replace(str(path), str(temporary), None, 0, None, None):
-        return
-    error = ctypes.get_last_error()
-    # ERROR_FILE_NOT_FOUND: initial publication has no destination.
-    # ERROR_UNABLE_TO_MOVE_REPLACEMENT(_2): without a backup name the old
-    # receipt has already left its name, so only the temporary holds the data.
-    if error in (2, 1176, 1177):
+
+    def publish():
+        if replace(str(path), str(temporary), None, 0, None, None):
+            return
+        error = ctypes.get_last_error()
+        # ERROR_FILE_NOT_FOUND: initial publication has no destination.
+        # ERROR_UNABLE_TO_MOVE_REPLACEMENT(_2): without a backup name the old
+        # receipt has already left its name, so only the temporary holds the data.
+        if error not in (2, 1176, 1177):
+            raise ctypes.WinError(error)
         os.replace(temporary, path)
-        return
-    raise ctypes.WinError(error)
+
+    _wait_for_receipt(publish, held_wait)
 
 
-def _open_receipt(path):
+def _open_receipt(path, held_wait=None):
     """Read an immutable receipt snapshot without blocking atomic replacement."""
     if os.name != 'nt':
         return path.open(encoding='utf-8')
@@ -124,21 +164,13 @@ def _open_receipt(path):
     # GENERIC_READ; SHARE_READ | SHARE_WRITE | SHARE_DELETE; OPEN_EXISTING.
     # Python's ordinary Windows open omits SHARE_DELETE, so a concurrent poll
     # can otherwise prevent the worker's os.replace from publishing progress.
-    #
-    # While a progress write republishes the receipt, ReplaceFile can fall back to
-    # os.replace (see _replace_receipt), and for that instant the name is missing
-    # (ERROR_FILE_NOT_FOUND) or refused (ERROR_SHARING_VIOLATION). Retry briefly, about
-    # 50 ms in all, so a poll does not answer "not found" for a job that exists. A
-    # receipt that is genuinely absent (or held for longer) still reads as not found,
-    # after that delay.
-    for attempt in range(_RECEIPT_OPEN_ATTEMPTS):
+    def open_existing():
         handle = create(str(path), 0x80000000, 0x7, None, 3, 0x80, None)
-        if handle != wintypes.HANDLE(-1).value:
-            break
-        error = ctypes.get_last_error()
-        if error not in (2, 32) or attempt == _RECEIPT_OPEN_ATTEMPTS - 1:
-            raise ctypes.WinError(error)
-        time.sleep(_RECEIPT_OPEN_RETRY_SECONDS)
+        if handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return handle
+
+    handle = _wait_for_receipt(open_existing, held_wait)
     try:
         fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
     except BaseException:
@@ -161,21 +193,23 @@ def _public(state, *, cancel_requested):
                      'cancel_requested': cancel_requested}
 
 
-def _read(path):
+def _read(path, held_wait=None):
     try:
-        with _open_receipt(path) as handle:
+        with _open_receipt(path, held_wait) as handle:
             state = json.load(handle)
         if not isinstance(state, dict):
             raise ValueError('invalid job record')
         return state
     except (OSError, ValueError) as ex:
+        if getattr(ex, 'winerror', None) in _RECEIPT_HELD_ERRORS:
+            raise ReceiptBusy('Export receipt is in use by another program') from ex
         raise JobNotFound('Export job not found') from ex
 
 
-def _record(path):
+def _record(path, held_wait=None):
     """One strict receipt boundary for status, history, pruning and retries."""
     try:
-        state = SidecarJobRecord.model_validate(_read(path)).model_dump()
+        state = SidecarJobRecord.model_validate(_read(path, held_wait)).model_dump()
         if state['id'] != path.stem:
             raise ValueError('Receipt ID does not match its filename')
         return state
@@ -213,23 +247,31 @@ def cancel(db_path, job_id, owner):
     return status(db_path, job_id, owner)
 
 
-def _prune(db_path, owner):
-    # Keep the latest 20 terminal receipts per principal. Admission is locked;
-    # this never removes an active job or a different user's receipt.
-    receipts = []
+def _owned_receipts(db_path, owner):
+    """This principal's receipts, newest first, without the malformed ones and those another program holds."""
+    receipts, held_wait = [], [_RECEIPT_LOCKED_SECONDS]
     for path in _directory(db_path).glob('*.json'):
         try:
-            state = _record(path)
-            if state['owner'] == owner:
-                # A newly admitted job holds the sole library lock, so older
-                # nonterminal receipts necessarily belong to interrupted jobs.
-                receipts.append((state['started_at'], path))
-        except (LookupError, KeyError, TypeError):
+            state = _record(path, held_wait)
+        except (JobNotFound, ReceiptBusy):
             continue
-    for _, path in sorted(receipts, reverse=True)[19:]:
-        path.unlink(missing_ok=True)
-        path.with_suffix('.cancel').unlink(missing_ok=True)
-        path.with_suffix('.plan').unlink(missing_ok=True)
+        if state['owner'] == owner:
+            receipts.append((state['started_at'], path))
+    return [path for _, path in sorted(receipts, reverse=True)]
+
+
+def _prune(db_path, owner):
+    # Keep the latest 20 receipts per principal. A newly admitted job holds the
+    # sole library lock, so older nonterminal ones belong to interrupted jobs.
+    for path in _owned_receipts(db_path, owner)[19:]:
+        # The receipt goes last: a held one stays, and a later export removes it.
+        with suppress(PermissionError):
+            for suffix in ('.cancel', '.plan', '.json'):
+                path.with_suffix(suffix).unlink(missing_ok=True)
+    # A progress write that met a held file leaves its temporary behind.
+    for temporary in _directory(db_path).glob('*.tmp'):
+        with suppress(PermissionError):
+            temporary.unlink(missing_ok=True)
 
 
 def confirmed_status(db_path, job_id, owner, digest):
@@ -320,7 +362,7 @@ def _run(path, state, paths, work, lock, preflight=None):
                 plan.confirmation = confirmation
                 _write(plan_path, plan.model_dump())
             state['phase'] = 'writing'
-            _write(path, state)
+            _write_progress(path, state)
         for index, photo in enumerate(paths):
             if path.with_suffix('.cancel').exists():
                 state['state'] = 'cancelled'
@@ -333,7 +375,7 @@ def _run(path, state, paths, work, lock, preflight=None):
                 state['retry'].append(index)
             if result.get('first_error') and not state['first_error']:
                 state['first_error'] = result['first_error'][:300]
-            _write(path, state)
+            _write_progress(path, state)
         else:
             state['state'] = 'completed'
     except ExportCancelled:
@@ -355,19 +397,11 @@ def _run(path, state, paths, work, lock, preflight=None):
 
 def recent(db_path, owner):
     """At most twenty private receipts, newest first, recoverable after restart."""
-    rows = []
-    for path in _directory(db_path).glob('*.json'):
-        try:
-            state = _record(path)
-            if state['owner'] == owner:
-                rows.append((state['started_at'], state['id']))
-        except (LookupError, KeyError, TypeError):
-            continue
     result = []
-    for _, job_id in sorted(rows, reverse=True)[:20]:
+    for path in _owned_receipts(db_path, owner)[:20]:
         try:
-            result.append(status(db_path, job_id, owner))
-        except LookupError:
+            result.append(status(db_path, path.stem, owner))
+        except (JobNotFound, ReceiptBusy):
             continue
     return result
 

@@ -57,6 +57,17 @@ def apply(library, plan, **kwargs):
                                acknowledge_unverified_identity=True, **kwargs)
 
 
+def test_a_library_sqlite_has_analyzed_is_relinked(library):
+    """The gallery index build runs ANALYZE, which leaves the table sqlite_stat1."""
+    db, _old, new, _config = library
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute('ANALYZE')
+        assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'").fetchone()
+    apply(library, preview(library))
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute('SELECT path FROM photos').fetchone()[0] == new
+
+
 def test_preview_is_read_only_and_acknowledgment_is_required(library):
     db, old, new, config = library
     original = Path(new).read_bytes()

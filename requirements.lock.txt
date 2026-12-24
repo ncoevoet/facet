@@ -63,6 +63,7 @@ huggingface_hub==2.8.0
 imagecodecs==2026.3.6
 ImageHash==4.3.2
 ImageIO==2.38.0
+Jinja2==3.1.6
 joblib==1.6.0
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1

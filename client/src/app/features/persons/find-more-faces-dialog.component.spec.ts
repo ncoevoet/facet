@@ -80,7 +80,7 @@ describe('FindMoreFacesDialogComponent', () => {
     mockApi = {
       get: vi.fn((url: string, params: Record<string, unknown>) =>
         url === '/timeline/years' ? of({ years: [{ year: '2021' }, { year: '2023' }] }) : search(params)),
-      post: vi.fn(() => of({ success: true })),
+      post: vi.fn(() => of({ success: true, name: 'Anna' })),
     };
     mockDialog = { open: vi.fn(() => ({ afterClosed: () => of(true) })) };
     backdrop = new Subject<MouseEvent>();
@@ -292,6 +292,24 @@ describe('FindMoreFacesDialogComponent', () => {
       mockDialog.open.mockReturnValue({ afterClosed: () => of(true) });
       await component.mergeGroup(GROUPS[1]);
       expect(mockApi.post).toHaveBeenCalledWith('/persons/merge', { source_id: 41, target_id: 7 });
+    });
+
+    it('an unnamed person takes the name of a named group, and the confirmation says so', async () => {
+      TestBed.overrideProvider(MAT_DIALOG_DATA, { useValue: { personId: 7, personName: ' ' } });
+      search.mockReturnValue(of(answer([face(1, 0.8)], { similar_groups: GROUPS })));
+      await render();
+      component.toggleOwner('named');
+      mockApi.post.mockReturnValue(of({ success: true, name: 'Carla Renamed' }));
+      mockDialog.open.mockReturnValue({ afterClosed: () => of(true) });
+      const message = () => mockDialog.open.mock.calls.at(-1)![1].data.message;
+      await component.mergeGroup(GROUPS[1]);
+      expect(message()).toBe('persons.find_more_merge_takes_name_message');
+      await settle();
+      expect(q('[data-target-person]')!.textContent).toContain('Carla Renamed');
+      search.mockReturnValue(of(answer([face(1, 0.8)], { similar_groups: GROUPS })));
+      await component.load();
+      await component.mergeGroup(GROUPS[1]);
+      expect(message()).toBe('persons.find_more_merge_named_message');
     });
   });
 

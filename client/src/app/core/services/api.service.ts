@@ -1,8 +1,9 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { Observable, map } from 'rxjs';
 import type { McpTokenCreate, McpTokenCreated, McpTokenList, McpTokenRevoked } from '../api/types';
 import { thumbnailUrl, imageUrl, faceThumbnailUrl, personThumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
+import { SavedFile, attachmentName } from '../../shared/utils/download';
 
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -56,6 +57,13 @@ export class ApiService {
     return this.http.get(url, { responseType: 'blob', context });
   }
 
+  /** Get a file to save, under the name the server gives it: a RAW or a converted copy is not named like its photo. */
+  getFile(url: string, context?: HttpContext): Observable<SavedFile> {
+    return this.http.get(url, { responseType: 'blob', observe: 'response', context }).pipe(
+      map(response => ({ blob: response.body!, name: attachmentName(response.headers.get('Content-Disposition')) })),
+    );
+  }
+
   /** Build thumbnail URL */
   thumbnailUrl(path: string, size?: number, revision?: string | null): string {
     return thumbnailUrl(path, size, revision);
@@ -72,8 +80,8 @@ export class ApiService {
   }
 
   /** Build full image URL */
-  imageUrl(path: string, revision?: string | null): string {
-    return imageUrl(path, false, revision);
+  imageUrl(path: string, revision?: string | null, raw = false): string {
+    return imageUrl(path, false, revision, null, raw);
   }
 
   /** Build a download URL with an optional rendition profile. */

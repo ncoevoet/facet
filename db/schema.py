@@ -35,6 +35,13 @@ PHOTOS_COLUMNS = [
     ('shutter_speed', 'TEXT'),
     ('focal_length', 'REAL'),
     ('focal_length_35mm', 'REAL'),
+    # The file name of a same-stem RAW beside a JPEG/HEIF row (the scan scores
+    # the JPEG/HEIF and skips that RAW). Derived from disk, rewritten by every
+    # scan of the folder and by --backfill-raw-companions: NULL = unknown (never
+    # checked, folder unreachable or without the photo, or not a JPEG/HEIF row),
+    # '' = checked, none.
+    # See utils/file_types.py.
+    ('raw_companion', 'TEXT'),
     ('image_width', 'INTEGER'),
     ('image_height', 'INTEGER'),
     # Display aspect (width / height) for a row whose recorded pixel dimensions
@@ -107,7 +114,7 @@ PHOTOS_COLUMNS = [
     # Share of pixels that reached the end of the scale, in the worst of R/G/B:
     # exactly bin 0 and exactly bin 255 of the stored histogram, as a percentage
     # (0-100). A DIFFERENT measurement from the two flags above, which are
-    # binary and cover the luminance bands 0-30 / 225-255.
+    # binary and cover the luminance bands 0-29 / 225-255.
     #
     # NULL means unknown, never clean: a row whose histogram_data is still a
     # legacy 1024-byte luminance-only blob has no per-channel data to derive
@@ -587,6 +594,9 @@ INDEXES = [
     ('idx_file_size', 'photos', 'path, file_size'),
     # Category / type dropdown (the most common filter).
     ('idx_gallery_category', 'photos', f'category, aggregate DESC, path, {_GALLERY_COVER_SQL}'),
+    # Has-RAW-companion filter and its count. Every scan also reads all stored names from it
+    # (utils/file_types.py): on an upgraded library the column lies behind the embedding.
+    ('idx_gallery_raw_companion', 'photos', f'raw_companion, aggregate DESC, path, {_GALLERY_COVER_SQL}'),
     # Camera filter (and the camera+lens pair). `camera_model = ?` is the only
     # sargable term (the lens filter is a LIKE, never a seek), so the sort columns
     # follow it directly and the page reads `aggregate DESC, path` off the index;
@@ -648,6 +658,20 @@ PHOTO_MANUAL_TAGS_INDEXES = [
     ('idx_photo_manual_tags_tag', 'photo_manual_tags', 'tag'),
 ]
 
+# Album tags: manual tags the user marked as organisation (event, part of an
+# event, photographer) rather than content. One row per tag, library-wide: the
+# kind belongs to the tag, not to one photo's copy of it. The photo rows stay in
+# photo_manual_tags, so the tag filter, export and sidecars are unchanged. The
+# registry says where a tag is shown (the album's Set and Photographer filters and
+# the tag picker's album group, not the photo page's tags), and it gates the
+# album_tags gallery parameter, the facets and the tag dropdown: only a tag listed
+# here is matched or counted by the first two and left out of the third.
+ALBUM_TAGS_COLUMNS = [
+    ('tag', 'TEXT PRIMARY KEY'),
+    ('created_by', 'TEXT'),
+    ('created_at', "TEXT DEFAULT (datetime('now'))"),
+]
+
 # User-marked objects: a labelled box on a photo (e.g. "cake"), for search and for
 # assistants to know which region is meant. Never a face: nothing in face detection,
 # clustering or persons reads this table. Box corners are normalised to the upright
@@ -680,6 +704,18 @@ PHOTO_AI_EDITS_COLUMNS = [
     # applied once, so a caption the user changes or clears later is left alone.
     ('captioned', 'INTEGER NOT NULL DEFAULT 0'),
     ('created_by', 'TEXT'),
+    ('created_at', "TEXT DEFAULT (datetime('now'))"),
+]
+
+# Plugin-written overlay annotations (e.g. a plate solve's star and planet labels): one
+# JSON payload per (photo, source), with all a viewer needs to draw and filter it. A
+# plugin computes its result once and stores it here, so nothing calls the plugin
+# again. Side table, so a rescan never touches it; the payload format is
+# validated by db.annotations on every write.
+PHOTO_ANNOTATIONS_COLUMNS = [
+    ('photo_path', 'TEXT NOT NULL REFERENCES photos(path) ON DELETE CASCADE ON UPDATE CASCADE'),
+    ('source', 'TEXT NOT NULL'),
+    ('payload', 'TEXT NOT NULL'),
     ('created_at', "TEXT DEFAULT (datetime('now'))"),
 ]
 
@@ -1030,6 +1066,9 @@ MCP_TOKENS_COLUMNS = [
     ('revoked_at', 'TEXT'),
     # Level of the session that minted the token; NULL (pre-column rows) counts as readonly.
     ('minted_level', 'TEXT'),
+    # An add-on's token: the add-on's id and the permissions it was minted with (a JSON list). NULL for an assistant's.
+    ('addon_id', 'TEXT'),
+    ('addon_permissions', 'TEXT'),
 ]
 
 MCP_TOKENS_INDEXES = [
@@ -1107,6 +1146,25 @@ PHOTO_SCORING_OVERRIDES_COLUMNS = [
     ('source', 'TEXT'),
     ('created_at', "TEXT DEFAULT (datetime('now'))"),
     ('created_by', 'TEXT'),
+]
+
+# The camera's own capture time of a photo whose ``photos.date_taken`` was corrected by
+# hand (``date_manually_set``). A correction overwrites ``date_taken``, so the camera's
+# value is copied here first; correcting a corrected photo again keeps it, and "use file
+# date" refreshes it from the file, unless the file holds a correction. The offset is
+# derived (corrected - camera), never stored. See db/camera_dates.py.
+PHOTO_CAMERA_DATES_COLUMNS = [
+    ('photo_path', 'TEXT PRIMARY KEY REFERENCES photos(path) ON DELETE CASCADE'),
+    ('camera_date', 'TEXT'),
+    ('recorded_at', "TEXT DEFAULT (datetime('now'))"),
+]
+
+# Hand corrections a photo had and no longer has: replaced by another one, reset or undone.
+# A file can still hold one ("Write metadata to file" puts it there), so a date read from
+# the file that is listed here is never taken for the camera's.
+PHOTO_DATE_CORRECTIONS_COLUMNS = [
+    ('photo_path', 'TEXT NOT NULL REFERENCES photos(path) ON DELETE CASCADE'),
+    ('corrected_date', 'TEXT NOT NULL'),
 ]
 
 # What became of a photo's file after Facet trashed or moved it, or after the
@@ -1291,7 +1349,9 @@ _MIGRATED_TABLES = [
     ('photo_thumbnails', PHOTO_THUMBNAILS_COLUMNS),
     ('photo_tags', PHOTO_TAGS_COLUMNS),
     ('photo_manual_tags', PHOTO_MANUAL_TAGS_COLUMNS),
+    ('album_tags', ALBUM_TAGS_COLUMNS),
     ('photo_objects', PHOTO_OBJECTS_COLUMNS),
+    ('photo_annotations', PHOTO_ANNOTATIONS_COLUMNS),
     ('photo_ai_edits', PHOTO_AI_EDITS_COLUMNS),
     ('mcp_tokens', MCP_TOKENS_COLUMNS),
     ('rating_provenance', RATING_PROVENANCE_COLUMNS),
@@ -1313,6 +1373,8 @@ _MIGRATED_TABLES = [
     ('photo_scoring_overrides', PHOTO_SCORING_OVERRIDES_COLUMNS),
     ('photo_sequence_overrides', PHOTO_SEQUENCE_OVERRIDES_COLUMNS),
     ('photo_file_state', PHOTO_FILE_STATE_COLUMNS),
+    ('photo_camera_dates', PHOTO_CAMERA_DATES_COLUMNS),
+    ('photo_date_corrections', PHOTO_DATE_CORRECTIONS_COLUMNS),
     ('panorama_run_cache', PANORAMA_RUN_CACHE_COLUMNS),
     ('face_reextract_snapshot', FACE_REEXTRACT_SNAPSHOT_COLUMNS),
     ('scan_runs', SCAN_RUNS_COLUMNS),
@@ -1530,8 +1592,9 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         conn.execute(_build_create_table_sql('face_update_items', FACE_UPDATE_ITEMS_COLUMNS,
                                             constraints=['PRIMARY KEY(job_id,path)']))
 
-        # Private per-account suggestion feedback. Geometry/embedding tokens make
-        # feedback obsolete after a face is edited or extracted again.
+        # Private per-account suggestion feedback. Geometry/embedding tokens make feedback
+        # obsolete after a face is edited; a scan that replaces the faces of a photo moves
+        # it to the new row of the same face (db.person_carry_over).
         conn.execute('''CREATE TABLE IF NOT EXISTS face_review_feedback (
             owner TEXT NOT NULL,
             face_id INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,
@@ -1555,11 +1618,28 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             PHOTO_MANUAL_TAGS_COLUMNS,
             constraints=['PRIMARY KEY (photo_path, tag)']
         ))
+        # Create album_tags (which manual tags are organisation, not content)
+        conn.execute(_build_create_table_sql('album_tags', ALBUM_TAGS_COLUMNS))
+
         from db.keyword_hierarchy import create_keyword_hierarchy_schema
         create_keyword_hierarchy_schema(conn)
 
         # Create photo_objects (user-marked labelled boxes; side table, survives rescans)
         conn.execute(_build_create_table_sql('photo_objects', PHOTO_OBJECTS_COLUMNS))
+        # Create photo_annotations (plugin overlays; side table, survives rescans). The FK
+        # cascades for connections with foreign_keys=ON; the two triggers keep the rows with
+        # their photo for a writer that leaves foreign keys off (an external plugin's sqlite3).
+        conn.execute(_build_create_table_sql(
+            'photo_annotations', PHOTO_ANNOTATIONS_COLUMNS,
+            constraints=['PRIMARY KEY (photo_path, source)']))
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_annotations_photo_delete
+            AFTER DELETE ON photos BEGIN
+            DELETE FROM photo_annotations WHERE photo_path=OLD.path;
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_annotations_photo_move
+            AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
+            UPDATE photo_annotations SET photo_path=NEW.path WHERE photo_path=OLD.path;
+            END""")
         # Create photo_ai_edits (AI-made files linked to their original; side table, survives rescans)
         conn.execute(_build_create_table_sql('photo_ai_edits', PHOTO_AI_EDITS_COLUMNS))
         # edit_path has no foreign key (the edit is not a photo until its scan), so once it IS one,
@@ -1676,6 +1756,32 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         # Create photo_file_state for photos whose file Facet trashed or moved
         conn.execute(_build_create_table_sql('photo_file_state', PHOTO_FILE_STATE_COLUMNS))
 
+        # Create photo_camera_dates (the camera's time kept beside a corrected date_taken).
+        # The triggers keep the rows with their photo for a writer
+        # that leaves foreign keys off.
+        conn.execute(_build_create_table_sql('photo_camera_dates', PHOTO_CAMERA_DATES_COLUMNS))
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_camera_dates_photo_delete
+            AFTER DELETE ON photos BEGIN
+            DELETE FROM photo_camera_dates WHERE photo_path=OLD.path;
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_camera_dates_photo_move
+            AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
+            UPDATE photo_camera_dates SET photo_path=NEW.path WHERE photo_path=OLD.path;
+            END""")
+
+        # Create photo_date_corrections (hand corrections a photo no longer has). The trigger
+        # that fills it names a column an old library lacks, so it comes after the sweep below.
+        conn.execute(_build_create_table_sql('photo_date_corrections', PHOTO_DATE_CORRECTIONS_COLUMNS,
+                                             ['PRIMARY KEY (photo_path, corrected_date)']))
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_photo_delete
+            AFTER DELETE ON photos BEGIN
+            DELETE FROM photo_date_corrections WHERE photo_path=OLD.path;
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_photo_move
+            AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
+            UPDATE photo_date_corrections SET photo_path=NEW.path WHERE photo_path=OLD.path;
+            END""")
+
         # Create panorama_run_cache table (derived; rebuilt by one panorama pass)
         conn.execute(_build_create_table_sql(
             'panorama_run_cache', PANORAMA_RUN_CACHE_COLUMNS
@@ -1741,6 +1847,16 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             WHEN NEW.caption IS NOT OLD.caption AND OLD.caption_embedding IS NOT NULL
                 AND NEW.caption_embedding IS OLD.caption_embedding BEGIN
             UPDATE photos SET caption_embedding=NULL WHERE path=NEW.path;
+            END""")
+
+        # Lists a correction the moment a photo loses it: a new correction, "use file date" and a
+        # history undo are all covered. After the sweep, like the trigger above.
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_date_corrections_left
+            AFTER UPDATE OF date_taken, date_manually_set ON photos
+            WHEN OLD.date_manually_set=1 AND OLD.date_taken IS NOT NULL
+                AND (NEW.date_taken IS NOT OLD.date_taken OR COALESCE(NEW.date_manually_set, 0)=0) BEGIN
+            INSERT OR IGNORE INTO photo_date_corrections(photo_path, corrected_date)
+            VALUES (NEW.path, OLD.date_taken);
             END""")
 
         # A centroid that predates persons.centroid_model was averaged from ArcFace

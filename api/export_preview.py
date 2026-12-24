@@ -204,15 +204,23 @@ def _paths(conn, body, user_id):
     return paths
 
 
-def export_metadata(conn, row, rating, user_id, *, face_regions):
-    """The one typed Facet write projection used by preview and execution."""
+def export_metadata(conn, row, rating, user_id, *, planned):
+    """The one typed Facet write projection used by preview and execution.
+
+    ``planned`` is the answer of ``preview_metadata_write`` for this photo.
+    """
     metadata = asdict(rating)
     personal = bool(user_id and config.is_multi_user_enabled())
-    value, label = rating.xmp_values()
-    metadata.update({'xmp_rating': value, 'xmp_label': label, 'review_decision': rating.review_decision(),
+    for name in ('reviewed_fields', 'stars_from_score', 'score_replaces_rating'):
+        del metadata[name]
+    # A removed rating or decision reads as what the file then says: no stars, undecided.
+    review = planned['review']
+    metadata.update({'xmp_rating': int(review['Rating'] or 0) if 'Rating' in review else None,
+                     'xmp_label': review.get('Label'),
+                     'review_decision': review['ReviewDecision'] or 'undecided' if 'ReviewDecision' in review else None,
                      'manual_date': rating.manual_date(), 'gps_state': rating.gps_state(),
                      'review_scope': 'personal' if personal else 'catalog', 'keywords': rating.all_keywords(),
-                     'face_regions_supported': face_regions,
+                     'face_regions_supported': planned['face_regions'],
                      'review_authority': 'logical' if row.get('_logical_review') else 'file',
                      'provenance': export_provenance(conn, row, user_id, personal)})
     return metadata
@@ -343,7 +351,7 @@ def build_export_snapshot(conn, body: ExportPreviewRequest, user_id, *, stop_req
         if body.mode == 'sidecars':
             rating = _rating_from(rows[path], regions)
             validated = preview_metadata_write(disk, rating, overwrite=body.overwrite)
-            metadata = export_metadata(conn, rows[path], rating, user_id, face_regions=validated['face_regions'])
+            metadata = export_metadata(conn, rows[path], rating, user_id, planned=validated)
             target = validated['sidecar']
             _packet_ownership(disk, [target], directories, budget)
             writer = validated['writer']

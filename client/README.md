@@ -14,5 +14,6 @@ npm test           # unit tests (Vitest, via the Angular CLI test runner)
 npm run lint       # ESLint
 ```
 
-During development, run `npm start` alongside `python viewer.py`; the dev
-server proxies API calls to the backend on port 5000.
+During development, run `npm start` alongside `python viewer.py --reload` (it
+restarts after a `.py` edit); the dev server proxies API calls to the backend on
+port 5000.

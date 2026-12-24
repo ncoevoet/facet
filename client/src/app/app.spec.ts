@@ -91,6 +91,14 @@ function createApp(routerUrl = '/', extraProviders: Provider[] = []) {
 }
 
 describe('App', () => {
+  it('connects Ctrl/Cmd+Z to the organization history', () => {
+    createApp('/', [{ provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: () => true, isEdition: () => true, loadStatus: () => Promise.resolve() } }]);
+    const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    // No Undo is on offer, so only the history takes the key.
+    expect(event.defaultPrevented).toBe(true);
+  });
+
   describe('help dialog shortcuts', () => {
     afterEach(() => {
       TestBed.inject(KeyboardMappingService).resetAll();
@@ -856,15 +864,16 @@ describe('App', () => {
         expect(label(root, I18N.persons.merge_suggestions)).toBeNull();
       });
 
-      it('lets a read-only user switch hidden people off again, and offers the button for nothing else', async () => {
+      it('lets a read-only user switch hidden people off again with a button that keeps the focus', async () => {
         const { fixture, root } = await open('/persons', false);
         expect(button(root, I18N.persons.show_hidden)).toBeNull();
         const filters = TestBed.inject(PersonsFiltersService);
         filters.showHidden.set(true); fixture.detectChanges();
         expect(button(root, I18N.manage_persons.new_person)).toBeNull();
-        button(root, I18N.persons.show_hidden).click(); fixture.detectChanges();
+        const toggle = button(root, I18N.persons.show_hidden);
+        toggle.click(); fixture.detectChanges();
         expect(filters.showHidden()).toBe(false);
-        expect(button(root, I18N.persons.show_hidden)).toBeNull();
+        expect(button(root, I18N.persons.show_hidden)).toBe(toggle);
       });
 
       it('keeps the capsules refresh button icon-only', async () => {

@@ -135,7 +135,7 @@ describe('UndoService', () => {
     });
 
     it.each([
-      ['Ctrl+Shift+Z (redo, a later PR)', { ctrlKey: true, shiftKey: true }],
+      ['Ctrl+Shift+Z (redo, never the snackbar Undo)', { ctrlKey: true, shiftKey: true }],
       ['Ctrl+Alt+Z (AltGr layouts)', { ctrlKey: true, altKey: true }],
       ['Ctrl+Cmd+Z', { ctrlKey: true, metaKey: true }],
       ['a bare Z (darkroom zoom)', {}],
@@ -204,12 +204,207 @@ describe('UndoService', () => {
     });
   });
 
+  describe('history fallback', () => {
+    const press = (init: KeyboardEventInit): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key: init.shiftKey ? 'Z' : 'z', bubbles: true, cancelable: true, ...init });
+      document.body.dispatchEvent(event);
+      return event;
+    };
+
+    it('hands Ctrl+Z to the history step only when no snackbar is showing, and Ctrl+Shift+Z always', async () => {
+      const step = vi.fn(() => true);
+      service.setHistoryStep(step);
+      const reverse = vi.fn(() => Promise.resolve());
+      service.register({ labelKey: 'x', undo: reverse });
+      press({ ctrlKey: true });
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(step).not.toHaveBeenCalled();
+      press({ ctrlKey: true, shiftKey: true });
+      expect(step).toHaveBeenLastCalledWith('redo');
+      const fallback = press({ ctrlKey: true });
+      expect(step).toHaveBeenLastCalledWith('undo');
+      expect(fallback.defaultPrevented).toBe(true);
+    });
+
+    it('leaves the key alone when the history step declines it', () => {
+      service.setHistoryStep(() => false);
+      expect(press({ ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(press({ metaKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    });
+
+    it('settle() commits a pending deferred command and waits for it', async () => {
+      let finish!: () => void;
+      const commit = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+      service.register({ labelKey: 'x', commit, undo: () => Promise.resolve() });
+      let settled = false;
+      void service.settle().then(() => { settled = true; });
+      await Promise.resolve();
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(settled).toBe(false);
+      finish();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(settled).toBe(true);
+    });
+
+    it('settle() reports a pending command that failed to commit, once its bar has closed', async () => {
+      service.register({ labelKey: 'x', commit: () => Promise.reject(new Error('boom')), undo: () => Promise.resolve() });
+      await service.settle();
+      expect(snackOpen).toHaveBeenCalledTimes(1);
+      refs[0].afterDismissed.next();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(snackOpen).toHaveBeenLastCalledWith('errors.action_failed', '', { duration: 3000 });
+    });
+
+    it('settle() waits for an Undo reversal still on the wire, and survives its failure', async () => {
+      let fail!: (error: Error) => void;
+      service.register({ labelKey: 'x', undo: () => new Promise<void>((_, reject) => { fail = reject; }) });
+      refs[0].onAction.next();
+      let settled = false;
+      void service.settle().then(() => { settled = true; });
+      await new Promise(resolve => setTimeout(resolve));
+      expect(settled).toBe(false);
+      fail(new Error('network'));
+      await new Promise(resolve => setTimeout(resolve));
+      expect(settled).toBe(true);
+    });
+
+    it('settle() waits for tracked writes, including one started by another, and tells whether they were saved', async () => {
+      let finish!: () => void;
+      const batch = async () => {
+        await service.track(new Promise<void>(resolve => { finish = resolve; }));
+        await service.track(new Promise<void>(resolve => { finish = resolve; }));
+      };
+      void batch();
+      let saved: boolean | null = null;
+      void service.settle().then(result => { saved = result; });
+      finish();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(saved).toBeNull();
+      finish();
+      await new Promise(resolve => setTimeout(resolve));
+      expect(saved).toBe(true);
+      const refused = service.track(Promise.reject(new Error('refused')));
+      expect(await service.settle()).toBe(false);
+      await expect(refused).rejects.toThrow('refused');
+      expect(await service.settle()).toBe(true);
+    });
+  });
+
+  describe('actions counting down', () => {
+    const press = (): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      return event;
+    };
+    let step: ReturnType<typeof vi.fn<() => boolean>>;
+    beforeEach(() => { step = vi.fn(() => true); service.setHistoryStep(step); });
+
+    it('Ctrl+Z takes back the newest one, then the one before, and only then reaches the history', () => {
+      const taken: string[] = [];
+      for (const name of ['first', 'second']) {
+        const withdraw = service.offer(() => { taken.push(name); withdraw(); });
+      }
+      expect(service.isOffering()).toBe(true);
+      expect(press().defaultPrevented).toBe(true);
+      expect(taken).toEqual(['second']);
+      press();
+      expect(taken).toEqual(['second', 'first']);
+      expect(service.isOffering()).toBe(false);
+      expect(step).not.toHaveBeenCalled();
+      expect(snackOpen).toHaveBeenLastCalledWith('undo.restored', '', { duration: 2000 });
+      press();
+      expect(step).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes back whichever is newer of the snackbar and the countdown', async () => {
+      const reverse = vi.fn(() => Promise.resolve());
+      const cancel = vi.fn(() => { withdraw(); });
+      service.register({ labelKey: 'x', undo: reverse });
+      const withdraw = service.offer(cancel);
+      press();
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(reverse).not.toHaveBeenCalled();
+      // The older bar keeps its Undo: no notice replaces it.
+      expect(snackOpen).toHaveBeenCalledTimes(1);
+      const later = service.offer(cancel);
+      service.register({ labelKey: 'y', undo: reverse });
+      press();
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      later();
+      await Promise.resolve();
+    });
+
+    it.each([
+      ['the snackbar', (takeBack: () => void) => { service.register({ labelKey: 'x', undo: async () => takeBack() }); }],
+      ['a countdown', (takeBack: () => void) => { const withdraw = service.offer(() => { takeBack(); withdraw(); }); }],
+    ])('goes to the history while a change newer than %s is saved there, then comes back to it', async (_name, offer) => {
+      const takeBack = vi.fn();
+      offer(takeBack);
+      let finish!: () => void;
+      void service.track(new Promise<void>(resolve => { finish = resolve; }));
+      press();
+      finish();
+      await service.settle();
+      press();
+      expect(step).toHaveBeenCalledTimes(2);
+      expect(takeBack).not.toHaveBeenCalled();
+      // It stays on offer: its button works, and Ctrl+Shift+Z still leaves it alone.
+      expect(service.isOffering()).toBe(true);
+      service.passEntry(8);
+      press();
+      expect(step).toHaveBeenCalledTimes(2);
+      expect(takeBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays the newest when a later write failed, or is not a change of its own', async () => {
+      const takeBack = vi.fn();
+      service.offer(takeBack);
+      const failed = service.track(Promise.reject(new Error('refused')));
+      await expect(failed).rejects.toThrow('refused');
+      await service.waitFor(Promise.resolve());
+      press();
+      expect(takeBack).toHaveBeenCalledTimes(1);
+      expect(step).not.toHaveBeenCalled();
+    });
+
+    it('takes back a countdown older than a bar once the bar is undone', async () => {
+      const cancel = vi.fn();
+      service.offer(cancel);
+      await service.track(Promise.resolve());
+      const reverse = vi.fn(() => Promise.resolve());
+      service.register({ labelKey: 'x', entryId: 8, undo: reverse });
+      press();
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(cancel).not.toHaveBeenCalled();
+      press();
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(step).not.toHaveBeenCalled();
+    });
+
+    it('leaves the key to the history once the action is saved', () => {
+      const cancel = vi.fn();
+      service.offer(cancel)();
+      expect(service.isOffering()).toBe(false);
+      press();
+      expect(cancel).not.toHaveBeenCalled();
+      expect(step).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('shows confirmation snackbar after successful undo', async () => {
     service.register({ labelKey: 'x', undo: () => Promise.resolve() });
     refs[0].onAction.next();
     await Promise.resolve();
     await Promise.resolve();
     expect(snackOpen).toHaveBeenCalledWith('undo.restored', '', expect.anything());
+  });
+
+  it.each([[409, 'organization_history.conflict'], [404, 'organization_history.unavailable'], [500, 'undo.restore_failed']] as const)('says why an Undo refused with %i did not restore', async (status, message) => {
+    service.register({ labelKey: 'x', undo: () => Promise.reject({ status }) });
+    refs[0].onAction.next();
+    await new Promise(resolve => setTimeout(resolve));
+    expect(snackOpen).toHaveBeenLastCalledWith(message, '', { duration: 3000 });
   });
 
   it('preempting a pending command surfaces its failed commit', async () => {

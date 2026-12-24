@@ -145,7 +145,7 @@ const OWNER_LABELS: Record<FaceOwner, string> = {
         <div class="flex flex-col min-w-0">
           <span class="font-medium truncate">
             {{ displayName() }}
-            @if (!data.personName) { <span class="text-xs font-normal text-[var(--mat-sys-on-surface-variant)]">#{{ data.personId }}</span> }
+            @if (!personName()) { <span class="text-xs font-normal text-[var(--mat-sys-on-surface-variant)]">#{{ data.personId }}</span> }
           </span>
           <p class="text-sm text-gray-400">
             {{ I18N.persons.find_more_desc | translate:{ name: displayName() } }}
@@ -373,7 +373,9 @@ export class FindMoreFacesDialogComponent implements OnInit {
   /** The first page of the visible faces. */
   readonly faces = computed(() => this.visible().slice(0, FIND_MORE_PAGE));
 
-  protected readonly displayName = computed(() => this.data.personName || this.i18n.t(I18N.persons.unnamed));
+  /** The person's name; an unnamed one takes the name of a named group merged into it. */
+  protected readonly personName = signal(isUnnamedPerson(this.data.personName) ? null : this.data.personName);
+  protected readonly displayName = computed(() => this.personName() || this.i18n.t(I18N.persons.unnamed));
 
   readonly rows = computed(() => {
     const selected = this.selectedIds();
@@ -431,7 +433,7 @@ export class FindMoreFacesDialogComponent implements OnInit {
   readonly movingCount = computed(() => {
     const selected = this.selectedIds();
     return this.faces().filter((f) => f.owner === 'named' && selected.has(f.face_id)
-      && !sameName(f.person_name, this.data.personName)).length;
+      && !sameName(f.person_name, this.personName())).length;
   });
 
   constructor() {
@@ -529,7 +531,7 @@ export class FindMoreFacesDialogComponent implements OnInit {
     this.selectedIds.set(new Set(
       faces
         .filter((f) => f.similarity >= FIND_MORE_STRONG
-          && (f.owner !== 'named' || sameName(f.person_name, this.data.personName)))
+          && (f.owner !== 'named' || sameName(f.person_name, this.personName())))
         .map((f) => f.face_id),
     ));
   }
@@ -655,7 +657,8 @@ export class FindMoreFacesDialogComponent implements OnInit {
       const ref = this.dialog.open(ConfirmDialogComponent, {
         data: {
           title: this.i18n.t(I18N.persons.find_more_merge_named_title, { name }),
-          message: this.i18n.t(I18N.persons.find_more_merge_named_message,
+          message: this.i18n.t(this.personName()
+            ? I18N.persons.find_more_merge_named_message : I18N.persons.find_more_merge_takes_name_message,
             { name, count: group.face_count, target: this.displayName() }),
           confirmLabel: this.i18n.t(I18N.persons.find_more_merge_all),
         },
@@ -665,7 +668,9 @@ export class FindMoreFacesDialogComponent implements OnInit {
     this.busy.set(true);
     this.error.set(null);
     try {
-      await firstValueFrom(this.api.post('/persons/merge', { source_id: group.person_id, target_id: this.data.personId }));
+      const merged = await firstValueFrom(this.api.post<{ name: string | null }>(
+        '/persons/merge', { source_id: group.person_id, target_id: this.data.personId }));
+      this.personName.set(merged.name);
     } catch {
       this.error.set(this.i18n.t(I18N.persons.find_more_merge_error));
       this.busy.set(false);

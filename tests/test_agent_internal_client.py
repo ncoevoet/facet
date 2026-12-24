@@ -17,6 +17,7 @@ from api.agent.internal_client import (
     ROUTE_ALLOWLIST, InternalClient, NotAllowedError, RouteSpec,
 )
 from api.auth import decode_access_token
+from api.db_helpers import LIBRARY_BUSY_DETAIL
 from tests.conftest import AGENT_DIR
 
 PHOTO = AGENT_DIR + "fav.jpg"
@@ -222,7 +223,7 @@ def _fake_app():
     @app.get("/s/{code}")
     async def status(code: int):
         if code == 503:
-            return JSONResponse({"detail": "library busy"}, status_code=503)
+            return JSONResponse({"detail": LIBRARY_BUSY_DETAIL}, status_code=503)
         raise HTTPException(status_code=code, detail=f"detail {code}")
 
     @app.get("/config403/{detail}")

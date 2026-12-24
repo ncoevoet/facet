@@ -10,7 +10,7 @@
 
 ### 1. 选择安装方式
 
-Docker 是 Windows、macOS 和 Linux 上最快捷的途径；原生安装则适合不想使用容器的用户。
+Docker 是 Windows、Linux 和 Intel Mac 上最快捷的途径；原生安装则适合 Apple Silicon Mac，以及不想使用容器的用户。
 [我该选哪种安装方式？](INSTALLATION.md#我该选哪种安装方式)中有对比表。
 
 使用容器时有两点容易出错：

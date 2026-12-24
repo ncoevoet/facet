@@ -11,6 +11,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from api.addons import addons_enabled, get_addon
 from api.agent import tokens
 from api.auth import (
     EDITION_PASSWORD_KEY, CurrentUser, _edition_refusal, _is_open_install, decode_access_token,
@@ -69,9 +70,10 @@ def _require_local_on_open_install(request: Request, user: CurrentUser = Depends
                 else OPEN_INSTALL_LOCAL_OR_EDITION_DETAIL))
 
 
-router = APIRouter(prefix="/api/mcp", tags=["mcp"],
-                   dependencies=[Depends(_require_enabled), Depends(_refuse_agent_token),
-                                 Depends(_require_local_on_open_install)])
+# In this order, on every route that manages tokens or shows what one can be minted for (``GET /api/addons``).
+TOKEN_ROUTE_GATES = (Depends(_require_enabled), Depends(_refuse_agent_token), Depends(_require_local_on_open_install))
+
+router = APIRouter(prefix="/api/mcp", tags=["mcp"], dependencies=[*TOKEN_ROUTE_GATES])
 
 
 def _granted_level(user: CurrentUser, requested: str) -> str:
@@ -125,24 +127,33 @@ def _shared_principal_scope(user: CurrentUser) -> Optional[int]:
     responses={
         401: {"description": "Authentication required."},
         403: {"description": "The session may not hold the requested level, an agent credential was used, or the install is open and the request is not local."},
-        404: {"description": "The agent endpoint is disabled (viewer.mcp.enabled)."},
+        404: {"description": "The agent endpoint is disabled (viewer.mcp.enabled), or `addon_id` names no usable add-on."},
         412: {"description": "The owner already has the maximum number of live tokens."},
     },
 )
 def create_token(body: McpTokenCreate, user: CurrentUser = Depends(require_human_session)):
-    """Mint a token. The plaintext is in this response and nowhere else, ever."""
+    """Mint a token. The plaintext is in this response and nowhere else, ever.
+
+    With ``addon_id`` the token is that add-on's: it stops at the tools the manifest's permissions name, and
+    is `readonly` unless one of them writes.
+    """
     principal = tokens.session_principal(user.user_id)
     if not principal or (tokens.install_mode() == 'multi' and get_user_config(principal) is None):
         raise HTTPException(status_code=401, detail="Authentication required")
-    level = _granted_level(user, body.level)
+    addon = None if body.addon_id is None else get_addon(body.addon_id)
+    if body.addon_id is not None and addon is None:
+        raise HTTPException(status_code=404, detail=(
+            "No usable add-on has this id" if addons_enabled() else "Add-ons are disabled (addons.enabled)"))
+    level = _granted_level(user, body.level if addon is None or addon.writes else 'readonly')
     try:
         row, plaintext = tokens.mint(principal, body.name, level, tokens.session_level(user),
-                                     tokens.MAX_LIVE_TOKENS_PER_USER)
+                                     tokens.MAX_LIVE_TOKENS_PER_USER, addon_id=addon.id if addon else None,
+                                     addon_permissions=addon.permissions if addon else ())
     except tokens.TokenLimitReached:
         raise HTTPException(
             status_code=412,
             detail=f"At most {tokens.MAX_LIVE_TOKENS_PER_USER} live tokens per user; revoke one first")
-    logger.info("MCP token %d minted (level %s)", row['id'], level)
+    logger.info("MCP token %d minted (level %s, add-on %s)", row['id'], level, addon.id if addon else '-')
     return {**row, 'token': plaintext}
 
 

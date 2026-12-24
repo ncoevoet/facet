@@ -25,6 +25,7 @@ import { toIsoDateString } from '../../shared/utils/date-format';
 import { MatAutocompleteModule, MatAutocompleteSelectedEvent } from '@angular/material/autocomplete';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
+import { AlbumTagFiltersComponent } from './album-tag-filters.component';
 import { FilterOption, GalleryStore } from './gallery.store';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { FilterDisplayPipe } from '../../shared/pipes/filter-display.pipe';
@@ -36,7 +37,8 @@ import { AdditionalFilterDef } from '../../shared/models/filter-def.model';
 import { computeRangeFilterUpdate } from '../../shared/utils/range-filter';
 import { useCoarsePointerSignal } from '../../shared/utils/media-query';
 import { MOBILE_MIN_CARD_WIDTH_PX } from './gallery-rows.util';
-import { GalleryFilters, PERSON_FILTER_LIMIT, SEARCH_THRESHOLD_MAX, activeFilterUnits, countActiveFilters, filterUnit, hasZeroStarFilter, seededSearchThreshold, smartAlbumFilterJson } from './gallery-filters.util';
+import { FileTypeTokensPipe } from './file-type-tokens.pipe';
+import { FILE_TYPES, GalleryFilters, PERSON_FILTER_LIMIT, RAW_COMPANION_VALUES, SEARCH_THRESHOLD_MAX, activeFilterUnits, countActiveFilters, filterUnit, hasZeroStarFilter, seededSearchThreshold, smartAlbumFilterJson } from './gallery-filters.util';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
@@ -180,9 +182,9 @@ export const UNIT_PANEL: Record<string, string> = {
   score_presence: 'score_presence',
   person_id: 'persons', faces_need_names: 'persons',
   date_from: 'date', date_to: 'date', no_capture_date: 'date',
-  type: 'content', tag: 'content', keyword_branch: 'content', tag_groups: 'tag_rules',
+  type: 'content', tag: 'content', album_set: 'content', photographer: 'content', keyword_branch: 'content', tag_groups: 'tag_rules',
   composition_pattern: COMPOSITION_SECTION,
-  camera: 'equipment', lens: 'equipment',
+  camera: 'equipment', lens: 'equipment', file_type: 'equipment', raw_companion: 'equipment',
   review_status: 'refine', file_state: 'refine', favorites_only: 'refine', is_monochrome: 'refine', show_rejected: 'refine',
   blinks_only: 'refine', duplicates_only: 'refine', sequence_override: 'refine', manual_faces_need_review: 'refine',
   path_prefix: 'folder',
@@ -249,6 +251,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
     useFactory: () => ({ ...inject(MAT_TOOLTIP_DEFAULT_OPTIONS, { skipSelf: true }), touchGestures: 'off' }),
   }],
   imports: [
+    AlbumTagFiltersComponent,
     ContextHelpComponent,
     MarkTonePipe,
     SectionOpenPipe,
@@ -274,6 +277,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
     MatDatepickerModule,
     MatDialogModule,
     TranslatePipe,
+    FileTypeTokensPipe,
     FilterDisplayPipe,
     CountSuffixPipe,
     TagGroupsComponent, KeywordCatalogComponent, KeywordTreeComponent,
@@ -594,17 +598,31 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
                 </mat-select>
               </mat-form-field>
             }
-            @if (tagOptions().length) {
+            @if (tagOptions().length || albumTagOptions().length) {
               <mat-form-field subscriptSizing="dynamic" class="w-full">
-                <mat-label>{{ I18N.gallery.tag | translate }}</mat-label>
+                <mat-label>{{ (store.selectedTagIsAlbumTag() ? I18N.album_tags.label : I18N.gallery.tag) | translate }}</mat-label>
                 <mat-select [value]="store.filters().tag" (selectionChange)="store.updateFilter('tag', $event.value)">
                   <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
-                  @for (t of tagOptions(); track t.value) {
-                    <mat-option [value]="t.value">{{ t.value }} {{ t.count | countSuffix }}</mat-option>
+                  <!-- Declared after "All": the arrow keys follow the place of this template, not of its outlets. -->
+                  <ng-template #tagList let-options>
+                    @for (t of options; track t.value) {
+                      <mat-option [value]="t.value">{{ t.value }} {{ t.count | countSuffix }}</mat-option>
+                    }
+                  </ng-template>
+                  @if (albumTagOptions().length) {
+                    <mat-optgroup data-testid="album-tag-group" [label]="I18N.album_tags.group | translate">
+                      <ng-container [ngTemplateOutlet]="tagList" [ngTemplateOutletContext]="{ $implicit: albumTagOptions() }" />
+                    </mat-optgroup>
+                    <mat-optgroup data-testid="content-tag-group" [label]="I18N.album_tags.content_group | translate">
+                      <ng-container [ngTemplateOutlet]="tagList" [ngTemplateOutletContext]="{ $implicit: tagOptions() }" />
+                    </mat-optgroup>
+                  } @else {
+                    <ng-container [ngTemplateOutlet]="tagList" [ngTemplateOutletContext]="{ $implicit: tagOptions() }" />
                   }
                 </mat-select>
               </mat-form-field>
             }
+            <app-album-tag-filters />
             <app-keyword-catalog />
             <app-keyword-tree />
           </div>
@@ -745,8 +763,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
       }
           }
           @case ('equipment') {
-      <!-- Equipment -->
-      @if (cameraOptions().length || lensOptions().length) {
+      <!-- Equipment (always shown: the file-type filters need no library data) -->
         @let openEquipment = sectionStates() | sectionOpen:'equipment':true:activeView();
         <mat-expansion-panel class="!mb-1" [expanded]="openEquipment"
                              (opened)="onSectionToggle('equipment', true)"
@@ -784,9 +801,29 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
                 </mat-select>
               </mat-form-field>
             }
+            <mat-form-field subscriptSizing="dynamic" class="w-full" data-test="file-type-filter">
+              <mat-label [appHelpTip]="I18N.gallery.sidebar.metric_help.file_type | translate">{{ I18N.gallery.file_type | translate }}</mat-label>
+              <mat-select multiple [value]="store.filters().file_type | fileTypeTokens" aria-describedby="metric-help-file_type"
+                          [placeholder]="I18N.gallery.all | translate"
+                          (selectionChange)="store.updateFilter('file_type', $event.value.join(','))">
+                @for (t of fileTypes; track t) {
+                  <mat-option [value]="t">{{ ('gallery.file_types.' + t) | translate }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <span class="sr-only" id="metric-help-file_type">{{ I18N.gallery.sidebar.metric_help.file_type | translate }}</span>
+            <mat-form-field subscriptSizing="dynamic" class="w-full" data-test="raw-companion-filter">
+              <mat-label [appHelpTip]="I18N.gallery.sidebar.metric_help.raw_companion | translate">{{ I18N.gallery.raw_companion | translate }}</mat-label>
+              <mat-select [value]="store.filters().raw_companion" aria-describedby="metric-help-raw_companion" (selectionChange)="store.updateFilter('raw_companion', $event.value)">
+                <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
+                @for (v of rawCompanionValues; track v) {
+                  <mat-option [value]="v">{{ ('gallery.raw_companions.' + v) | translate }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <span class="sr-only" id="metric-help-raw_companion">{{ I18N.gallery.sidebar.metric_help.raw_companion | translate }}</span>
           </div>
         </mat-expansion-panel>
-      }
           }
           @case ('refine') { <ng-container [ngTemplateOutlet]="reviewSettings" /> }
           <!-- Ratings render inside the Review settings above. -->
@@ -1234,7 +1271,13 @@ export class GalleryFilterSidebarComponent {
 
   readonly typeOptions = computed(() => this.withSelected(
     this.store.shownTypes().map(({ id, count }) => ({ value: id, count })), this.store.filters().type));
-  readonly tagOptions = computed(() => this.withSelected(this.store.shownTags(), this.store.filters().tag));
+  readonly albumTagOptions = computed(() => this.withSelected(
+    this.store.shownAlbumTags(), this.store.selectedTagIsAlbumTag() ? this.store.filters().tag : ''));
+  /** A chosen album tag stays in its own group: the content tags must not list it a second time. */
+  readonly tagOptions = computed(() => {
+    const { tag } = this.store.filters();
+    return this.withSelected(this.store.shownTags(), this.albumTagOptions().some(t => t.value === tag) ? '' : tag);
+  });
   readonly cameraOptions = computed(() => this.withSelected(this.store.shownCameras(), this.store.filters().camera));
   readonly lensOptions = computed(() => this.withSelected(this.store.shownLenses(), this.store.filters().lens));
   readonly patternOptions = computed(() => this.withSelected(this.store.shownPatterns(), this.store.filters().composition_pattern));
@@ -1289,6 +1332,8 @@ export class GalleryFilterSidebarComponent {
 
   // Quality tiers (on-the-fly, derived server-side from aggregate thresholds).
   readonly qualityTiers = ['excellent', 'good', 'fair', 'poor'] as const;
+  readonly fileTypes = FILE_TYPES;
+  readonly rawCompanionValues = RAW_COMPANION_VALUES;
 
   // Representative swatch colour per hue bucket (mid-hue, full saturation).
   readonly hueSwatches: Record<string, string> = {

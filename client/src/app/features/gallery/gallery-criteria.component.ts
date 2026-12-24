@@ -2,6 +2,7 @@ import { AlbumRuleValuePipe } from './album-rule-value.pipe';
 import { closeDetailsOnEscape } from '../../shared/utils/overlays';
 import { parseTagQuery, TAG_QUERY_GROUPS } from './tag-query.util';
 import { parseScorePresence } from './score-presence.util';
+import { albumTagLabel } from './album-tag-groups.util';
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, input, signal, TemplateRef, viewChild, viewChildren } from '@angular/core';
 import { NavigationEnd, Router } from '@angular/router';
@@ -22,7 +23,7 @@ import { isUnavailableKey, unavailableSet } from '../../shared/utils/unavailable
 import { formatCaptureDate } from '../../shared/utils/date-format';
 import { GalleryAlbumRulesComponent } from './gallery-album-rules.component';
 import { GalleryVisit, GalleryVisitHistoryService } from './gallery-visit-history.service';
-import { DEFAULT_FILTERS, filterUnit, hasZeroStarFilter } from './gallery-filters.util';
+import { DEFAULT_FILTERS, fileTypeLabels, filterUnit, hasZeroStarFilter } from './gallery-filters.util';
 import { galleryFilterLabel } from './gallery-filter-label.pipe';
 import { sortLabelKey } from '../../shared/utils/sort-label';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
@@ -402,7 +403,11 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
     }
 
     // Simple string/select filters
-    if (f.tag) chips.push({ id: 'tag', labelKey: 'gallery.tag', value: f.tag, clearKeys: ['tag'] });
+    if (f.tag) {
+      chips.push({ id: 'tag', labelKey: this.store.selectedTagIsAlbumTag() ? I18N.album_tags.label : I18N.gallery.tag, value: f.tag, clearKeys: ['tag'] });
+    }
+    if (f.album_set) chips.push({ id: 'album_set', labelKey: I18N.album_tags.set_label, value: albumTagLabel(f.album_set), clearKeys: ['album_set'] });
+    if (f.photographer) chips.push({ id: 'photographer', labelKey: I18N.album_tags.photographer_label, value: albumTagLabel(f.photographer), clearKeys: ['photographer'] });
     if (f.keyword_branch) chips.push({ id: 'keyword_branch', labelKey: I18N.keyword_hierarchy.title,
       value: f.keyword_branch, clearKeys: ['keyword_branch'] });
     if (f.tag_groups) {
@@ -418,6 +423,8 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
     if (f.quality_tier) chips.push({ id: 'quality_tier', labelKey: 'gallery.quality_tier', value: this.i18n.t('gallery.quality_tiers.' + f.quality_tier), clearKeys: ['quality_tier'] });
     if (f.color_temp) chips.push({ id: 'color_temp', labelKey: 'gallery.color_temp', value: this.i18n.t('gallery.color_temps.' + f.color_temp), clearKeys: ['color_temp'] });
     if (f.hue_bucket) chips.push({ id: 'hue_bucket', labelKey: 'gallery.hue', value: this.i18n.t('gallery.hue_buckets.' + f.hue_bucket), clearKeys: ['hue_bucket'] });
+    if (f.file_type) chips.push({ id: 'file_type', labelKey: 'gallery.file_type', value: fileTypeLabels(f.file_type, key => this.i18n.t(key)), clearKeys: ['file_type'] });
+    if (f.raw_companion) chips.push({ id: 'raw_companion', labelKey: 'gallery.raw_companion', value: this.i18n.t('gallery.raw_companions.' + f.raw_companion), clearKeys: ['raw_companion'] });
     if (f.path_prefix) chips.push({ id: 'path_prefix', labelKey: 'folders.title', value: folderDisplayName(f.path_prefix), clearKeys: ['path_prefix'] });
 
     // Person filter — one chip per selected person

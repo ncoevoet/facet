@@ -217,10 +217,11 @@ class TestReadTools:
     @pytest.mark.parametrize("given", (
         {"min_iso": 200.0}, {"max_iso": "200"}, {"min_star_rating": 4.0}, {"min_rating": 4.0}, {"min_face_count": 3.0},
         {"min_score": 7}, {"min_score": "7.5"}, {"is_monochrome": "true"}, {"is_silhouette": "yes"},
-        {"color_temp": "warm"}, {"quality_tier": "excellent"}, {"no_capture_date": None, "date_from": "2026:06:01"},
+        {"color_temp": "warm"}, {"quality_tier": "excellent"},
+        {"file_type": "raw, JPEG", "raw_companion": "yes"}, {"no_capture_date": None, "date_from": "2026:06:01"},
         {"gps_lat": 0, "gps_lng": 0, "gps_radius_km": 5}), ids=str)
     def test_a_filter_finds_its_photo_however_its_value_is_written(self, agent_app, photos, given):
-        agent_db("UPDATE photos SET star_rating = 4, face_count = 3, is_silhouette = 1, color_temp = 'warm', "
+        agent_db("UPDATE photos SET star_rating = 4, face_count = 3, is_silhouette = 1, color_temp = 'warm', raw_companion = 'a.arw', "
                  "date_taken = '2026:06:01 10:00:00', gps_latitude = 0, gps_longitude = 0 WHERE path = ?", ROWS[0]["path"])
         env = agent_app("open")
         found = env.call(env.token(env.login()), "search_photos", {
@@ -306,6 +307,29 @@ class TestReadTools:
         assert names(env.call(alice, "filter_options", {"kind": "categories"})) == {"Été", "Hiver"}
         assert names(env.call(alice, "filter_options",
                               {"kind": "categories", "query": "été"})) == {"Été"}
+
+    def test_filter_options_tags_lists_the_album_tags(self, agent_app, seed_photos_prefix):
+        photo = AGENT_DIR + "vocab/fair.jpg"
+        seed_photos_prefix(AGENT_DIR + "vocab/", [{"path": photo}])
+        for tag in ("zz/fair/opening", "photographer[zz]", "zzboat"):
+            agent_db("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES (?, ?, 'user')", photo, tag)
+        agent_db("INSERT INTO album_tags (tag) VALUES ('zz/fair/opening'), ('photographer[zz]')")
+        try:
+            env = agent_app("multi")
+            alice = env.token(env.login("alice"), "readonly")
+
+            def listed(**args):
+                result = env.call(alice, "filter_options", {"kind": "tags", **args})
+                assert result["ok"] is True, result
+                return [row[0] for row in result["data"]["tags"]], result["data"]["album_tags"]
+
+            assert listed() == (["zzboat"], [["photographer[zz]", 1], ["zz/fair/opening", 1]])
+            assert listed(query="OPENING") == ([], [["zz/fair/opening", 1]])
+            assert listed(query="1") == ([], [])  # a count is not a name
+            found = env.call(alice, "search_photos", {"filters": {"tag": "zz/fair/opening"}})
+            assert found["data"]["total"] == 1
+        finally:
+            agent_db("DELETE FROM album_tags WHERE tag IN ('zz/fair/opening', 'photographer[zz]')")
 
     def test_row_cap_truncates(self, agent_app, seed_photos_prefix):
         env = agent_app("open", max_rows=100)
@@ -452,6 +476,26 @@ class TestFieldsAndDefaultRows:
         semantic = env.call(token, "semantic_search", {
             "query": "sunset", "scope": "text", "fields": ["leading_lines_score"]})["data"]["rows"][0]
         assert semantic["leading_lines_score"] == 4.5
+
+    def test_fields_carry_camera_time_and_offset(self, agent_app, photos):
+        from api.database import get_db
+        with get_db() as conn, conn:
+            date = conn.execute("SELECT date_taken FROM photos WHERE path=?", (AGENT_DIR + "a.jpg",)).fetchone()[0]
+        row = self.call_a(agent_app("open"), fields=["date_taken_camera", "time_correction", "time_correction_seconds", "date_manually_set"])
+        assert (row["date_taken_camera"], row["time_correction"], row["time_correction_seconds"]) == (date, None, None)
+        with get_db() as conn, conn:
+            conn.execute("UPDATE photos SET date_taken='2024:12:20 21:03:10', date_manually_set=1 WHERE path=?",
+                         (AGENT_DIR + "a.jpg",))
+            conn.execute("INSERT OR REPLACE INTO photo_camera_dates(photo_path, camera_date) VALUES (?, ?)",
+                         (AGENT_DIR + "a.jpg", "2024:12:20 21:00:10"))
+        try:
+            row = self.call_a(agent_app("open"), fields=["date_taken_camera", "time_correction", "time_correction_seconds"])
+            assert (row["date_taken"], row["date_taken_camera"], row["time_correction"], row["time_correction_seconds"]) == (
+                "2024:12:20 21:03:10", "2024:12:20 21:00:10", "+3m", 180)
+        finally:
+            with get_db() as conn, conn:
+                conn.execute("UPDATE photos SET date_taken=?, date_manually_set=0 WHERE path=?", (date, AGENT_DIR + "a.jpg"))
+                conn.execute("DELETE FROM photo_camera_dates WHERE photo_path=?", (AGENT_DIR + "a.jpg",))
 
     def test_row_keys_are_accepted_as_no_ops(self, agent_app, photos):
         row = self.call_a(agent_app("open"), fields=["aggregate", "tags", "caption", "camera_model"])

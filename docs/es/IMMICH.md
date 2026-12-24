@@ -164,7 +164,7 @@ Dos raíces, dos pares:
 ]
 ```
 
-El marcador de posición de fábrica (`{"facet_prefix": "", "immich_prefix": ""}`) deja las rutas sin cambios. Eso solo funciona si Facet e Immich ven rutas absolutas idénticas, En Docker lo consigues montando la biblioteca en la misma ruta en ambos contenedores.
+El marcador de posición de fábrica (`{"facet_prefix": "", "immich_prefix": ""}`) deja las rutas sin cambios. Eso solo funciona si Facet e Immich ven rutas absolutas idénticas. En Docker lo consigues montando la biblioteca en la misma ruta en ambos contenedores.
 
 Para encontrar el valor real, abre una foto en Immich y pulsa `i` para el panel de información. Compara su ruta de archivo con la ruta que Facet muestra para esa misma foto.
 

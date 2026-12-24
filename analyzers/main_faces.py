@@ -1,4 +1,4 @@
-"""Which faces decide a photo's eyes-open value, and the result of a photo without faces.
+"""Which faces decide a photo's eyes-open value, and the results without a usable face.
 
 A passer-by in the background must not decide which frame of a burst is the best one, so
 only the *main* faces count: those at least ``MAIN_FACE_MIN_HEIGHT`` times as tall as the
@@ -33,3 +33,19 @@ def no_faces_result(max_confidence=0):
         'is_group_portrait': 0, 'max_face_confidence': max_confidence,
         'face_details': []
     }
+
+
+def unknown_faces_result():
+    """Faces UNKNOWN (not absent): every value is NULL, never a measured zero.
+
+    ``face_details`` None tells the save to keep the stored faces (an empty list
+    would delete them); the count and the per-face metrics are None so the scorer
+    reads them as neutral instead of "no face / no face quality / not blinking".
+    """
+    return dict.fromkeys(no_faces_result())
+
+
+def face_frame_ratio(face_res, width, height):
+    """The share of the frame the faces of an ``analyze_faces`` result cover, None when they are unknown."""
+    area = face_res.get('face_area', 0)
+    return None if area is None else area / (width * height)

@@ -132,9 +132,21 @@ class PhotoMetadata(BaseModel):
     gps_latitude: Optional[float] = None
     gps_longitude: Optional[float] = None
     date_manually_set: CoercedInt = None
+    # The camera's own capture time and the hand correction, corrected - camera, as text
+    # (``+3m``, ``-9h41m``) and in seconds (db/camera_dates.py). Not corrected:
+    # date_taken_camera = date_taken and both corrections are null. Corrected: date_taken is
+    # the corrected time; date_taken_camera is null when the camera time was never recorded
+    # (a correction older than the record). A photo with date_manually_set 0 counts as
+    # corrected when its date_taken is an earlier correction that was read back from the file.
+    # All local walltimes, zone unknown.
+    date_taken_camera: Optional[str] = None
+    time_correction: Optional[str] = None
+    time_correction_seconds: Optional[int] = None
     gps_manually_set: CoercedInt = None
     dominant_hue: Optional[float] = None
     color_temp: Optional[str] = None
+    # Same-stem RAW beside a JPEG/HEIF: its file name, '' = none, NULL = unknown.
+    raw_companion: Optional[str] = None  # the file name; 'yes' in place of it with several accounts
     form_symmetry: Optional[float] = None
     form_balance: Optional[float] = None
     form_edge_entropy: Optional[float] = None
@@ -156,6 +168,7 @@ class PhotoMetadata(BaseModel):
     date_formatted: Optional[str] = None
     tags_list: list[str] = []
     manual_tags: list[str] = []
+    album_tags: list[str] = []
     persons: list[PhotoPerson] = []
     unassigned_faces: CoercedInt = None
     top_picks_score: Optional[float] = None
@@ -373,11 +386,16 @@ class GalleryParams(BaseModel):
     # Color facet (opt-in extraction, always-on filter)
     color_temp: str = ''        # warm | cool | neutral
     hue_bucket: str = ''        # red | orange | yellow | green | cyan | blue | purple | magenta
+    # File type from the path's extension: comma-separated jpeg | raw | heif | other.
+    file_type: str = ''
+    # Same-stem RAW beside a JPEG/HEIF: yes | no. NULL (unknown) matches neither.
+    raw_companion: str = ''
     # Quality tier (on-the-fly, derived from aggregate thresholds; no schema column)
     quality_tier: str = ''      # excellent | good | fair | poor
     min_aggregate: str = ''
     is_silhouette: str = ''
     require_tags: str = ''
+    album_tags: str = ''        # comma list; a photo must carry every one (album pull-downs: set, photographer)
     exclude_tags: str = ''
     exclude_art: str = ''
     top_picks_filter: str = ''

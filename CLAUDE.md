@@ -33,7 +33,7 @@ Checklists for recurring multi-file changes — consult before starting:
 | Pattern | When to use |
 |---------|-------------|
 | [`new-metric-checklist.md`](.claude/patterns/new-metric-checklist.md) | Adding a new scoring metric (schema, scorer, config validator, API, client) |
-| [`i18n-sync.md`](.claude/patterns/i18n-sync.md) | Adding or renaming user-facing strings across all 7 languages |
+| [`i18n-sync.md`](.claude/patterns/i18n-sync.md) | Adding or renaming user-facing strings across all 9 languages |
 | [`vlm-model-change-checklist.md`](.claude/patterns/vlm-model-change-checklist.md) | Adding/upgrading/renaming/removing a VLM tagging or caption model (config, loaders, all routing sites, docs) |
 | [`panorama-detection.md`](.claude/patterns/panorama-detection.md) | Touching panorama detection, the sequence override table, or any "pending correction" surface |
 | [`test-fixtures.md`](.claude/patterns/test-fixtures.md) | Writing a test that needs photo rows — schema, the shared seeder, wire types, BLOBs, sequence sets |
@@ -62,7 +62,7 @@ every session are repeated below.
 # Scan / score a directory (auto multi-pass, VRAM auto-detection)
 python facet.py /path/to/photos
 
-# Run the viewer (FastAPI + Angular on localhost:5000)
+# Run the viewer (FastAPI + Angular on localhost:5000); add --reload while you edit .py files
 python viewer.py
 
 # Recompute aggregates after a weight, category or scoring-context change
@@ -107,7 +107,7 @@ destructive endpoint's guard removed.
 
 ## Dependencies
 
-Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pillow`, `pillow-heif`, `imagehash`, `rawpy`, `fastapi`, `uvicorn`, `pyjwt`, `numpy`, `tqdm`, `exifread`, `insightface`, `scipy`, `scikit-learn`, `hdbscan`, `pyiqa`, `psutil`, `transformers>=5.3.0,<5.26`, `accelerate>=0.25.0`, `reverse_geocoder`, `tifffile`, `imagecodecs` (JPEG XL photos and previews of Lightroom Classic 13+ merged DNGs)
+Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pillow`, `pillow-heif`, `imagehash`, `rawpy`, `fastapi`, `uvicorn`, `pyjwt`, `numpy`, `tqdm`, `exifread`, `insightface`, `scipy`, `scikit-learn`, `hdbscan`, `pyiqa`, `psutil`, `transformers>=5.3.0,<5.26`, `accelerate>=0.25.0`, `jinja2>=3.1.6`, `reverse_geocoder`, `tifffile`, `imagecodecs` (JPEG XL photos and previews of Lightroom Classic 13+ merged DNGs)
 
 For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA; a user's own install, no Docker image contains them)
 
@@ -269,7 +269,15 @@ than a copy. The semantics you cannot read off a column name:
   them from a stored histogram — `NULL` means *unknown*, never *clean*, so the row
   carries no clipping badge and matches neither side of the gallery's clipping filter.
   Distinct from the binary `shadow_clipped`/`highlight_clipped` flags, which cover
-  luminance bands 0–30/225–255 and feed `exposure_score`.
+  luminance bands 0–29/225–255 and feed `exposure_score`.
+- **`raw_companion`** is the file name of a same-stem RAW beside a JPEG/HEIF row (the scan scored the
+  JPEG/HEIF and skipped that RAW): `''` = checked, none; `NULL` = unknown (never checked, folder
+  unreachable) or not a JPEG/HEIF row, matching neither side of the gallery filter. Derived from
+  disk, so it lives on `photos`: every scan of the folder updates it (`_record_scan_raw_companions`
+  writes the existing rows that differ, the upsert writes new ones), and `--backfill-raw-companions`
+  fills an existing library. A folder that cannot be listed, or lists without the photo itself (an
+  empty mount point), never writes `''`. See `utils/file_types.py`.
+  In multi-user mode the photo payload says `'yes'` instead of the name (`RAW_COMPANION_PRESENCE_SELECT`), and a share link gets no `raw_companion` and cannot filter by it.
 - **Thumbnails live in `photo_thumbnails`** (`db/thumbnails.py`). Read them with `get_thumbnail` or
   `thumbnail_sql()`, write them with `save_thumbnails`, after the photo row and never with `REPLACE`:
   triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`
@@ -289,7 +297,8 @@ than a copy. The semantics you cannot read off a column name:
   (the gallery's date-ascending page, bracket and panorama candidate reads, panorama
   signatures) and `idx_burst_members` (the burst feed's count and the similar feed's
   unscoped lone-frame pass; an album or date scope reads rows) and `idx_file_size` (the size check of every
-  scan) exist for that; their column lists in `db/schema.py` are the contract, and a
+  scan) and `idx_gallery_raw_companion` (its RAW companion check, and the gallery filter) exist for
+  that; their column lists in `db/schema.py` are the contract, and a
   test plans each production SELECT (skipped below the SQLite floor: 3.31.1, or 3.41.2 for
   the panorama read). A new library-wide read must be covered
   by one of them or justify itself. Face clustering deliberately has no covering index (a
@@ -332,7 +341,7 @@ as what it means rather than what it is silently rewrites the wire.
 
 Lookup and side tables: `photo_thumbnails`, `photo_tags`, `faces`, `persons`, `albums`, `album_photos`,
 `album_client_picks`, `photo_scoring_overrides`, `photo_sequence_overrides`,
-`photo_metadata_edits` (database-local per-account review edit clocks and XMP source receipts; scanner receipts are not copied into viewer databases), `photo_manual_tags`, `photo_stacks` and `photo_stack_members` (an account's private manual stacks: one cover and ordered members per stack, never rewritten by a rescan), `stack_suggestion_dismissals` (an account's skipped stack suggestions: one row per member of the skipped group, matched against the group's exact scoped membership so a skip lifts when the group gains or loses a photo; kept with the photo by the delete and path-update triggers, never exported), `immich_stack_links`, `immich_stack_receipts` and `immich_stack_send_claims` (the durable Immich stack pairing and its per-operation write receipts and admission claims), `saved_places` and `recent_places` (a viewer editor's private named pins and last-assigned points), `photo_file_state` (a photo whose file Facet trashed or moved, or that was marked missing: hidden from the default gallery and culling, row kept so its decisions keep training My Taste; a scan that finds the file again clears it), `panorama_run_cache` (derived data, rebuilt by one panorama pass, not
+`photo_metadata_edits` (database-local per-account review edit clocks and XMP source receipts; scanner receipts are not copied into viewer databases), `photo_manual_tags`, `album_tags` (one row per manual tag marked as organisation, library-wide, merged additively into viewer databases), `photo_annotations` (plugin-written overlay payloads, one JSON row per photo and source, validated by `db/annotations.py`; kept with the photo by FK cascade plus delete and path-update triggers, merged into viewer exports), `photo_camera_dates` (the camera's own capture time of a hand-corrected photo; delete and path-update triggers; an incremental viewer export replaces the viewer's row with the source's when the viewer's photo has no correction, and otherwise only fills a missing one), `photo_date_corrections` (the hand corrections a photo no longer has, filled by a trigger on `photos` and merged additively into viewer exports, together with the source's present corrections; a date in it is never recorded as a camera time), `photo_stacks` and `photo_stack_members` (an account's private manual stacks: one cover and ordered members per stack, never rewritten by a rescan), `stack_suggestion_dismissals` (an account's skipped stack suggestions: one row per member of the skipped group, matched against the group's exact scoped membership so a skip lifts when the group gains or loses a photo; kept with the photo by the delete and path-update triggers, never exported), `immich_stack_links`, `immich_stack_receipts` and `immich_stack_send_claims` (the durable Immich stack pairing and its per-operation write receipts and admission claims), `saved_places` and `recent_places` (a viewer editor's private named pins and last-assigned points), `photo_file_state` (a photo whose file Facet trashed or moved, or that was marked missing: hidden from the default gallery and culling, row kept so its decisions keep training My Taste; a scan that finds the file again clears it), `panorama_run_cache` (derived data, rebuilt by one panorama pass, not
 merged or exported), `embedding_cache_revision` (derived singleton revision row kept current by triggers on `photos`; see NumPy fallback cache), `location_names`, `comparisons`, `learned_scores`, `weight_optimization_runs`,
 `weight_config_snapshots`, `recommendation_history`, `user_preferences`, `scan_runs`,
 `scan_failures`, `iqa_declined`, `stats_cache`, `organization_history` (the viewer's capped per-account undo
@@ -423,6 +432,13 @@ only what reading those two will NOT tell you.
   viewer-DB export (`db/maintenance.py`) and `--extract-gps` / `--rescan-gps`; and
   `photos.date_manually_set`, set by `POST /api/photos/capture_date/apply`, cleared by
   `DELETE /api/photo/capture_date` and honoured by the same two upserts and the viewer-DB export.
+  The camera's own time of a corrected photo lives in the `photo_camera_dates` side table
+  (`db/camera_dates.py`): written before the first correction, never by a later one (a rescan
+  only fills a missing row); the correction is derived on read, never stored, so a history undo
+  cannot leave it stale. **Write metadata to file** can put a correction in the file, so an
+  uncorrected photo's file date may be one it had before: **any writer that stores a file's date in
+  `date_taken` must pass it through `dates_after_reset` first**, and any reader showing the camera
+  time goes through `capture_records` / `row_capture_times`, never `date_manually_set` alone.
   `photos.date_added` is kept across rescans too, though nobody sets it by hand: the scanner
   stamps it on insert and both upserts only ever fill it (`DATE_ADDED_KEEP_SET`).
   `photos.qrealign_score` is kept by `_photos_upsert` alone, and only when Q-ReAlign was not planned for the
@@ -439,13 +455,15 @@ only what reading those two will NOT tell you.
 - **`photos.file_size` is what tells a scan that a file was edited or replaced** (`processing/edited_photos.py`).
   The scan drops the check for all files when a drive takes too long to tell the sizes (`SIZE_SECONDS_PER_FILE`).
   A file of another size is compared with its stored thumbnail: the same picture (a metadata write) only gets its
-  size stored, another one is scored again. So a new writer must not store the size of a file whose picture was not
+  size stored, another one is scored again, and a RAW of the same scene that lost more than 8 KB (`raw_is_cut_short`)
+  was cut by a copy that stopped: it keeps its larger stored size, which keeps a face extraction off it. So a new writer must not store the size of a file whose picture was not
   scored. One that stores the new thumbnail of such a file, like `POST /api/photos/refresh` and `--refresh-thumbnails`,
   asks `same_picture` first and stores `file_size = 0`, which tells the next scan to score it; `phash` stays, or the burst pass would leave the
   photo in a renumbered group. A new column derived from the
   picture that a rescan does not write belongs in `_FORGET_SQL`. Which photos a scan scores has no part in
   how names return to new faces: each caller of `replace_photo_faces` (full save, face pass, forced extraction) asks
-  `shows_another_picture` before the row is overwritten, and names go back by face embedding instead of by box if so.
+  `shows_another_picture` before the row is overwritten, and names, refused suggestions
+  and the chosen picture of a person go back by face embedding instead of by box if so.
   A full save whose face pass failed keeps the faces of the old picture beside the new size and thumbnail, so it clears
   their boxes (`forget_face_places`): a detected face without a box is always compared by embedding.
 - **A photo with a `photo_file_state` row is gone** (trashed, moved or missing): its row stays for
@@ -515,6 +533,8 @@ only what reading those two will NOT tell you.
   an SMB-mounted DB directory would each believe they hold it (the acquire warns once on such a
   mount; NFS between Linux clients is fine). The mutex is the OS lock, not the file's existence,
   so a leftover file can never wedge a later job.
+  Holding it also keeps a Windows PC or Mac on mains power awake (`utils/keep_awake.py`), so a process that only
+  waits, like watch mode, must not hold it.
 - **Auto-retrain arms on a counter but fires on idle.** Crossing `auto_retrain.threshold` starts
   an idle timer that each later action pushes back, so the write never lands mid-rating-burst
   where it would contend with the user's own saves.

@@ -240,7 +240,8 @@
     "folder": "Dossier",
     "copy_folder": "Copier le chemin du dossier",
     "artist": "Artiste",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Écrire les métadonnées dans le fichier",
@@ -1515,7 +1516,9 @@
         "star_rating_range": "Votre note en étoiles (0–5).",
         "quality_tier": "Niveau de qualité dérivé du score agrégé : excellent, bon, moyen ou faible.",
         "color_temp": "Dominante colorée globale de la photo : chaude, froide ou neutre.",
-        "hue_bucket": "Teinte dominante de la photo, regroupée en huit familles de couleurs."
+        "hue_bucket": "Teinte dominante de la photo, regroupée en huit familles de couleurs.",
+        "file_type": "Le format du fichier, lu depuis son extension. Choisissez-en plusieurs pour afficher l'un ou l'autre.",
+        "raw_companion": "Photos JPEG et HEIF accompagnées d'un RAW du même nom dans le même dossier (l'analyse ne note que le JPEG/HEIF et ignore ce RAW). Les photos pas encore vérifiées ne correspondent à aucun choix tant que leur dossier n'est pas réanalysé ou que --backfill-raw-companions n'a pas été lancé."
       },
       "count_scope": "Signification des nombres",
       "count_scope_options": "Les nombres pour appareil, objectif, étiquette, personne, composition et couleur indiquent la fréquence des photos dans votre bibliothèque accessible. Ils ne sont pas restreints par la recherche, le dossier, l’album ou les autres filtres actuels.",
@@ -1599,6 +1602,18 @@
       "warm": "Chaude",
       "cool": "Froide",
       "neutral": "Neutre"
+    },
+    "file_type": "Type de fichier",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Autre"
+    },
+    "raw_companion": "Avec RAW associé",
+    "raw_companions": {
+      "yes": "Oui",
+      "no": "Non"
     },
     "hue": "Teinte",
     "hue_buckets": {
@@ -2376,6 +2391,7 @@
     "find_more_merge_all": "Tout fusionner",
     "find_more_merge_named_title": "Fusionner {name} ?",
     "find_more_merge_named_message": "Les {count} visages de {name} passent à {target}, et {name} est supprimé. Une fusion ne peut pas être annulée.",
+    "find_more_merge_takes_name_message": "Les {count} visages de {name} passent ici, et cette personne prend le nom {name}. Une fusion ne peut pas être annulée.",
     "find_more_merge_error": "Impossible de fusionner le groupe",
     "find_more_none_closest": "Aucun visage ne ressemble à {name} (le plus proche : {percent} %).",
     "find_more_try_loose": "Essayer Large",
@@ -3423,6 +3439,8 @@
     "load_failed": "Impossible de charger les photos de la carte. Déplacez ou zoomez pour réessayer."
   },
   "photo_detail": {
+    "actual_pixels": "Zoomer aux pixels réels (1:1)",
+    "file_shown": "Fichier affiché",
     "retry_face_boxes": "Réessayer de charger les cadres de visages",
     "retry_object_boxes": "Réessayer de charger les cadres d’objets",
     "copy_image": "Copier l’image",
@@ -3641,6 +3659,20 @@
     "error": "Impossible de modifier le mot-clé. Vérifiez-le et réessayez.",
     "already_present": "Ce tag est déjà sur la photo."
   },
+  "album_tags": {
+    "group": "Tags d'album",
+    "content_group": "Tags de contenu",
+    "label": "Tag d'album",
+    "set_label": "Partie",
+    "photographer_label": "Photographe",
+    "mark_hint": "Sert à organiser les albums (événement, partie, photographe). S'applique à ce tag sur toutes les photos et le retire de la page photo.",
+    "mark_preview": "« {tag} » devient un tag d'album sur toutes les photos qui le portent.",
+    "unmark_preview": "« {tag} » n'est plus un tag d'album et s'affiche de nouveau comme un tag normal.",
+    "mark_only": "Changer seulement la marque",
+    "mark_updated": "Marque de tag d'album mise à jour",
+    "ai_name": "Ce nom est aussi un tag automatique qui dit ce que montrent les photos : il ne peut pas être un tag d'album. Rien n'a été modifié. Choisissez un autre nom.",
+    "added": "Ajouté comme tag d'album. Les tags d'album ne sont pas affichés ici."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "Catégorie de notation",
@@ -3746,7 +3778,11 @@
   "undo": {
     "action": "Annuler",
     "restored": "Action annulée",
-    "restore_failed": "Annulation impossible"
+    "restore_failed": "Annulation impossible",
+    "history_undone": "Annulé : {kind} · Photos : {count}",
+    "history_redone": "Rétabli : {kind} · Photos : {count}",
+    "history_nothing_to_undo": "Rien à annuler dans l’historique",
+    "history_nothing_to_redo": "Rien à rétablir dans l’historique"
   },
   "cull": {
     "file_preview": {
@@ -3850,7 +3886,9 @@
     "key_reserved": "Cette touche est réservée",
     "stack": "Empiler les photos sélectionnées (édition uniquement)",
     "quick_stack": "Empiler rapidement la sélection (les piles existantes ouvrent l’éditeur)",
-    "undo": "Annuler (tant que la barre Annuler est affichée)",
+    "actual_pixels": "Zoomer aux pixels réels, ou revenir à la vue ajustée",
+    "undo": "Annuler (l’action de la barre Annuler ou une décision de tri dont le compte à rebours est en cours, sinon la dernière modification de l’historique)",
+    "redo": "Rétablir la dernière modification annulée depuis l’historique",
     "unassigned": "Non attribué",
     "stack_hint": "Empiler les photos ({key})",
     "keymap_title": "Personnaliser les raccourcis"
@@ -4049,6 +4087,8 @@
       "remove_tags": "Tags retirés",
       "restore_weight_snapshot": "Pondérations restaurées",
       "set_caption": "Légende définie",
+      "set_annotations": "Surcouche enregistrée",
+      "clear_annotations": "Surcouche retirée",
       "set_favorite": "Favoris modifiés",
       "set_rating": "Notation",
       "set_rejected": "Rejet",
@@ -4106,7 +4146,7 @@
     "use_file": "Utiliser la date du fichier",
     "preview": "Aperçu",
     "apply": "Appliquer la correction ({count})",
-    "hint": "Décale l’heure locale de l’appareil, sans déduire le fuseau ni l’heure d’été. Les originaux ne changent que lors d’un export explicite des métadonnées.",
+    "hint": "Décale l’heure de prise de vue ; l’heure de l’appareil est conservée à côté de la correction. Sans déduire le fuseau ni l’heure d’été. Les originaux ne changent que lors d’un export explicite des métadonnées.",
     "mode_shift": "Décaler de",
     "mode_exact": "Heure exacte",
     "mode": "Mode de correction",
@@ -4128,7 +4168,13 @@
     "reference": "Photo de référence :",
     "exact_label_set": "Date et heure de prise de vue",
     "invalid_set": "Saisissez une date et une heure valides ; sélectionnez au plus 1000 photos.",
-    "summary_set": "Définir à {amount} les photos sans date de prise de vue ; les photos datées gardent la leur"
+    "summary_set": "Définir à {amount} les photos sans date de prise de vue ; les photos datées gardent la leur",
+    "corrected_time": "Heure corrigée",
+    "camera_time": "Heure de l’appareil",
+    "camera_time_unknown": "non enregistrée",
+    "offset_tooltip": "Correction appliquée à l’heure de l’appareil",
+    "already_corrected": "{count} photos ont déjà une heure corrigée : le décalage s’y ajoute.",
+    "already_corrected_one": "1 photo a déjà une heure corrigée : le décalage s’y ajoute."
   },
   "organization_history": {
     "title": "Historique des modifications",
@@ -4159,7 +4205,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pile de photos",
     "limits_title": "Ce que l’historique peut restaurer",
-    "limits": "Jusqu’à 50 entrées récentes pour ce compte. Les champs de tri, le lieu, la date de prise de vue et les piles manuelles sont pris en charge. Les étiquettes manuelles, exports et déplacements de fichiers ne sont pas annulés ici. L’annulation immédiate est distincte et limitée à son instantané.",
+    "limits": "Jusqu’à 50 entrées récentes pour ce compte. Les champs de tri, le lieu, la date de prise de vue et les piles manuelles sont pris en charge. Les étiquettes manuelles, exports et déplacements de fichiers ne sont pas annulés ici.",
     "reload": "Recharger l’historique",
     "preview_action": "Restaurer…",
     "restore_preview": "Remet cette photo à ses valeurs précédentes. Si elle a changé depuis, rien n’est restauré.",
@@ -4532,5 +4578,17 @@
     "waiting": "Une autre tâche de Facet utilise la bibliothèque. La mise à niveau commencera quand elle sera terminée.",
     "no_space": "Il n'y a pas assez d'espace disque libre à côté de la base de données. Libérez de l'espace : Facet réessaie toutes les 30 secondes. Le journal indique la quantité nécessaire.",
     "failed": "La mise à niveau a échoué. Facet réessaie toutes les 30 secondes. Le journal indique la cause."
+  },
+  "photo_annotations": {
+    "title": "Annotations",
+    "show": "Afficher les annotations",
+    "hide": "Masquer les annotations",
+    "retry": "Réessayer de charger les annotations",
+    "other_shape": "Créées pour une image d'un autre format : elles ne sont pas dessinées sur cette photo.",
+    "shown_count": "{shown} sur {total} affichées",
+    "show_scores": "Afficher les scores",
+    "show_members": "Afficher les membres",
+    "score": "Score",
+    "reset": "Revenir aux valeurs par défaut du plugin"
   }
 }

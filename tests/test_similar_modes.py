@@ -142,9 +142,9 @@ def _colour_photo(conn, path, blob, monochrome=0):
 
 def _colour(conn, min_similarity=0.0):
     source = dict(conn.execute("SELECT * FROM photos WHERE path = 'src.jpg'").fetchone())
-    results, message = gallery._find_similar_color(
-        conn, source, 'src.jpg', min_similarity, '1=1', [])
-    assert message is None
+    results, total, message = gallery._find_similar_color(
+        conn, source, 'src.jpg', min_similarity, '1=1', [], 0, 500, 'x')
+    assert message is None and total == len(results)
     return [(r['path'], r['similarity']) for r in results]
 
 

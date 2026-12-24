@@ -4,6 +4,88 @@
  */
 
 export interface paths {
+    "/api/addons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Addons
+         * @description The usable add-ons, and the folders whose manifest was refused with the reason.
+         */
+        get: operations["list_addons_api_addons_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/album_tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Api List Album Tags
+         * @description Every album tag with the number of photos the caller can see that carry it.
+         *
+         *     Counts leave out photos whose file is gone. A caller who may see nothing gets
+         *     no names at all; the others see only tags on photos they can see. On a
+         *     single-user install an editor also sees a marked tag no photo carries (count 0),
+         *     so it can be unmarked; with several users that name could come from somebody
+         *     else's photos, so it is left out. Sorted by tag, which groups ``group/event/part`` paths.
+         */
+        get: operations["api_list_album_tags_api_album_tags_get"];
+        /**
+         * Api Mark Album Tag
+         * @description Mark a tag as an album tag (organisation, not content). Idempotent.
+         *
+         *     ``409`` when the name is also an AI tag of the library: that name says what photos show.
+         */
+        put: operations["api_mark_album_tag_api_album_tags_put"];
+        post?: never;
+        /**
+         * Api Unmark Album Tag
+         * @description Turn an album tag back into an ordinary (content) tag. The photo rows are kept.
+         */
+        delete: operations["api_unmark_album_tag_api_album_tags_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/album_tags/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Api Album Tag Facets
+         * @description Album tags inside one gallery view, with how many of its photos carry each.
+         *
+         *     Takes the gallery's own query string (album, folder, hide toggles, semantic search...)
+         *     and counts what the gallery counts (``GET /api/photos/count``), so an option's count is
+         *     what choosing it alone shows. An ``album_tags`` parameter is ignored: every set and
+         *     photographer stays listed, with its own count, while one is chosen. A tag every photo of
+         *     the view carries (the event itself) is still returned; the client decides whether to show it.
+         */
+        get: operations["api_album_tag_facets_api_album_tags_facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/albums": {
         parameters: {
             query?: never;
@@ -38,6 +120,10 @@ export interface paths {
         /**
          * Get Album
          * @description Get album details with photo count.
+         *
+         *     ``include_digest`` adds ``digest``, which changes with the album, its members or its
+         *     clients' picks: give it back as ``expected_digest`` to delete exactly the album that
+         *     was read. It reads every member, so ask for it only then.
          */
         get: operations["get_album_api_albums__album_id__get"];
         /**
@@ -54,6 +140,9 @@ export interface paths {
          *     album alone would leave every member permanently stamped with its
          *     scoring context. Clear only the overrides this album set (``source =
          *     'album:<id>'``) before dropping the album's own rows.
+         *
+         *     With ``expected_digest`` (see ``GET /api/albums/{album_id}``) an album that changed
+         *     since it was read answers 409 and stays.
          */
         delete: operations["delete_album_api_albums__album_id__delete"];
         options?: never;
@@ -2761,6 +2850,9 @@ export interface paths {
         /**
          * Create Token
          * @description Mint a token. The plaintext is in this response and nowhere else, ever.
+         *
+         *     With ``addon_id`` the token is that add-on's: it stops at the tools the manifest's permissions name, and
+         *     is `readonly` unless one of them writes.
          */
         post: operations["create_token_api_mcp_tokens_post"];
         delete?: never;
@@ -3059,6 +3151,8 @@ export interface paths {
         /**
          * Merge Persons Json
          * @description Merge source person into target person (JSON body).
+         *
+         *     ``expected_source`` / ``expected_target``: 409, and nothing merged, when that person changed since.
          */
         post: operations["merge_persons_json_api_persons_merge_post"];
         delete?: never;
@@ -3186,6 +3280,8 @@ export interface paths {
         /**
          * Delete Person
          * @description Delete a person and unassign all their faces.
+         *
+         *     ``expected``: 409, and nothing deleted, when the person changed since.
          */
         post: operations["delete_person_api_persons__person_id__delete_post"];
         delete?: never;
@@ -3297,9 +3393,10 @@ export interface paths {
          * @description Get a single photo by path (same shape as gallery items). Async.
          *
          *     A request carrying a share ``token`` never receives ``manual_tags`` (they
-         *     are private annotations), whether or not the caller also holds an edition
-         *     session. The token is advisory here, only ever narrowing the response; the
-         *     shared-album list is the primary share surface.
+         *     are private annotations) nor how the capture time was corrected, whether or
+         *     not the caller also holds an edition session. The token is advisory here,
+         *     only ever narrowing the response; the shared-album list is the primary share
+         *     surface.
          */
         get: operations["api_photo_api_photo_get"];
         put?: never;
@@ -3368,6 +3465,34 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photo/annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Photo Annotations
+         * @description Every source's annotations for one photo (or ``source``'s only); empty for a photo the caller cannot see.
+         */
+        get: operations["list_photo_annotations_api_photo_annotations_get"];
+        /**
+         * Put Photo Annotation
+         * @description Store (or replace) one source's annotations for a photo; 422 on a payload that fails validation.
+         */
+        put: operations["put_photo_annotation_api_photo_annotations_put"];
+        post?: never;
+        /**
+         * Delete Photo Annotation
+         * @description Remove one source's annotations from a photo (the plugin can write them again).
+         */
+        delete: operations["delete_photo_annotation_api_photo_annotations_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -6006,6 +6131,9 @@ export interface paths {
          *     convert. The loupe in Scenes/Culling uses this so it degrades to the embedded
          *     thumbnail rather than going blank.
          *
+         *     ``variant=raw`` shows the RAW beside the photo instead, under the same rule
+         *     as its download: 404 when there is none or this account may not see it.
+         *
          *     ``sequence_kind`` rides along on the visibility query rather than costing a
          *     second round trip: it selects how a RAW renders (see
          *     ``utils.image_loading.renders_faithfully``).
@@ -6134,6 +6262,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddonItem */
+        AddonItem: {
+            /** Id */
+            id: string;
+            /** Ignored Keys */
+            ignored_keys: string[];
+            /** Name */
+            name: string;
+            /** Permissions */
+            permissions: ("photos.read" | "gps.write")[];
+            /** Version */
+            version: string;
+        };
+        /** AddonList */
+        AddonList: {
+            /** Addons */
+            addons: components["schemas"]["AddonItem"][];
+            /** Refused */
+            refused: components["schemas"]["RefusedAddon"][];
+        };
         /** AiEdit */
         AiEdit: {
             /** Created At */
@@ -6297,6 +6445,35 @@ export interface components {
         AlbumScoringContextRequest: {
             /** Scoring Context */
             scoring_context: string;
+        };
+        /** AlbumTagCount */
+        AlbumTagCount: {
+            /** Count */
+            count: number;
+            /** Tag */
+            tag: string;
+        };
+        /** AlbumTagListResponse */
+        AlbumTagListResponse: {
+            /** Tags */
+            tags: components["schemas"]["AlbumTagCount"][];
+        };
+        /**
+         * AlbumTagRequest
+         * @description One tag to mark or unmark. Normalized server-side (422 when invalid).
+         */
+        AlbumTagRequest: {
+            /** Tag */
+            tag: string;
+        };
+        /** AlbumTagResponse */
+        AlbumTagResponse: {
+            /** Changed */
+            changed: boolean;
+            /** Success */
+            success: boolean;
+            /** Tag */
+            tag: string;
         };
         /** AssignAllFacesRequest */
         AssignAllFacesRequest: {
@@ -6757,7 +6934,7 @@ export interface components {
             success: boolean;
             /**
              * Undo Entry Id
-             * @description Revision-protected review Undo receipt for a changed single-photo Reject.
+             * @description Organization history entry this write recorded, to revert as its Undo. Absent when nothing changed or the write needed several entries.
              */
             undo_entry_id?: number | null;
         };
@@ -6938,6 +7115,11 @@ export interface components {
         };
         /** CaptureDatePreview */
         CaptureDatePreview: {
+            /**
+             * Already Corrected
+             * @default 0
+             */
+            already_corrected?: number;
             /** Changed */
             changed: number;
             /** Preview Token */
@@ -6974,15 +7156,32 @@ export interface components {
             date_manually_set?: number;
             /** Date Taken */
             date_taken: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
         };
         /** CaptureDateSample */
         CaptureDateSample: {
+            /**
+             * Already Corrected
+             * @default false
+             */
+            already_corrected?: boolean;
+            /** Camera Date */
+            camera_date?: string | null;
             /** New Date */
             new_date: string;
             /** Old Date */
             old_date: string | null;
             /** Path */
             path: string;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
         };
         /**
          * CategoryOverrideResponse
@@ -7533,6 +7732,10 @@ export interface components {
             /** Person Ids */
             person_ids: number[];
         };
+        /** DeletePersonRequest */
+        DeletePersonRequest: {
+            expected?: components["schemas"]["ExpectedPerson"] | null;
+        };
         /** DeletePlaceResponse */
         DeletePlaceResponse: {
             /** Success */
@@ -7569,6 +7772,18 @@ export interface components {
         EmbedMetadataRequest: {
             /** Path */
             path: string;
+        };
+        /**
+         * ExpectedPerson
+         * @description A person as the caller last read them; when they changed since, the write answers 409.
+         */
+        ExpectedPerson: {
+            /** Faces Digest */
+            faces_digest: string;
+            /** Is Hidden */
+            is_hidden: boolean;
+            /** Name */
+            name: string | null;
         };
         /** ExportApplyRequest */
         ExportApplyRequest: {
@@ -7673,11 +7888,8 @@ export interface components {
              * @enum {string}
              */
             review_authority?: "file" | "logical";
-            /**
-             * Review Decision
-             * @enum {string}
-             */
-            review_decision: "kept" | "rejected" | "undecided";
+            /** Review Decision */
+            review_decision: ("kept" | "rejected" | "undecided") | null;
             /**
              * Review Scope
              * @enum {string}
@@ -7688,9 +7900,9 @@ export interface components {
             /** Tags */
             tags: string[];
             /** Xmp Label */
-            xmp_label: string;
+            xmp_label: string | null;
             /** Xmp Rating */
-            xmp_rating: number;
+            xmp_rating: number | null;
         };
         /** ExportPreviewItem */
         ExportPreviewItem: {
@@ -8743,6 +8955,11 @@ export interface components {
         /** ManualTagResponse */
         ManualTagResponse: {
             /**
+             * Album Tag
+             * @default false
+             */
+            album_tag?: boolean;
+            /**
              * Skipped Existing
              * @default false
              */
@@ -8921,6 +9138,11 @@ export interface components {
         /** McpTokenCreate */
         McpTokenCreate: {
             /**
+             * Addon Id
+             * @description Mint it for this add-on, held to its manifest's permissions.
+             */
+            addon_id?: string | null;
+            /**
              * Level
              * @default readonly
              * @enum {string}
@@ -8934,6 +9156,10 @@ export interface components {
          * @description The one response that carries the plaintext token.
          */
         McpTokenCreated: {
+            /** Addon Id */
+            addon_id?: string | null;
+            /** Addon Permissions */
+            addon_permissions?: string[] | null;
             /** Created At */
             created_at: string;
             /** Id */
@@ -8965,6 +9191,10 @@ export interface components {
          *     ``revoked`` is int-typed because SQLite has no boolean: the wire carries 0/1.
          */
         McpTokenItem: {
+            /** Addon Id */
+            addon_id?: string | null;
+            /** Addon Permissions */
+            addon_permissions?: string[] | null;
             /** Created At */
             created_at: string;
             /** Id */
@@ -9275,6 +9505,15 @@ export interface components {
             /** Merges */
             merges: components["schemas"]["MergeRequest"][];
         };
+        /** MergeOneRequest */
+        MergeOneRequest: {
+            expected_source?: components["schemas"]["ExpectedPerson"] | null;
+            expected_target?: components["schemas"]["ExpectedPerson"] | null;
+            /** Source Id */
+            source_id: number;
+            /** Target Id */
+            target_id: number;
+        };
         /** MergeRequest */
         MergeRequest: {
             /** Source Id */
@@ -9364,6 +9603,11 @@ export interface components {
              * @enum {string}
              */
             kind: "gps" | "date" | "review" | "stack" | "logical_review";
+            /**
+             * Origin
+             * @enum {string}
+             */
+            origin: "action" | "undo" | "redo";
             /** Part */
             part: number;
             /** Parts */
@@ -9387,6 +9631,11 @@ export interface components {
         OrganizationRevert: {
             /** Changed */
             changed: number;
+            /**
+             * Paths
+             * @description The restored photos; a visible member for each grouped photo.
+             */
+            paths: string[];
         };
         /** OverrideCategoryBody */
         OverrideCategoryBody: {
@@ -9583,6 +9832,11 @@ export interface components {
             aggregate?: number | null;
             /** Ai Edit Of */
             ai_edit_of?: string | null;
+            /**
+             * Album Tags
+             * @default []
+             */
+            album_tags?: string[];
             /** Artist */
             artist?: string | null;
             assessment_states?: components["schemas"]["PhotoAssessmentStates"] | null;
@@ -9626,6 +9880,8 @@ export interface components {
             date_manually_set?: number | null;
             /** Date Taken */
             date_taken?: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
             /** Deqa Score */
             deqa_score?: number | null;
             /** Dominant Hue */
@@ -9759,6 +10015,8 @@ export interface components {
             qrealign_score?: number | null;
             /** Quality Score */
             quality_score?: number | null;
+            /** Raw Companion */
+            raw_companion?: string | null;
             /** Sequence Ev Offset */
             sequence_ev_offset?: number | null;
             /** Sequence Group Id */
@@ -9800,6 +10058,10 @@ export interface components {
             tags_list?: string[];
             /** Tech Sharpness */
             tech_sharpness?: number | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
             /** Top Picks Score */
             top_picks_score?: number | null;
             /** Topiq Score */
@@ -9820,6 +10082,50 @@ export interface components {
             is_smart: boolean;
             /** Name */
             name: string;
+        };
+        /**
+         * PhotoAnnotation
+         * @description One source's overlay for a photo. ``payload`` is the stored v1 JSON object
+         *     (see ``db.annotations``), which the photo page draws over the photo.
+         */
+        PhotoAnnotation: {
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Source */
+            source: string;
+        };
+        /** PhotoAnnotationDelete */
+        PhotoAnnotationDelete: {
+            /** Removed */
+            removed: boolean;
+            /** Success */
+            success: boolean;
+        };
+        /**
+         * PhotoAnnotationPut
+         * @description One source's overlay for one photo, replacing any earlier row of that source.
+         */
+        PhotoAnnotationPut: {
+            /** Path */
+            path: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Source */
+            source: string;
+        };
+        /** PhotoAnnotationSaved */
+        PhotoAnnotationSaved: {
+            /** Success */
+            success: boolean;
+        };
+        /** PhotoAnnotationsResponse */
+        PhotoAnnotationsResponse: {
+            /** Annotations */
+            annotations: components["schemas"]["PhotoAnnotation"][];
         };
         /**
          * PhotoAssessmentStates
@@ -10486,6 +10792,13 @@ export interface components {
             /** Viewer Job Id */
             viewer_job_id?: string | null;
         };
+        /** RefusedAddon */
+        RefusedAddon: {
+            /** Folder */
+            folder: string;
+            /** Reason */
+            reason: string;
+        };
         /** RejectMergeRequest */
         RejectMergeRequest: {
             /** Person1 Id */
@@ -11098,6 +11411,11 @@ export interface components {
             aggregate?: number | null;
             /** Ai Edit Of */
             ai_edit_of?: string | null;
+            /**
+             * Album Tags
+             * @default []
+             */
+            album_tags?: string[];
             /** Artist */
             artist?: string | null;
             /** Asset Id */
@@ -11142,6 +11460,8 @@ export interface components {
             date_manually_set?: number | null;
             /** Date Taken */
             date_taken?: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
             /** Deqa Score */
             deqa_score?: number | null;
             /** Dominant Hue */
@@ -11272,6 +11592,8 @@ export interface components {
             qrealign_score?: number | null;
             /** Quality Score */
             quality_score?: number | null;
+            /** Raw Companion */
+            raw_companion?: string | null;
             /** Sequence Ev Offset */
             sequence_ev_offset?: number | null;
             /** Sequence Group Id */
@@ -11313,6 +11635,10 @@ export interface components {
             tags_list?: string[];
             /** Tech Sharpness */
             tech_sharpness?: number | null;
+            /** Time Correction */
+            time_correction?: string | null;
+            /** Time Correction Seconds */
+            time_correction_seconds?: number | null;
             /** Top Picks Score */
             top_picks_score?: number | null;
             /** Topiq Score */
@@ -12347,6 +12673,153 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_addons_api_addons_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddonList"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An agent credential was used, or the install is open and the request is not local. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Add-ons (addons.enabled) or the agent endpoint (viewer.mcp.enabled) are disabled. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_list_album_tags_api_album_tags_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumTagListResponse"];
+                };
+            };
+        };
+    };
+    api_mark_album_tag_api_album_tags_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlbumTagRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumTagResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_unmark_album_tag_api_album_tags_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlbumTagRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumTagResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_album_tag_facets_api_album_tags_facets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlbumTagListResponse"];
+                };
+            };
+        };
+    };
     list_albums_api_albums_get: {
         parameters: {
             query?: {
@@ -12417,7 +12890,9 @@ export interface operations {
     };
     get_album_api_albums__album_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_digest?: boolean;
+            };
             header?: never;
             path: {
                 album_id: number;
@@ -12483,7 +12958,9 @@ export interface operations {
     };
     delete_album_api_albums__album_id__delete: {
         parameters: {
-            query?: never;
+            query?: {
+                expected_digest?: string | null;
+            };
             header?: never;
             path: {
                 album_id: number;
@@ -16507,7 +16984,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The agent endpoint is disabled (viewer.mcp.enabled). */
+            /** @description The agent endpoint is disabled (viewer.mcp.enabled), or `addon_id` names no usable add-on. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -17012,7 +17489,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MergeRequest"];
+                "application/json": components["schemas"]["MergeOneRequest"];
             };
         };
         responses: {
@@ -17209,7 +17686,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DeletePersonRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -17367,7 +17848,7 @@ export interface operations {
         parameters: {
             query: {
                 path: string;
-                /** @description Share token: hides the owner's manual tags */
+                /** @description Share token: hides the owner's manual tags and capture-time correction */
                 token?: string | null;
             };
             header?: never;
@@ -17479,6 +17960,103 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoAlbum"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_photo_annotations_api_photo_annotations_get: {
+        parameters: {
+            query: {
+                path: string;
+                source?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoAnnotationsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_photo_annotation_api_photo_annotations_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhotoAnnotationPut"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoAnnotationSaved"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_photo_annotation_api_photo_annotations_delete: {
+        parameters: {
+            query: {
+                path: string;
+                source: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoAnnotationDelete"];
                 };
             };
             /** @description Validation Error */
@@ -21523,6 +22101,8 @@ export interface operations {
             query: {
                 path: string;
                 fallback?: string;
+                /** @description 'raw': the RAW beside a photo of another format, as Facet shows a RAW */
+                variant?: "raw" | null;
             };
             header?: never;
             path?: never;

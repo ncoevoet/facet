@@ -14,13 +14,20 @@ mechanism that actually bypasses the captured reference.
 """
 
 import contextlib
+import copy
+import gc
 import importlib
 import importlib.util
+import inspect
 import json
 import os
+import shutil
 import sqlite3
 import sys
 import tempfile
+import time
+import typing
+import warnings
 
 # Point ``DB_PATH`` at a per-session tmp file BEFORE any project module is
 # imported. ``db.connection.DEFAULT_DB_PATH`` and every ``from db import
@@ -58,10 +65,12 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from api import create_app  # noqa: E402
+from api.change_token import close_change_token_sentinels  # noqa: E402
 from api.auth import (  # noqa: E402
     CurrentUser, get_optional_user, require_authenticated,
     require_edition, require_superadmin,
 )
+from api.read_pool import close_read_pool  # noqa: E402
 from db.schema import init_database  # noqa: E402
 from db.thumbnails import save_thumbnails  # noqa: E402
 from tests._sharding import SHARD_ENV, file_seconds, files_of_other_shards  # noqa: E402
@@ -88,6 +97,60 @@ def _import_batch_processor_without_torch():
 
 
 _import_batch_processor_without_torch()
+
+
+def _classes(annotation):
+    """The classes inside a type annotation."""
+    args = typing.get_args(annotation)
+    if not args:
+        return (annotation,) if isinstance(annotation, type) else ()
+    return tuple(found for arg in args for found in _classes(arg))
+
+
+def _build_tools_once():
+    """Most of ``create_app`` is the MCP SDK building an argument model and a schema for each assistant
+    tool. Build them once per process for each signature; every app's tool still calls its own function."""
+    from mcp.server.mcpserver.tools.base import Tool
+    build, built = Tool.from_function.__func__, {}
+
+    def from_function(cls, fn, name=None, **options):
+        signature = inspect.signature(fn)
+        # The classes beside the text: two models of one name read the same there.
+        key = (fn.__code__, fn.__name__, fn.__doc__, name, str(signature), repr(options),
+               tuple(found for p in signature.parameters.values() for found in _classes(p.annotation)))
+        if key not in built:
+            built[key] = build(cls, fn, name=name, **options)
+        return built[key].model_copy(update={"fn": fn, "parameters": copy.deepcopy(built[key].parameters)})
+
+    Tool.from_function = classmethod(from_function)
+
+
+with contextlib.suppress(ImportError):  # without the ``mcp`` package the app has no tools
+    _build_tools_once()
+
+
+def remove_test_directory(directory):
+    """Delete a folder made for a test database. A file still held (Windows) gets one more try;
+    a folder that stays is reported and does not fail the run."""
+    close_read_pool()
+    close_change_token_sentinels()
+    for last in (False, True):
+        gc.collect()  # closes the connections nothing refers to any more
+        try:
+            shutil.rmtree(directory)
+            return
+        except FileNotFoundError:
+            return
+        except OSError as ex:
+            if last:
+                warnings.warn(f"Could not remove the test database folder {directory}: {ex}")
+            else:
+                time.sleep(1)
+
+
+def pytest_unconfigure(config):
+    remove_test_directory(_TEST_DB_DIRECTORY)
+
 
 init_database(_TEST_DB_FILE.name)
 # Create sqlite_stat1 now. Otherwise the first app a test starts on a non-empty photos
@@ -118,8 +181,6 @@ def wait_until(predicate, timeout=5.0, interval=0.05, message="condition not met
     CI runner and slow on a fast one. Raises AssertionError with ``message``
     when the deadline passes; returns the predicate's last value otherwise.
     """
-    import time
-
     deadline = time.monotonic() + timeout
     value = predicate()
     while not value and time.monotonic() < deadline:
@@ -155,7 +216,6 @@ def _reset_count_cache_and_change_token():
     would hold a file handle on a tmp DB the test is about to delete.
     """
     from api import config as api_config
-    from api.change_token import close_change_token_sentinels
     with api_config._count_cache_lock:
         api_config._count_cache.clear()
     yield
@@ -665,6 +725,16 @@ def shared_asset(album_id, token, path):
     return shared_asset_reference(album_id, token, row_id, path)
 
 
+def link_folder(link, target):
+    """Make ``link`` lead to the folder ``target``: a junction on Windows, where a symbolic link needs special rights."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
 def symlink_or_skip(link, target):
     """Create ``link`` -> ``target``, or skip where the platform will not allow it.
 
@@ -760,11 +830,27 @@ def intercept_internal_call(monkeypatch, handler):
     monkeypatch.setattr(InternalClient, "call", call)
 
 
+def second_writer_answers(monkeypatch, module, check):
+    """Wrap ``module.check``: at each call another connection asks for the write lock; its answers are in the list."""
+    original, answers = getattr(module, check), []
+
+    def checked(*args):
+        with contextlib.closing(sqlite3.connect(_TEST_DB_FILE.name, timeout=0)) as other:
+            try:
+                other.execute("BEGIN IMMEDIATE")
+                answers.append("free")
+            except sqlite3.OperationalError as ex:
+                answers.append(str(ex))
+        return original(*args)
+
+    monkeypatch.setattr(module, check, checked)
+    return answers
+
+
 @contextlib.contextmanager
 def serve_app(app, **config):
     """Run ``app`` under a live uvicorn on a free local port; yield the port, stop the server on exit."""
     import threading
-    import time
     import uvicorn
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, lifespan="off", **config))
     thread = threading.Thread(target=server.run, daemon=True)
@@ -1008,7 +1094,6 @@ def fake_tab(monkeypatch):
     Server pings are patched to 0.1 s so tab threads stay responsive and expiry /
     silence handling is observable without long sleeps.
     """
-    import time
     from api.agent import bridge
     monkeypatch.setattr(bridge, "PING_INTERVAL_S", 0.1)
     tabs = []

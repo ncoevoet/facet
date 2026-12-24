@@ -17,11 +17,14 @@ const translations = { capture_date: { title: 'Correct capture date',
   days: 'Days', hours: 'Hours', minutes: 'Minutes', seconds: 'Seconds', unit_d: 'd', unit_h: 'h', unit_min: 'min', unit_s: 's',
   quick: 'Quick adjust', summary_earlier: '{amount} earlier', summary_later: '{amount} later',
   exact_label: 'Correct date and time of the reference photo', reference: 'Reference photo:',
-  exact_label_set: 'Capture date and time', invalid_set: 'Enter a valid date and time.', summary_set: 'Set to {amount}' },
+  exact_label_set: 'Capture date and time', invalid_set: 'Enter a valid date and time.', summary_set: 'Set to {amount}',
+  camera_time: 'Camera time', camera_time_unknown: 'not recorded',
+  already_corrected: '{count} photos already have a corrected time: the shift adds to it.',
+  already_corrected_one: '1 photo already has a corrected time: the shift adds to it.' },
   gallery: { no_capture_date: 'No capture date' },
   ui: { buttons: { cancel: 'Cancel' } } };
 const preview = { changed: 1, skipped: 2, samples: [
-  { path: '/photo.jpg', old_date: '2024:01:01 00:00:00', new_date: '2023:12:31 23:58:30' },
+  { path: '/photo.jpg', old_date: '2024:01:01 00:00:00', new_date: '2023:12:31 23:58:30', camera_date: '2024:01:01 00:00:00', time_correction: '-1m30s', time_correction_seconds: -90 },
 ], preview_token: 'first-token' };
 
 describe('Capture-date dialog rendered controls and HTTP', () => {
@@ -134,16 +137,52 @@ describe('Capture-date dialog rendered controls and HTTP', () => {
     expect(request.request.body).toEqual({ photo_paths: ['/photo.jpg'], exclude: [], offset_seconds: -90 });
     expect(root.querySelector('[role="status"]')?.textContent).toContain('1 changed · 2 skipped');
     const headers = [...root.querySelectorAll('thead th')];
-    expect(headers.map(item => item.textContent?.trim())).toEqual(['Photo', 'Before', 'After']);
-    expect(headers.map(item => item.getAttribute('scope'))).toEqual(['col', 'col', 'col']);
+    expect(headers.map(item => item.textContent?.trim())).toEqual(['Photo', 'Camera time', 'Before', 'After']);
+    expect(headers.map(item => item.getAttribute('scope'))).toEqual(['col', 'col', 'col', 'col']);
     expect([...root.querySelectorAll('tbody td')].map(item => item.textContent?.trim())).toEqual([
-      '/photo.jpg', '2024:01:01 00:00:00', '2023:12:31 23:58:30',
+      '/photo.jpg', '2024:01:01 00:00:00', '2024:01:01 00:00:00', '2023:12:31 23:58:30(-1m30s)',
     ]);
     expect(applyButton().disabled).toBe(false);
     await type(unit('seconds'), '0');
     expect(root.querySelector('table')).toBeNull();
     expect(applyButton().disabled).toBe(true);
     await flushPreview();
+  });
+
+  it('says when a shift adds to photos that already carry a correction', async () => {
+    await create();
+    const status = root.querySelector('[role="status"]');
+    expect(status).not.toBeNull();
+    await flushPreview();
+    expect(root.querySelector('[data-already-corrected]')).toBeNull();
+    await type(unit('minutes'), '5'); await settle();
+    await flushPreview({ ...preview, already_corrected: 1 });
+    expect(root.querySelector('[data-already-corrected]')?.textContent?.trim())
+      .toBe('1 photo already has a corrected time: the shift adds to it.');
+    expect(root.querySelector('[role="status"]')).toBe(status);
+    expect(status!.contains(root.querySelector('[data-already-corrected]'))).toBe(true);
+    await type(unit('minutes'), '6'); await settle();
+    await flushPreview({ ...preview, already_corrected: 2 });
+    expect(root.querySelector('[data-already-corrected]')?.textContent?.trim())
+      .toBe('2 photos already have a corrected time: the shift adds to it.');
+  });
+
+  it('says nothing about adding when an exact time is typed for one photo', async () => {
+    await create(); await flushPreview();
+    (root.querySelector('[data-mode="exact"]') as HTMLButtonElement).click(); await settle();
+    await type(root.querySelector('[data-exact]') as HTMLInputElement, '2024-01-01T00:03:00'); await settle();
+    await flushPreview({ ...preview, already_corrected: 1 });
+    expect(root.querySelector('table')).not.toBeNull();
+    expect(root.querySelector('[data-already-corrected]')).toBeNull();
+  });
+
+  it('says a batch corrected from a reference photo adds to earlier corrections', async () => {
+    await create({ paths: ['/photo.jpg', '/b.jpg'], count: 2, reference: single.reference });
+    await flushPreview();
+    (root.querySelector('[data-mode="exact"]') as HTMLButtonElement).click(); await settle();
+    await type(root.querySelector('[data-exact]') as HTMLInputElement, '2024-01-01T00:03:00');
+    await flushPreview({ ...preview, already_corrected: 1 });
+    expect(root.querySelector('[data-already-corrected]')).not.toBeNull();
   });
 
   it('aborts a preview still in flight when the shift changes', async () => {
@@ -224,7 +263,7 @@ describe('Capture-date dialog rendered controls and HTTP', () => {
       samples: [{ path: '/photo.jpg', old_date: null, new_date: '2024:05:06 07:08:09' }] });
     expect(request.request.body).toEqual({ photo_paths: ['/photo.jpg'], exclude: [], set_date: '2024-05-06T07:08:09' });
     const cells = [...root.querySelectorAll('tbody td')].map(td => td.textContent?.trim());
-    expect(cells).toEqual(['/photo.jpg', 'No capture date', '2024:05:06 07:08:09']);
+    expect(cells).toEqual(['/photo.jpg', '—', 'No capture date', '2024:05:06 07:08:09']);
   });
 
   it.each([['a space', '2024-01-01 00:00:00'], ['a T', '2024-01-01T00:00:00']])(
@@ -279,10 +318,13 @@ describe('Capture-date dialog rendered controls and HTTP', () => {
     applyButton().click();
     const retry = http.expectOne('/api/photos/capture_date/apply');
     expect(retry.request.body).toEqual({ photo_paths: ['/photo.jpg'], exclude: [], offset_seconds: -90, preview_token: 'retry-token' });
-    retry.flush({ changed: 1 }); await settle();
-    expect(store.patchPhoto).toHaveBeenCalledWith('/photo.jpg', { date_taken: preview.samples[0].new_date, date_manually_set: 1 });
+    // The answer of Apply is what was stored, so its values count and not the preview's.
+    const kept = { date_taken_camera: '2024:01:01 09:00:00', time_correction: '+2h', time_correction_seconds: 7200 };
+    const { date_taken_camera, ...correction } = kept;
+    retry.flush({ ...preview, samples: [{ ...preview.samples[0], camera_date: date_taken_camera, ...correction }] }); await settle();
+    expect(store.patchPhoto).toHaveBeenCalledWith('/photo.jpg', { date_taken: preview.samples[0].new_date, date_manually_set: 1, ...kept });
     expect(store.refreshPaths).toHaveBeenCalledWith(null);
-    expect(dialog.close).toHaveBeenCalledWith({ date_taken: preview.samples[0].new_date, date_manually_set: 1 });
+    expect(dialog.close).toHaveBeenCalledWith({ date_taken: preview.samples[0].new_date, date_manually_set: 1, ...kept });
   });
 
   it('renders reset failure, restores controls and publishes only the successful reset retry', async () => {

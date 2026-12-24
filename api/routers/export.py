@@ -36,6 +36,7 @@ from api.auth import CurrentUser, require_edition
 from api.config import VIEWER_CONFIG, cull_allow_trash, get_all_scan_directories, invalidate_stats_cache
 from api.database import get_db
 from api.db_helpers import (
+    _label_scope,
     LIBRARY_BUSY_DETAIL,
     LIBRARY_BUSY_RETRY_AFTER_SECONDS,
     get_photos_from_clause,
@@ -81,7 +82,8 @@ def _export_preview_response(body, response, user_id):
             conn.execute('PRAGMA query_only=ON')
             conn.execute('BEGIN')
             return export_preview(conn, body, user_id)
-    except (MetadataPreconditionError, DefectiveExifToolError):
+    except (MetadataPreconditionError, DefectiveExifToolError) as ex:
+        logger.warning('Export preview refused: %s', ex)
         raise HTTPException(409, 'Metadata needs inspection or a supported ExifTool before export') from None
     except OSError:
         logger.exception('Export preview filesystem inspection failed')
@@ -263,7 +265,7 @@ def _fetch_rating_rows(conn, paths, user_id, *, include_metadata=True):
         rows = _fetch_file_rating_rows(conn, paths, user_id, include_metadata=include_metadata)
         if include_metadata:
             from api.logical_export import attach
-            attach(conn, rows, user_id)
+            attach(conn, rows, user_id, reviewed=True)
         return rows
 
 
@@ -302,7 +304,9 @@ def _fetch_file_rating_rows(conn, paths, user_id, *, include_metadata=True):
         return result
     from db.manual_tags import enrich_effective_tags, load_manual_tags_map
     from db.keyword_hierarchy import HierarchyError, load_hierarchy_map
+    from db.metadata_edits import reviewed_fields
     manual = load_manual_tags_map(conn, list(result))
+    reviewed = reviewed_fields(conn, rows, _label_scope(user_id))
     try:
         hierarchy = load_hierarchy_map(conn, list(result))
     except HierarchyError as exc:
@@ -310,6 +314,7 @@ def _fetch_file_rating_rows(conn, paths, user_id, *, include_metadata=True):
     for data in result.values():
         enrich_effective_tags(data, manual)
         data['hierarchy_paths'] = [item['exported_path'] for item in hierarchy.get(data['path'], [])]
+        data['reviewed_fields'] = sorted(reviewed[data['path']])  # a list: the preview signs the row as JSON
     return result
 
 
@@ -1053,7 +1058,7 @@ def _reject_state_map(conn, paths, user_id):
     )
     from api import logical_export
     states = {row['path']: dict(row) for row in rows}
-    logical_export.attach(conn, states, user_id)
+    logical_export.attach(conn, states, user_id, reviewed=False)
     return {path: bool(row['is_rejected']) for path, row in states.items()}
 
 
@@ -1084,6 +1089,32 @@ def _unique_dest(target_dir, filename):
     return next(c for c in _candidate_dests(target_dir, filename) if not os.path.exists(c))
 
 
+def _write_photo_metadata(path, user_id, action, **options):
+    """Write the metadata of one photo; ``action`` is the verb of the error text (write, embed)."""
+    if not path:
+        raise HTTPException(status_code=400, detail="path required")
+
+    with get_db() as conn:
+        rating_rows = _fetch_rating_rows(conn, [path], user_id)
+        regions_map = _fetch_regions_map(conn, list(rating_rows.keys()))
+
+    row = rating_rows.get(path)
+    if row is None:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    real_disk = resolve_photo_disk_path(path)
+    try:
+        return write_metadata(real_disk, _rating_from(row, regions_map), **options)
+    except MetadataPreconditionError as ex:
+        logger.warning("Metadata export refused: %s", ex)
+        raise HTTPException(status_code=412, detail="Existing metadata needs repair before exporting") from ex
+    except DefectiveExifToolError as ex:
+        raise HTTPException(status_code=412, detail=sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE) from ex
+    except (OSError, RuntimeError):
+        logger.exception("Failed to %s metadata for %s", action, path)
+        raise HTTPException(status_code=500, detail=f"Failed to {action} metadata")
+
+
 # --- Endpoints ---
 
 @router.post("/api/photo/export_xmp")
@@ -1098,30 +1129,7 @@ def api_export_xmp(
     darktable sidecar). When exiftool is present the sidecar is merged
     non-destructively regardless, so ``overwrite`` has no effect on that path.
     """
-    if not body.path:
-        raise HTTPException(status_code=400, detail="path required")
-
-    user_id = user.user_id
-    with get_db() as conn:
-        rating_rows = _fetch_rating_rows(conn, [body.path], user_id)
-        regions_map = _fetch_regions_map(conn, list(rating_rows.keys()))
-
-    row = rating_rows.get(body.path)
-    if row is None:
-        raise HTTPException(status_code=404, detail="File not found")
-
-    real_disk = resolve_photo_disk_path(body.path)
-    try:
-        result = write_metadata(real_disk, _rating_from(row, regions_map),
-                                overwrite=body.overwrite, embed_original=False)
-    except MetadataPreconditionError as ex:
-        raise HTTPException(status_code=412, detail="Existing metadata needs repair before exporting") from ex
-    except DefectiveExifToolError as ex:
-        raise HTTPException(status_code=412, detail=sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE) from ex
-    except (OSError, RuntimeError):
-        logger.exception("Failed to write metadata for %s", body.path)
-        raise HTTPException(status_code=500, detail="Failed to write metadata")
-    return result
+    return _write_photo_metadata(body.path, user.user_id, "write", overwrite=body.overwrite, embed_original=False)
 
 
 @router.post("/api/photo/embed_metadata")
@@ -1135,29 +1143,7 @@ def api_embed_metadata(
     image in-place for safe formats (JPEG/HEIC/TIFF/PNG/DNG) so the whole photo
     ecosystem sees the rating/keywords. Proprietary RAW is never modified.
     """
-    if not body.path:
-        raise HTTPException(status_code=400, detail="path required")
-
-    user_id = user.user_id
-    with get_db() as conn:
-        rating_rows = _fetch_rating_rows(conn, [body.path], user_id)
-        regions_map = _fetch_regions_map(conn, list(rating_rows.keys()))
-
-    row = rating_rows.get(body.path)
-    if row is None:
-        raise HTTPException(status_code=404, detail="File not found")
-
-    real_disk = resolve_photo_disk_path(body.path)
-    try:
-        result = write_metadata(real_disk, _rating_from(row, regions_map), embed_original=True)
-    except MetadataPreconditionError as ex:
-        raise HTTPException(status_code=412, detail="Existing metadata needs repair before exporting") from ex
-    except DefectiveExifToolError as ex:
-        raise HTTPException(status_code=412, detail=sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE) from ex
-    except (OSError, RuntimeError):
-        logger.exception("Failed to embed metadata for %s", body.path)
-        raise HTTPException(status_code=500, detail="Failed to embed metadata")
-    return result
+    return _write_photo_metadata(body.path, user.user_id, "embed", embed_original=True)
 
 
 @router.post("/api/export/sidecars")

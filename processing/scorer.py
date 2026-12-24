@@ -38,6 +38,7 @@ from db.person_carry_over import forget_face_places, replace_photo_faces
 from db.person_centroids import recompute_person_centroids
 from db.schema import FACES_UPSERT_SQL, IQA_SCAN_FINGERPRINT_SQL, face_upsert_row
 from db.scoring_overrides import get_photo_scoring_overrides
+from db.camera_dates import dates_after_reset, fill_camera_dates
 from db.tags import sync_photo_tags
 from db.thumbnails import get_thumbnail, save_thumbnails, thumbnail_sql
 from db.vec import sync_vec_batch
@@ -74,9 +75,12 @@ QREALIGN_KEEP_SET = (
 
 def _manual_override_set(c):
     """``SET`` fragment for column ``c``: a hand-set GPS or capture date survives a rescan, and
-    ``date_added`` is only ever filled."""
+    ``date_added`` is only ever filled and an unknown ``raw_companion`` (the folder could not be
+    listed) leaves the known one."""
     if c == 'date_added':
         return DATE_ADDED_KEEP_SET
+    if c == 'raw_companion':
+        return f"{c}=COALESCE(excluded.{c}, photos.{c})"
     if c in ('gps_latitude', 'gps_longitude'):
         return f"{c}=CASE WHEN photos.gps_manually_set=1 THEN photos.{c} ELSE excluded.{c} END"
     if c in ('date_taken', 'date_manually_set'):
@@ -116,7 +120,7 @@ _PARTIAL_CORE_COLUMNS = (
     'focal_length', 'focal_length_35mm', 'gps_latitude', 'gps_longitude',
     'file_size', 'exposure_compensation', 'flash', 'white_balance', 'metering_mode',
     'artist', 'copyright',
-    'phash', 'config_version',
+    'phash', 'config_version', 'raw_companion',
 )
 
 
@@ -1130,6 +1134,26 @@ _IQA_DECODE_WORKERS = min(4, os.cpu_count() or 1)
 _IQA_FETCH_CHUNK = 500
 
 
+def raw_measures(sharpness, color, histogram, composition, faces):
+    """The stored columns with the measured values before they are normalised.
+
+    NULL stands for "not measured": no subject box (never a made-up 5.0), or faces that are unknown.
+    """
+    def measured(value):
+        return None if value is None else float(value)
+
+    return {
+        'raw_sharpness_variance': float(sharpness['raw_variance']),
+        'raw_color_entropy': float(color['raw_entropy']),
+        'raw_eye_sharpness': measured(faces.get('raw_eye_sharpness', 0)),
+        'histogram_data': histogram['histogram_bytes'],
+        'histogram_spread': float(histogram['spread']),
+        'mean_luminance': float(histogram['mean_luminance']),
+        'histogram_bimodality': float(histogram['bimodality']),
+        'power_point_score': measured(composition['power_point_score']),
+    }
+
+
 def _decode_iqa_thumbnail(blob, null_cols):
     """Decode one stored thumbnail for the IQA pass.
 
@@ -1438,6 +1462,10 @@ class Facet:
                 "first run downloads them into pretrained_models/, so check the network "
                 "connection, or this OpenCV build lacks FaceDetectorYN/FaceRecognizerSF. "
                 "Stopping the scan: it would otherwise record every photo as having no faces.")
+        if not getattr(analyzer, 'available', True) and not getattr(analyzer, 'missing', False):
+            raise RuntimeError(
+                "InsightFace is installed but could not be loaded; the warning above says why. "
+                "Stopping the scan: it would otherwise save every photo without its faces.")
         if licensing.is_commercial() and self.aesthetic_head is None:
             self._commercial_aesthetic_scorer()
 
@@ -1829,7 +1857,8 @@ class Facet:
             face_res = self.face_analyzer.analyze_faces(img_cv)
 
             # 5. Composition with power points and leading lines
-            face_ratio = face_res.get('face_area', 0) / (img_h * img_w)
+            from analyzers.main_faces import face_frame_ratio
+            face_ratio = face_frame_ratio(face_res, img_w, img_h)
             comp_data = CompositionAnalyzer.get_placement_data(
                 face_res.get('bbox'), img_w, img_h, self.config, img_cv, cache=cache
             )
@@ -1843,14 +1872,13 @@ class Facet:
                 comp_data['vlm_explanation'] = vlm_comp_explanation
 
             isolation_bonus = 1.0
-            is_blink = 0
+            is_blink = face_res.get('is_blink', 0)
 
-            if face_res['face_count'] > 0:
+            if face_res['face_count']:
                 # isolation_bonus rewards 'Bokeh' (sharp subject vs blurry background)
                 # Reuse laplacian_variance from cache instead of recalculating
                 full_variance = cache.laplacian_variance
                 isolation_bonus = max(1.0, face_res['face_sharpness'] / (full_variance + 1))
-                is_blink = face_res.get('is_blink', 0)
 
             # 6. Get EXIF data first so we can use it in scoring
             exif_data = self.get_exif_data(metadata_source)
@@ -1942,16 +1970,7 @@ class Facet:
                 'aggregate': round(aggregate, 2),
                 # Raw data columns
                 'clip_embedding': clip_embedding,
-                'raw_sharpness_variance': float(sharpness_data['raw_variance']),
-                'histogram_data': histogram_data['histogram_bytes'],
-                'histogram_spread': float(histogram_data['spread']),
-                'mean_luminance': float(histogram_data['mean_luminance']),
-                'histogram_bimodality': float(histogram_data['bimodality']),
-                # None (no subject box) is stored as NULL, never as a made-up 5.0
-                'power_point_score': (None if comp_data['power_point_score'] is None
-                                      else float(comp_data['power_point_score'])),
-                'raw_color_entropy': float(color_data['raw_entropy']),
-                'raw_eye_sharpness': float(face_res.get('raw_eye_sharpness', 0)),
+                **raw_measures(sharpness_data, color_data, histogram_data, comp_data, face_res),
                 'config_version': self.config.version_hash,
                 # New columns for scoring improvements
                 'shadow_clipped': histogram_data.get('shadow_clipped', 0),
@@ -2998,6 +3017,20 @@ class Facet:
         clamp_exif_domains(exif_data)
         return _sanitize_exif_numeric(exif_data)
 
+    # {path: raw companion name | '' | None} the scan already listed from disk
+    # (facet._run_scan_pipeline sets it per scan); a save falls back to listing the folder.
+    raw_companion_hints = None
+
+    def raw_companions_for(self, paths):
+        """``{path: companion}`` for ``paths``: the scan's hints, else the folder listed once."""
+        from utils.file_types import find_raw_companions
+        hints = self.raw_companion_hints or {}
+        result = {p: hints[p] for p in paths if p in hints}
+        missing = [p for p in paths if p not in hints]
+        if missing:
+            result.update(find_raw_companions(missing))
+        return result
+
     def save_photos_batch(self, results):
         """
         Batch insert multiple photos in a single transaction for better performance.
@@ -3032,6 +3065,7 @@ class Facet:
                     face_records.append(face_upsert_row(res['path'], face, embedding_model))
 
         review_states = validate_review_paths(self.db_path, [res['path'] for res in results])
+        companions = self.raw_companions_for([res['path'] for res in results])
 
         # Phase 3: Fast DB inserts (short transaction)
         from analyzers.form_facet import FORM_METRIC_COLUMNS
@@ -3041,11 +3075,17 @@ class Facet:
             unknown_faces = {res['path'] for res in results if res.get('face_details', ()) is None}
             edited_paths = {res['path'] for res in results if shows_another_picture(
                 conn, res['path'], res.get('file_size'), (res['image_width'], res['image_height']),
-                functools.partial(res.get, 'thumbnail'), only_named=res['path'] not in unknown_faces)}
+                functools.partial(res.get, 'thumbnail'))}
             forget_face_places(conn, edited_paths & unknown_faces)
             apply_review_states(conn, review_states)
+            # A file can still hold a correction its photo no longer has: such a photo keeps its
+            # camera time. Known before the save, so that the stored date does not change twice,
+            # which would block an undo of an earlier date change.
+            kept_dates = dates_after_reset(conn, {res['path']: res.get('date_taken') for res in results})
             # Batch insert photos
             for res in results:
+                if res['path'] in kept_dates:
+                    res['date_taken'] = kept_dates[res['path']]
                 # Optional extended-IQA columns default to NULL for callers/passes
                 # that did not compute them (named-param INSERT needs every key).
                 res.setdefault('qrealign_score', None)
@@ -3055,6 +3095,7 @@ class Facet:
                 res.setdefault('subject_bbox', None)
                 res.setdefault('tag_model', None)
                 res.setdefault('eyes_open_score', None)
+                res['raw_companion'] = companions.get(res['path'])
                 res.setdefault('channel_clip_shadow_pct', None)
                 res.setdefault('channel_clip_highlight_pct', None)
                 for exif_col in EXIF_META_COLUMNS:
@@ -3081,7 +3122,7 @@ class Facet:
                         qrealign_score, aesthetic_v25, deqa_score,
                         subject_sharpness, subject_prominence, subject_placement, bg_separation, subject_bbox,
                         form_symmetry, form_balance, form_edge_entropy, form_fractal, color_harmony,
-                        gps_latitude, gps_longitude,
+                        gps_latitude, gps_longitude, raw_companion,
                         file_size, exposure_compensation, flash, white_balance, metering_mode,
                         artist, copyright, scanned_at, render_version, date_added
                     )
@@ -3104,7 +3145,7 @@ class Facet:
                         :qrealign_score, :aesthetic_v25, :deqa_score,
                         :subject_sharpness, :subject_prominence, :subject_placement, :bg_separation, :subject_bbox,
                         :form_symmetry, :form_balance, :form_edge_entropy, :form_fractal, :color_harmony,
-                        :gps_latitude, :gps_longitude,
+                        :gps_latitude, :gps_longitude, :raw_companion,
                         :file_size, :exposure_compensation, :flash, :white_balance, :metering_mode,
                         :artist, :copyright, datetime('now'), {DISPLAY_RENDER_VERSION}, {DATE_ADDED_NOW_SQL}
                     )
@@ -3115,14 +3156,18 @@ class Facet:
                 conn.execute('DELETE FROM iqa_declined WHERE photo_path=?', (res['path'],))
             save_thumbnails(conn, [(res['path'], res['thumbnail']) for res in results])
 
+            # A photo corrected before the camera time was kept gets the scanned file time
+            # as its camera time; a recorded one is never replaced (db/camera_dates.py).
+            fill_camera_dates(conn, [(res['path'], res.get('date_taken')) for res in results])
+
             # Refresh faces for every photo we just wrote (the UPSERT no longer
             # cascade-deletes them) — this also clears stale faces on a photo
             # that lost all its faces on re-scan — then batch-insert the fresh rows.
             # A photo whose face analysis failed (face_details is None) keeps its
             # stored faces: unknown is not "lost all its faces".
-            # Named persons keep their faces across the replacement: the new rows
-            # are re-attached by box overlap, or by embedding on an edited photo
-            # (db.person_carry_over).
+            # Named persons keep their faces across the replacement, and a face keeps
+            # what users decided about it: the new rows are matched by box overlap, or
+            # by embedding on an edited photo (db.person_carry_over).
             replace_photo_faces(
                 conn, [res['path'] for res in results if res['path'] not in unknown_faces],
                 face_records, FACES_UPSERT_SQL,
@@ -3184,6 +3229,10 @@ class Facet:
 
         new_paths = filter_unscanned_paths(self.db_path, [res['path'] for res, _, _ in batch])
         new_thumbnails = [(res['path'], thumbnail(res, photo)) for res, photo, _ in batch if res['path'] in new_paths]
+        # Inserted for a new file only (a core column), so only new files need a listing.
+        companions = self.raw_companions_for(list(new_paths))
+        for res, _, _ in batch:
+            res['raw_companion'] = companions.get(res['path'])
 
         face_records = []
         if refresh_faces:

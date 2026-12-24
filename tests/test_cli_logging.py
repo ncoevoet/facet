@@ -149,7 +149,7 @@ class TestViewerWorkerLogging:
         seen = {}
         monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: seen.update(
             flag=os.environ.get(CONFIGURE_LOGGING_ENV), workers=kw.get("workers")))
-        monkeypatch.setattr(sys, "argv", ["viewer.py", "--production", "--workers", "2"])
+        monkeypatch.setattr(sys, "argv", ["viewer.py", "--workers", "2"])
 
         viewer.main()
 

@@ -222,7 +222,7 @@ def serve(port, edition_password):
     seed(edition_password)
     env = {**os.environ, 'FACET_CONFIG': CONFIG_PATH, 'DB_PATH': DB_PATH, 'PYTHONIOENCODING': 'utf-8',
            'FACET_BUILD': 'e2e', 'XDG_DATA_HOME': XDG_DATA_HOME}
-    sys.exit(subprocess.call([sys.executable, 'viewer.py', '--production', '--port', str(port),
+    sys.exit(subprocess.call([sys.executable, 'viewer.py', '--port', str(port),
                               '--host', '127.0.0.1'], cwd=REPO, env=env))
 
 

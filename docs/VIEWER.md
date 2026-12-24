@@ -20,7 +20,7 @@ Escape returns from a gallery-opened photo using history, preserving the collect
 
 - [Starting the Viewer](#starting-the-viewer) · [Authentication](#authentication) · [Filtering Options](#filtering-options) · [Sorting](#sorting) · [Review decisions](#review-decisions) · [Gallery Features](#gallery-features)
 - [Panoramas and exposure brackets](#panoramas-and-exposure-brackets)
-- [Person Management](#person-management) · [Scan Trigger](#scan-trigger) · [Semantic Search](#semantic-search) · [Albums](#albums)
+- [Person Management](#person-management) · [Photo annotations](#photo-annotations) · [Scan Trigger](#scan-trigger) · [Semantic Search](#semantic-search) · [Albums](#albums)
 - [AI Critique](#ai-critique) · [AI Captioning](#ai-captioning-gpu-12gb16gb24gb-edition) · [Memories ("On This Day")](#memories-on-this-day) · [Timeline View](#timeline-view) · [Map View](#map-view) · [Capsules](#capsules)
 - [Folders View](#folders-view) · [GPS Filter Dialog](#gps-filter-dialog) · [Merge Suggestions](#merge-suggestions) · [Editor Export](#editor-export) · [Download](#download) · [Culling](#culling) · [Junk Sweep](#junk-sweep) · [Pairwise Comparison Mode](#pairwise-comparison-mode)
 - [EXIF Statistics](#exif-statistics) · [Keyboard Shortcuts](#keyboard-shortcuts-gallery) · [Undo](#undo) · [Progressive Web App](#progressive-web-app) · [Mobile](#mobile) · [Photo Frame / Kiosk Endpoint](#photo-frame--kiosk-endpoint) · [Phone Auto-Upload](#phone-auto-upload)
@@ -41,10 +41,10 @@ python viewer.py
 
 This serves the API and the pre-built Angular app on one port.
 
-For higher throughput, run production mode (Uvicorn, no auto-reload). Add `--workers N` to scale (default 1):
+For higher throughput, add `--workers N` (default 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Development
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Run the API server and the Angular dev server separately:
 
 ```bash
-# Terminal 1: API server
-python viewer.py
+# Terminal 1: API server, restarted after every edit of a .py file
+python viewer.py --reload
 # API available at http://localhost:5000
 
 # Terminal 2: Angular dev server with hot reload
@@ -185,6 +185,8 @@ In the Review popover, the decision and each set (for example Duplicates) is one
 | **Photo Type** | Top Picks, Portraits, People in Scene, Landscapes, Architecture, Nature, Animals, Art & Statues, Black & White, Low Light, Silhouettes, Macro, Astrophotography, Street, Long Exposure, Aerial & Drone, Concerts |
 | **Quality Level** | Good (6+), Great (7+), Excellent (8+), Best (9+) |
 | **Camera & Lens** | Equipment-based filtering |
+| **File Type** | JPEG, RAW, HEIF or other, from the file extension; pick several to show any of them (in the Equipment panel) |
+| **Has RAW Companion** | Yes / No: JPEG and HEIF photos with a same-name RAW in the same folder. The scan scores only the JPEG/HEIF and skips that RAW, so this is how to find the shots you also have in RAW. The detail panel's EXIF tab names the RAW file; with several user accounts it only says Yes. A shared link gets neither, and a share link cannot filter by RAW companion. Like the scan's own pairing, the name is compared in any letter case (`img_1.jpg` and `IMG_1.ARW`). On a case-sensitive file system such as Linux, the photo page's RAW download needs the same case in the name, so it can miss such a pair. A photo not yet checked matches neither answer. In a library you already have, the filter matches nothing until you scan your folders again or run `python facet.py --backfill-raw-companions` once |
 | **Person** | Filter by recognized person |
 | **Category** | Filter by photo category |
 
@@ -399,7 +401,11 @@ On phones, the photo filename has its own full-width row, up to two lines. Very 
 
 When a comparison image is zoomed in, a small overview shows the whole photo with a red box marking the visible region. The box follows panning and zooming, including linked panes, and disappears at Fit.
 
+The photo page zooms to 400% of the photo's actual pixels (at least 5× the fitted size). The **1:1** button beside Fit, a double-click or `Z` shows actual pixels, one image pixel per screen pixel, and the button is lit while they are shown, except at Fit; a double-click zooms in where you point, and a second double-click or `Z` goes back to Fit. The wheel and a pinch zoom around the cursor or your fingers. In a direction where the photo is smaller than the panel it stays centred until it is large enough to reach that point. A photo that Fit already shows at its full size goes to 2× instead. If you gave `Z` to another action in **Customize shortcuts**, that action keeps it.
+
 Focus the photo canvas to inspect it with the keyboard: +/− zoom, arrow keys pan while enlarged, and Home fits the image. At Fit the page shows a render of up to 1920 px; the full-size image loads when you zoom in, or at once on a screen that has room for more pixels and for a GIF, WebP or AVIF, which can be animated. On an HDR screen, the full-size image of a JPEG replaces the render as soon as it has loaded. At Fit, arrows resume photo navigation; Tab leaves the canvas. A single image name is announced while renditions change. Stack thumbnails show the active member and use filenames rather than server paths. The collection thumbnail list has one Tab stop; `↑`/`↓`, Home and End open the photo they reach. On phones the title preserves the start and distinguishing suffix of long filenames. The review controls come first; capture date and category follow them, with an explicit missing-date label. **Analysis** in the header and **Why this score?** on the AI score line both open the score explainer. Long tags wrap within the inspector. Small rendition readouts retain the source label and expose dimensions to screen readers when those dimensions cannot fit visibly.
+
+When a RAW of the same name sits beside a photo of another format (JPEG, HEIF, TIFF, PNG and so on), a switch in the image's top right corner (**JPG | RAW**, with the photo's own format first) shows either file. The RAW looks the way Facet shows any RAW: the camera's own full-size preview when the file holds one, else a conversion, as set under [RAW decode](CONFIGURATION.md#raw-decode). Each photo opens on its own file. Zoomed in, the switch keeps the same part of the picture in view (a photo cropped later, in an editor, can shift), and the zoom limit and **1:1** follow the pixels of the file on screen. Face and object boxes, and a plugin's overlay, hide over a RAW that is framed differently from the photo, for example after an in-camera crop. The photo page's **Download** menu offers the RAW file too. With several accounts the RAW is offered only when it is itself a photo of the library the account can see.
 
 Enlarged inspection reserves touch drags for panning; Fit restores normal page scrolling. Pan bounds follow the fitted image in each direction, so every edge is reachable at high magnification and zooming out keeps the image within bounds. Long captions and person names wrap within the inspector.
 
@@ -524,6 +530,18 @@ Manual tags are tags you type yourself, kept next to the AI tags. They are store
 - **Imported tags.** `--import-sidecars` stores unknown sidecar keywords (not AI tags, not person names) as manual tags with source `xmp`.
 - **Tied to the file path.** Moving or renaming a file loses its manual tags.
 
+#### Album tags
+
+A manual tag can say **what the photo shows** (`boat`, `sunset`) or **how your photos are organised**: the event, a part of it, who took it (`club/fair/opening`, `photographer[lee]`). Mark the second kind as an **album tag**, and Facet offers it where you look for photos instead of listing it with the photo's content.
+
+- **Marking.** Select photos, open **Edit tags**, type the tag, tick **Album tag** and choose **Add**; the preview says what will change. **Change only the mark** marks or unmarks a tag without adding it to the selected photos: to undo a mark, type the tag, clear the box and choose it. The mark belongs to the tag, not to the photo: it applies to the whole library, for every user. A name that is also an AI tag cannot be marked. The tag filter, search, sidecars and exports treat an album tag like any manual tag.
+- **Photo page.** The photo's tag list, the gallery cards and the hover card leave album tags out. **Edit tags** still lists and removes them.
+- **Set and Photographer.** Inside an album, the sidebar's **Content** panel offers two more lists, built from the album tags its photos carry. **Set** has the last level of each tag, for example *opening (100)*, *stalls (400)*, *concert (500)*. **Photographer** has the names written as `photographer[<name>]`. The two combine: *opening* and *lee* shows the photos lee took of the opening. The counts follow the other filters, but not the choice made in the other of these two lists. A list with a single entry is not shown, unless it is filtering. The lists are not shown during a semantic search.
+- **Not saved.** Set and Photographer are a view inside the album. They are not saved in a smart album's rules, and opening an album starts without them.
+- **Tag list.** The **Tag** filter shows album tags in a group of their own, so they do not take places from the other tags.
+- **Naming.** `/` separates levels (`group/event/part`). A tag that has deeper levels in the album, such as the event itself, is not offered as a set, nor is a level under a photographer (`photographer[kim]/phone`).
+- **Renaming.** An album tag renamed in the keyword manager stays an album tag. Merged into a name that already exists, it takes that name's kind.
+
 ## Panoramas and exposure brackets
 
 A panorama's frames are meant to be stitched and a bracket's to be merged; they are not competing takes. Burst detection alone would group them and hide all but one, so Facet detects these sets separately.
@@ -585,7 +603,7 @@ Open it from the header button or `/persons`:
 
 ### Faces on the photo
 
-In the photo view, a box shows around each detected face while the pointer is over the photo, and hovering a face shows its name (red box: not named yet). Boxes follow zoom and pan, and dragging or double-clicking on a face still pans or resets the zoom. An unnamed face's box is also dashed, so it does not rely on colour, and every box has a dark outline to stay visible on any background. Unless the boxes are **Off**, Tab moves between faces from the keyboard, each announced by its name (or as an unknown face), and Enter or Space opens its menu. On a touch screen a tap opens a face's menu only while the boxes are shown (the boxes are set to **Always**, or, unless they are **Off**, the face belongs to the person the gallery is filtered to); otherwise a tap on the photo does nothing to the face. In edition mode, clicking a face opens a menu: **Change person…** (or **Name this face…**) to pick an existing person or type a new name, **Find more faces of …** for that person (see Find more faces above), and **Not …** to take that one face off that person (`POST /api/face/{id}/unassign`); the person's other faces in the photo stay theirs. Faces whose stored dimensions cannot be trusted are not drawn. The boxes come from `GET /api/photo/faces`, which returns each face's `box` normalised to the frame. Any face that belongs to a person, named or not, also offers **See all photos of …** (or **See all photos of this group**), which opens the gallery filtered to that person; this one works in read-only mode too. A toolbar button cycles the face boxes through three states, remembered per browser: **Off** (no boxes, and faces cannot be clicked or focused), **On hover** (the default, as described above) and **Always** (every box and name stays shown). When the gallery is filtered to a person, that person's faces stay boxed with a thicker line, unless the boxes are **Off**. **Use as …'s picture** makes the clicked face the person's card picture; a person that gains faces without having a picture gets its most confident one automatically. In the gallery, each selected person has a colored chip border and matching face outlines on thumbnails. **Display → Show person face outlines** hides or restores these outlines without changing filters; the preference is remembered in this browser. In the right panel's **Persons** list, clicking a person's avatar opens the same menu as clicking that face's box, even when the boxes are **Off**; **See all photos of …** in that menu opens the gallery.
+In the photo view, a box shows around each detected face while the pointer is over the photo, and hovering a face shows its name (red box: not named yet). Boxes follow zoom and pan, and dragging or double-clicking on a face still pans or zooms. An unnamed face's box is also dashed, so it does not rely on colour, and every box has a dark outline to stay visible on any background. Unless the boxes are **Off**, Tab moves between faces from the keyboard, each announced by its name (or as an unknown face), and Enter or Space opens its menu. On a touch screen a tap opens a face's menu only while the boxes are shown (the boxes are set to **Always**, or, unless they are **Off**, the face belongs to the person the gallery is filtered to); otherwise a tap on the photo does nothing to the face. In edition mode, clicking a face opens a menu: **Change person…** (or **Name this face…**) to pick an existing person or type a new name, **Find more faces of …** for that person (see Find more faces above), and **Not …** to take that one face off that person (`POST /api/face/{id}/unassign`); the person's other faces in the photo stay theirs. Faces whose stored dimensions cannot be trusted are not drawn. The boxes come from `GET /api/photo/faces`, which returns each face's `box` normalised to the frame. Any face that belongs to a person, named or not, also offers **See all photos of …** (or **See all photos of this group**), which opens the gallery filtered to that person; this one works in read-only mode too. A toolbar button cycles the face boxes through three states, remembered per browser: **Off** (no boxes, and faces cannot be clicked or focused), **On hover** (the default, as described above) and **Always** (every box and name stays shown). When the gallery is filtered to a person, that person's faces stay boxed with a thicker line, unless the boxes are **Off**. **Use as …'s picture** makes the clicked face the person's card picture; a person that gains faces without having a picture gets its most confident one automatically. In the gallery, each selected person has a colored chip border and matching face outlines on thumbnails. **Display → Show person face outlines** hides or restores these outlines without changing filters; the preference is remembered in this browser. In the right panel's **Persons** list, clicking a person's avatar opens the same menu as clicking that face's box, even when the boxes are **Off**; **See all photos of …** in that menu opens the gallery.
 
 For an advertisement or a false detection, open the face box menu and choose **Ignore this detection**. Only that detection is removed from face overlays, people and recognition matching; the photo and its quality scores are unchanged. **Undo** is available for 10 seconds. The correction survives extraction while the original image and recognition model match. A replacement image or an unverified relink is not suppressed. Ignoring a person group remains a separate action.
 
@@ -606,11 +624,22 @@ Saving, editing or removing a manual face updates the photo’s face boxes and p
 - Deleted marks stay deleted during later synchronization.
 - Changes live in the library database; originals and sidecars are not touched.
 
-> **Warning:** a forced viewer database rebuild replaces viewer-only edits, manual marks included, with the source database. Export or back them up first. Normal incremental synchronization keeps them.
+> **Warning:** a forced viewer database rebuild replaces viewer-only edits, manual marks included, with the source database. Export or back them up first. Incremental synchronization keeps manual marks and most other edits, but takes people (names, merges, hidden people) and captions from the source ([details](COMMANDS.md#database-maintenance)).
 
 The legacy `viewer.performance.face_cache_size` setting is ignored and can be removed.
 
 **Objects.** The same editor can mark an object instead: choose **Object**, draw the box, type a label (for example "birthday cake") and save. Objects show as blue labelled boxes on the photo, the gallery search finds them by label, and assistants can read them (`GET /api/photo/objects`, or the `objects` field of the `get_photo` tool) to know which region is meant. Marks are always drawn by you, never detected automatically: they tell an assistant where to act, for example a box labelled "remove" on one of three bottles in a shot. An object is never a face: it does not touch detection, clustering, people or face scores. If the face and object overlays fail to load, each has its own labeled retry button on the photo. Retrying one does not reload the other; the face retry is hidden when face boxes are **Off**.
+
+## Photo annotations
+
+A plugin can store labels for what is in a photo, for example the stars and planets a plate solver found. When the open photo has some, the photo page can draw them over the picture.
+
+- **Turning them on.** A label button appears in the photo page's toolbar (in the **More** menu on a phone). It shows or hides the overlay. This browser remembers the choice for every annotated photo. The overlay starts hidden.
+- **What you see.** Points get a small ring, regions a circle, figures their lines. Each group has its own label colour. The drawing follows zoom and pan. Point at a marker, or tap it on a touch screen, to read its group, score and values. With the keyboard, Tab goes to one marker; from there Left and Right walk every marker across the picture, Up and Down from top to bottom, and Home and End go to the first and the last. The arrow keys step through photos again once you leave the markers. When two labels would overlap, only the one with the higher score is written; the other appears when you point at its marker or move to it with the arrow keys. Annotations made for a picture of another shape are not drawn, and the details panel says so.
+- **Filters.** While the overlay is on, the details panel has one block per plugin: a checkbox per group, a slider for the lowest score to show, and a slider for each value the plugin offers (for example the faintest magnitude). An item without that value stays visible. **Show scores** adds the score to every label. **Show members** also shows the parts of a figure, such as the stars of a constellation, which are hidden while the figure itself shows.
+- **Defaults.** Each plugin sets the starting values. Your changes apply at once, are remembered per plugin by this browser. The reset button also clears what this browser stored and returns to the plugin's values.
+
+How a plugin stores annotations: [plugins/examples/README.md](../plugins/examples/README.md#photo-annotations).
 
 ## Scan Trigger
 
@@ -961,7 +990,7 @@ Download photos from photo detail or the selection bar. The per-photo download m
 - **darktable** (`darktable`) — the companion RAW converted with a named darktable profile. Falls back to the original if there is no companion RAW.
 - **RAW** (`raw`) — the companion RAW file as-is. Not available in shared albums.
 
-A newly added RAW companion can take up to five minutes to appear in this menu.
+A newly added RAW companion can take up to five minutes to appear in this menu, and in the photo page's JPG | RAW switch.
 
 Downloading several selected photos — in the gallery or a shared album — shows a notification with the running count, a progress bar and **Cancel**, then a message once the last file is saved. A photo that fails (a darktable render error, a file gone from disk) is skipped and counted, and the rest still download. A lost connection or session, or three failures in a row (a revoked shared link, a server that is down), stops the batch instead. The final message waits for an **Undo** offer still on screen rather than replacing it.
 
@@ -1279,7 +1308,8 @@ Single-key shortcuts are inactive while focus is in a text field, menu or list.
 | `/` | Focus collection search; reveal it first on a narrow screen |
 | `S` | Open the stack editor for the explicit selection (edition mode; remappable, can be left Unassigned) |
 | `Ctrl+Shift+S` / `Cmd+Shift+S` | Stack the explicit unstacked selection at once in selection order, the first photo as cover (edition mode; existing stack members open the editor) |
-| `Ctrl+Z` / `Cmd+Z` | Undo the last change while its [Undo](#undo) snackbar is showing (every page; not in text fields or dialogs) |
+| `Ctrl+Z` / `Cmd+Z` | Undo the last change: presses the [Undo](#undo) snackbar while it is showing or cancels a culling decision still counting down, unless you rated, flagged or stacked photos since; otherwise restores the newest change in the [Organization history](#organization-history) that can still be restored (every page; the history only in edition mode; not in text fields or dialogs) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Redo the newest change undone from the [Organization history](#organization-history) (every page, edition mode; not in text fields or dialogs) |
 | `B` | Show / hide the filter sidebar |
 | `V` | Cycle through grid, mosaic and list layouts |
 | `?` | Show the keyboard shortcuts reference (every page; also in user menu → Help) |
@@ -1292,14 +1322,14 @@ Single-key shortcuts are inactive while focus is in a text field, menu or list.
 
 **On the photo page**, `1`–`5`, the favourite key and the reject key (`F` and `X` by default; `0` also rejects) act on the open photo, in edition mode with `viewer.features.show_rating_controls` on. Ratings and favorites stay on the current photo. Keep/Reject in a gallery review queue refreshes that queue and opens the next available photo, or returns to the gallery when none remain. Timeline photos do not advance this way. Use `←` `→` for manual navigation (outside Timeline they step through the open photo's group or stack first), or `↑` `↓` on wide screens. The `?` reference lists them under *Photo view*.
 
-Use **Copy image** to copy a PNG rendition of the photo for pasting into another app. This copies image pixels, not the original file or its metadata; use Download for the original. Clipboard access requires a supported browser and a secure connection.
+Use **Copy image** to copy a PNG rendition of the photo for pasting into another app. This copies image pixels, not the original file or its metadata; use Download for the original. While the RAW is shown, it copies the RAW rendering. Clipboard access requires a supported browser and a secure connection.
 
 ## Undo
 
-Batch favorite/reject/rating changes and deferred culling confirms show a snackbar with **Undo** for ~7 seconds. `Ctrl+Z` / `Cmd+Z` presses it while it is showing; in a text field the key keeps its usual meaning.
+Batch favorite/reject/rating changes and deferred culling confirms show a snackbar with **Undo** for ~7 seconds. `Ctrl+Z` / `Cmd+Z` presses it while it is showing; in a text field the key keeps its usual meaning. It also cancels a culling decision that is still counting down, the newest first. If you rated, flagged or stacked photos after that, the key undoes those changes first, from the [Organization history](#organization-history). With no snackbar and no countdown, it undoes from the history too.
 
-- Batch flag changes apply at once and are undone by reversing them (up to 500 photos).
-- Rating Undo restores only stars, preserving other flags. It requires a complete observed snapshot of at most 500 photos and checks locally known later changes; it is not the server-conflict-aware history operation.
+- Batch flag changes apply at once. **Undo** is offered for up to 500 photos, and not when the batch changed nothing.
+- Undo of a batch change restores its [Organization history](#organization-history) entry, all or nothing. It is refused, and nothing is written, when one of the photos changed since. `Ctrl+Shift+Z` / `Cmd+Shift+Z` redoes it.
 - Culling confirms are deferred: the group disappears at once, but nothing is saved until the undo window ends.
 - Cancelling that deferred confirm prevents its write; it is not an Undo after the write has committed.
 - [Manual tag](#manual-tags) edits are not undoable.
@@ -1322,7 +1352,7 @@ On small screens the floating selection bar shows touch-sized buttons for clear,
 
 Smart photo frames, Home Assistant dashboards and ImmichFrame / Immich-Kiosk style displays can pull your best shots without logging in. There is **no client UI**: devices call the endpoints with a long-lived **frame token** from the `frame` config block. With `frame.tokens` empty (the default), the feature is off and every endpoint returns 404.
 
-- **What is shown.** Photos come from the whole library, not one user's folders. Rejected, junk and blink photos are excluded. `frame.min_aggregate` (default 7.0) sets the score floor; `frame.favorites_only` and `frame.categories` narrow it further.
+- **What is shown.** Photos come from the whole library, not one user's folders. Rejected, junk and blink photos are excluded, and so are trashed, moved or gone ones. `frame.min_aggregate` (default 7.0) sets the score floor; `frame.favorites_only` and `frame.categories` narrow it further.
 - **Variety.** Photos are a score-weighted random sample, so you see different good shots rather than the same few.
 - **No file paths.** Each photo is addressed by an opaque signed id, so a token holder cannot learn where your files live or browse other rows.
 
@@ -1545,7 +1575,7 @@ Facet adds indexes that keep gallery pages and counts fast on large libraries. O
 
 - **Built once, in the background.** The first viewer start after an upgrade builds missing indexes while the viewer already serves. On a 130k-photo library the largest index took 45 to 55 s to build and about 106 to 111 MB of extra database size. While an index is written, saves are briefly refused with a "try again in a moment" message. A `python facet.py` scan or `python database.py` run builds them first instead. See [DEPLOYMENT.md](DEPLOYMENT.md#viewer-start-and-the-gallery-indexes) for writes during the build, shutdown, `--workers N` and Docker.
 - **Writes get slightly slower**: about 0.5 to 0.7 ms more per row when a column these indexes carry changes.
-- **Count cache.** Gallery counts are cached for 5 minutes. Any change from a process on the same host (including `--detect-junk` and `--recompute-*`) refreshes them. A change made from another machine over a network share shows up when the cache expires.
+- **Count cache.** Gallery counts are cached for 5 minutes. Any change from a process on the same host (including `--detect-junk` and `--recompute-*`) refreshes them.
 
 ## API Endpoints
 
@@ -1602,10 +1632,14 @@ Fix a wrong camera clock. In edition mode, choose **Correct capture date** from 
 **What changes.**
 
 - Camera time is shifted as-is: no timezone or daylight-saving logic.
+- The camera's own time is kept. Before a photo's first correction Facet copies it aside; a later correction never overwrites it. On its own page a corrected photo shows **Corrected time** with the correction, such as **(+3m)**, and below it **Camera time** (**not recorded** for a photo corrected before Facet kept it, until a rescan fills it from the file; that needs a file date other than the correction). If such a photo was corrected twice before the upgrade, and **Write metadata to file** ran between the two, its file holds the first correction and the rescan records that as the camera time: Facet cannot tell the two apart. The preview table lists the camera time of each photo.
+- Sorting, filtering, the timeline, scenes and bursts use the corrected time.
 - Only complete `YYYY:MM:DD HH:MM:SS` or `YYYY-MM-DD[T or space]HH:MM:SS` dates are supported. A shift skips unknown, date-only, timezone/subsecond and invalid dates; an exact time set without a reference fills in only those and skips every dated photo.
 - Corrected dates survive rescans and incremental viewer database exports.
-- **Use file date** removes the correction and rereads the file. No file date means an unknown capture date.
+- **Use file date** removes the correction and rereads the file. No file date means an unknown capture date. When the file holds one of the photo's corrections, because **Write metadata to file** put it there, the photo gets the recorded camera time instead. Without a recorded camera time it keeps that correction as its date, and the camera time stays unknown. A photo that had no date before its first correction is undated again.
+- A shift adds to the time a photo has now. When some selected photos already carry a correction, the preview says how many, because the shift adds to their earlier correction. An exact time typed for one photo replaces its time, so it shows no such note.
 - Applying a correction never writes the original or changes its file time. XMP export writes `exif:DateTimeOriginal`; **Write metadata to file** also updates EXIF `DateTimeOriginal` in supported formats.
+- All capture times are local walltime with the zone unknown.
 - Burst and sequence groups are not recomputed; rerun detection if you need regrouping.
 
 Endpoints: `POST /api/photos/capture_date/preview`, `POST /api/photos/capture_date/apply`, `DELETE /api/photo/capture_date?path=` — see [API.md](API.md).
@@ -1616,12 +1650,13 @@ Review recent edits across the library and restore earlier values. In edition mo
 
 - **What is recorded:** GPS, capture dates, review decisions, stars, favorites and manual stacks. Not manual tags, files or face recognition.
 - GPS and capture dates are shared library values. Review decisions, stars and favorites are your own.
-- The short Undo and assistant activity list are separate.
+- The assistant activity list is separate.
 - **Limits.** The latest **50 entries per account**, each up to **1000 photos and 1 MiB** of values. Larger filtered review actions are split into parts; a restore covers one part. A stack replacement can cover up to 2000 photos in one entry.
 - History survives restarts and incremental viewer database updates. A fresh/full viewer export starts empty. It does not sync to another database.
-- **Restore is all or nothing.** It is refused if any photo's value changed since, even if changed back. Another account's private review edit does not block yours. Rescans, imports and Undo can also invalidate older entries.
+- **Restore is all or nothing.** It is refused if any photo's value changed since, even if changed back. Another account's private review edit does not block yours. Rescans, imports and Undo can also invalidate older entries. Changes undone from the history do not count: after undoing a later change, an earlier change to the same photos can still be restored, and redone again. The exception is a grouped RAW/JPEG pair, and photos reviewed in one batch with it: only their newest change can be restored.
 - An entry is hidden when one of its photos is deleted or no longer visible to you.
 - A restore adds its own entry and marks the original as restored.
+- **Keyboard undo and redo.** In edition mode, `Ctrl+Z` / `Cmd+Z` restores the newest change that can still be restored. An Undo snackbar on screen or a culling decision counting down goes first, unless you rated, flagged or stacked photos after it. Entries added by an undo are skipped. `Ctrl+Shift+Z` / `Cmd+Shift+Z` puts back the last undone change. A change still being saved is saved first; if that fails, nothing is undone. A new change ends the redo chain, and `Ctrl+Shift+Z` does nothing while an Undo snackbar is showing or a culling decision is counting down. An entry split into parts is undone one part per key press. A conflict shows "Photos changed since this action" and writes nothing; the next press skips that entry. The gallery refreshes after each restore. Pressing **Undo** on the snackbar of a batch or stack change counts as an undo here too: a further `Ctrl+Z` goes on to the change before it, and `Ctrl+Shift+Z` puts the undone change back. In read-only mode the keys do nothing.
 
 ### Processing and receipts
 
@@ -1646,6 +1681,7 @@ Re-read a photo's metadata and rebuild its preview without a full rescan. Manual
 
 - Up to 100 selected photos; whole-view selections are not supported.
 - Missing source values do not clear stored ones. Without `exiftool`, only the preview is refreshed.
+- A RAW file that lost more than 8 KB since its scan but shows the same picture is not refreshed: it was probably cut short by a copy that stopped. Copy it again. If a program made the complete file smaller, scan its folder with `--force`.
 - Manual GPS and dates are kept.
 - It is refused while another library job is running; retry later.
 - Each photo saves separately; retry processes the failures.

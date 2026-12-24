@@ -215,6 +215,12 @@ Configuration:
                         help='Derive per-channel clipping percentages from stored histograms. '
                              'Database-only (no image decode) and resumable; photos whose '
                              'histogram predates the RGB format stay unknown')
+    db_group.add_argument('--backfill-raw-companions', nargs='?', const=True, default=None,
+                        metavar='PATH', dest='backfill_raw_companions',
+                        help='Record which JPEG/HEIF photos have a same-stem RAW beside them '
+                             '(the "Has RAW companion" gallery filter). Lists each folder once; '
+                             'no image decode (optional: limit to photos at or under this folder; '
+                             'default: all photos). A scan records it for the folders it walks')
     db_group.add_argument('--recompute-silhouette', action='store_true',
                         help='Re-derive is_silhouette with the face-aware rule (the largest face '
                              'is a dark patch against a brighter surround) from the stored '
@@ -264,7 +270,8 @@ Configuration:
     db_group.add_argument('--compute-recommendations', action='store_true',
                         help='Analyze database and show scoring recommendations')
     db_group.add_argument('--apply-recommendations', action='store_true',
-                        help='Apply scoring recommendations to config (requires --compute-recommendations)')
+                        help='Apply scoring recommendations to config, except those that are information only, such as '
+                             'the category averages (requires --compute-recommendations)')
     db_group.add_argument('--simulate', action='store_true',
                         help='Preview projected score changes without modifying config (use with --compute-recommendations)')
     db_group.add_argument('--verbose', '-v', action='store_true',
@@ -454,7 +461,8 @@ Configuration:
                              '(JPEG/HEIC/TIFF/PNG/DNG via exiftool); RAW originals are never modified')
     export_group.add_argument('--score-to-stars', action='store_true',
                         help='With --export-sidecars: derive xmp:Rating from the aggregate score for '
-                             'photos the user has not manually rated (overrides xmp_export config for this run)')
+                             'photos the user has not rated and whose file holds no rating of its own '
+                             '(overrides xmp_export config for this run)')
     export_group.add_argument('--user', type=str, default=None, metavar='USERNAME',
                         help='With --import-sidecars/--export-sidecars/--export-manifest/'
                              '--import-lightroom/--immich-sync/--auto-cull in '

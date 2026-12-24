@@ -174,7 +174,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # 安装依赖（仅查看器需要）
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### 导出轻量数据库
@@ -193,18 +193,20 @@ python database.py --export-viewer-db
 - 以空的已保存地点和最近位置列表开始；评分机器上的私有地点不会被复制；
 - 通常能把 14 GB 的数据库压到约 4-5 GB。
 
+请先更新 NAS 上的 Facet，再把 1.34 或更高版本的导出放上去：旧版查看器在更新之前，显示这份导出时没有照片缩略图。
+
 导出是增量的：只会同步新增和有变化的照片。要完整重建：
 
 ```bash
 python database.py --export-viewer-db --force-export
 ```
 
-> **警告：** `--force-export` 会丢弃 NAS 上在查看器中设置的评分、位置、手动标签、移到废纸篓和移动的标记，以及私有的已保存/最近地点。
+> **警告：** `--force-export` 会丢弃 NAS 上在查看器中设置的评分、位置、手动标签、插件叠加层、相册标签标记、移到废纸篓和移动的标记，以及私有的已保存/最近地点。
 > 只有增量导出会保留它们。
 
 **完成与重试。** 完整导出会先在目标旁的仅所有者可访问的临时目录中准备，剥离源端的私有状态，压缩，并在发布前检查 SQLite 与外键的一致性。新的输出只有在就绪后才会出现。替换已有输出时使用 SQLite 的备份事务，为已打开的读取者和 WAL 连接保留其 inode；失败时保留之前的数据库。SQLite 无法打开的已有输出（不是数据库或已损坏）会作为文件被替换。新输出和备份快照要求文件系统支持硬链接。若不支持，命令会失败且不会发布不完整的文件；请选择兼容的输出目录。
 
-增量导出先升级目标端架构，然后在目标端的一个事务中同步源端的一份快照。新照片的缩略图会先被缩小，并在该事务开始前检查目标端的完整性，因此查看器的写入只在应用更改期间等待。数据同步失败或被中断时，照片、人脸、标签、向量和审阅回执的更改会一并回滚；架构升级可能保留。请修复所报告的原因，再重新运行同一命令。新照片的缩略图损坏属于错误，因此在源端修复后重试，也会生成其缩略图。已有缩略图保持不变。目标端的审阅编辑、手动标签以及已保存/最近的地点保持在本地，并会被增量同步保留。
+只要两个数据库中有一个仍需要[从 1.33 或更早版本升级](#从-133-或更早版本升级)，增量导出就不会开始（退出码 1，不改动任何文件）。否则它先升级目标端架构，然后在目标端的一个事务中同步源端的一份快照。新照片的缩略图会先被缩小，并在该事务开始前检查目标端的完整性，因此查看器的写入只在应用更改期间等待。数据同步失败或被中断时，照片、人脸、标签、向量和审阅回执的更改会一并回滚；架构升级可能保留。请修复所报告的原因，再重新运行同一命令。新照片的缩略图损坏属于错误，因此在源端修复后重试，也会生成其缩略图。已有缩略图保持不变。目标端的审阅编辑、手动标签以及已保存/最近的地点保持在本地，并会被增量同步保留。
 
 输出路径是字面文件名，在支持的文件系统上包括以 `file:` 开头的名称；不接受 SQLite URI 参数。
 
@@ -221,6 +223,15 @@ python database.py --export-viewer-db --force-export
 - 在 NAS 上添加的标签不会复制回去；请也在评分机器上添加。
 - 在评分机器上移除的标签会一直留在 NAS 上，直到 `--force-export`。
 - 合并时不会强制每张照片 50 个标签的上限，因此照片可能超出该上限。
+- [相册标签](VIEWER.md#相册标签)标记也是如此。要移除某个标记，请在两台机器上都取消该标签的标记，或在执行 `--force-export` 之前在评分机器上取消。
+
+**插件叠加层。** 导出包含插件为照片存储的[叠加层](../../plugins/examples/README.md#photo-annotations)
+（`photo_annotations`）。增量导出会合并它们：
+
+- 如果两边都有同一插件为同一张照片存储的叠加层，则保留较新的一个。
+- 仅存储在 NAS 上的叠加层会留在那里，不会复制回去。
+- 在 NAS 上移除的叠加层，只要评分数据库里仍有它，就会回来。
+- 在评分机器上移除的叠加层会一直留在 NAS 上，直到 `--force-export`。
 
 ### 同步文件
 
@@ -325,13 +336,14 @@ CPU 型 NAS 用 `docker compose up -d`，若有 NVIDIA 显卡则用对应配置�
 
 **镜像只有 `linux/amd64`（x86_64）版本。** 这覆盖了 x86 架构的 NAS 硬件（群晖
 Plus/x86、UGREEN、UnifyDrive，以及在 Intel/AMD 上运行的 Coolify、Portainer 或原生 Docker）。
-没有 `arm64` 镜像。在 ARM 架构的 NAS 或树莓派上，请用
-`docker compose build` 本地构建；为此 compose 文件在 `image:` 键下保留了 `build: .`。
+目前还不支持在 ARM 上使用 Docker，`docker compose build` 也无济于事：默认基础镜像没有
+`arm64` 版本，`hdbscan` 也没有适用于 Linux 的 ARM wheel。如果是 ARM 架构的 NAS，请在另一台电脑上评分，
+然后[直接用 Python](#synology-nasds420j--j-系列) 运行查看器。
 
 **规划好磁盘空间：** 镜像，加上每个配置档首次运行时下载的模型。
 
-- 解压后的镜像：CPU 约 3.42 GB，`latest-cuda`（`sm_75`-`sm_120`）约 7.4 GB，
-  `latest-cuda-legacy`（`sm_50`-`sm_90`）约 8.1 GB（[镜像大小](#镜像大小)）。
+- 解压后的镜像：CPU 约 3.63 GB，`latest-cuda`（`sm_75`-`sm_120`）约 10.5 GB，
+  `latest-cuda-legacy`（`sm_50`-`sm_90`）约 8.8 GB（[镜像大小](#镜像大小)）。
   `docker pull` 传输的是压缩数据，比这更小。
 - 模型：`legacy` 3.79 GB、`8gb` 3.79 GB、`12gb`/`16gb` 11.41 GB、`24gb` 16.18 GB
   （[下载体积](INSTALLATION.md#下载体积)）。
@@ -364,7 +376,7 @@ RUN npx ng build
 
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
 COPY analyzers/ analyzers/
 COPY api/ api/
@@ -574,11 +586,11 @@ curl -s localhost:5000/health          # -> ok
 
 | 镜像 | 磁盘占用 | 基础镜像 |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest`（CPU） | 3.42 GB | `python:3.12-slim` + CPU wheel 版 PyTorch |
-| `ghcr.io/ncoevoet/facet:latest-cuda`（GPU） | 7.4 GB | CUDA 12.8 版 PyTorch（`sm_75`-`sm_120`，Turing 到 Blackwell） |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy`（GPU） | 8.1 GB | CUDA 12.6 版 PyTorch（`sm_50`-`sm_90`，Maxwell 到 Hopper） |
+| `ghcr.io/ncoevoet/facet:latest`（CPU） | 3.63 GB | `python:3.12-slim` + CPU wheel 版 PyTorch |
+| `ghcr.io/ncoevoet/facet:latest-cuda`（GPU） | 10.5 GB | CUDA 12.8 版 PyTorch（`sm_75`-`sm_120`，Turing 到 Blackwell） |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy`（GPU） | 8.8 GB | CUDA 12.6 版 PyTorch（`sm_50`-`sm_90`，Maxwell 到 Hopper） |
 
-“磁盘占用”指解压后的大小（`docker images`）；两个 GPU 镜像的大小是计算值，并非实测。`docker pull` 传输的更少；压缩后的
+“磁盘占用”指解压后的大小（`docker images`）。`docker pull` 传输的更少；压缩后的
 大小尚未测量。
 
 ## 通用 Linux 服务器
@@ -586,14 +598,14 @@ curl -s localhost:5000/health          # -> ok
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
 或者用封装脚本（默认 1 个 worker；要更多请传 `--workers N`）：
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 智能体标签页桥接需要 `--workers 1`（参见
@@ -697,7 +709,8 @@ photos.yourdomain.com {
 > **警告：** 这把锁**只在一台机器内**有效。通过 SMB/CIFS（例如
 > 一台 Windows 工作站给 NAS 共享上的照片评分）访问时，每台机器各有自己的锁。Facet 会记录一条
 > 警告，但无法阻止这种情况：请一次只从一台机器上运行库任务。Linux 客户端之间的
-> NFS 不受影响。
+> NFS 会共享这把锁，但不能共享数据库：Facet 使用 SQLite 的 WAL 模式，它要求所有进程都在
+> [同一台电脑](https://sqlite.org/wal.html)上。同一个数据库（包括在查看器中）一次只从一台机器打开。
 
 ### 从 1.33 或更早版本升级
 
@@ -707,7 +720,7 @@ photos.yourdomain.com {
 
 1. 在每台机器上**停止所有使用该数据库的查看器和扫描**。
 2. **复制数据库。** 旧版 Facet 无法再扫描升级后的图库，显示时也没有缩略图，
-   因此要退回旧版本就需要这份副本。
+   因此要退回旧版本就需要这份副本（[如何恢复](INSTALLATION.md#更新)）。
 3. 运行 `python database.py`，或启动新的查看器。
 
 - **磁盘空间：** 数据库旁边每张照片需要 30 KB 的可用空间，另加 256 MB。空间不足时
@@ -718,6 +731,7 @@ photos.yourdomain.com {
 - **中断了？** 下一次启动会从中断处继续。
 - **构图模式：** 同一步骤会在照片和智能相册中把 `global`、`horizontal`、`vertical`、`triangular` 改名为
   `top_bottom`、`left_right`、`diagonal_down`、`diagonal_up`。含旧名称的书签请自行修改：它现在找不到任何照片。
+- **构图分数：** 已评分照片的构图分数保持不变，直到你先运行 `python facet.py --recompute-composition-gpu`，再运行 `python facet.py --recompute-average`。第一条命令不需要原始照片，也不要求显卡；没有显卡只是更慢。
 - **预览**（`--dry-run`）从不移动缩略图。针对数据库中已有照片的任务，例如 `--detect-junk` 或 `--import-sidecars`，
   其预览遇到较旧的数据库会停止，并要求先完成此升级。扫描的预览仍会添加缺少的列、表和索引，请先复制数据库。
 - **导出的查看器数据库**以同样的方式升级：由它自己的查看器，或运行

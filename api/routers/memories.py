@@ -20,6 +20,7 @@ from api.db_helpers import (
     split_photo_tags, attach_person_data_async, format_date,
 )
 from api.models.albums import MemoriesCheckResponse, MemoriesResponse
+from db.camera_dates import attach_capture_times_async
 
 logger = logging.getLogger(__name__)
 
@@ -169,6 +170,7 @@ async def get_memories(
             from api.config import VIEWER_CONFIG
             tags_limit = VIEWER_CONFIG.get('display', {}).get('tags_per_photo', 10)
             all_photos = split_photo_tags(rows, tags_limit)
+            await attach_capture_times_async(conn, all_photos)
 
             for photo in all_photos:
                 photo['date_formatted'] = format_date(photo.get('date_taken'))

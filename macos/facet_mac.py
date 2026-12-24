@@ -305,7 +305,7 @@ def access_key():
 def launch_spec():
     return {
         'python': str(VENV_PYTHON),
-        'args': [str(APP_ROOT / 'viewer.py'), '--production', '--host', '127.0.0.1'],
+        'args': [str(APP_ROOT / 'viewer.py'), '--host', '127.0.0.1'],
         'cwd': str(LIBRARY),
         'env': {**_env_vars(), ACCESS_KEY_ENV: access_key()},
         'logs': str(LOGS),

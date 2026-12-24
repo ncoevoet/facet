@@ -29,7 +29,7 @@ export class I18nService {
       );
       const langs = data?.languages ?? [];
       this._languages.set(langs);
-      // Drop an unsupported auto-detected locale (e.g. browser 'ja' with no bundle).
+      // Drop an unsupported auto-detected locale (e.g. browser 'sv' with no bundle).
       const codes = langs.map(l => l.code);
       if (codes.length && !codes.includes(this.locale())) {
         this.locale.set(data?.default ?? 'en');

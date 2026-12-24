@@ -949,7 +949,7 @@ def _evaluate_overlap_chunk(rows, matchers, names, tags_needed):
     ``CategoryFilter.compile`` matchers, so the outcome is exactly
     ``CategoryFilter.matches`` over the equivalent photo dict.
     """
-    from config.category_filter import FACE_DEFAULT_FIELDS, photo_tag_set
+    from config.category_filter import FACE_DEFAULT_FIELDS, photo_tag_sets
 
     face_default_idx = [_OVERLAP_IDX[f] for f in FACE_DEFAULT_FIELDS]
     overlap_pairs = defaultdict(int)
@@ -969,7 +969,7 @@ def _evaluate_overlap_chunk(rows, matchers, names, tags_needed):
             assigned_counts[assigned_cat] += 1
         else:
             uncategorized += 1
-        photo_tags = photo_tag_set(row[_TAGS_IDX], row[_TAG_MODEL_IDX]) if tags_needed else None
+        photo_tags = photo_tag_sets(row[_TAGS_IDX], row[_TAG_MODEL_IDX]) if tags_needed else None
         matched = [name for match, name in zip(matchers, names) if match(values, photo_tags)]
         for name in matched:
             match_counts[name] += 1

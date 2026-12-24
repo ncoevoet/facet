@@ -36,6 +36,18 @@ Field mapping (chosen to be read by Lightroom *and* darktable)
   ``exif:DateTimeOriginal`` carrying it.
 * ``facet:KeywordState`` = the names Facet itself wrote, so
   ``--reconcile-keywords`` can remove only those.
+* ``facet:ScoreRating`` = the stars Facet made from the score, so a later export
+  can take back only those and an import does not read them as a rating.
+* ``facet:Favorite`` = ``0`` where a favourite was taken back, so an import into another
+  library takes it back too.
+
+``xmp:Rating``, ``xmp:Label`` and ``facet:ReviewDecision`` are written only as far as
+the photo was reviewed in Facet: the rating of a photo that was only favourited, and
+all three of one nobody reviewed, stay as the camera or another editor left them.
+Stars made from the score are written only where nobody gave a rating, in Facet, in the
+sidecar or in the photo, or where the rating was reset in Facet; with
+``only_when_unrated: false`` they replace any rating
+(``XmpRating.review_fields``, ``_planned_review``).
 
 Clobber safety
 --------------
@@ -65,6 +77,7 @@ import re
 import stat
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, field
 from typing import NamedTuple
 from datetime import datetime, timezone
@@ -72,6 +85,7 @@ from xml.etree import ElementTree as ET
 
 from db.connection import select_in_chunks
 from db.manual_tags import enrich_effective_tags, load_manual_tags_map, merge_effective_tags
+from db.metadata_edits import REVIEW_FIELDS, reviewed_fields
 from db.keyword_hierarchy import HierarchyError, MAX_ASSIGNMENTS, load_hierarchy_map, parse_imported_path
 from processing.xmp_keywords import parse_keyword_state, reconcile_keywords as merge_keyword_state, serialize_keyword_state
 from utils.capture_dates import parse_capture_date
@@ -223,6 +237,13 @@ class XmpRating:
     person_names: list[str] = field(default_factory=list)
     regions: list[FaceRegion] = field(default_factory=list)
     aggregate: float | None = None
+    # The review fields that the exporting account set or cleared. What the file says
+    # about the others is somebody else's to keep.
+    reviewed_fields: frozenset[str] = frozenset(REVIEW_FIELDS)
+    # Set by ``apply_score_mapping``: ``star_rating`` comes from the score, and may
+    # also replace a rating that somebody gave (``only_when_unrated`` is off).
+    stars_from_score: bool = False
+    score_replaces_rating: bool = False
 
     @classmethod
     def from_row(cls, row) -> "XmpRating":
@@ -232,7 +253,8 @@ class XmpRating:
         per-user-resolved values), ``tags`` (comma-separated string or list),
         ``caption``, ``category`` and ``person_names`` (comma-separated string
         or list), plus the optional ``aggregate`` Facet quality score used by
-        the score-to-stars mapping. Missing keys default to neutral values.
+        the score-to-stars mapping. Missing keys default to neutral values,
+        and a row without ``reviewed_fields`` counts as reviewed in all of them.
         """
         data = dict(row) if not isinstance(row, dict) else row
         agg = data.get("aggregate")
@@ -254,6 +276,7 @@ class XmpRating:
             category=(data.get("category") or "").strip(),
             person_names=_as_list(data.get("person_names")),
             aggregate=float(agg) if agg is not None else None,
+            reviewed_fields=frozenset(data.get("reviewed_fields", REVIEW_FIELDS)),
         )
 
     def review_decision(self) -> str:
@@ -286,12 +309,15 @@ class XmpRating:
         sr_cfg = (xmp_export_cfg or {}).get("score_to_rating", {})
         if not sr_cfg.get("enabled"):
             return self
-        if sr_cfg.get("only_when_unrated", True) and (
+        only_when_unrated = sr_cfg.get("only_when_unrated", True)
+        if only_when_unrated and (
                 self.is_kept or self.is_rejected or self.is_favorite or self.star_rating > 0):
             return self
         stars, _label = score_to_stars(self.aggregate, sr_cfg)
         if stars > 0:
             self.star_rating = stars
+            self.stars_from_score = True
+            self.score_replaces_rating = not only_when_unrated
         return self
 
     def all_keywords(self) -> list[str]:
@@ -326,6 +352,45 @@ class XmpRating:
         else:
             label = ""
         return rating, label
+
+    def review_fields(self) -> dict[str, str]:
+        """The review values to write, by field: ``Rating``, ``Label``, ``ReviewDecision``.
+
+        A reviewed star rating writes the first, a reviewed favourite the second, an
+        empty one included: that is what clears it. An empty label is not written to a
+        new file, so a favourite taken back also writes ``Favorite``. A reject writes
+        rating and label, and any review writes the decision. Stars made from the score carry ``ScoreRating``,
+        reviewed or not, which marks them as Facet's.
+        """
+        rating, label = self.xmp_values()
+        fields = {}
+        if self.stars_from_score and rating > 0:
+            fields = {"Rating": str(rating), "ScoreRating": str(rating)}
+        if self.is_rejected or "star_rating" in self.reviewed_fields:
+            fields["Rating"] = str(rating)
+        if self.is_rejected or "is_favorite" in self.reviewed_fields:
+            fields["Label"] = label
+            if not label:
+                fields["Favorite"] = FAVORITE_TAKEN_BACK
+        if self.reviewed_fields:
+            fields["ReviewDecision"] = self.review_decision()
+        return fields
+
+    def contradicts_reject(self) -> bool:
+        """Whether the account's review says that the photo is not rejected.
+
+        It took a reject back, or gave stars, a favourite or Keep. Favouriting or
+        keeping a photo can leave an edit time on ``is_rejected`` too (NULL becomes 0),
+        so this clears a reject in the file and never another rating.
+        """
+        return not self.is_rejected and (
+            self.is_kept or self.is_favorite or "is_rejected" in self.reviewed_fields
+            or self.star_rating > 0 and "star_rating" in self.reviewed_fields)
+
+    def score_yields(self) -> bool:
+        """Whether the stars come from the score and give way to a rating somebody else gave."""
+        return (self.stars_from_score and not self.score_replaces_rating
+                and "star_rating" not in self.reviewed_fields)
 
 
 def _contained_sidecar(image_path: str, suffix: str) -> str:
@@ -393,7 +458,6 @@ def _apply_facet_nodes(desc, rating: XmpRating) -> None:
     path upserts into an existing sidecar / embeds in-file instead, so this never
     has to merge with foreign nodes.
     """
-    xmp_rating, label = rating.xmp_values()
     _, keyword_state = merge_keyword_state([], rating.all_keywords(), ai=rating.ai_tags,
                                           manual=[*rating.manual_tags, *rating.hierarchy_paths])
     desc.set(f"{{{NS_FACET}}}KeywordState", serialize_keyword_state(keyword_state))
@@ -401,11 +465,10 @@ def _apply_facet_nodes(desc, rating: XmpRating) -> None:
                                             ai=_generated_hierarchy_paths(rating), manual=rating.hierarchy_paths)
     desc.set(f"{{{NS_FACET}}}HierarchyState", serialize_keyword_state(hierarchy_state))
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    desc.set(f"{{{NS_XMP}}}Rating", str(xmp_rating))
-    if label:
-        desc.set(f"{{{NS_XMP}}}Label", label)
     desc.set(f"{{{NS_XMP}}}MetadataDate", now)
-    desc.set(f"{{{NS_FACET}}}ReviewDecision", rating.review_decision())
+    for review_tag, text in rating.review_fields().items():
+        if text:
+            desc.set(f"{{{NS_FACET if review_tag in _FACET_REVIEW_TAGS else NS_XMP}}}{review_tag}", text)
     manual_date = rating.manual_date()
     if manual_date is not None:
         desc.set(f"{{{NS_FACET}}}DateState", "set")
@@ -474,6 +537,7 @@ def write_sidecar(image_path: str, rating: XmpRating, *, overwrite: bool = False
     ``"sidecar"`` reflects that). The original image is never touched.
     """
     target = sidecar_path(image_path, overwrite=overwrite)
+    _refuse_lone_temp(target)
     overwrote = os.path.exists(target)
     xml = build_xmp(rating)
     # Atomic-ish write: write to a temp file in the same dir then replace, so a
@@ -598,6 +662,25 @@ def _assert_well_formed_xmp(path: str) -> None:
 
 class MetadataPreconditionError(RuntimeError):
     """Existing metadata cannot safely be inspected or modified."""
+
+
+class OnlyCopyLeftError(MetadataPreconditionError):
+    """ExifTool was stopped between removing a file and renaming its temporary one."""
+
+
+def _refuse_lone_temp(target: str) -> None:
+    """Refuse a missing ``target`` whose ExifTool temporary file is still there.
+
+    ExifTool writes a new sidecar directly, so that file replaced an existing one
+    and now holds the only copy of it. A new sidecar would hide it, and the export
+    after that one would remove it (``_remove_stale_temp``).
+    """
+    temp = target + _EXIFTOOL_TEMP_SUFFIX
+    if os.path.lexists(target) or os.path.islink(temp) or not os.path.isfile(temp):
+        return
+    raise OnlyCopyLeftError(
+        f"{target} is missing, and {temp} is the only copy left of it because ExifTool was stopped while "
+        f"writing; rename it to {os.path.basename(target)}, then export again")
 
 
 def _region_list(info: dict) -> list[dict]:
@@ -786,24 +869,96 @@ def _union(*lists: list[str]) -> list[str]:
     return merged
 
 
+def _as_number(raw: str | None) -> float | str | None:
+    try:
+        return float(raw) if raw else None
+    except (TypeError, ValueError):  # no number, or a list from a malformed file
+        return raw
+
+
+def is_score_rating(rating: str | None, score_rating: str | None) -> bool:
+    """Whether a file's ``xmp:Rating`` is still the one ``facet:ScoreRating`` marks as made from the score."""
+    return _as_number(score_rating) is not None and _as_number(rating) == _as_number(score_rating)
+
+
+FAVORITE_TAKEN_BACK = "0"
+_FACET_REVIEW_TAGS = ("ReviewDecision", "ScoreRating", "Favorite")
+_IPTC_ARG = "-IPTC:"
+# ExifTool's default for an IPTC block that declares no character set.
+_IPTC_LATIN = "cp1252"
+_IPTC_UTF8 = "UTF8"
+_EXIFTOOL_TEMP_SUFFIX = "_exiftool_tmp"
+
+
+class FileReview(NamedTuple):
+    """What a file holds of a review: its rating, the mark of score stars, its label, ``facet:Favorite``.
+
+    ``other_rated``: the photo beside this sidecar, or the sidecar of this photo, keeps
+    score stars out of both.
+    """
+    rating: str | None = None
+    score_rating: str | None = None
+    label: str | None = None
+    other_rated: bool = False
+    favorite: str | None = None
+
+
+def _planned_review(rating: XmpRating, held: FileReview) -> dict[str, str]:
+    """The review values one write changes in a file that holds ``held``.
+
+    An empty value removes the field, an absent one leaves it. A reject in the file
+    goes when the account's review contradicts it. ``held.score_rating`` is what an
+    earlier export left with stars made from the score. For a photo the account never
+    rated, such stars go only where the file holds no rating, a 0 or the marked stars,
+    and neither does its other file: any other rating was given by somebody.
+    ``only_when_unrated: false`` lets them replace that one too. When this export
+    writes none the marker goes, and the stars it marks go with it unless the photo's
+    review or another program has replaced them since.
+    """
+    fields = rating.review_fields()
+    facets_own = is_score_rating(held.rating, held.score_rating)
+    contradicted = rating.contradicts_reject()
+    reject_goes = contradicted and _as_number(held.rating) == RATING_REJECTED
+    if "ScoreRating" in fields and rating.score_yields() and (
+            held.other_rated or _as_number(held.rating) and not (facets_own or reject_goes)):
+        del fields["Rating"], fields["ScoreRating"]
+    if reject_goes:
+        fields.setdefault("Rating", "0")
+    if contradicted and held.label == LABEL_REJECTED:
+        fields.setdefault("Label", "")
+    if held.favorite is not None and fields.get("Label"):
+        fields["Favorite"] = ""
+    if held.score_rating is not None and "ScoreRating" not in fields:
+        fields["ScoreRating"] = ""
+        if "Rating" not in fields and facets_own:
+            fields["Rating"] = ""
+    return fields
+
+
+def _review_args(rating: XmpRating, held: FileReview) -> list[str]:
+    """The review arguments of one write (``_planned_review``)."""
+    return [f"-XMP{'-facet' if name in _FACET_REVIEW_TAGS else ''}:{name}={value}"
+            for name, value in _planned_review(rating, held).items()]
+
+
 def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
                        existing_hier: list[str], facet_dated: bool = False, *,
-                       keyword_state=None, hierarchy_state=None, reconcile=False) -> list[str]:
+                       keyword_state=None, hierarchy_state=None, reconcile=False,
+                       held: FileReview = FileReview()) -> list[str]:
     """Build the exiftool ``-Tag=value`` args for ``rating`` (no exe, no target).
 
     Keyword lists are cleared then rewritten additively by default. Explicit
     reconciliation removes only stale Facet-owned flat keywords; foreign values
     in both flat and hierarchy fields remain preserved, and repeated exports do not
     accumulate duplicates. Face regions are merged separately using explicit
-    per-region ownership. ``xmp:Label`` is fully Facet-owned (favourite/reject only), so it is
-    always emitted like ``xmp:Rating`` -- an empty value clears the exiftool tag,
-    which is what un-favouriting must do. Caption is set only when present, so an
+    per-region ownership. ``xmp:Label`` belongs to Facet once favourite or reject was
+    reviewed, so it is emitted like ``xmp:Rating`` -- an empty value clears the exiftool tag,
+    which is what un-favouriting must do; see ``XmpRating.review_fields`` for a field
+    nobody reviewed. Caption is set only when present, so an
     external value is not wiped when Facet has none. Only the default caption
     language is edited; all other language alternatives are preserved.
     """
-    xmp_rating, label = rating.xmp_values()
-    args = [f"-XMP:Rating={xmp_rating}", f"-XMP:Label={label}",
-            f"-XMP-facet:ReviewDecision={rating.review_decision()}"]
+    args = _review_args(rating, held)
     date = rating.manual_date()
     # The marker records that the sidecar's date is Facet's, so a reset to the
     # file date clears it -- never a capture time another tool wrote.
@@ -822,18 +977,18 @@ def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
     if rating.caption:
         # An unqualified lang-alt write deletes every other language.
         args.append(f"-XMP-dc:Description-x-default={rating.caption}")
-        args.append(f"-IPTC:Caption-Abstract={rating.caption}")
+        args.append(f"{_IPTC_ARG}Caption-Abstract={rating.caption}")
     # Flat keywords (mirrored to IPTC for legacy tools): clear then replace with
     # the merged list -- existing names plus Facet's, minus the stale Facet-owned
     # names a ``reconcile`` run removes.
-    args += ["-XMP-dc:Subject=", "-IPTC:Keywords="]
+    args += ["-XMP-dc:Subject=", f"{_IPTC_ARG}Keywords="]
     flat, marker = merge_keyword_state(existing_flat, rating.all_keywords(), keyword_state,
                                       reconcile=reconcile, ai=rating.ai_tags,
                                       manual=[*rating.manual_tags, *rating.hierarchy_paths])
     args.append(f"-XMP-facet:KeywordState={serialize_keyword_state(marker)}")
     for keyword in flat:
         args.append(f"-XMP-dc:Subject={keyword}")
-        args.append(f"-IPTC:Keywords={keyword}")
+        args.append(f"{_IPTC_ARG}Keywords={keyword}")
     # Each field has separate ownership. Never infer authority from a flat name
     # or a generated Category/People prefix in an unmarked foreign packet.
     args.append("-XMP-lr:HierarchicalSubject=")
@@ -844,6 +999,21 @@ def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
     for path in hierarchical:
         args.append(f"-XMP-lr:HierarchicalSubject={path}")
     return args
+
+
+def _as_iptc_latin(text: str) -> str:
+    """The text as ExifTool stores it in IPTC without a declared character set: one ``?`` per other letter."""
+    return text.encode(_IPTC_LATIN, 'replace').decode(_IPTC_LATIN)
+
+
+def _undamaged_iptc(keywords: list[str], subject: list[str]) -> list[str]:
+    """IPTC names, minus the damaged copies of ``dc:subject`` names.
+
+    An export before 1.34.0 wrote ``Москва`` to IPTC as ``??????``. Read back as
+    a name of another program, it joined ``dc:subject``, which was right until then.
+    """
+    damaged = {_as_iptc_latin(name) for name in subject} - set(subject)
+    return [name for name in keywords if name not in damaged]
 
 
 def _listify(value) -> list[str]:
@@ -930,7 +1100,8 @@ def _keywords_from_record(record: dict, target: str, exe: str, *, timeout: int) 
                       and any(type(value) is bool for value in record[key])]
     if boolean_fields:
         record.update(_read_exact_boolean_names(target, exe, boolean_fields, timeout=timeout))
-    flat = _union(_listify(record.get('Subject')), _listify(record.get('Keywords')))
+    subject = _listify(record.get('Subject'))
+    flat = _union(subject, _undamaged_iptc(_listify(record.get('Keywords')), subject))
     return flat, _listify(record.get('HierarchicalSubject')), record.get('DateState') == 'set'
 
 
@@ -995,6 +1166,7 @@ class ExportState(NamedTuple):
     facet_dated: bool
     keyword_state: dict | None
     hierarchy_state: dict | None = None
+    review: FileReview = FileReview()
 
 
 def _read_export_state(target: str, exe: str, *, timeout: int,
@@ -1007,6 +1179,7 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
     failure answers with the strictest of them (the face precondition), which
     is what the separate reads converged on for unreadable files anyway.
     """
+    _refuse_lone_temp(target)
     if not os.path.exists(target):
         return ExportState({}, [], [], False, None)
     config = _exiftool_config()
@@ -1017,7 +1190,8 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
             [exe, "-config", config, "-q", "-m", "-struct", "-json",
              "-XMP-mwg-rs:RegionInfo", "-XMP-dc:Subject", "-IPTC:Keywords",
              "-XMP-lr:HierarchicalSubject", "-XMP-facet:DateState",
-             "-XMP-facet:KeywordState", "-XMP-facet:HierarchyState", target],
+             "-XMP-facet:KeywordState", "-XMP-facet:HierarchyState",
+             "-XMP-xmp:Rating", "-XMP-facet:ScoreRating", "-XMP-xmp:Label", "-XMP-facet:Favorite", target],
             timeout=timeout,
         )
         if result.returncode != 0:
@@ -1040,25 +1214,65 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
             flat, hier, facet_dated = [], [], False
         state = _keyword_state_from_record(record)
         hierarchy_state = _keyword_state_from_record(record, 'HierarchyState')
-        return ExportState(regions, flat, hier, facet_dated, state, hierarchy_state)
+        return ExportState(regions, flat, hier, facet_dated, state, hierarchy_state,
+                           FileReview(record.get('Rating'), record.get('ScoreRating'), record.get('Label'),
+                                      favorite=record.get('Favorite')))
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, AttributeError, ET.ParseError) as ex:
         raise MetadataPreconditionError(f"Cannot read face metadata for {target}; repair it before exporting") from ex
 
 
+def _try_read_record(target: str, exe: str, *tags: str, timeout: int) -> dict | None:
+    """What ``target`` holds of ``tags``, or None where ExifTool cannot read it."""
+    try:
+        result = run_exiftool_process([exe, "-config", _exiftool_config(), "-q", "-m", "-json", *tags, target],
+                                      timeout=timeout)
+        return _exiftool_record(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, RuntimeError):
+        return None
+
+
+def _photo_is_rated(photo: str, exe: str, *, timeout: int) -> bool:
+    """Whether the photo itself holds a rating that somebody gave; one ExifTool cannot read tells of none."""
+    record = _try_read_record(photo, exe, "-XMP-xmp:Rating", "-XMP-facet:ScoreRating", timeout=timeout) or {}
+    rating = record.get('Rating')
+    return bool(_as_number(rating)) and not is_score_rating(rating, record.get('ScoreRating'))
+
+
+def _held_review(target: str, rating: XmpRating, state: ExportState, exe: str, *, timeout: int) -> FileReview:
+    """The review a write into ``target`` meets.
+
+    The photo beside a sidecar is read only when score stars that give way to a
+    rating would go into the sidecar.
+    """
+    held = state.review
+    if (target.lower().endswith(".xmp") and rating.score_yields()
+            and _planned_review(rating, held).get("ScoreRating")):
+        return held._replace(other_rated=_photo_is_rated(target[:-4], exe, timeout=timeout))
+    return held
+
+
 def _exiftool_write_args(target: str, rating: XmpRating, exe: str, *, timeout: int,
-                         reconcile: bool = False) -> list[str]:
-    """Inspect a target and build its write without changing either file."""
+                         reconcile: bool = False, state: ExportState | None = None,
+                         held: FileReview | None = None) -> list[str]:
+    """Inspect a target and build its write without changing either file.
+
+    ``state`` and ``held`` are what the caller already read for this target.
+    """
     config = _exiftool_config()
     # Validate structural metadata first so malformed existing packets retain
     # the metadata-precondition contract before any original/companion write.
     # Read all families together while preserving both ownership markers.
-    state = _read_export_state(target, exe, timeout=timeout,
-                               strict_keywords=os.path.exists(target))
+    if state is None:
+        state = _read_export_state(target, exe, timeout=timeout,
+                                   strict_keywords=os.path.exists(target))
+    if held is None:
+        held = _held_review(target, rating, state, exe, timeout=timeout)
     existing_regions = state.regions
     existing_flat, existing_hier, facet_dated = state.flat, state.hier, state.facet_dated
     keyword_state, hierarchy_state = state.keyword_state, state.hierarchy_state
     tag_args = _exiftool_tag_args(rating, existing_flat, existing_hier, facet_dated,
-                                  keyword_state=keyword_state, hierarchy_state=hierarchy_state, reconcile=reconcile)
+                                  keyword_state=keyword_state, hierarchy_state=hierarchy_state, reconcile=reconcile,
+                                  held=held)
     version = _exiftool_version(exe)
     _refuse_defective_exiftool_version(version)
     if version is not None and version >= _JSON_REGION_MIN:
@@ -1079,7 +1293,71 @@ def _exiftool_write_args(target: str, rating: XmpRating, exe: str, *, timeout: i
                 magnitude, reference = _gps_ref(value, directions)
                 coordinate = str(magnitude)
             tag_args += [f"-EXIF:GPS{axis}={coordinate}", f"-EXIF:GPS{axis}Ref={reference}"]
+    if not target.lower().endswith(".xmp") and os.path.exists(target):
+        tag_args = _iptc_text_args(tag_args, target, exe, timeout=timeout)
     return [exe, "-config", config, "-q", "-m", "-overwrite_original", *tag_args, target]
+
+
+def _iptc_takes_any_text(target: str, exe: str, *, replaced: set[str], timeout: int) -> bool:
+    """Whether the file's IPTC block declares UTF-8, or can.
+
+    Declaring it changes how every text already in the block is read, so it is
+    safe only while that text is plain ASCII, the same bytes either way. The
+    fields in ``replaced`` are written anew: what they hold now does not count.
+    """
+    record = _try_read_record(target, exe, "-IPTC:all", timeout=timeout)
+    if record is None:
+        return False
+    if record.get('CodedCharacterSet') == _IPTC_UTF8:
+        return True
+    staying = [value for name, value in record.items() if name != 'SourceFile' and name not in replaced]
+    return json.dumps(staying, ensure_ascii=False).isascii()
+
+
+def _iptc_text_args(tag_args: list[str], target: str, exe: str, *, timeout: int) -> list[str]:
+    """Keep IPTC text readable when it holds letters outside Western European.
+
+    ExifTool writes IPTC as Latin unless the block declares UTF-8, and turns
+    every other letter into ``?``. Such a value is written only where UTF-8 is
+    or can be declared; elsewhere it stays in XMP and its IPTC field is emptied,
+    so no older value of that field contradicts XMP.
+    """
+    beyond = [arg for arg in tag_args
+              if arg.startswith(_IPTC_ARG) and _as_iptc_latin(arg) != arg]
+    if not beyond:
+        return tag_args
+    replaced = {arg[len(_IPTC_ARG):].partition("=")[0] for arg in tag_args if arg.startswith(_IPTC_ARG)}
+    if _iptc_takes_any_text(target, exe, replaced=replaced, timeout=timeout):
+        return [*tag_args, f"{_IPTC_ARG}CodedCharacterSet={_IPTC_UTF8}"]
+    kept: list[str] = []
+    for arg in tag_args:
+        emptied = arg.partition("=")[0] + "="
+        if arg not in beyond:
+            kept.append(arg)
+        elif emptied not in tag_args and emptied not in kept:
+            kept.append(emptied)
+    return kept
+
+
+def _remove_stale_temp(target: str, timeout: int) -> None:
+    """Remove the temporary file a killed ExifTool left beside its target.
+
+    ExifTool refuses a target whose ``_exiftool_tmp`` file exists, so every later
+    export of that photo failed. A run of ours is stopped after ``timeout``
+    seconds: an older file belongs to no running one. Without its target it is
+    the only copy ExifTool left, so it stays; ``_refuse_lone_temp`` refuses that
+    export before it gets here.
+    """
+    temp = target + _EXIFTOOL_TEMP_SUFFIX
+    if not os.path.lexists(target):
+        return
+    try:
+        status = os.lstat(temp)
+        if stat.S_ISREG(status.st_mode) and time.time() - status.st_mtime > timeout:
+            os.remove(temp)
+            logger.warning("Removed a leftover ExifTool temporary file: %s", temp)
+    except OSError:
+        pass
 
 
 def _require_exiftool() -> str:
@@ -1105,6 +1383,7 @@ def _run_exiftool(target: str, rating: XmpRating, *, timeout: int, reconcile=Fal
             snapshot = handle.read()
     args = precomputed_args if precomputed_args is not None else \
         _exiftool_write_args(target, rating, exe, timeout=timeout, reconcile=reconcile)
+    _remove_stale_temp(target, timeout)
     try:
         result = run_exiftool_process(args, timeout=timeout)
     except subprocess.TimeoutExpired as ex:
@@ -1147,7 +1426,10 @@ def preview_metadata_write(image_path: str, rating: XmpRating, *, overwrite: boo
 
     This is not an apply token: the caller must bind/recheck file identities,
     metadata and tool policy before writing. Private ExifTool configuration may
-    be prepared just as for a normal metadata read.
+    be prepared just as for a normal metadata read. ``review`` in the answer is
+    what the write changes of the file's review (``_planned_review``); the writer
+    without ExifTool replaces the whole file, so there it also removes what it does
+    not write.
     """
     try:
         ET.fromstring(build_xmp(rating))
@@ -1160,19 +1442,25 @@ def preview_metadata_write(image_path: str, rating: XmpRating, *, overwrite: boo
         exe = _require_exiftool()
         tool_stat = os.stat(exe)
         tool = (tool_stat.st_dev, tool_stat.st_ino, tool_stat.st_size, tool_stat.st_mtime_ns, tool_stat.st_ctime_ns)
-        _exiftool_write_args(target, rating, exe, timeout=timeout)
+        state = _read_export_state(target, exe, timeout=timeout, strict_keywords=before is not None)
+        held = _held_review(target, rating, state, exe, timeout=timeout)
+        _exiftool_write_args(target, rating, exe, timeout=timeout, state=state, held=held)
         after = os.stat(exe)
         if (before != _preview_packet_identity(target)
                 or tool != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
             raise MetadataPreconditionError('Metadata changed during preview')
         return {'sidecar': target, 'writer': 'exiftool',
                 'tool_identity': [exe, *tool],
+                'review': _planned_review(rating, held),
                 'face_regions': (_exiftool_version(exe) or (0, 0)) >= _JSON_REGION_MIN}
     target = sidecar_path(image_path, overwrite=overwrite)
+    _refuse_lone_temp(target)
     if os.path.islink(target) or os.path.lexists(target + '.tmp'):
         raise MetadataPreconditionError('Metadata target needs inspection before writing')
-    _preview_packet_identity(target)  # Refuses a non-regular or oversized target.
-    return {'sidecar': target, 'writer': 'xml', 'face_regions': False}
+    # Refuses a non-regular or oversized target; None is a new file.
+    replaced = _preview_packet_identity(target) is not None
+    removed = dict.fromkeys(('Rating', 'Label', 'ReviewDecision'), '') if replaced else {}
+    return {'sidecar': target, 'writer': 'xml', 'face_regions': False, 'review': {**removed, **rating.review_fields()}}
 
 
 def write_confirmed_metadata(image_path: str, rating: XmpRating, *, target: str, writer: str,
@@ -1245,8 +1533,18 @@ def write_metadata(image_path: str, rating: XmpRating, *, overwrite: bool = Fals
         # structures, before embedding into the original. Re-read before writes:
         # the sidecar read doubles as the precondition and the sidecar write's
         # merge plan (the image write cannot change the sidecar in between).
-        sidecar_args = _exiftool_write_args(sidecar, rating, _require_exiftool(), timeout=timeout, reconcile=reconcile_keywords)
-        _run_exiftool(image_path, rating, timeout=timeout, reconcile=reconcile_keywords)
+        exe = _require_exiftool()
+        state = _read_export_state(sidecar, exe, timeout=timeout, strict_keywords=os.path.exists(sidecar))
+        held = _held_review(sidecar, rating, state, exe, timeout=timeout)
+        sidecar_args = _exiftool_write_args(sidecar, rating, exe, timeout=timeout, reconcile=reconcile_keywords,
+                                            state=state, held=held)
+        image_args = None
+        if rating.score_yields() and not _planned_review(rating, held).get("ScoreRating"):
+            # Score stars that stay out of the sidecar stay out of the photo too.
+            state = _read_export_state(image_path, exe, timeout=timeout, strict_keywords=True)
+            image_args = _exiftool_write_args(image_path, rating, exe, timeout=timeout, reconcile=reconcile_keywords,
+                                              state=state, held=state.review._replace(other_rated=True))
+        _run_exiftool(image_path, rating, timeout=timeout, reconcile=reconcile_keywords, precomputed_args=image_args)
         embedded = image_path
     _run_exiftool(sidecar, rating, timeout=timeout, reconcile=reconcile_keywords,
                   precomputed_args=sidecar_args)
@@ -1283,12 +1581,15 @@ class RatingColumns(NamedTuple):
 
     ``columns`` is spliced into the SELECT list, ``join`` right after
     ``FROM photos``, and ``params`` bind the join — so they come BEFORE
-    :func:`build_root_filter`'s own params in the argument list.
+    :func:`build_root_filter`'s own params in the argument list. ``scope`` is the
+    account whose review the columns hold, ``''`` for the shared one: the edit
+    clocks to read with them.
     """
 
     columns: str
     join: str
     params: list
+    scope: str
 
 
 def rating_columns(user_id: str | None) -> RatingColumns:
@@ -1317,9 +1618,9 @@ def rating_columns(user_id: str | None) -> RatingColumns:
                 "COALESCE(up.is_rejected, 0) AS is_rejected, COALESCE(up.is_kept, 0) AS is_kept",
                 "LEFT JOIN user_preferences up "
                 "ON up.photo_path = photos.path AND up.user_id = ?",
-                [user_id],
+                [user_id], user_id,
             )
-    return RatingColumns("star_rating, is_favorite, is_rejected, is_kept", "", [])
+    return RatingColumns("star_rating, is_favorite, is_rejected, is_kept", "", [], "")
 
 
 def _cli_face_regions(conn, path: str, width, height) -> list[FaceRegion]:
@@ -1400,6 +1701,7 @@ def export_sidecars(conn, root: str | None = None, *, embed_original: bool = Fal
         sr["enabled"] = True
         cfg["score_to_rating"] = sr
     manual_map = load_manual_tags_map(conn, [r["path"] for r in rows])
+    reviewed = reviewed_fields(conn, rows, ratings.scope)
     on_disk = [r["path"] for r in rows if os.path.exists(r["path"])]
     dims = {r["path"]: (r["image_width"], r["image_height"]) for r in rows}
     region_failures: dict[str, Exception] = {}
@@ -1424,6 +1726,7 @@ def export_sidecars(conn, root: str | None = None, *, embed_original: bool = Fal
             assigned = hierarchy_map if hierarchy_map is not None else load_hierarchy_map(conn, [path])
             data = dict(row)
             data['hierarchy_paths'] = [item['exported_path'] for item in assigned.get(path, [])]
+            data['reviewed_fields'] = reviewed[path]
             rating = XmpRating.from_row(enrich_effective_tags(data, manual_map))
             rating.apply_score_mapping(cfg)
             rating.regions = regions_by_path.get(path, [])
@@ -1435,7 +1738,8 @@ def export_sidecars(conn, root: str | None = None, *, embed_original: bool = Fal
                 embedded += 1
         except (OSError, RuntimeError, HierarchyError) as ex:
             errors += 1
-            if errors == 1:
+            # A lone temporary file is named every time: only a person can rename it.
+            if errors == 1 or isinstance(ex, OnlyCopyLeftError):
                 logger.warning("sidecar export failed for %s: %s", path, ex)
             else:
                 logger.debug("sidecar export failed for %s: %s", path, ex)

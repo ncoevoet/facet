@@ -22,6 +22,7 @@ from api.agent.ui_tools import (
     TAB_UNSUPPORTED_FILTER_KEYS, UiNavigate, UiSetGalleryFilters, UiShowPhotos, conflicting_rejected_filters,
 )
 from api.config import VIEWER_CONFIG
+from api.types import TYPE_FILTERS
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 # tab's own default ('70') differs, so the show always sends the value the route used.
 SIMILAR_DEFAULT_MIN = {"visual": 0.40, "color": 0.40, "person": 0.0}
 CALLER_UNKNOWN = "The call did not say which tab it came from"
+ADDON_NO_TAB = "An add-on cannot read or change the user's open tab"
 
 
 def not_shown(reason: str, **extra: Any) -> dict:
@@ -65,6 +67,8 @@ def search_patch(filters: dict, sort: Optional[str], sort_direction: Optional[st
     keys = sorted(k for k in effective if k in TAB_UNSUPPORTED_FILTER_KEYS)
     if keys:
         return {}, not_shown("unsupported_filters", keys=keys)
+    if effective.get("category", "") not in ("", *TYPE_FILTERS):
+        return {}, not_shown("unsupported_filters", keys=["category"])
     if conflicting_rejected_filters(effective):
         return {}, not_shown("invalid_combination", keys=["favorites_only", "show_rejected"])
     if "type" in effective and "category" in effective:
@@ -86,9 +90,12 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
     The one tab relay every server-side tool shares (show, context, selection reads), with
     the same level and ``max_level`` reach rules as a ``ui_*`` call. An in-page call reaches the tab
     it came from and no other, whichever tab is focused; without that tab's id it reaches none.
+    An add-on reaches none at all.
     """
     if not settings["bridge"]:
         return err("no_tab", BRIDGE_DISABLED)
+    if resolved.is_addon:
+        return err("no_tab", ADDON_NO_TAB)
     if resolved.inpage:
         if resolved.caller_tab is None:
             return err("no_tab", CALLER_UNKNOWN)
@@ -104,7 +111,9 @@ async def call_tab(registry: TabRegistry, resolved: ResolvedGrant, settings: dic
 
 
 def _picked(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[TabConn]:
-    """The tab a server-side call reaches: the one named, else the focused one."""
+    """The tab a server-side call reaches: the one named, else the focused one. None for an add-on."""
+    if resolved.is_addon:
+        return None
     tabs = registry.tabs_for(resolved.principal, resolved.level, resolved.minted_level)
     return registry.pick(tabs, tab_id)[0]
 
@@ -127,8 +136,13 @@ def default_tab(registry: TabRegistry, resolved: ResolvedGrant) -> Optional[str]
 def tab_route(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[str]:
     """The path the picked tab last reported (the registry tracks each tab's route), else None without a tab.
 
-    No frame is sent: the route is the one the tab reported at its last event.
+    No frame is sent: the route is the one the tab reported at its last event. An in-page call
+    reads its own tab, the one ``call_tab`` reaches, whichever tab is focused.
     """
+    if resolved.inpage:
+        if resolved.caller_tab is None:
+            return None
+        tab_id = resolved.caller_tab
     conn = _picked(registry, resolved, tab_id)
     return None if conn is None else (conn.route.split("?")[0].split("#")[0].rstrip("/") or "/")
 

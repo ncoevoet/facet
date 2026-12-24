@@ -37,6 +37,7 @@ Cada configuração é distribuída em `config/scoring_config.default.json`. O s
 - [Desempenho](#performance)
 - [Armazenamento](#storage)
 - [Plugins](#plugins)
+- [Complementos](#complementos)
 - [Cápsulas](#capsules)
 - [Grupos de Similaridade](#similarity-groups)
 - [Cenas](#scenes)
@@ -276,7 +277,7 @@ Adicione uma chave em `scoring_contexts` e ela funciona como um preset fornecido
 }
 ```
 
-Se `label_key` não tiver tradução, o seletor mostra o **`name`** do contexto (p. ex. `dance_comp`). Adicione a chave aos seis pacotes `i18n/translations/*.json` para obter um rótulo localizado.
+Se `label_key` não tiver tradução, o seletor mostra o **`name`** do contexto (p. ex. `dance_comp`). Adicione a chave a todos os pacotes `i18n/translations/*.json` para obter um rótulo localizado.
 
 ### Editando um Contexto
 
@@ -411,8 +412,8 @@ Controla a análise de exposição e a detecção de clipping.
 
 | Configuração | Padrão | Descrição |
 |--------------|--------|-----------|
-| `shadow_clip_threshold_percent` | `15` | Sinaliza se > 15% dos pixels forem preto puro |
-| `highlight_clip_threshold_percent` | `10` | Sinaliza se > 10% dos pixels forem branco puro |
+| `shadow_clip_threshold_percent` | `15` | Sinaliza se > 15% dos pixels forem muito escuros (luminância abaixo de 30 na escala 0–255) |
+| `highlight_clip_threshold_percent` | `10` | Sinaliza se > 10% dos pixels forem muito claros (luminância de 225 ou mais) |
 | `silhouette_detection` | `true` | Com `true`, uma foto marcada `is_silhouette` ignora a penalidade de recorte na sua pontuação agregada. O próprio sinalizador não é configurável: vem de uma regra fixa baseada no rosto (veja [SCORING.md](SCORING.md)) |
 
 ---
@@ -1524,7 +1525,7 @@ Limiares para `--compute-recommendations`.
 | `quality_weight_threshold_percent` | `10` | Avisa se o peso de qualidade ≤ este valor |
 | `correlation_dominant_threshold` | `0.5` | Aviso de "sinal dominante" |
 | `category_min_samples` | `50` | Mínimo de fotos por categoria |
-| `category_imbalance_threshold` | `0.5` | Aviso de diferença de pontuação |
+| `category_imbalance_threshold` | `0.5` | Lista as categorias cuja pontuação média está mais longe da média geral do que este valor (apenas informativo, nunca aplicado) |
 | `score_clustering_std_threshold` | `1.0` | Avisa se o desvio padrão < este valor |
 | `top_score_threshold` | `8.5` | Avisa se o agregado máximo < este valor |
 | `exposure_avg_threshold` | `8.0` | Avisa se a exposição média > este valor |
@@ -1785,7 +1786,7 @@ Notas:
 - A escolha de histograma do próprio usuário fica em `localStorage` (`facet_histogram_mode`, `facet_histogram_mode_tooltip`) e prevalece sobre estes padrões. As duas configurações são independentes.
 - As bolhas **Passar o mouse** e **Clicar** não mostram histograma.
 
-**O recorte é medido por canal, exatamente nos bins 0 e 255.** Fica em `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` como a porcentagem de pixels do pior canal. É diferente dos indicadores `shadow_clipped` / `highlight_clipped`, que cobrem as faixas de luminância 0–30 e 225–255 e alimentam `exposure_score`.
+**O recorte é medido por canal, exatamente nos bins 0 e 255.** Fica em `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` como a porcentagem de pixels do pior canal. É diferente dos indicadores `shadow_clipped` / `highlight_clipped`, que cobrem as faixas de luminância 0–29 e 225–255 e alimentam `exposure_score`.
 
 **`NULL` significa desconhecido, nunca limpo.** Uma foto com um histograma armazenado mais antigo não tem dados de canal, por isso não leva selo e não corresponde a nenhum lado do filtro da galeria. `python facet.py --backfill-clipping` preenche as colunas a partir dos histogramas armazenados; não descodifica imagens e é retomável.
 
@@ -2122,6 +2123,24 @@ Opções de webhook: `url` (obrigatório), `events` (lista de nomes de eventos),
 |--------|---------|-----------|
 | `GET` | `/api/plugins` | Lista os plugins, webhooks e ações carregados |
 | `POST` | `/api/plugins/test-webhook` | Envia uma carga útil de teste para uma URL de webhook |
+
+---
+
+## Complementos
+
+Programas próprios que trabalham com a biblioteca através de `/mcp`, cada um com um token limitado às permissões do seu manifesto. Veja [Complementos](AGENTS.md#complementos).
+
+```json
+{
+  "addons": {
+    "enabled": false
+  }
+}
+```
+
+| Chave | Padrão | Descrição |
+|-----|---------|-------------|
+| `enabled` | `false` | Aceitar os complementos da pasta `addons` ao lado do banco de dados. `viewer.mcp.enabled` também precisa estar ativado. Reinicie o viewer após uma mudança |
 
 ---
 
@@ -2562,7 +2581,7 @@ A exportação de sidecars pode transformar a pontuação de uma foto em estrela
 |---------|---------|-------------|
 | `enabled` | `false` | Grava estrelas calculadas a partir da pontuação `aggregate` |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Pontuação mínima para 5, 4, 3 e 2 estrelas. Abaixo da última, a foto fica sem avaliação |
-| `only_when_unrated` | `true` | Ignora uma foto que você avaliou, favoritou, manteve ou rejeitou; `false` deixa a pontuação substituir as suas estrelas |
+| `only_when_unrated` | `true` | Ignora uma foto que você avaliou, favoritou, manteve ou rejeitou, e mantém uma classificação que outro programa gravou no arquivo (a menos que você tenha redefinido a sua no Facet); `false` deixa a pontuação substituir as suas estrelas e essa classificação |
 
 ## Exportação social
 
@@ -2700,7 +2719,7 @@ Serve as melhores fotos curadas para dispositivos de quiosque sem início de ses
 
 Gerencia um token com `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-A curadoria exclui as fotos rejeitadas, lixo (`junk_kind`) e com olhos fechados, aplica os filtros de pontuação, favoritos e categorias, e depois escolhe uma amostra aleatória ponderada pela pontuação. Veja [Visualizador Web — Moldura Digital / Endpoint de Quiosque](VIEWER.md#moldura-digital--endpoint-de-quiosque) para a receita do Home Assistant.
+A curadoria exclui as fotos rejeitadas, lixo (`junk_kind`) e com olhos fechados, e as que estão na lixeira, movidas ou desaparecidas, aplica os filtros de pontuação, favoritos e categorias, e depois escolhe uma amostra aleatória ponderada pela pontuação. Veja [Visualizador Web — Moldura Digital / Endpoint de Quiosque](VIEWER.md#moldura-digital--endpoint-de-quiosque) para a receita do Home Assistant.
 
 > **Aviso:** um token de moldura não é um login de usuário. No [modo multiusuário](#users), ele ignora os `directories` privados de cada usuário e pode ler as fotos de todos os usuários, não apenas `shared_directories`. Emita tokens de moldura apenas onde todos os usuários aceitem isso.
 ## Envio automático do celular

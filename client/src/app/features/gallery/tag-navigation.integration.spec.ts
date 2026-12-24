@@ -51,7 +51,12 @@ describe('tag pivots through actual gallery, photo, menus, Router and HTTP', () 
     http.match('/api/photos/review_progress').forEach(request => request.flush({ total: 1, undecided: 1, kept: 0, rejected: 0 }));
     http.match(request => request.url === '/api/photo/set').forEach(request => request.flush({ kind: null, members: [] }));
     http.match(request => request.url === '/api/photo/faces').forEach(request => request.flush({ faces: [] }));
+    http.match(request => request.url === '/api/download/options').filter(request => !request.cancelled)
+      .forEach(request => request.flush({ options: [{ type: 'original', label: 'original' }] }));
     http.match(request => request.url === '/api/photo/objects').forEach(request => request.flush({ objects: [] }));
+    const annotationReads = http.match(request => request.url === '/api/photo/annotations').filter(request => !request.cancelled);
+    expect(annotationReads.length).toBeLessThanOrEqual(1);
+    annotationReads.forEach(request => request.flush({ annotations: [] }));
   };
   const render = async () => {
     harness.detectChanges(); sideData(); await Promise.resolve(); harness.detectChanges(); sideData();

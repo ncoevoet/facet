@@ -174,7 +174,7 @@ class TestViewerLauncher:
 
         def _run(*argv):
             seen = {}
-            monkeypatch.setattr(sys, "argv", ["viewer.py", "--production", *argv])
+            monkeypatch.setattr(sys, "argv", ["viewer.py", *argv])
             with mock.patch(
                 "uvicorn.run",
                 side_effect=lambda *a, **k: seen.update(env=os.environ.get(BIND_HOST_ENV), kwargs=k),
@@ -213,7 +213,7 @@ class TestViewerLauncher:
             "import sys, types\n"
             f"sys.path.insert(0, {str(REPO_ROOT)!r})\n"
             "sys.modules['uvicorn'] = types.SimpleNamespace(run=lambda *a, **k: None)\n"
-            "sys.argv = ['viewer.py', '--production', '--host', '0.0.0.0']\n"
+            "sys.argv = ['viewer.py', '--host', '0.0.0.0']\n"
             "import viewer\n"
             "viewer.main()\n"
             "leaked = sorted(m for m in ('api.auth', 'api.config') if m in sys.modules)\n"

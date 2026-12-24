@@ -16,6 +16,7 @@ from api.page_query import COMPUTED_SORT_COLS, page_builder, page_order_by, plan
 from api.top_picks import with_top_picks_alias
 from api.types import NULLABLE_SORT_COLS, VALID_SORT_COLS
 from db.schema import init_database
+from utils.file_types import raw_companion_clause
 
 N_ROWS = 4000
 # Photos below each number have the ISO beside it, the rest 100.
@@ -31,7 +32,7 @@ def library(tmp_path_factory):
     rng = random.Random(3)
     stored = [c for c in VALID_SORT_COLS if c not in ('top_picks_score', 'date_taken', 'shutter_speed', 'date_added')]
     columns = ['path', 'filename', 'date_taken', 'date_added', 'shutter_speed', 'iso',
-               'composition_pattern', 'category', 'face_ratio', *stored]
+               'composition_pattern', 'category', 'raw_companion', 'face_ratio', *stored]
     columns = list(dict.fromkeys(columns))
     numbers = list(range(N_ROWS))
     rng.shuffle(numbers)
@@ -45,6 +46,8 @@ def library(tmp_path_factory):
             return 'horizontal' if i % 4 else 'cross'
         if column == 'category':
             return 'portrait' if i % 4 else 'street'
+        if column == 'raw_companion':
+            return '' if i % 4 else f'{i:05d}.ARW'
         if rng.random() < 0.3:
             return None
         if column in ('date_taken', 'date_added'):
@@ -144,6 +147,20 @@ def test_a_common_value_is_read_through_the_sort_index(library):
     assert 'idx_composition_pattern' in _plan(library, *plain)[0]
     assert 'idx_contrast_score' in _plan(library, *steered)[0]
     assert _rows(library, *steered) == _rows(library, *plain)
+
+
+@pytest.mark.parametrize('answer, matches', [('yes', N_ROWS // 4), ('no', N_ROWS * 3 // 4)])
+def test_the_raw_companion_filter_sorts_no_library_and_counts_in_its_index(library, answer, matches):
+    clause, values = raw_companion_clause(answer)
+    where = f' WHERE {clause}'
+    count = f'SELECT COUNT(*) FROM photos{where}'
+    step = _plan(library, count, values)[0]
+    assert step.startswith('SEARCH') and 'COVERING INDEX idx_gallery_raw_companion' in step
+    assert _rows(library, count, values) == [{'COUNT(*)': matches}]
+    for sort_col in ('aggregate', 'date_taken'):
+        plain, steered = _planned(library, where, values, sort_col, 'DESC')
+        assert not any('TEMP B-TREE' in step for step in _plan(library, *steered)), sort_col
+        assert _rows(library, *steered) == _rows(library, *plain)
 
 
 @pytest.mark.parametrize('value,matches', [(25600, 20), (3200, 200), (1600, 900)])

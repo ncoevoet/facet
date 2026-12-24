@@ -265,7 +265,7 @@ MediaPipe è opzionale e l'app macOS non lo include.
 
 Facet fissa la versione 0.10.33 perché le wheel più recenti (Windows, macOS e Linux) inviano statistiche d'uso a Google e non si può impedirlo ([issue 6291 di MediaPipe](https://github.com/google-ai-edge/mediapipe/issues/6291)), quindi non aggiornarlo.
 
-**Docker.** Ogni immagine x86_64 pubblicata dopo la v1.33.1 include MediaPipe 0.10.33 con le librerie GLES/EGL di cui ha bisogno. Non c'è nulla da installare. Una build locale ARM (`docker compose build`) lo salta, perché la versione fissata 0.10.33 non ha una wheel aarch64; quelle build usano la geometria dei punti di riferimento.
+**Docker.** Ogni immagine x86_64 pubblicata dopo la v1.33.1 include MediaPipe 0.10.33 con le librerie GLES/EGL di cui ha bisogno. Non c'è nulla da installare.
 
 **Installazione nativa.** Installalo **senza** il suo `opencv-contrib-python` incluso,
 che andrebbe in conflitto con l'`opencv-python` di Facet (entrambi forniscono `cv2`):
@@ -349,7 +349,7 @@ python facet.py --refill-face-thumbnails-incremental
 python facet.py --refill-face-thumbnails-force
 ```
 
-Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operazioni. L'estrazione dei volti e la rigenerazione delle miniature salvano i risultati in batch. Un errore di scrittura nel database interrompe il lavoro e annulla il batch in errore, mentre i batch già confermati restano nella libreria. Per riprendere, riesegui lo stesso comando dopo un'estrazione, oppure `--refill-face-thumbnails-incremental` per le miniature mancanti. `--refill-face-thumbnails-force` ricomincia da capo; un volto la cui foto non è leggibile mantiene la miniatura attuale. Un file RAW nettamente più piccolo rispetto alla scansione, per esempio una copia interrotta, conta come non leggibile.
+Entrambi i comandi utilizzano l'elaborazione parallela per velocizzare le operazioni. L'estrazione dei volti e la rigenerazione delle miniature salvano i risultati in batch. Un errore di scrittura nel database interrompe il lavoro e annulla il batch in errore, mentre i batch già confermati restano nella libreria. Per riprendere, riesegui il comando di estrazione che hai usato, oppure `--refill-face-thumbnails-incremental` per le miniature mancanti. `--refill-face-thumbnails-force` ricomincia da capo; un volto la cui foto non è leggibile mantiene la miniatura attuale. Un file RAW nettamente più piccolo rispetto alla scansione, per esempio una copia interrotta, conta come non leggibile.
 
 `--extract-faces-gpu-force` sostituisce i volti di una foto, in un'unica transazione, solo dopo che il suo nuovo rilevamento è riuscito, anche quando non trova alcun volto. Un'esecuzione fermata lascia quindi ogni foto con i volti vecchi o con quelli nuovi; rieseguendolo si riparte dalla prima foto. Una foto che non si può leggere o analizzare (unità scollegata, file danneggiato, un RAW troncato come sopra, una decodifica completamente nera) mantiene i suoi volti e viene contata e nominata al termine dell'esecuzione. Le foto che Facet ha cestinato o spostato, o che sono contrassegnate come mancanti, vengono escluse e mantengono i loro volti.
 
@@ -460,7 +460,7 @@ Accessibile tramite `/merge-suggestions` o il pulsante "Suggerimenti di unione" 
 - Mostra coppie di persone i cui volti si assomigliano
 - **Cursore della soglia** — limite di somiglianza (più basso = più suggerimenti)
 - **Unione con un clic** — unisci una coppia suggerita
-- **Unione in blocco** — unisci più suggerimenti in una volta
+- **Unione in blocco** — unisci più suggerimenti in una volta. Resta la persona con un nome rispetto a quella senza, altrimenti quella con più volti
 
 ### Schede foto
 
@@ -482,7 +482,7 @@ AdaFace (miglior raggruppamento dei volti sfocati o spontanei) **non è ancora i
   - `--cluster-faces-force` azzera ogni assegnazione di volto ed elimina tutte le persone, comprese quelle con nome, qualunque sia il modello. Restano solo i volti aggiunti a mano e le loro persone.
   - Per portare una libreria sul modello attivo, esegui `--extract-faces-gpu-force` (estrattore permissivo in modalità commerciale; le persone con nome vengono conservate), poi `--cluster-faces-incremental`.
 - **Avvisi.** Una scansione avvisa quando i volti salvati usano un modello diverso da quello attivo, e anche `--doctor` lo segnala. In modalità commerciale `--doctor` elenca ciò che una scansione carica davvero (YuNet, SFace, Q-ReAlign, più OFIQ quando `python-ofiq` è installato). Su CUDA, una scansione avvisa una sola volta quando InsightFace gira sulla CPU; vedi la sezione ONNX Runtime di `--doctor` e [Installazione › ONNX Runtime per il rilevamento dei volti](INSTALLATION.md#onnx-runtime-per-il-rilevamento-dei-volti).
-- **Le persone con nome sopravvivono alla ri-estrazione.** `--extract-faces-gpu-force` restituisce ogni volto rilevato di nuovo alla persona con nome il cui vecchio riquadro lo sovrappone (IoU >= 0,5, uno a uno). I volti senza corrispondenza attendono il prossimo raggruppamento. L'assegnazione si sposta nella stessa transazione dei volti, quindi un'esecuzione fermata non ne perde nessuna. Ri-scansionare una foto conserva allo stesso modo le sue persone con nome. Se l'immagine di una foto è stata modificata o sostituita (il file ha una dimensione diversa da quella salvata e mostra altro), entrambe confrontano i volti stessi invece della loro posizione, e un volto senza una corrispondenza chiara attende il prossimo raggruppamento.
+- **Le persone con nome sopravvivono alla ri-estrazione.** `--extract-faces-gpu-force` restituisce ogni volto rilevato di nuovo alla persona con nome il cui vecchio riquadro lo sovrappone (IoU >= 0,5, uno a uno). I volti senza corrispondenza attendono il prossimo raggruppamento. L'assegnazione si sposta nella stessa transazione dei volti, quindi un'esecuzione fermata non ne perde nessuna. Ri-scansionare una foto conserva allo stesso modo le sue persone con nome. Se l'immagine di una foto è stata modificata o sostituita (il file ha una dimensione diversa da quella salvata e mostra altro), entrambe confrontano i volti stessi invece della loro posizione, e un volto senza una corrispondenza chiara attende il prossimo raggruppamento. I suggerimenti che hai rifiutato in **Esamina corrispondenze** (**Non è** *nome*) e la foto che hai scelto per una persona passano al nuovo volto con le stesse regole; senza corrispondenza vengono scartati. Dopo un cambio del modello dei volti, un gruppo senza nome non conserva la sua foto, anche se il suo volto viene ritrovato.
 - **Sconosciuto non è zero.** Senza MediaPipe l'analizzatore permissivo non può misurare occhi, sorriso e ammiccamenti, quindi sono salvati come NULL; i filtri e le penalità di ammiccamento trattano NULL come «non è un ammiccamento». Se la passata sui volti di una foto fallisce, `face_count`, `face_ratio` e `is_group_portrait` sono NULL e i suoi volti salvati vengono mantenuti, senza la loro posizione nell'immagine se questa è stata modificata o sostituita; il punteggio la tratta come senza volti finché non viene riscansionata.
 
 ## Risoluzione dei problemi

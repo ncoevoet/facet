@@ -19,6 +19,8 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 | 标签 | 取值 | 用途 |
 |---|---|---|
 | `facet:ReviewDecision` | `kept`、`rejected`、`undecided` | Facet 的审阅决定 |
+| `facet:ScoreRating` | 星级数 | Facet 按分数换算出的星级 |
+| `facet:Favorite` | `0` | 你在 Facet 中取消的收藏，导入时也会随之取消 |
 | `facet:GPSState` | `set`、`cleared` | 位置是由 Facet 设置还是清除 |
 | `facet:DateState` | `set` | sidecar 中的拍摄日期来自 Facet |
 | `facet:KeywordState` | JSON（`version` 为 1；`owned`、`deleted`、`ai`、`manual` 列表） | Facet 写入了哪些关键字 |
@@ -28,24 +30,29 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 
 `--import-sidecars` 如何应用 Facet 的决定：
 
-- 当标准审阅字段与决定一致或缺失时，应用该决定。
+- 当标准审阅字段与决定一致或缺失时，应用该决定。如果 sidecar 中有决定但没有星级，你的星级保持不变，淘汰除外。
 - 如果标准淘汰状态与之不一致，说明其他编辑器更改了标准字段。Facet 忽略自己的私人决定，改用标准字段的“较新者优先”扫描时间检查。
-- 与标准审阅字段一同导出的决定同样采用“较新者优先”检查，因此较旧的导出无法撤销较新的决定。例外是尚无审阅状态的照片（无星级、收藏、保留或淘汰）：重新扫描的照片库仍能恢复其决定。
-- 只包含决定的导入仍须明确执行（由你请求），应用时不做扫描时间检查。
+- 每个决定同样采用“较新者优先”检查，因此较旧的导出无法撤销较新的决定。例外是你从未在 Facet 中审阅过的照片（现在没有、重置之前也没有星级、收藏、保留或淘汰）：无论文件多旧，它都会采用 sidecar 中的星级、标签和决定。首次扫描之前评的星级会被导入，重新扫描的照片库也能恢复其决定。带有 Facet 自身标记（`facet:ScoreRating`）的星级不会被导入：那不是任何人评的。
 
 其他规则：
 
 - Facet 中已有的手动 GPS 默认保留，除非加上 `--overwrite-manual-gps`。无效或不完整的坐标会被忽略。
 - `--user alice` 将导入和导出限定在该用户可见的目录和私人决定内。GPS 仍为共享数据。不带 `--user` 时，CLI 使用全局状态。
 - 全局导入（不带 `--user`），包括 `--dry-run` 预览，无需查看器的登录密钥。
+- 只有你在 Facet 中审阅过（现在或重置之前）的字段才会写入：评过星则写入星级，收藏过则写入标签，淘汰则两者都写入；以上任何操作或保留之后都会写入决定。其余内容保持相机或其他编辑器写入的样子。如果你给照片评过星、收藏过、保留过，或撤销过淘汰，文件中的淘汰（星级 −1 或红色标签）会被移除。
+- 由分数换算的星级（`score_to_rating`）会带上 Facet 的标记（`facet:ScoreRating`）。对于你从未评过星的照片，只有当 sidecar 中没有星级、星级为 0 或星级带有该标记，并且照片文件本身没有自己的星级时才会写入；设置 `only_when_unrated: false` 时会替换任何星级。你评过星又重置的照片也会得到这些星级。没有 ExifTool 时，Facet 无法看到照片文件内的星级。
+- 之后的导出在分数不再换算出星级、换算被关闭，或你收藏或保留了该照片时（后两种仅限默认的 `only_when_unrated: true`），会收回带标记的星级，除非其他程序在此期间改过星级。这需要 ExifTool。
+- 1.34.0 之前的版本写入的星级没有标记，Facet 会把它们当作某人评的星级：既不更新，也不移除。用 `only_when_unrated: false` 导出一次即可更新并标记它们，但这也会替换在其他程序中评的星级，而且无法恢复。请只对不含此类星级的文件夹使用。
+- 没有 ExifTool 时，设置为覆盖现有 sidecar 的导出会替换整个文件，这些值也包括在内。
 - 使用 ExifTool 时，导出会合并进现有 sidecar。没有它时，导出会保留现有的编辑器 sidecar，并写入回退文件。
+- 如果 ExifTool 在写入时被中止，sidecar 的唯一副本可能留在一个临时文件名下（`photo.jpg.xmp_exiftool_tmp`）。此时导出不会改动这两个文件。命令行会跳过该照片，给出这两个文件，并导出其他照片。查看器会拒绝整个预览，直到文件改名为止，服务器日志会给出这两个文件。把临时文件改名为 sidecar 的文件名，然后重新导出。
 - ExifTool 导出需要 Facet 随附的标签定义。如果缺失，导出会在修改任何内容之前停止；请重新安装 Facet。
 
 ## RAW 附属文件命名陷阱
 
 Facet 在 `IMG_1234.CR2` 旁导出 `IMG_1234.CR2.xmp`（darktable 的完整文件名约定）。Lightroom Classic 和 Capture One 通常为专有 RAW 使用 `IMG_1234.xmp`。导出文件名永远不会改变。
 
-对于 JPEG/HEIC/TIFF/PNG/DNG，`--embed-originals` 改为写入文件内部。GIF/WebP/BMP/AVIF/JPEG XL 和专有 RAW 仍需要命名匹配的附属文件。
+对于 JPEG/HEIC/TIFF/PNG/DNG，`--embed-originals` 改为写入文件内部。GIF/WebP/BMP/AVIF/JPEG XL 和专有 RAW 仍需要命名匹配的附属文件。关键字和说明也会复制到较旧的 IPTC 字段。含有西欧以外文字（西里尔文、中文等）的文本，在文件的 IPTC 块声明了 UTF-8 或在导出所替换的关键字和说明之外只含纯 ASCII 时，以 UTF-8 写入其中。如果其他字段含有较旧的带重音文本，这样的关键字或说明只保留在 XMP 中，IPTC 说明会被清空，旧文本和新文本都不会被损坏，也不会有旧说明与新说明相矛盾。
 
 导入时，用 `--import-sidecars --sidecar-naming full|basename|auto` 选择命名方式：
 
@@ -171,7 +178,7 @@ Facet 的星级为 0 表示“没有意见”，永远不会被写出。
 ### 冲突规则
 
 - **标签和关键字默认合并。** 导出会添加 Facet 关键字；`--reconcile-keywords` 还会移除过时的、属于 Facet 的名称。导入会添加手动标签，不会替换 AI 标签。见[手动标签与 XMP 关键字](#手动标签与-xmp-关键字)。
-- **多用户**（`--export-sidecars --user alice` / `--import-sidecars --user alice`）：星级写入 Alice 自己的评分（`user_preferences`），而不是全局评分。关键字始终是全局的：手动标签由所有用户共享。
+- **多用户**（`--export-sidecars --user alice` / `--import-sidecars --user alice`）：星级写入 Alice 自己的评分（`user_preferences`），而不是全局评分。关键字始终是全局的：手动标签由所有用户共享。sidecar 是每张照片一个文件，所有账户共用。执行导入的账户，对于自己从未审阅过的照片，会采用另一个账户导出的星级、标签和决定；对于双方都审阅过的照片，则采用两者中较新的一个。
 - 导入的关键字存放在 `photo_manual_tags` 中，标签筛选直接读取该表，因此 `--import-sidecars` 之后无需运行 `python database.py --migrate-tags`。
 
 ## Capture One
@@ -283,9 +290,9 @@ Facet 把你自己输入的标签（参见[查看器 — 手动标签](VIEWER.md
 - **gps** 保护手动位置，除非给出 `--overwrite-manual-gps`。
 - **keywords** 只添加且共享，使用 `--user` 时也是如此。
 
-**编辑时间。** Facet 按照片和账户记录每个审阅字段上次更改的时间，包括重置。比该更改更旧的 sidecar 属于 `newer_local_edit` 冲突，该审阅组保持不变。`--overwrite-sidecar-review` 会覆盖此检查和扫描时间检查。`local` 来源表示未知的写入者，不一定是人。说明、人脸和无标记的外部 GPS 绝不会被导入。
+**编辑时间。** Facet 按照片和账户记录每个审阅字段上次更改的时间，包括重置。比该更改更旧的 sidecar 属于 `newer_local_edit` 冲突，该审阅组保持不变。来自同一 sidecar 且日期相同的值不算作此类更改。`--overwrite-sidecar-review` 会覆盖此检查和扫描时间检查。`local` 来源表示未知的写入者，不一定是人。说明、人脸和无标记的外部 GPS 绝不会被导入。
 
-- Facet 开始记录编辑之前更改的字段没有已知的编辑时间。此时适用扫描时间规则，报告为 `untracked_legacy_edit`。
+- Facet 开始记录编辑之前更改的字段没有已知的编辑时间。此时适用扫描时间规则，报告为 `untracked_legacy_edit`。在 1.24.0 版本之前清除的星级没有留下记录，因此该照片视为从未审阅过。
 - 预览也能打开较旧的数据库而不升级它；缺少保留字段时视为未决定。
 - sidecar 的时间取 `xmp:MetadataDate`，缺失或无效时取文件修改时间。
 - 详情最多列出范围内的前 1,000 张照片和每张照片 100 条备注，并给出被省略部分的计数。

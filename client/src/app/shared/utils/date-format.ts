@@ -50,15 +50,16 @@ export function formatDisplayDate(date: Date, language: string, timeZone?: strin
  * recorded calendar fields are rendered without shifting them through the browser's timezone.
  * An unreadable or impossible value is returned unchanged.
  */
-export function formatCaptureDate(value: string | null | undefined, language: string): string {
+export function formatCaptureDate(value: string | null | undefined, language: string, withSeconds = false): string {
   if (!value) return '';
-  const match = /^(\d{4})[:-](\d{2})[:-](\d{2})(?:[ T](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(value);
+  const match = /^(\d{4})[:-](\d{2})[:-](\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.exec(value);
   if (!match) return value;
-  const [, year, month, day, hour, minute] = match;
+  const [, year, month, day, hour, minute, second] = match;
   const date = new Date(0);
   date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
   if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() !== Number(month) - 1
     || date.getUTCDate() !== Number(day) || Number(hour ?? 0) > 23 || Number(minute ?? 0) > 59) return value;
   const formatted = formatDisplayDate(date, language, 'UTC');
-  return hour === undefined ? formatted : `${formatted} ${hour}:${minute}`;
+  if (hour === undefined) return formatted;
+  return withSeconds ? `${formatted} ${hour}:${minute}:${second ?? '00'}` : `${formatted} ${hour}:${minute}`;
 }

@@ -17,6 +17,8 @@ class OrganizationEntry(BaseModel):
     part: int
     parts: int
     reverted: bool
+    # 'undo' when a revert of an action (or a redo) recorded it, 'redo' when a revert of an undo did.
+    origin: Literal['action', 'undo', 'redo']
     superseded: bool
     photos: int = Field(description='How many photos the entry changed, whatever `max_changes` returns of them.')
     changes: list[OrganizationChange]
@@ -28,3 +30,4 @@ class OrganizationHistory(BaseModel):
 
 class OrganizationRevert(BaseModel):
     changed: int
+    paths: list[str] = Field(description='The restored photos; a visible member for each grouped photo.')

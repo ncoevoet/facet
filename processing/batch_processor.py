@@ -18,10 +18,11 @@ import imagehash
 from tqdm import tqdm
 
 from analyzers import CompositionAnalyzer, ImageCache
+from analyzers.main_faces import face_frame_ratio
 from db.scoring_overrides import get_photo_scoring_overrides
 import licensing
 from db.person_centroids import flush_centroids_safely
-from processing.scorer import build_scoring_metrics
+from processing.scorer import build_scoring_metrics, raw_measures
 from utils import (
     load_image_and_thumbnail, get_tag_params, detect_silhouette,
     tags_to_string
@@ -448,7 +449,7 @@ class BatchProcessor:
                 face_res = self.scorer.face_analyzer.analyze_faces(img_cv)
 
                 # Composition with power points and leading lines
-                face_ratio = face_res.get('face_area', 0) / (img_h * img_w)
+                face_ratio = face_frame_ratio(face_res, img_w, img_h)
                 comp_data = CompositionAnalyzer.get_placement_data(
                     face_res.get('bbox'), img_w, img_h, self.scorer.config, img_cv, cache=cache
                 )
@@ -464,12 +465,11 @@ class BatchProcessor:
                     comp_data['vlm_explanation'] = vlm_comp_explanation
 
                 isolation_bonus = 1.0
-                is_blink = 0
-                if face_res['face_count'] > 0:
+                is_blink = face_res.get('is_blink', 0)
+                if face_res['face_count']:
                     # Reuse laplacian_variance from cache instead of recalculating
                     full_variance = cache.laplacian_variance
                     isolation_bonus = max(1.0, face_res['face_sharpness'] / (full_variance + 1))
-                    is_blink = face_res.get('is_blink', 0)
 
                 # Get EXIF data (from batch fetch, or fallback to per-image)
                 # Batch uses resolved paths, so resolve before lookup
@@ -544,16 +544,7 @@ class BatchProcessor:
                     'aggregate': round(aggregate, 2),
                     # Raw data columns
                     'clip_embedding': clip_embedding,
-                    'raw_sharpness_variance': float(sharpness_data['raw_variance']),
-                    'histogram_data': histogram_data['histogram_bytes'],
-                    'histogram_spread': float(histogram_data['spread']),
-                    'mean_luminance': float(histogram_data['mean_luminance']),
-                    'histogram_bimodality': float(histogram_data['bimodality']),
-                    # None (no subject box) is stored as NULL, never as a made-up 5.0
-                    'power_point_score': (None if comp_data['power_point_score'] is None
-                                          else float(comp_data['power_point_score'])),
-                    'raw_color_entropy': float(color_data['raw_entropy']),
-                    'raw_eye_sharpness': float(face_res.get('raw_eye_sharpness', 0)),
+                    **raw_measures(sharpness_data, color_data, histogram_data, comp_data, face_res),
                     'config_version': self.scorer.config.version_hash,
                     # New columns for scoring improvements
                     'shadow_clipped': histogram_data.get('shadow_clipped', 0),

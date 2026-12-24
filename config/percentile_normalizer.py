@@ -13,6 +13,7 @@ from collections import defaultdict
 import numpy as np
 
 from db import get_connection
+from db.file_state import on_disk_sql
 from db.stats_cache import PERCENTILES_SNAPSHOT_KEY
 from config_resolve import load_resolved, write_user_config
 
@@ -838,84 +839,43 @@ class PercentileNormalizer:
                 except (sqlite3.OperationalError, ZeroDivisionError):
                     pass
 
-        # === 4. GENERALIZED CATEGORY IMBALANCE ===
-        categories = conn.execute(f"""
-            SELECT
-                CASE
-                    WHEN face_ratio > 0.05 AND is_monochrome = 1 AND IFNULL(is_silhouette, 0) = 0 THEN 'portrait_bw'
-                    WHEN face_ratio > 0.05 AND IFNULL(is_silhouette, 0) = 0 THEN 'portrait'
-                    WHEN face_count > 1 THEN 'group_portrait'
-                    WHEN is_silhouette = 1 THEN 'silhouette'
-                    WHEN face_count > 0 THEN 'default'
-                    WHEN is_monochrome = 1 THEN 'default'
-                    ELSE 'default'
-                END as category,
-                COUNT(*) as count,
-                AVG(aggregate) as avg_score
+        # === 4. CATEGORY AVERAGES ===
+        category_scores = conn.execute(f"""
+            SELECT category, COUNT(*) as count, AVG(aggregate) as avg_score
             FROM photos
-            GROUP BY 1
+            WHERE category IS NOT NULL AND aggregate IS NOT NULL AND {on_disk_sql()}
+            GROUP BY category
             HAVING count > {category_min_samples}
         """).fetchall()
-
-        cat_scores = {r[0]: (r[1], r[2]) for r in categories}
-
-        # Compute global mean from categories with enough samples
-        if cat_scores:
-            total_weighted = sum(count * avg for count, avg in cat_scores.values() if avg is not None)
-            total_count = sum(count for count, avg in cat_scores.values() if avg is not None)
-            global_mean = total_weighted / total_count if total_count > 0 else 0
-
-            # Check every category against global mean
-            norm_category_caveat = (" Note: per-category normalization is active, so some score "
-                                    "differences between categories may reflect different normalization "
-                                    "scales rather than true scoring difficulty.") if norm_per_category else ""
-            priority_reduction = 10 if norm_per_category else 0
-            for cat_name, (cat_count, cat_avg) in cat_scores.items():
-                if cat_avg is None:
-                    continue
-                gap = global_mean - cat_avg
-                if abs(gap) > category_imbalance_threshold:
-                    current_weights = config.get_weights(cat_name) if config else {}
-                    current_bonus = current_weights.get('bonus', 0)
-                    direction = "below" if gap > 0 else "above"
-                    if gap > 0 and current_bonus < 0.5:
-                        suggested_bonus = round(min(0.5, gap * 0.6), 1)
-                        issues.append({
-                            'issue_type': 'category_imbalance',
-                            'description': f"{cat_name} scores {abs(gap):.2f} {direction} global mean (n={cat_count}, avg={cat_avg:.2f}, global={global_mean:.2f})",
-                            'explanation': f"Photos in '{cat_name}' average {cat_avg:.2f} while the global mean is "
-                                           f"{global_mean:.2f} — a gap of {abs(gap):.2f} points. This means {cat_name} "
-                                           f"photos are systematically penalized compared to other categories. Adding "
-                                           f"a bonus of {suggested_bonus} compensates for inherent scoring difficulty "
-                                           f"in this category (e.g. group shots are harder to get right)."
-                                           + norm_category_caveat,
-                            'proposals': [{
-                                'location': f'scoring_config.json -> weights.{cat_name}.bonus',
-                                'change': f'{current_bonus} -> {suggested_bonus}',
-                                'reason': 'Balance category averages toward global mean'
-                            }],
-                            'estimated_impact': f"+{suggested_bonus:.1f} pts for {cat_name}",
-                            'confidence': self._confidence_level(cat_count),
-                            'priority': 55 - priority_reduction,
-                        })
-                    elif gap < 0 and abs(gap) > category_imbalance_threshold * 1.5:
-                        issues.append({
-                            'issue_type': 'category_imbalance',
-                            'description': f"{cat_name} scores {abs(gap):.2f} {direction} global mean (n={cat_count}, avg={cat_avg:.2f}, global={global_mean:.2f})",
-                            'explanation': f"Photos in '{cat_name}' average {cat_avg:.2f} vs global mean {global_mean:.2f}. "
-                                           f"This category scores significantly higher, which may inflate its photos' "
-                                           f"rankings compared to other categories. Consider whether the bonus "
-                                           f"(currently {current_bonus}) is too generous or weights are too lenient."
-                                           + norm_category_caveat,
-                            'proposals': [{
-                                'location': f'scoring_config.json -> weights.{cat_name}',
-                                'change': f'Review weights or reduce bonus (current bonus={current_bonus})',
-                                'reason': 'Category significantly above average'
-                            }],
-                            'estimated_impact': 'Closer category parity',
-                            'confidence': self._confidence_level(cat_count),
-                            'priority': 35 - priority_reduction,
-                        })
+        if category_scores:
+            mean = (sum(count * avg for _, count, avg in category_scores)
+                    / sum(count for _, count, _ in category_scores))
+            far_off = sorted((avg, count, name) for name, count, avg in category_scores
+                             if abs(avg - mean) > category_imbalance_threshold)
+            if far_off:
+                averages = ', '.join(
+                    f"{name} {avg:.2f} ({count} photos, bonus {config.get_weights(name).get('bonus', 0) if config else 0})"
+                    for avg, count, name in far_off)
+                norm_category_caveat = (" Per-category normalization is active, so a difference may also come "
+                                        "from the different scales.") if norm_per_category else ""
+                issues.append({
+                    'issue_type': 'category_imbalance',
+                    'description': f"{len(far_off)} of {len(category_scores)} categories average more than "
+                                   f"{category_imbalance_threshold} points from the mean ({mean:.2f})",
+                    'explanation': f"{averages}. This is information only: an average does not show that a category "
+                                   f"is scored too low or too high, because its photos may really be weaker or "
+                                   f"stronger. --optimize-weights learns from your choices inside a category and "
+                                   f"keeps its average. To move a whole category, edit its modifiers.bonus yourself."
+                                   + norm_category_caveat,
+                    'proposals': [{
+                        'location': 'Viewer',
+                        'change': 'Compare photos of these categories before you change a bonus',
+                        'reason': 'Equal averages are not a goal'
+                    }],
+                    'estimated_impact': 'None, information only',
+                    'confidence': self._confidence_level(min(count for _, count, _ in far_off)),
+                    'priority': 35,
+                })
 
         # === 5. SCORE DISTRIBUTION HEALTH CHECKS ===
         # 5a. Skewed distribution detection (IQR analysis)
@@ -1392,25 +1352,19 @@ class PercentileNormalizer:
             agg_stats = calc_stats(agg_values)
 
             # Get categories
-            categories = conn.execute("""
+            categories = conn.execute(f"""
                 SELECT
-                    CASE
-                        WHEN face_ratio > 0.05 AND is_monochrome = 1 AND IFNULL(is_silhouette, 0) = 0 THEN 'Portrait B&W'
-                        WHEN face_ratio > 0.05 AND IFNULL(is_silhouette, 0) = 0 THEN 'Portrait'
-                        WHEN face_count > 1 THEN 'Group Portrait'
-                        WHEN is_silhouette = 1 THEN 'Silhouette'
-                        WHEN face_count > 0 THEN 'Human in Others'
-                        WHEN is_monochrome = 1 THEN 'Others B&W'
-                        ELSE 'Others'
-                    END as category,
+                    COALESCE(category, 'not categorized') as category,
                     COUNT(*) as count,
                     ROUND(AVG(aggregate), 2) as avg_score,
                     ROUND(MIN(aggregate), 2) as min_score,
                     ROUND(MAX(aggregate), 2) as max_score
                 FROM photos
+                WHERE aggregate IS NOT NULL AND {on_disk_sql()}
                 GROUP BY 1
                 ORDER BY count DESC
             """).fetchall()
+            scored = sum(row['count'] for row in categories)
 
             # Get technical issues for health score
             issues = conn.execute("""
@@ -1436,6 +1390,7 @@ class PercentileNormalizer:
 
             # Get recommendations early so we can show count in summary
             scoring_issues = self._analyze_scoring_issues(conn, config, calc_stats, normalizer=self)
+            can_apply = any(map(self._can_apply, scoring_issues))
 
             # Build key findings
             findings = []
@@ -1497,13 +1452,14 @@ class PercentileNormalizer:
                         if location and fix:
                             logger.info("     Fix: %s: %s", location, fix)
                         logger.info("")
-                logger.info("  [Auto-apply with --apply-recommendations]")
+                if can_apply:
+                    logger.info("  [Auto-apply with --apply-recommendations]")
 
             # === PRINT QUICK STATS (ALWAYS) ===
             print_subsection("QUICK STATS")
             cat_parts = []
             for row in categories[:4]:
-                pct = 100.0 * row['count'] / total
+                pct = 100.0 * row['count'] / scored
                 cat_parts.append(f"{row['category']} {pct:.1f}%")
             if len(categories) > 4:
                 cat_parts.append("...")
@@ -1520,7 +1476,7 @@ class PercentileNormalizer:
                 logger.info("  %-20s %6s %6s  %5s %5s %5s", 'Category', 'Count', '%', 'Avg', 'Min', 'Max')
                 logger.info("  %s %s %s  %s %s %s", '-'*20, '-'*6, '-'*6, '-'*5, '-'*5, '-'*5)
                 for row in categories:
-                    pct = 100.0 * row['count'] / total
+                    pct = 100.0 * row['count'] / scored
                     logger.info("  %-20s %6d %5.1f%%  %5.2f %5.2f %5.2f",
                                 row['category'], row['count'], pct,
                                 row['avg_score'], row['min_score'], row['max_score'])
@@ -1590,11 +1546,10 @@ class PercentileNormalizer:
                 columns = [col[1] for col in cursor.fetchall()]
                 cat_scores = []
                 if 'category' in columns:
-                    print_section("CATEGORY DETAILS (Face-Ratio Based)")
-                    logger.info("  Categories determined by face_ratio, face_count, is_monochrome:")
+                    print_section("CATEGORY DETAILS")
                     min_samples = 50  # Threshold for reliable statistics
 
-                    cat_scores = conn.execute("""
+                    cat_scores = conn.execute(f"""
                     SELECT
                         category,
                         COUNT(*) as count,
@@ -1604,7 +1559,7 @@ class PercentileNormalizer:
                         ROUND(MIN(aggregate), 2) as min_val,
                         ROUND(MAX(aggregate), 2) as max_val
                     FROM photos
-                    WHERE category IS NOT NULL AND aggregate IS NOT NULL
+                    WHERE category IS NOT NULL AND aggregate IS NOT NULL AND {on_disk_sql()}
                     GROUP BY category
                     ORDER BY count DESC
                 """).fetchall()
@@ -1621,7 +1576,7 @@ class PercentileNormalizer:
                         status = "+" if count >= min_samples else "x"
 
                         cat_values = [r[0] for r in conn.execute(
-                            "SELECT aggregate FROM photos WHERE category = ? AND aggregate IS NOT NULL",
+                            f"SELECT aggregate FROM photos WHERE category = ? AND aggregate IS NOT NULL AND {on_disk_sql()}",
                             (cat,)
                         ).fetchall() if isinstance(r[0], (int, float))]
                         cat_stats = calc_stats(cat_values) if cat_values else None
@@ -1874,7 +1829,7 @@ class PercentileNormalizer:
             logger.info("-" * 60)
             if not verbose:
                 logger.info("  Use --verbose for detailed statistics")
-            if scoring_issues and not return_recommendations:
+            if can_apply and not return_recommendations:
                 logger.info("  Use --apply-recommendations to auto-apply fixes")
             logger.info("=" * 60)
 
@@ -1897,8 +1852,8 @@ class PercentileNormalizer:
         logger.info(" RECOMMENDATION SIMULATION (dry-run)")
         logger.info("=" * 60)
 
-        applicable = [r for r in recommendations if r.get('issue_type') not in self._INFORMATIONAL_ISSUE_TYPES]
-        informational = [r for r in recommendations if r.get('issue_type') in self._INFORMATIONAL_ISSUE_TYPES]
+        applicable = [r for r in recommendations if self._can_apply(r)]
+        informational = [r for r in recommendations if not self._can_apply(r)]
 
         if informational:
             logger.info("  %d informational issue(s) -- cannot simulate:", len(informational))
@@ -1924,30 +1879,6 @@ class PercentileNormalizer:
                 if sample and sample[3] > 0:
                     logger.info("  Current aggregate: avg=%.2f, range=[%.2f-%.2f], n=%d",
                                sample[0], sample[1], sample[2], sample[3])
-
-                    # Estimate impact from bonus changes
-                    total_bonus_impact = 0
-                    bonus_details = []
-                    for rec in applicable:
-                        if rec.get('issue_type') == 'category_imbalance':
-                            for p in rec.get('proposals', []):
-                                change = p.get('change', '')
-                                if '->' in change:
-                                    try:
-                                        old_val = float(change.split('->')[0].strip())
-                                        new_val = float(change.split('->')[1].strip())
-                                        delta = new_val - old_val
-                                        if delta != 0:
-                                            loc = p.get('location', '')
-                                            cat = loc.split('.')[-2] if '.' in loc else '?'
-                                            bonus_details.append(f"{cat}: +{delta:.1f}")
-                                            total_bonus_impact += delta
-                                    except (ValueError, IndexError):
-                                        pass
-
-                    if bonus_details:
-                        logger.info("  Projected bonus changes: %s", ', '.join(bonus_details))
-                        logger.info("  (Actual impact depends on category distribution)")
 
         # Validate proposed changes and show warnings
         self._simulate_validation_check(applicable, scorer.config if scorer else None)
@@ -2022,13 +1953,10 @@ class PercentileNormalizer:
                         logger.info("    - %s: %d%%", cat_name, total)
                     break
 
-    # Issue types that are informational only (cannot be auto-applied to config)
-    _INFORMATIONAL_ISSUE_TYPES = frozenset({
-        'collinearity', 'skewed_distribution',
-        'score_ceiling', 'score_outliers',
-        'missing_data', 'normalization_compressed',
-        'config_version_drift',
-    })
+    @staticmethod
+    def _can_apply(issue):
+        """Whether one of the proposals names a config key, such as "... -> weights.food.color_percent"."""
+        return any('.' in proposal.get('location', '').partition('->')[2] for proposal in issue.get('proposals', []))
 
     def _validate_recommendations(self, pending_changes, categories_list, valid_categories):
         """Validate recommendations before applying.
@@ -2086,8 +2014,8 @@ class PercentileNormalizer:
             return None
 
         # Filter to only auto-applicable recommendations
-        applicable = [r for r in recommendations if r.get('issue_type') not in self._INFORMATIONAL_ISSUE_TYPES]
-        informational = [r for r in recommendations if r.get('issue_type') in self._INFORMATIONAL_ISSUE_TYPES]
+        applicable = [r for r in recommendations if self._can_apply(r)]
+        informational = [r for r in recommendations if not self._can_apply(r)]
 
         if informational:
             logger.info("  Skipping %d informational recommendation(s) (manual review needed):", len(informational))
@@ -2126,7 +2054,6 @@ class PercentileNormalizer:
         # Phase 1: Collect all proposed changes into a dedup map
         # Key: (category, weight_key) -> lowest proposed value (most aggressive reduction)
         # Special keys: ('_models', 'aesthetic_scale') -> value
-        #               (category, '_bonus') -> value
         pending_changes = {}  # (section, key) -> (value, source_issue)
 
         for rec in applicable:
@@ -2151,14 +2078,6 @@ class PercentileNormalizer:
                             key = ('_models', 'aesthetic_scale')
                             if key not in pending_changes or value > pending_changes[key][0]:
                                 pending_changes[key] = (value, issue_type)
-
-                    elif issue_type == 'category_imbalance' and 'bonus' in path:
-                        if len(parts) >= 3 and parts[0] == 'weights' and '->' in change:
-                            category = parts[1]
-                            new_val = float(change.split('->')[1].strip())
-                            key = (category, '_bonus')
-                            if key not in pending_changes or new_val > pending_changes[key][0]:
-                                pending_changes[key] = (new_val, issue_type)
 
                     elif issue_type in ('underutilized_signal', 'dominant_correlation',
                                         'floor_clustering', 'low_correlation_high_weight',
@@ -2214,16 +2133,7 @@ class PercentileNormalizer:
 
         applied_count = 0
         for (section, key), (value, source) in sorted(pending_changes.items()):
-            if key == '_bonus':
-                # Write bonus to category modifiers (v4) or weights (v3)
-                if section in cat_index:
-                    idx = cat_index[section]
-                    if 'modifiers' not in categories_list[idx]:
-                        categories_list[idx]['modifiers'] = {}
-                    categories_list[idx]['modifiers']['bonus'] = value
-                    logger.info("Applied: categories[%s].modifiers.bonus = %s  [%s]", section, value, source)
-                    applied_count += 1
-            elif '_percent' in key:
+            if '_percent' in key:
                 # Write weight to category weights (v4 format)
                 if section in cat_index:
                     idx = cat_index[section]

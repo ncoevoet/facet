@@ -483,6 +483,110 @@ describe('CullingStore', () => {
       expect(store.confirmedGroups().has('1_burst')).toBe(false);
     });
 
+    describe('Ctrl/Cmd+Z during the cooldown', () => {
+      let history: Mock;
+      const press = () => {
+        const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+        document.body.dispatchEvent(event);
+        return event;
+      };
+      const elapse = () => vi.advanceTimersByTimeAsync(store.passCountdownSeconds * 1000);
+      beforeEach(() => {
+        vi.useFakeTimers();
+        history = vi.fn(() => true);
+        TestBed.inject(UndoService).setHistoryStep(history);
+      });
+
+      it('cancels the newest confirm only, and reverts nothing in the history', async () => {
+        const [first, second] = store.groups();
+        store.confirmGroup(first);
+        store.confirmGroup(second);
+        expect(press().defaultPrevented).toBe(true);
+        expect([...store.confirmedGroups()]).toEqual(['1_burst']);
+        expect([...store.passingGroups().keys()]).toEqual(['1_burst']);
+        await elapse();
+        expect(api.post).toHaveBeenCalledExactlyOnceWith('/culling-groups/confirm', expect.objectContaining({ group_id: 1 }));
+        expect(history).not.toHaveBeenCalled();
+      });
+
+      it('goes by the order of the decisions, not of the groups', () => {
+        const [first, second] = store.groups();
+        store.confirmGroup(first);
+        store.confirmGroup(second);
+        store.cancelPass(first);
+        store.confirmGroup(first);
+        press();
+        expect([...store.confirmedGroups()]).toEqual(['2_similar']);
+      });
+
+      it('cancels a skip, and restores the draft of a rejected group', async () => {
+        const [first, second] = store.groups();
+        const before = new Map(store.selectionsMap());
+        store.rejectEntireGroup(first);
+        store.skipGroup(second);
+        press();
+        expect(store.passingGroups().has('2_similar')).toBe(false);
+        press();
+        expect(store.selectionsMap()).toEqual(before);
+        await elapse();
+        expect(store.hiddenGroups().size).toBe(0);
+        expect(api.post).not.toHaveBeenCalled();
+        expect(history).not.toHaveBeenCalled();
+      });
+
+      it.each(['elapsed', 'flushed', 'cancelled'])('leaves the key to the history once the confirm has %s', async how => {
+        store.confirmGroup(store.groups()[0]);
+        if (how === 'elapsed') await elapse();
+        else if (how === 'flushed') store.clearAllPassTimers();
+        else store.cancelPass(store.groups()[0]);
+        press();
+        expect(history).toHaveBeenCalledExactlyOnceWith('undo');
+      });
+
+      it('goes to the history for groups confirmed since, then back to the confirm counting down', async () => {
+        const [first, second] = store.groups();
+        store.confirmGroup(first);
+        await store.confirmAllRemaining([first, second]);
+        expect(api.post).toHaveBeenCalledExactlyOnceWith('/culling-groups/confirm', expect.objectContaining({ group_id: 2 }));
+        press();
+        expect(history).toHaveBeenCalledExactlyOnceWith('undo');
+        expect(store.passingGroups().has('1_burst')).toBe(true);
+        TestBed.inject(UndoService).passEntry(9);
+        press();
+        expect(history).toHaveBeenCalledTimes(1);
+        expect(store.passingGroups().size).toBe(0);
+      });
+
+      it('still cancels the later confirm once an earlier one is saved', async () => {
+        const [first, second] = store.groups();
+        store.confirmGroup(first);
+        await vi.advanceTimersByTimeAsync(3000);
+        store.confirmGroup(second);
+        await vi.advanceTimersByTimeAsync((store.passCountdownSeconds - 3) * 1000);
+        expect(api.post).toHaveBeenCalledExactlyOnceWith('/culling-groups/confirm', expect.objectContaining({ group_id: 1 }));
+        press();
+        expect(store.passingGroups().size).toBe(0);
+        expect(history).not.toHaveBeenCalled();
+      });
+
+      it.each(['one confirm', 'every remaining group'])('makes the history wait for %s on its way', async what => {
+        const response = new Subject<unknown>();
+        api.post.mockReturnValue(response);
+        if (what === 'one confirm') {
+          store.confirmGroup(store.groups()[0]);
+          await elapse();
+        } else void store.confirmAllRemaining(store.groups());
+        let saved: boolean | null = null;
+        void TestBed.inject(UndoService).settle().then(result => { saved = result; });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(api.post).toHaveBeenCalled();
+        expect(saved).toBeNull();
+        response.error(new Error('refused'));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(saved).toBe(false);
+      });
+    });
+
     it('freezes captured keepers across late manual edits and permits editing again after Undo', async () => {
       vi.useFakeTimers();
       const group = store.groups()[0];
@@ -2183,7 +2287,7 @@ describe('CullingStore suggested stacks HTTP isolation', () => {
       { provide: I18nService, useValue: { locale: signal('en'), t: (key: string) => key } },
       { provide: GalleryStore, useValue: { refreshPaths: stackRefresh } },
       { provide: UserActivityJournal, useValue: { record: stackJournal } },
-      { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command) } },
+      { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command), track: <T>(work: Promise<T>) => work, waitFor: <T>(work: Promise<T>) => work, offer: () => () => undefined } },
     ] });
     store = TestBed.inject(CullingStore); http = TestBed.inject(HttpTestingController);
   });

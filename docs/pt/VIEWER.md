@@ -20,7 +20,7 @@ Escape regressa pelo histórico de uma foto aberta na galeria, preservando o con
 
 - [Iniciando o Visualizador](#iniciando-o-visualizador) · [Autenticação](#autenticação) · [Opções de Filtragem](#opções-de-filtragem) · [Ordenação](#ordenação) · [Decisões de revisão](#decisões-de-revisão) · [Recursos da Galeria](#recursos-da-galeria)
 - [Panorâmicas e brackets de exposição](#panorâmicas-e-brackets-de-exposição)
-- [Gerenciamento de Pessoas](#gerenciamento-de-pessoas) · [Disparo de Varredura](#disparo-de-varredura) · [Busca Semântica](#busca-semântica) · [Álbuns](#álbuns)
+- [Gerenciamento de Pessoas](#gerenciamento-de-pessoas) · [Anotações de fotos](#anotações-de-fotos) · [Disparo de Varredura](#disparo-de-varredura) · [Busca Semântica](#busca-semântica) · [Álbuns](#álbuns)
 - [Crítica por IA](#crítica-por-ia) · [Legendagem por IA](#legendagem-por-ia-gpu-12gb16gb24gb-edition) · [Memórias ("Neste Dia")](#memórias-neste-dia) · [Visão de Linha do Tempo](#visão-de-linha-do-tempo) · [Visão de Mapa](#visão-de-mapa) · [Cápsulas](#cápsulas)
 - [Visão de Pastas](#visão-de-pastas) · [Diálogo de Filtro por GPS](#diálogo-de-filtro-por-gps) · [Sugestões de Mesclagem](#sugestões-de-mesclagem) · [Exportação para Editor](#exportação-para-editor) · [Download](#download) · [Triagem](#triagem) · [Limpeza de lixo](#limpeza-de-lixo) · [Modo de Comparação Pareada](#modo-de-comparação-pareada)
 - [Estatísticas EXIF](#estatísticas-exif) · [Atalhos de Teclado](#atalhos-de-teclado-galeria) · [Desfazer](#desfazer) · [Progressive Web App](#progressive-web-app) · [Mobile](#mobile) · [Moldura Digital / Endpoint de Quiosque](#moldura-digital--endpoint-de-quiosque) · [Envio Automático do Telefone](#envio-automático-do-telefone)
@@ -41,10 +41,10 @@ python viewer.py
 
 Isso serve a API e a aplicação Angular pré-compilada em uma única porta.
 
-Para maior taxa de transferência, execute em modo de produção (Uvicorn, sem auto-reload). Adicione `--workers N` para escalar (padrão 1):
+Para maior taxa de transferência, adicione `--workers N` (padrão 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Desenvolvimento
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Execute o servidor da API e o servidor de desenvolvimento do Angular separadamente:
 
 ```bash
-# Terminal 1: servidor da API
-python viewer.py
+# Terminal 1: servidor da API, reiniciado após cada alteração em um arquivo .py
+python viewer.py --reload
 # API disponível em http://localhost:5000
 
 # Terminal 2: servidor de desenvolvimento do Angular com hot reload
@@ -184,6 +184,8 @@ Na aba Revisão, a decisão e cada grupo (por exemplo Duplicatas) é uma linha q
 | **Tipo de Foto** | Melhores Escolhas, Retratos, Pessoas na Cena, Paisagens, Arquitetura, Natureza, Animais, Arte e Estátuas, Preto e Branco, Pouca Luz, Silhuetas, Macro, Astrofotografia, Rua, Longa Exposição, Aéreo e Drone, Shows |
 | **Nível de Qualidade** | Bom (6+), Ótimo (7+), Excelente (8+), Melhor (9+) |
 | **Câmera e Lente** | Filtragem baseada em equipamento |
+| **Tipo de arquivo** | JPEG, RAW, HEIF ou outro, pela extensão do arquivo; escolha vários para mostrar qualquer um deles (no painel Equipamento) |
+| **Com RAW associado** | Sim / Não: fotos JPEG e HEIF com um RAW de mesmo nome na mesma pasta. A análise pontua só o JPEG/HEIF e ignora esse RAW, por isso é assim que você encontra as fotos que também tem em RAW. A aba EXIF do painel de detalhes mostra o nome do arquivo RAW; com várias contas de usuário, ela diz apenas Sim. Um link compartilhado não recebe nenhum dos dois, e um link de compartilhamento não pode filtrar por RAW associado. Como no pareamento feito pela própria análise, o nome é comparado sem diferenciar maiúsculas de minúsculas (`img_1.jpg` e `IMG_1.ARW`). Em um sistema de arquivos que as diferencia, como no Linux, o download do RAW na página da foto exige as mesmas maiúsculas e minúsculas no nome, por isso pode não encontrar um par assim. Uma foto ainda não verificada não corresponde a nenhuma das duas respostas. Em uma biblioteca que você já tem, o filtro não encontra nada até você analisar as pastas de novo ou executar uma vez `python facet.py --backfill-raw-companions` |
 | **Pessoa** | Filtrar por pessoa reconhecida |
 | **Categoria** | Filtrar por categoria de foto |
 
@@ -397,7 +399,11 @@ O indicador de posição na imagem identifica a coleção. As secções expansí
 
 No telefone, o nome ocupa uma linha de largura total, com até duas linhas de texto. Nomes muito longos mantêm o início e o sufixo distintivo. A leitura estreita mantém visível o tipo de imagem; dimensões sem espaço continuam disponíveis para leitores de ecrã. Carregamento e erros permanecem visíveis. Favoritos, zoom e ícones do cabeçalho têm alvos de pelo menos 44 píxeis com ponteiros grosseiros.
 
+A página de uma foto amplia até 400% dos píxeis reais da foto (pelo menos 5× o tamanho ajustado). O botão **1:1** ao lado de **Ajustar**, um duplo clique ou `Z` mostra os píxeis reais, um píxel da imagem por cada píxel do ecrã, e o botão fica aceso enquanto são mostrados, exceto em Ajustar; um duplo clique amplia onde aponta, e um segundo duplo clique ou `Z` volta a Ajustar. A roda e o gesto de pinça ampliam em torno do cursor ou dos dedos. Numa direção em que a foto é menor do que o painel, fica centrada até ser grande o suficiente para chegar a esse ponto. Uma foto que Ajustar já mostra em tamanho real passa antes para 2×. Se atribuiu `Z` a outra ação em **Personalizar atalhos**, essa ação mantém a tecla.
+
 Foque a imagem: +/− amplia, as setas deslocam a imagem ampliada e Home ajusta-a. Ajustada, a página mostra uma renderização de até 1920 px; a imagem em tamanho real carrega ao ampliar, ou logo num ecrã que consegue mostrar mais píxeis e para um GIF, WebP ou AVIF, que pode ser animado. Num ecrã HDR, a imagem em tamanho real de um JPEG substitui a renderização assim que carrega. Depois de ajustar, as setas retomam a navegação; Tab sai da imagem. Só é anunciado um nome ao mudar a apresentação. As miniaturas da pilha assinalam o membro ativo e usam nomes de ficheiro, não caminhos do servidor. A coleção tem uma só paragem Tab; `↑`/`↓`, Home e End abrem a fotografia a que chegam. No telefone ficam visíveis o início e o sufixo distintivo dos nomes longos. Os controlos de revisão vêm primeiro; a data de captura e a categoria seguem-nos, com uma indicação explícita de data ausente. **Análise** no cabeçalho e **Por que esta pontuação?** na linha da pontuação de IA abrem ambos a explicação da pontuação. Etiquetas longas quebram dentro do painel. As leituras pequenas mantêm o tipo de imagem; dimensões ocultas continuam disponíveis para leitores de ecrã.
+
+Quando ao lado de uma foto de outro formato (JPEG, HEIF, TIFF, PNG, etc.) existe um RAW com o mesmo nome, um seletor no canto superior direito da imagem (**JPG | RAW**, com o formato da própria foto primeiro) mostra um ou outro arquivo. O RAW aparece como o Facet mostra qualquer RAW: a pré-visualização em tamanho real da câmera quando o arquivo a contém, senão uma conversão, conforme definido em [Decodificação RAW](CONFIGURATION.md#decodificação-raw). Cada foto abre no seu próprio arquivo. Com a foto ampliada, o seletor mantém à vista a mesma parte da imagem (uma foto recortada depois num editor pode deslocar-se), e o limite do zoom e **1:1** seguem os píxeis do arquivo mostrado. As caixas de rostos e objetos e as anotações de um plugin ficam ocultas sobre um RAW enquadrado de forma diferente da foto, por exemplo após um corte na câmera. O menu **Baixar** da página da foto também oferece o arquivo RAW. Com várias contas, o RAW só é oferecido quando é ele próprio uma foto da biblioteca que a conta pode ver.
 
 A inspeção ampliada reserva os arrastos táteis para deslocar a imagem; Ajustar restaura o deslocamento da página. Os limites seguem a imagem ajustada em cada direção para alcançar todos os bordos com grande ampliação e respeitar os limites ao reduzir. Legendas e nomes longos quebram dentro do painel.
 
@@ -522,6 +528,18 @@ Tags manuais são tags que você digita por conta própria, salvas ao lado das t
 - **Tags importadas.** `--import-sidecars` armazena como tags manuais, com origem `xmp`, as palavras-chave de sidecar desconhecidas (que não são tags de IA nem nomes de pessoas).
 - **Presas ao caminho do arquivo.** Mover ou renomear um arquivo perde as suas tags manuais.
 
+#### Tags de álbum
+
+Uma tag manual pode dizer **o que a foto mostra** (`barco`, `pôr do sol`) ou **como as suas fotos estão organizadas**: o evento, uma parte dele, quem a tirou (`clube/feira/abertura`, `photographer[lee]`). Marque o segundo tipo como **tag de álbum**, e o Facet a oferece onde você procura fotos, em vez de listá-la com o conteúdo da foto.
+
+- **Marcação.** Selecione fotos, abra **Editar etiquetas**, digite a tag, marque **Tag de álbum** e escolha **Adicionar**; a pré-visualização diz o que vai mudar. **Alterar só a marca** marca ou desmarca uma tag sem adicioná-la às fotos selecionadas: para desfazer uma marca, digite a tag, desmarque a caixa e escolha essa opção. A marca pertence à tag, não à foto: vale para toda a biblioteca e para todos os usuários. Um nome que também é uma tag de IA não pode ser marcado. O filtro de tags, a busca, os sidecars e as exportações tratam uma tag de álbum como qualquer tag manual.
+- **Página da foto.** A lista de tags da foto, os cartões da galeria e as dicas deixam de fora as tags de álbum. **Editar etiquetas** continua listando-as e permite removê-las.
+- **Parte e Fotógrafo.** Dentro de um álbum, o painel **Conteúdo** da barra lateral oferece mais duas listas, criadas a partir das tags de álbum que as fotos dele têm. **Parte** traz o último nível de cada tag, por exemplo *abertura (100)*, *bancas (400)*, *concerto (500)*. **Fotógrafo** traz os nomes escritos como `photographer[<nome>]`. As duas se combinam: *abertura* e *lee* mostra as fotos que lee tirou da abertura. As contagens seguem os outros filtros, mas não a escolha feita na outra destas duas listas. Uma lista com uma única entrada não é mostrada, a menos que esteja filtrando. As listas não aparecem durante uma busca semântica.
+- **Não são salvos.** Parte e Fotógrafo são uma vista dentro do álbum. Não são salvos nas regras de um álbum inteligente, e um álbum é aberto sem eles.
+- **Lista de tags.** O filtro **Tag** mostra as tags de álbum em um grupo próprio, para que não tirem o lugar das outras tags.
+- **Nomes.** `/` separa níveis (`grupo/evento/parte`). Uma tag que tem níveis mais profundos no álbum, como o próprio evento, não é oferecida como parte, nem um nível abaixo de um fotógrafo (`photographer[kim]/telefone`).
+- **Renomeação.** Uma tag de álbum renomeada no gerenciador de palavras-chave continua sendo uma tag de álbum. Se for mesclada com um nome que já existe, assume o tipo desse nome.
+
 ## Panorâmicas e brackets de exposição
 
 Os quadros de uma panorâmica se destinam a ser unidos e os de um bracketing a ser fundidos; não são tomadas rivais. A detecção de rajadas sozinha os agruparia e ocultaria todos menos um, por isso o Facet detecta essas séries à parte.
@@ -583,7 +601,7 @@ Abra-a pelo botão no cabeçalho ou por `/persons`:
 
 ### Marcar um rosto esquecido
 ### Rostos na foto
-Na visualização da foto, aparece um quadro em volta de cada rosto detectado enquanto o ponteiro está sobre a foto, e passar sobre um rosto mostra o nome (quadro vermelho: ainda sem nome). Os quadros acompanham o zoom e o deslocamento, e arrastar ou clicar duas vezes sobre um rosto continua deslocando a vista ou redefinindo o zoom. O quadro de um rosto sem nome também é tracejado, para não depender só da cor, e todo quadro tem um contorno escuro para continuar visível em qualquer fundo. A menos que os quadros estejam em **Desativado**, pelo teclado Tab passa de um rosto a outro, cada um anunciado pelo nome (ou como rosto desconhecido), e Enter ou Espaço abre o menu dele. Em uma tela sensível ao toque, um toque abre o menu de um rosto só enquanto os quadros estão visíveis (os quadros estão em **Sempre**, ou, exceto em **Desativado**, o rosto é da pessoa pela qual a galeria está filtrada); caso contrário, tocar na foto não faz nada com o rosto. No modo de edição, clicar em um rosto abre um menu: **Trocar pessoa…** (ou **Nomear este rosto…**) para escolher uma pessoa existente ou digitar um novo nome, **Encontrar mais rostos de …** para essa pessoa e **Não é …** para tirar só esse rosto dessa pessoa (`POST /api/face/{id}/unassign`); os outros rostos dela na foto continuam atribuídos a ela. Rostos cujas dimensões salvas não são confiáveis não são desenhados. Os quadros vêm de `GET /api/photo/faces`, que retorna o `box` de cada rosto normalizado ao enquadramento. Todo rosto que pertence a uma pessoa, com ou sem nome, também oferece **Ver todas as fotos de …** (ou **Ver todas as fotos deste grupo**), que abre a galeria filtrada por essa pessoa; isso funciona também no modo somente leitura. Um botão da barra alterna os quadros entre três estados, lembrados por navegador: **Desativado** (sem quadros, e os rostos não podem ser clicados nem focados), **Ao passar o ponteiro** (o padrão, como descrito acima) e **Sempre** (todos os quadros e nomes ficam visíveis). Quando a galeria está filtrada por uma pessoa, os rostos dela continuam com um quadro de traço mais grosso, a menos que os quadros estejam em **Desativado**. **Usar como foto de …** torna o rosto clicado a foto do cartão da pessoa; uma pessoa que recebe rostos sem ter foto ganha automaticamente o mais confiável. Na galeria, cada pessoa selecionada tem uma borda colorida no chip e contornos de rosto correspondentes nas miniaturas. **Visualização → Mostrar contornos dos rostos** oculta ou repõe estes contornos sem alterar filtros; a escolha fica guardada no navegador. Na lista **Pessoas** do painel direito, clicar no avatar de uma pessoa abre o mesmo menu que clicar no quadro desse rosto, mesmo com os quadros em **Desativado**; **Ver todas as fotos de …** nesse menu abre a galeria.
+Na visualização da foto, aparece um quadro em volta de cada rosto detectado enquanto o ponteiro está sobre a foto, e passar sobre um rosto mostra o nome (quadro vermelho: ainda sem nome). Os quadros acompanham o zoom e o deslocamento, e arrastar ou clicar duas vezes sobre um rosto continua deslocando a vista ou ampliando. O quadro de um rosto sem nome também é tracejado, para não depender só da cor, e todo quadro tem um contorno escuro para continuar visível em qualquer fundo. A menos que os quadros estejam em **Desativado**, pelo teclado Tab passa de um rosto a outro, cada um anunciado pelo nome (ou como rosto desconhecido), e Enter ou Espaço abre o menu dele. Em uma tela sensível ao toque, um toque abre o menu de um rosto só enquanto os quadros estão visíveis (os quadros estão em **Sempre**, ou, exceto em **Desativado**, o rosto é da pessoa pela qual a galeria está filtrada); caso contrário, tocar na foto não faz nada com o rosto. No modo de edição, clicar em um rosto abre um menu: **Trocar pessoa…** (ou **Nomear este rosto…**) para escolher uma pessoa existente ou digitar um novo nome, **Encontrar mais rostos de …** para essa pessoa e **Não é …** para tirar só esse rosto dessa pessoa (`POST /api/face/{id}/unassign`); os outros rostos dela na foto continuam atribuídos a ela. Rostos cujas dimensões salvas não são confiáveis não são desenhados. Os quadros vêm de `GET /api/photo/faces`, que retorna o `box` de cada rosto normalizado ao enquadramento. Todo rosto que pertence a uma pessoa, com ou sem nome, também oferece **Ver todas as fotos de …** (ou **Ver todas as fotos deste grupo**), que abre a galeria filtrada por essa pessoa; isso funciona também no modo somente leitura. Um botão da barra alterna os quadros entre três estados, lembrados por navegador: **Desativado** (sem quadros, e os rostos não podem ser clicados nem focados), **Ao passar o ponteiro** (o padrão, como descrito acima) e **Sempre** (todos os quadros e nomes ficam visíveis). Quando a galeria está filtrada por uma pessoa, os rostos dela continuam com um quadro de traço mais grosso, a menos que os quadros estejam em **Desativado**. **Usar como foto de …** torna o rosto clicado a foto do cartão da pessoa; uma pessoa que recebe rostos sem ter foto ganha automaticamente o mais confiável. Na galeria, cada pessoa selecionada tem uma borda colorida no chip e contornos de rosto correspondentes nas miniaturas. **Visualização → Mostrar contornos dos rostos** oculta ou repõe estes contornos sem alterar filtros; a escolha fica guardada no navegador. Na lista **Pessoas** do painel direito, clicar no avatar de uma pessoa abre o mesmo menu que clicar no quadro desse rosto, mesmo com os quadros em **Desativado**; **Ver todas as fotos de …** nesse menu abre a galeria.
 
 Para um anúncio ou uma detecção incorreta, abra o menu da caixa do rosto e escolha **Ignorar esta detecção**. Apenas essa detecção é removida das caixas, das pessoas e do reconhecimento; a foto e suas pontuações não mudam. **Desfazer** fica disponível por 10 segundos. A correção persiste na extração enquanto a imagem original e o modelo de reconhecimento correspondem. Uma imagem substituída ou um caminho reassociado sem verificação não é ocultado. Ignorar um grupo de pessoas continua sendo uma ação separada.
 
@@ -602,11 +620,22 @@ Salvar, editar ou remover um rosto manual atualiza as caixas e as pessoas da fot
 - As marcas excluídas continuam excluídas nas sincronizações seguintes.
 - As alterações ficam no banco de dados da biblioteca; originais e sidecars não são tocados.
 
-> **Aviso:** uma reconstrução forçada do banco de dados do visualizador substitui as edições exclusivas do visualizador, marcas manuais incluídas, pelo banco de dados de origem. Exporte-as ou faça backup antes. A sincronização incremental normal as mantém.
+> **Aviso:** uma reconstrução forçada do banco de dados do visualizador substitui as edições exclusivas do visualizador, marcas manuais incluídas, pelo banco de dados de origem. Exporte-as ou faça backup antes. A sincronização incremental mantém as marcas manuais e a maioria das outras edições, mas traz da origem as pessoas (nomes, mesclagens, pessoas ocultas) e as legendas ([detalhes](COMMANDS.md#database-maintenance)).
 
 A configuração antiga `viewer.performance.face_cache_size` é ignorada e pode ser removida.
 
 **Objetos.** O mesmo editor pode marcar um objeto em vez disso: escolha **Objeto**, desenhe o retângulo, escreva uma etiqueta (por exemplo «bolo de aniversário») e guarde. Os objetos aparecem como retângulos azuis com etiqueta na foto, a pesquisa da galeria encontra-os pela etiqueta e os assistentes podem lê-los (`GET /api/photo/objects`, ou o campo `objects` da ferramenta `get_photo`) para saber a que zona se refere. As marcas são sempre desenhadas por si, nunca detetadas automaticamente: indicam a um assistente onde atuar, por exemplo um retângulo com a etiqueta «remover» numa de três garrafas de uma foto. Um objeto nunca é um rosto: não mexe na deteção, no agrupamento, nas pessoas nem nas pontuações de rosto. Se as sobreposições de rostos e objetos não carregarem, cada uma tem o próprio botão identificado na foto para tentar novamente. Tentar carregar uma não recarrega a outra. O botão para rostos fica oculto quando os retângulos dos rostos estão desativados.
+
+## Anotações de fotos
+
+Um plugin pode guardar etiquetas do que há numa foto, por exemplo as estrelas e os planetas que um plate solver encontrou. Quando a foto aberta as tem, a página da foto pode desenhá-las sobre a imagem.
+
+- **Ativar.** Um botão em forma de etiqueta aparece na barra de ferramentas da página da foto (no menu **Mais** num telefone). Ele mostra ou oculta as anotações. Este navegador lembra a escolha para todas as fotos anotadas. No início as anotações ficam ocultas.
+- **O que aparece.** Os pontos recebem um pequeno anel, as regiões um círculo e as figuras as suas linhas. Cada grupo tem a sua própria cor de etiqueta. O desenho acompanha o zoom e o deslocamento. Aponte para um marcador, ou toque nele num ecrã tátil, para ler o grupo, a pontuação e os valores. Com o teclado, Tab vai para um marcador; daí, Esquerda e Direita percorrem todos os marcadores na horizontal, Cima e Baixo de cima para baixo, e Home e End vão para o primeiro e o último. As setas voltam a passar as fotos quando sai dos marcadores. Quando duas etiquetas se sobreporiam, só é escrita a de maior pontuação; a outra aparece quando aponta para o marcador ou chega a ele com as setas. As anotações feitas para uma imagem com outra proporção não são desenhadas, e o painel de detalhes informa isso.
+- **Filtros.** Enquanto as anotações estão visíveis, o painel de detalhes tem um bloco por plugin: uma caixa de seleção por grupo, um controle deslizante para a pontuação mínima a mostrar e um para cada valor que o plugin oferece (por exemplo a magnitude mais fraca). Um item sem esse valor continua visível. **Mostrar pontuações** acrescenta a pontuação a cada etiqueta. **Mostrar membros** mostra também as partes de uma figura, como as estrelas de uma constelação, que ficam ocultas enquanto a própria figura aparece.
+- **Valores predefinidos.** Cada plugin define os valores iniciais. As suas alterações aplicam-se de imediato e este navegador as guarda por plugin. O botão de repor também apaga o que este navegador guardou e volta aos valores do plugin.
+
+Como um plugin guarda anotações: [plugins/examples/README.md](../../plugins/examples/README.md#photo-annotations).
 
 ## Disparo de Varredura
 
@@ -957,7 +986,7 @@ Baixe fotos pelo detalhe da foto ou pela barra de seleção. O menu de download 
 - **darktable** (`darktable`) — o RAW acompanhante convertido com um perfil darktable nomeado. Recorre ao original se não houver RAW acompanhante.
 - **RAW** (`raw`) — o arquivo RAW acompanhante como está. Não disponível em álbuns compartilhados.
 
-Um ficheiro RAW associado recém-adicionado pode demorar até cinco minutos a aparecer neste menu.
+Um ficheiro RAW associado recém-adicionado pode demorar até cinco minutos a aparecer neste menu e no seletor JPG | RAW da página da foto.
 
 O download de várias fotos selecionadas — na galeria ou em um álbum compartilhado — mostra uma notificação com a contagem em andamento, uma barra de progresso e **Cancelar**, e depois uma mensagem quando o último arquivo é salvo. Uma foto que falha (erro de renderização do darktable, arquivo que não está mais no disco) é ignorada e contada, e as demais continuam sendo baixadas. Uma conexão ou sessão perdida, ou três falhas seguidas (um link compartilhado revogado, um servidor fora do ar), interrompem o lote. A mensagem final espera que uma oferta de **Desfazer** ainda na tela desapareça em vez de substituí-la.
 
@@ -1275,7 +1304,8 @@ Os atalhos de uma tecla ficam inativos enquanto o foco está em um campo de text
 | `/` | Foca a busca da coleção; primeiro a exibe em telas estreitas |
 | `S` | Abre o editor de pilhas para a seleção explícita (modo de edição; remapeável, pode ficar sem atribuição) |
 | `Ctrl+Shift+S` / `Cmd+Shift+S` | Empilha de imediato a seleção explícita sem pilha pela ordem de seleção, com a primeira foto como capa (modo de edição; membros de pilhas existentes abrem o editor) |
-| `Ctrl+Z` / `Cmd+Z` | Desfaz a última alteração enquanto sua barra de aviso [Desfazer](#desfazer) estiver visível (todas as páginas; não em campos de texto nem diálogos) |
+| `Ctrl+Z` / `Cmd+Z` | Desfaz a última alteração: aciona a barra de aviso [Desfazer](#desfazer) enquanto estiver visível ou cancela uma decisão de seleção em contagem regressiva, exceto se depois tiver avaliado, marcado ou empilhado fotos; caso contrário, restaura a alteração mais recente do [Histórico de organização](#histórico-de-organização) que ainda pode ser restaurada (todas as páginas; o histórico só no modo de edição; não em campos de texto nem diálogos) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Refaz a última alteração desfeita a partir do [Histórico de organização](#histórico-de-organização) (todas as páginas, modo de edição; não em campos de texto nem diálogos) |
 | `B` | Mostra / oculta a barra lateral de filtros |
 | `V` | Alterna entre grade, mosaico e lista |
 | `?` | Mostra a referência de atalhos de teclado (em todas as páginas; também no menu do usuário → Ajuda) |
@@ -1288,14 +1318,14 @@ Os atalhos de uma tecla ficam inativos enquanto o foco está em um campo de text
 
 **Na página da foto**, `1`–`5`, a tecla de favorito e a tecla de rejeição (`F` e `X` por padrão; `0` também rejeita) agem sobre a foto aberta, no modo de edição com `viewer.features.show_rating_controls` ligado. Avaliações e favoritos mantêm a foto atual. Manter/Rejeitar numa fila de revisão da galeria atualiza a fila e abre a próxima foto disponível, ou volta à galeria se não restar nenhuma. As fotos da linha do tempo não avançam assim. Use `←` `→` para navegar manualmente (fora da Linha do tempo, percorrem primeiro o grupo ou a pilha da foto aberta), ou `↑` `↓` em ecrãs largos. A referência `?` as lista em *Visão da foto*.
 
-Use **Copiar imagem** para copiar uma versão PNG e colá-la em outro aplicativo. São copiados os pixels, não o arquivo original ou seus metadados; use Baixar para obter o original. A área de transferência exige um navegador compatível e uma conexão segura.
+Use **Copiar imagem** para copiar uma versão PNG e colá-la em outro aplicativo. São copiados os pixels, não o arquivo original ou seus metadados; use Baixar para obter o original. Enquanto o RAW é mostrado, é copiada a versão do RAW. A área de transferência exige um navegador compatível e uma conexão segura.
 
 ## Desfazer
 
-As alterações em lote de favorito/rejeição/avaliação e as confirmações adiadas de triagem mostram uma barra de aviso com **Desfazer** durante ~7 segundos. `Ctrl+Z` / `Cmd+Z` aciona-a enquanto está visível; num campo de texto, a tecla mantém a função habitual.
+As alterações em lote de favorito/rejeição/avaliação e as confirmações adiadas de triagem mostram uma barra de aviso com **Desfazer** durante ~7 segundos. `Ctrl+Z` / `Cmd+Z` aciona-a enquanto está visível; num campo de texto, a tecla mantém a função habitual. Também cancela uma decisão de seleção ainda em contagem regressiva, a começar pela mais recente. Se depois tiver avaliado, marcado ou empilhado fotos, a tecla desfaz primeiro essas alterações a partir do [Histórico de organização](#histórico-de-organização). Sem barra de aviso nem contagem regressiva, também desfaz a partir do histórico.
 
-- As alterações de marcadores em lote aplicam-se de imediato e são desfeitas revertendo-as (até 500 fotos).
-- Desfazer uma avaliação restaura apenas as estrelas, preservando os outros marcadores. Exige uma captura observada completa de, no máximo, 500 fotos e verifica as alterações posteriores conhecidas localmente; não é a operação do histórico que verifica conflitos no servidor.
+- As alterações de marcadores em lote aplicam-se de imediato. **Desfazer** é oferecido até 500 fotos, e não se o lote não alterou nada.
+- Desfazer uma alteração em lote restaura a sua entrada no [Histórico de organização](#histórico-de-organização), tudo ou nada. É recusado, sem escrever nada, se uma das fotos mudou desde então. `Ctrl+Shift+Z` / `Cmd+Shift+Z` refaz a alteração.
 - As confirmações de triagem são adiadas: o grupo desaparece de imediato, mas nada é guardado até terminar a janela de desfazer.
 - Cancelar essa confirmação adiada impede a escrita; não é um Desfazer depois de a escrita ter sido confirmada.
 - As edições de [tags manuais](#tags-manuais) não podem ser desfeitas.
@@ -1318,7 +1348,7 @@ Em telas pequenas, a barra de seleção flutuante mostra botões de toque para l
 
 Molduras de fotos inteligentes, painéis do Home Assistant e telas no estilo ImmichFrame / Immich-Kiosk podem puxar as suas melhores fotos sem login. **Não há interface de cliente**: os dispositivos chamam os endpoints com um **token de moldura** de longa duração, do bloco de configuração `frame`. Com `frame.tokens` vazio (o padrão), o recurso fica desligado e todos os endpoints retornam 404.
 
-- **O que é mostrado.** As fotos vêm de toda a biblioteca, não das pastas de um usuário. Fotos rejeitadas, de lixo e com piscadas são excluídas. `frame.min_aggregate` (padrão 7.0) define o piso de pontuação; `frame.favorites_only` e `frame.categories` restringem mais.
+- **O que é mostrado.** As fotos vêm de toda a biblioteca, não das pastas de um usuário. Fotos rejeitadas, de lixo e com piscadas são excluídas, assim como as que estão na lixeira, movidas ou desaparecidas. `frame.min_aggregate` (padrão 7.0) define o piso de pontuação; `frame.favorites_only` e `frame.categories` restringem mais.
 - **Variedade.** As fotos são uma amostra aleatória ponderada pela pontuação, então você vê boas fotos diferentes em vez das mesmas poucas.
 - **Sem caminhos de arquivo.** Cada foto é endereçada por um id opaco assinado, de modo que quem tem um token não descobre onde estão os seus arquivos nem navega por outras linhas.
 
@@ -1541,7 +1571,7 @@ O Facet adiciona índices que mantêm rápidas as páginas e contagens da galeri
 
 - **Criados uma vez, em segundo plano.** A primeira inicialização do visualizador após uma atualização cria os índices que faltam enquanto ele já atende. Em uma biblioteca de 130 mil fotos, o maior índice levou de 45 a 55 s para ser criado e cerca de 106 a 111 MB de tamanho extra do banco de dados. Enquanto um índice é escrito, as gravações são brevemente recusadas com a mensagem "tente de novo em instantes". Uma varredura `python facet.py` ou uma execução de `python database.py` os cria antes. Veja [DEPLOYMENT.md](DEPLOYMENT.md#início-do-visualizador-e-índices-da-galeria) para gravações durante a criação, desligamento, `--workers N` e Docker.
 - **As gravações ficam um pouco mais lentas**: cerca de 0,5 a 0,7 ms a mais por linha quando muda uma coluna que esses índices carregam.
-- **Cache de contagem.** As contagens da galeria ficam em cache por 5 minutos. Qualquer mudança vinda de um processo no mesmo host (inclusive `--detect-junk` e `--recompute-*`) as atualiza. Uma mudança feita de outra máquina por um compartilhamento de rede aparece quando o cache expira.
+- **Cache de contagem.** As contagens da galeria ficam em cache por 5 minutos. Qualquer mudança vinda de um processo no mesmo host (inclusive `--detect-junk` e `--recompute-*`) as atualiza.
 
 ## Endpoints da API
 
@@ -1598,10 +1628,14 @@ Corrija um relógio de câmera errado. No modo de edição, escolha **Corrigir d
 **O que muda.**
 
 - A hora da câmera é deslocada como está: sem lógica de fuso horário nem de horário de verão.
+- A hora própria da câmera é mantida. Antes da primeira correção de uma foto, o Facet a copia à parte; uma correção posterior nunca a sobrescreve. Na própria página, uma foto corrigida mostra **Hora corrigida** com a correção, como **(+3m)**, e abaixo **Hora da câmara** (**não registada** para uma foto corrigida antes de o Facet a guardar, até que uma nova varredura a obtenha do arquivo; para isso, o arquivo precisa conter uma data diferente da correção). Se uma foto assim foi corrigida duas vezes antes da atualização, e **Gravar metadados no arquivo** foi executado entre as duas, o arquivo contém a primeira correção e a nova varredura a registra como hora da câmera: o Facet não consegue distinguir as duas. A tabela de prévia lista a hora da câmera de cada foto.
+- A ordenação, os filtros, a linha do tempo, as cenas e as rajadas usam a hora corrigida.
 - Só são suportadas datas completas `YYYY:MM:DD HH:MM:SS` ou `YYYY-MM-DD[T ou espaço]HH:MM:SS`. Um deslocamento ignora datas desconhecidas, só com a data, com fuso/subsegundos e inválidas; uma hora exata definida sem referência preenche apenas essas e ignora toda foto com data.
 - As datas corrigidas sobrevivem a novas varreduras e a exportações incrementais do banco de dados do visualizador.
-- **Usar a data do arquivo** remove a correção e relê o arquivo. Sem data no arquivo, a data de captura fica desconhecida.
+- **Usar data do ficheiro** remove a correção e relê o arquivo. Sem data no arquivo, a data de captura fica desconhecida. Quando o arquivo contém uma das correções da foto, porque **Gravar metadados no arquivo** a colocou lá, a foto recebe em vez disso a hora da câmera registrada. Se nenhuma estiver registrada, ela mantém essa correção como data e a hora da câmera continua desconhecida. Uma foto que não tinha data antes da primeira correção volta a ficar sem data.
+- Um deslocamento soma-se à hora que a foto tem agora. Quando algumas fotos selecionadas já têm uma correção, a prévia informa quantas, porque o deslocamento se soma à correção anterior. Uma hora exata informada para uma única foto substitui a hora dela, por isso não mostra esse aviso.
 - Aplicar uma correção nunca grava o original nem altera o horário do arquivo. A exportação XMP grava `exif:DateTimeOriginal`; **Gravar metadados no arquivo** também atualiza o EXIF `DateTimeOriginal` nos formatos suportados.
+- Todas as horas de captura são horas locais, com fuso horário desconhecido.
 - Os grupos de rajada e de sequência não são recalculados; execute a detecção de novo se precisar reagrupar.
 
 Endpoints: `POST /api/photos/capture_date/preview`, `POST /api/photos/capture_date/apply`, `DELETE /api/photo/capture_date?path=` — veja [API.md](../API.md).
@@ -1612,12 +1646,13 @@ Reveja as edições recentes em toda a biblioteca e restaure os valores anterior
 
 - **O que é registado:** GPS, datas de captura, decisões de revisão, estrelas, favoritos e pilhas manuais. Não etiquetas manuais, ficheiros nem reconhecimento facial.
 - GPS e datas de captura são valores compartilhados da biblioteca. Decisões de revisão, estrelas e favoritos são seus.
-- A lista curta de Desfazer e a de atividade do assistente são separadas.
+- A lista de atividade do assistente é separada.
 - **Limites.** As últimas **50 entradas por conta**, cada uma com até **1000 fotos e 1 MiB** de valores. Ações de revisão filtradas maiores são divididas em partes; um restauro cobre uma parte. A substituição de uma pilha pode cobrir até 2000 fotos em uma entrada.
 - O histórico sobrevive a reinicializações e a atualizações incrementais do banco de dados do visualizador. Uma exportação nova/completa do visualizador começa vazia. Não é sincronizado com outro banco de dados.
-- **Restaurar é tudo ou nada.** É recusado se o valor de qualquer foto mudou desde então, mesmo que tenha voltado ao que era. A edição de revisão privada de outra conta não bloqueia a sua. Novas varreduras, importações e Desfazer também podem invalidar entradas mais antigas.
+- **Restaurar é tudo ou nada.** É recusado se o valor de qualquer foto mudou desde então, mesmo que tenha voltado ao que era. A edição de revisão privada de outra conta não bloqueia a sua. Novas varreduras, importações e Desfazer também podem invalidar entradas mais antigas. As alterações desfeitas a partir do histórico não contam: depois de desfazer uma alteração mais recente, uma alteração mais antiga das mesmas fotos ainda pode ser restaurada e depois refeita. A exceção é um par RAW/JPEG agrupado, com as fotos revistas no mesmo lote: só a alteração mais recente delas pode ser restaurada.
 - Uma entrada fica oculta quando uma das suas fotos é excluída ou deixa de ser visível para você.
 - Um restauro adiciona a sua própria entrada e marca a original como restaurada.
+- **Desfazer e refazer pelo teclado.** No modo de edição, `Ctrl+Z` / `Cmd+Z` restaura a alteração mais recente que ainda pode ser restaurada. Uma barra Desfazer visível ou uma decisão de seleção em contagem regressiva vem primeiro, exceto se depois tiver avaliado, marcado ou empilhado fotos. As entradas adicionadas por um desfazer são ignoradas. `Ctrl+Shift+Z` / `Cmd+Shift+Z` repõe a última alteração desfeita. Uma alteração que ainda está a ser guardada é guardada primeiro; se isso falhar, nada é desfeito. Uma nova alteração termina a cadeia de refazer, e `Ctrl+Shift+Z` não faz nada enquanto uma barra Desfazer estiver visível ou uma decisão de seleção estiver em contagem regressiva. Uma entrada dividida em partes é desfeita uma parte por cada toque na tecla. Um conflito mostra «As fotos mudaram desde esta ação» e não escreve nada; o toque seguinte ignora essa entrada. A galeria é atualizada após cada restauro. **Desfazer** na barra de uma alteração em lote ou de uma pilha também conta aqui: outro `Ctrl+Z` passa à alteração anterior e `Ctrl+Shift+Z` repõe a alteração desfeita. No modo só de leitura, as teclas não fazem nada.
 
 ### Processamento e comprovativos
 
@@ -1642,6 +1677,7 @@ Releia os metadados de uma foto e reconstrua a sua pré-visualização sem uma n
 
 - Até 100 fotos selecionadas; seleções de toda a visualização não são suportadas.
 - Valores de origem ausentes não limpam os armazenados. Sem `exiftool`, apenas a pré-visualização é atualizada.
+- Um arquivo RAW que perdeu mais de 8 KB desde a varredura, mas mostra a mesma imagem, não é atualizado: provavelmente foi truncado por uma cópia interrompida. Copie-o novamente. Se um programa reduziu o arquivo completo, escaneie a pasta dele com `--force`.
 - GPS e datas manuais são mantidos.
 - É recusado enquanto outro trabalho da biblioteca está em execução; tente mais tarde.
 - Cada foto é salva separadamente; tentar de novo processa as que falharam.

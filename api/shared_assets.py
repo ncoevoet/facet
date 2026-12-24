@@ -10,15 +10,20 @@ import hmac
 import re
 
 from api import signed_tokens
+from db import camera_dates
 
 MAX_ASSET_REFERENCE_LENGTH = 85  # signed int64 rowid + dot + SHA-256 hex digest
 
 _REFERENCE = re.compile(r'(-?[1-9][0-9]{0,18}|0)\.([0-9a-f]{64})')
 # Authorship (artist, copyright) names the owner; a link recipient gets the photo, not who took it.
+# raw_companion names a file of the owner's that is not in the album.
 # date_added is when the owner imported it: library history, not the photo's. A guest can't read it or sort by it.
 OWNER_HISTORY_FIELDS = frozenset({'date_added'})
+# A capture-time correction is the owner's edit, not the photo's: a guest sees the
+# (corrected) date_taken only, never the camera time or that and how it was corrected.
+CAPTURE_EDIT_FIELDS = frozenset({'date_manually_set', *camera_dates.EMPTY})
 _PRIVATE_FIELDS = frozenset({'path', 'star_rating', 'is_favorite', 'is_rejected', 'is_kept', 'artist', 'copyright',
-                             *OWNER_HISTORY_FIELDS})
+                             'raw_companion', *OWNER_HISTORY_FIELDS, *CAPTURE_EDIT_FIELDS})
 
 
 def public_photo_fields(photo: dict) -> dict:

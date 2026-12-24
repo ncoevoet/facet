@@ -2,7 +2,7 @@ import FacetCore
 import Foundation
 
 /// The launcher's text comes from Facet's own i18n/translations/*.json (the `macos_app`
-/// section), so the seven languages and scripts/audit_i18n.py cover it like the viewer.
+/// section), so every language and scripts/audit_i18n.py cover it like the viewer.
 enum L10n {
     private static func table(_ language: String) -> [String: Any] {
         let url = Helper.resources.appendingPathComponent("app/i18n/translations/\(language).json")

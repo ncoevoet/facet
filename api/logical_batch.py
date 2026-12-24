@@ -42,7 +42,7 @@ def culling_decision(conn, paths, user_id, agent, rejected):
 
 
 def apply(conn, body, user, sql, patch, review_rejected):
-    from api.routers.faces import _write_paths, BatchReviewRequest
+    from api.routers.faces import _write_paths
     from api.routers.gallery import gallery_scope_sql, _raise_422_for_invalid_gallery_params
     from pydantic import ValidationError
 
@@ -91,6 +91,8 @@ def apply(conn, body, user, sql, patch, review_rejected):
         change = dict(patch)
         if change.get('is_favorite') == 1 and 'is_kept' not in change:
             change.update(is_kept=int(bool(state['values']['is_kept'])), is_rejected=0)
+        if change.get('is_rejected'):
+            change = logical_reviews.reject_patch(change, state['values'])
         body_state = SimpleNamespace(asset_id=state['asset_id'], group_revision=state['group_revision'],
                                      revision=state['revision'], input_token=state['input_token'], patch=change, reset=[])
         logical_reviews.apply(conn, body_state, user, record_history=False)
@@ -115,7 +117,6 @@ def apply(conn, body, user, sql, patch, review_rejected):
         result['logical_asset_ids'] = keys
         result['logical_member_paths'] = sorted({path for key in keys for (path,) in conn.execute(
             'SELECT photo_path FROM logical_asset_members WHERE asset_id=?', (key,))})
-    elif (isinstance(body, BatchReviewRequest) and body.decision == 'rejected'
-          and body.filters is None and len(body.photo_paths or ()) == 1 and len(entries) == 1):
+    elif len(entries) == 1:
         result['undo_entry_id'] = entries[0]
     return result
