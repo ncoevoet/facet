@@ -31,7 +31,11 @@ Field mapping (chosen to be read by Lightroom *and* darktable)
   so a reject is not inferred from the rating alone.
 * ``facet:GPSState`` = ``set`` / ``cleared`` for a hand-set location, with
   ``exif:GPSLatitude`` / ``exif:GPSLongitude`` carrying the coordinates when
-  ``set`` (degrees,decimal-minutes plus hemisphere letter).
+  ``set`` (degrees,decimal-minutes plus hemisphere letter). In a sidecar ``facet:GPSWritten``
+  repeats the coordinates Facet wrote and ``facet:GPSReplaced`` keeps the ones they replaced
+  (both ``latitude,longitude`` in degrees). After a reset to the file's location the next
+  export puts those back, or removes the coordinates, while they still equal that copy and this
+  library had that location (db/past_locations.py).
 * ``facet:DateState`` = ``set`` for a hand-set capture date, with
   ``exif:DateTimeOriginal`` carrying it. No ``exif:OffsetTimeOriginal``: Facet stores
   no zone or UTC offset for a capture time. ``facet:DateTimeOriginalWritten`` repeats the
@@ -100,6 +104,7 @@ import stat
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import NamedTuple
 from datetime import datetime, timezone
@@ -110,6 +115,7 @@ from db.connection import select_in_chunks
 from db.manual_tags import enrich_effective_tags, load_manual_tags_map, merge_effective_tags
 from db.metadata_edits import REVIEW_FIELDS, reviewed_fields
 from db.keyword_hierarchy import HierarchyError, MAX_ASSIGNMENTS, load_hierarchy_map, parse_imported_path
+from db.past_locations import attach_past_locations
 from processing.xmp_keywords import parse_keyword_state, reconcile_keywords as merge_keyword_state, serialize_keyword_state
 from utils.capture_dates import is_same_walltime, parse_capture_date, time_correction
 from utils.image_loading import JPEG_EXTENSIONS, KNOWN_HEIF_EXTENSIONS
@@ -241,6 +247,24 @@ def _gps_ref(value: float, axis: str) -> tuple[float, str]:
     return abs(value), axis[0] if value >= 0 else axis[1]
 
 
+def coordinate_degrees(raw: str | None, axis: str) -> float | None:
+    """Parse standard XMP degrees/minutes[/seconds] plus a hemisphere of ``axis`` ("NS" or "EW").
+
+    Range is checked on the pair by ``valid_coordinate_pair``.
+    """
+    if not raw:
+        return None
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?(?:,(\d+(?:\.\d+)?))?([NSEW])\s*", raw)
+    if not match:
+        return None
+    degrees, minutes, seconds, direction = match.groups()
+    d, m, sec = float(degrees), float(minutes or 0), float(seconds or 0)
+    value = d + m / 60 + sec / 3600
+    if not math.isfinite(value) or m >= 60 or sec >= 60 or direction not in axis:
+        return None
+    return -value if direction in "SW" else value
+
+
 @dataclass
 class XmpRating:
     """The Facet rating fields written into a sidecar."""
@@ -258,6 +282,8 @@ class XmpRating:
     gps_manually_set: bool = False
     gps_latitude: float | None = None
     gps_longitude: float | None = None
+    # The manual locations the photo had before, as this library knows them; ``(None, None)`` is a clear.
+    past_locations: list[tuple[float | None, float | None]] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     ai_tags: list[str] = field(default_factory=list)
     manual_tags: list[str] = field(default_factory=list)
@@ -300,6 +326,7 @@ class XmpRating:
             gps_manually_set=bool(data.get("gps_manually_set") or 0),
             gps_latitude=data.get("gps_latitude"),
             gps_longitude=data.get("gps_longitude"),
+            past_locations=list(data.get("past_locations") or []),
             tags=_as_list(data.get("tags")),
             ai_tags=_as_list(data.get("ai_tags")),
             manual_tags=_as_list(data.get("manual_tags")),
@@ -634,6 +661,107 @@ def _date_changes(rating: XmpRating, dates: TargetDates) -> dict[str, str | None
     return changes
 
 
+class TargetGps(NamedTuple):
+    """The location fields a sidecar holds before the write."""
+    # ``exif:GPSLatitude`` and ``exif:GPSLongitude`` as they were read, and the valid pair they make.
+    latitude: str | None = None
+    longitude: str | None = None
+    place: tuple[float, float] | None = None
+    # ``facet:GPSWritten`` and ``facet:GPSReplaced``.
+    written: tuple[float, float] | None = None
+    replaced: tuple[float, float] | None = None
+    # ``facet:GPSState``.
+    state: str | None = None
+
+
+_TARGET_GPS_TAGS = ("XMP-exif:GPSLatitude", "XMP-exif:GPSLongitude",
+                    "XMP-facet:GPSWritten", "XMP-facet:GPSReplaced", "XMP-facet:GPSState")
+
+
+def _coordinate_pair(latitude: float | None, longitude: float | None) -> tuple[float, float] | None:
+    if latitude is None or longitude is None or not valid_coordinate_pair(latitude, longitude):
+        return None
+    return latitude, longitude
+
+
+def _degrees(text: str | None, _axis: str = "") -> float | None:
+    """A signed coordinate as ExifTool prints it."""
+    number = _as_number(text)
+    return number if isinstance(number, float) else None
+
+
+def _target_gps(values: list[str | None], coordinate: Callable[[str | None, str], float | None]) -> TargetGps:
+    """``values`` are those of ``_TARGET_GPS_TAGS``; ``coordinate(text, "NS" or "EW")`` reads one in degrees."""
+    latitude, longitude, written, replaced, state = values
+
+    def copied(text: str | None) -> tuple[float, float] | None:
+        latitude, _, longitude = (text or "").partition(",")
+        return _coordinate_pair(_degrees(latitude), _degrees(longitude))
+    return TargetGps(latitude, longitude, _coordinate_pair(coordinate(latitude, "NS"), coordinate(longitude, "EW")),
+                     copied(written), copied(replaced), state)
+
+
+def _gps_text(place: tuple[float, float]) -> str:
+    return ",".join(str(float(value)) for value in place)
+
+
+def _same_place(one: tuple[float | None, float | None], other: tuple[float | None, float | None]) -> bool:
+    """Whether two locations are one, as far as a file keeps them; ``(None, None)`` is a cleared one."""
+    return all(a is b is None or a is not None and b is not None and abs(a - b) <= _COORDINATE_TOLERANCE
+               for a, b in zip(one, other))
+
+
+def _gps_changes(rating: XmpRating, held: TargetGps) -> dict[str, tuple[float, float] | None] | None:
+    """The location fields of a sidecar to set or to remove (``None``), by TargetGps name.
+
+    Shared by the ExifTool and the plain-XML writer. A field that is not named stays as it is.
+    ``facet:GPSState`` always becomes ``rating.gps_state()``, except for a ``None`` answer: the sidecar
+    holds no location that this library had, and nothing in it changes.
+    """
+    def known(place: tuple[float | None, float | None]) -> bool:
+        return any(_same_place(place, past) for past in rating.past_locations)
+    state = rating.gps_state()
+    facets_own = held.place is not None and held.written is not None and _same_place(held.place, held.written)
+    # An earlier version left the marker without a copy.
+    uncopied = held.state == "set" and held.written is None
+    changes: dict[str, tuple[float, float] | None] = {}
+    if state is None:
+        left = held.written or (held.place if uncopied else None)
+        if not (known(left) if left else held.state == "cleared" and known((None, None))):
+            return None
+        # The coordinates of another program stay, and so do those without a copy.
+        still_cleared = held.state == "cleared" and held.latitude is None and held.longitude is None
+        if facets_own or still_cleared and held.replaced:
+            changes["place"] = held.replaced
+        changes.update({name: None for name in ("written", "replaced") if getattr(held, name)})
+        return changes
+    place = _coordinate_pair(rating.gps_latitude, rating.gps_longitude)
+    changes["place"] = place
+    if place or held.written:
+        changes["written"] = place
+    # A location another library wrote is kept like another program's; one replaced before it stays instead.
+    if held.place and (not (facets_own or uncopied) or not (
+            held.replaced or known(held.place) or place and _same_place(held.place, place))):
+        changes["replaced"] = held.place
+    elif held.replaced and held.state == "set" and not held.place:
+        # Another program removed the location since: the one before it must not come back.
+        changes["replaced"] = None
+    return changes
+
+
+def _gps_args(changes: dict[str, tuple[float, float] | None]) -> list[str]:
+    """The ExifTool arguments for :func:`_gps_changes`."""
+    args = []
+    if "place" in changes:
+        latitude, longitude = changes["place"] or ("", "")
+        args += [f"-XMP-exif:GPSLatitude={latitude}", f"-XMP-exif:GPSLongitude={longitude}"]
+    for name, tag in (("written", "GPSWritten"), ("replaced", "GPSReplaced")):
+        if name in changes:
+            place = changes[name]
+            args.append(f"-XMP-facet:{tag}={_gps_text(place) if place else ''}")
+    return args
+
+
 # The dates ExifTool writes back exactly as it read them: a year, a month, a day or a walltime
 # to the minute or second, with an optional zone; the seconds with an optional fraction.
 _EXACT_DATE = re.compile(
@@ -656,8 +784,8 @@ def _date_args(rating: XmpRating, dates: TargetDates) -> list[str]:
     return [f"-{tags[name]}={value or ''}" for name, value in changes.items()]
 
 
-def _sidecar_dates(sidecar: str) -> TargetDates:
-    """The capture-time fields of a sidecar about to be rebuilt.
+def _sidecar_values(sidecar: str, tags: tuple[str, ...]) -> list[str | None]:
+    """The photo's own values of ``tags`` in a sidecar about to be rebuilt.
 
     For the plain-XML writer, which replaces the whole file and must carry them over. Only a
     missing sidecar has none: one that cannot be opened or parsed may hold another tool's date
@@ -666,7 +794,7 @@ def _sidecar_dates(sidecar: str) -> TargetDates:
     try:
         root = _read_xmp(sidecar)
     except FileNotFoundError:
-        return TargetDates()
+        return [None] * len(tags)
     except (OSError, ET.ParseError, LookupError, ValueError) as ex:  # the last two: an encoding the parser cannot decode
         raise MetadataPreconditionError(f"Cannot read {sidecar}; make it readable before exporting") from ex
     # Only the photo's own fields: a composite also lists its ingredients, each with a date, further down.
@@ -677,10 +805,18 @@ def _sidecar_dates(sidecar: str) -> TargetDates:
         """Written as an attribute (darktable) or as a child element (exiftool), as the import reads it."""
         found = [node.get(name) for node in own] + [child.text for node in own for child in node.findall(name)]
         return next((text.strip() for text in found if text and text.strip()), None)
-    return TargetDates(*(value(name) if name else None for name in map(_xml_name, _TARGET_DATE_TAGS)))
+    return [value(name) if name else None for name in map(_xml_name, tags)]
 
 
-def _apply_facet_nodes(desc, rating: XmpRating, held: TargetDates = TargetDates()) -> None:
+def _sidecar_held(sidecar: str) -> tuple[TargetDates, TargetGps]:
+    """The capture-time and location fields of a sidecar about to be rebuilt."""
+    values = _sidecar_values(sidecar, _TARGET_DATE_TAGS + _TARGET_GPS_TAGS)
+    dates = len(_TARGET_DATE_TAGS)
+    return TargetDates(*values[:dates]), _target_gps(values[dates:], coordinate_degrees)
+
+
+def _apply_facet_nodes(desc, rating: XmpRating, held: TargetDates = TargetDates(),
+                       held_gps: TargetGps = TargetGps()) -> None:
     """Populate Facet's fields onto a fresh ``rdf:Description`` element.
 
     Used only by the pure-Python fallback writer (``build_xmp``). The exiftool
@@ -701,17 +837,25 @@ def _apply_facet_nodes(desc, rating: XmpRating, held: TargetDates = TargetDates(
         xml_name = _xml_name(tag)
         if xml_name and date:
             desc.set(xml_name, date)
-    state = rating.gps_state()
+    gps_changes = _gps_changes(rating, held_gps)
+    state = held_gps.state if gps_changes is None else rating.gps_state()
     if state:
         desc.set(f"{{{NS_FACET}}}GPSState", state)
-    if state == "set":
-        for name, value, directions in (("GPSLatitude", rating.gps_latitude, "NS"),
-                                        ("GPSLongitude", rating.gps_longitude, "EW")):
-            assert value is not None
+    gps_changes = gps_changes or {}
+    if "place" not in gps_changes:
+        for name, held_text in zip(_COORDINATE_TAGS, (held_gps.latitude, held_gps.longitude)):
+            if held_text:
+                desc.set(f"{{{NS_EXIF}}}{name}", held_text)
+    for name, copied in (("GPSWritten", gps_changes.get("written", held_gps.written)),
+                         ("GPSReplaced", gps_changes.get("replaced", held_gps.replaced))):
+        if copied:
+            desc.set(f"{{{NS_FACET}}}{name}", _gps_text(copied))
+    if place := gps_changes.get("place"):
+        for name, value, directions in zip(_COORDINATE_TAGS, place, ("NS", "EW")):
             magnitude, reference = _gps_ref(value, directions)
-            degrees = int(magnitude)
-            minutes = (magnitude - degrees) * 60
-            desc.set(f"{{{NS_EXIF}}}{name}", f"{degrees},{minutes:.10f}{reference}")
+            # Rounded first: 47.99999999999999 is 48 degrees, not 47 degrees and 60 minutes, which nothing reads.
+            degrees, minutes = divmod(round(magnitude * 60, 10), 60)
+            desc.set(f"{{{NS_EXIF}}}{name}", f"{int(degrees)},{minutes:.10f}{reference}")
 
     keywords = rating.all_keywords()
     if keywords:
@@ -750,13 +894,13 @@ def _serialize(xmpmeta) -> str:
     return _XPACKET_HEADER + body + _XPACKET_FOOTER
 
 
-def build_xmp(rating: XmpRating, held: TargetDates = TargetDates()) -> str:
+def build_xmp(rating: XmpRating, held: TargetDates = TargetDates(), held_gps: TargetGps = TargetGps()) -> str:
     """Render the XMP packet for ``rating`` as a UTF-8 XML string.
 
-    ``held`` are the capture-time fields of the sidecar it replaces.
+    ``held`` and ``held_gps`` are the capture-time and location fields of the sidecar it replaces.
     """
     xmpmeta, desc = _new_description()
-    _apply_facet_nodes(desc, rating, held)
+    _apply_facet_nodes(desc, rating, held, held_gps)
     return _serialize(xmpmeta)
 
 
@@ -801,7 +945,7 @@ def _xml_target(image_path: str, rating: XmpRating, *, overwrite: bool) -> tuple
     """The sidecar the writer without ExifTool writes, its packet, and whether it can stay as it is."""
     target = sidecar_path(image_path, overwrite=overwrite)
     _refuse_lone_temp(target)
-    xml = build_xmp(rating, _sidecar_dates(target))
+    xml = build_xmp(rating, *_sidecar_held(target))
     primary = _contained_sidecar(image_path, ".xmp")
     holder = target if os.path.exists(target) else primary
     unchanged = _holds_packet(holder, xml) and not _passed_over(holder)
@@ -1286,7 +1430,8 @@ def _format_review(planned: dict[str, str]) -> list[str]:
 def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
                        existing_hier: list[str], *,
                        keyword_state=None, hierarchy_state=None, reconcile=False,
-                       held: FileReview = FileReview(), dates: TargetDates = TargetDates()) -> list[str]:
+                       held: FileReview = FileReview(), dates: TargetDates = TargetDates(),
+                       gps: TargetGps | None = None) -> list[str]:
     """Build the exiftool ``-Tag=value`` args for ``rating`` (no exe, no target).
 
     Keyword lists are cleared then rewritten additively by default. Explicit
@@ -1299,15 +1444,20 @@ def _exiftool_tag_args(rating: XmpRating, existing_flat: list[str],
     nobody reviewed. Caption is set only when present, so an
     external value is not wiped when Facet has none. Only the default caption
     language is edited; all other language alternatives are preserved.
+    ``gps`` is what a sidecar holds of the location. ``None`` is an original: its EXIF location was
+    overwritten by the embed, so it gets no copy and a reset leaves its coordinates alone.
     """
     args = _review_args(rating, held) + _date_args(rating, dates)
     state = rating.gps_state()
-    # A reset to file GPS must drop the marker an earlier export left in the
-    # sidecar, or the next import restores the reverted manual location.
-    args.append(f"-XMP-facet:GPSState={state or ''}")
-    if state:
-        args.extend([f"-XMP-exif:GPSLatitude={rating.gps_latitude if state == 'set' else ''}",
-                     f"-XMP-exif:GPSLongitude={rating.gps_longitude if state == 'set' else ''}"])
+    gps_changes: dict[str, tuple[float, float] | None] | None
+    if gps is None:
+        gps_changes = {"place": _coordinate_pair(rating.gps_latitude, rating.gps_longitude)} if state else {}
+    else:
+        gps_changes = _gps_changes(rating, gps)
+    if gps_changes is not None:
+        # A reset to file GPS must drop the marker an earlier export left in the
+        # sidecar, or the next import restores the reverted manual location.
+        args += [f"-XMP-facet:GPSState={state or ''}", *_gps_args(gps_changes)]
     if rating.caption:
         # An unqualified lang-alt write deletes every other language.
         args.append(f"-XMP-dc:Description-x-default={rating.caption}")
@@ -1500,6 +1650,7 @@ class ExportState(NamedTuple):
     hierarchy_state: dict | None = None
     review: FileReview = FileReview()
     dates: TargetDates = TargetDates()
+    gps: TargetGps = TargetGps()
     # Every value read, as ``Group:Name``: what a write is compared with.
     tags: dict = {}
 
@@ -1528,7 +1679,7 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
              "-XMP-facet:KeywordState", "-XMP-facet:HierarchyState",
              "-XMP-xmp:Rating", "-XMP-facet:ScoreRating", "-XMP-xmp:Label", "-XMP-facet:Favorite",
              "-XMP-facet:ReviewDecision", "-XMP-xmp:MetadataDate", "-XMP-dc:Description",
-             "-XMP-facet:GPSState",
+             "-XMP-facet:GPSState", "-XMP-facet:GPSWritten", "-XMP-facet:GPSReplaced",
              "-XMP-exif:GPSLatitude#", "-XMP-exif:GPSLongitude#",
              *(f"-{tag}" for tag in _TARGET_DATE_TAGS),
              *(() if target.lower().endswith(".xmp") else _EMBEDDED_READS), target],
@@ -1560,6 +1711,8 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
                            FileReview(record.get('Rating'), record.get('ScoreRating'), record.get('Label'),
                                       favorite=record.get('Favorite')),
                            _target_dates(record),
+                           _target_gps([str(tags.get(f"XMP:{tag.partition(':')[2]}", "")).strip() or None
+                                        for tag in _TARGET_GPS_TAGS], _degrees),
                            # The exact spelling of keywords that ExifTool returns as true or false.
                            {name: record.get(name.rpartition(':')[2]) if name in _KEYWORD_TAGS else value
                             for name, value in tags.items()})
@@ -1680,7 +1833,8 @@ def _exiftool_write_args(target: str, rating: XmpRating, exe: str, *, timeout: i
     keyword_state, hierarchy_state = state.keyword_state, state.hierarchy_state
     tag_args = _exiftool_tag_args(rating, existing_flat, existing_hier,
                                   keyword_state=keyword_state, hierarchy_state=hierarchy_state, reconcile=reconcile,
-                                  held=held, dates=state.dates)
+                                  held=held, dates=state.dates,
+                                  gps=state.gps if target.lower().endswith(".xmp") else None)
     version = _exiftool_version(exe)
     _refuse_defective_exiftool_version(version)
     region_args: list[str] = []
@@ -1906,7 +2060,7 @@ def write_confirmed_metadata(image_path: str, rating: XmpRating, *, target: str,
         return
     if writer != 'xml' or exiftool_available():
         raise MetadataPreconditionError('Metadata writer changed')
-    xml = build_xmp(rating, _sidecar_dates(target))
+    xml = build_xmp(rating, *_sidecar_held(target))
     ET.fromstring(xml)
     descriptor, temporary = tempfile.mkstemp(prefix='.facet-export-', suffix='.xmp.tmp', dir=os.path.dirname(target))
     try:
@@ -2136,6 +2290,7 @@ def export_sidecars(conn, root: str | None = None, *, embed_original: bool = Fal
     ).fetchall()
     rows = [dict(row) for row in rows]
     attach_capture_times(conn, rows)
+    attach_past_locations(conn, rows)
     cfg = dict(xmp_export_cfg or {})
     if derive_stars:
         sr = dict(cfg.get("score_to_rating", {}))

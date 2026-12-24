@@ -1078,7 +1078,10 @@ def build_scoring_metrics(
         'face_sharpness': face_sharpness,
         'tech_sharpness': sharpness_data.get('normalized', 5.0),
         'color_score': color_data.get('normalized', 5.0),
-        'exposure_score': histogram_data.get('exposure_score', 5.0),
+        # Its dark parts are the point of a silhouette, so none is penalized for clipping,
+        # as in prepare_scoring_row.
+        'exposure_score': histogram_data.get(
+            'silhouette_exposure_score' if is_silhouette else 'exposure_score', 5.0),
         'face_ratio': face_ratio,
         'tags': tags,
         'tag_model': tag_model,
@@ -1156,6 +1159,22 @@ def raw_measures(sharpness, color, histogram, composition, faces):
         'mean_luminance': float(histogram['mean_luminance']),
         'histogram_bimodality': float(histogram['bimodality']),
         'power_point_score': measured(composition['power_point_score']),
+    }
+
+
+def measured_scores(sharpness, color, faces, metrics):
+    """The stored scores of the faces, sharpness, colours and exposure.
+
+    ``metrics`` holds the exposure as the category rules left it: a silhouette loses nothing for its dark parts.
+    """
+    return {
+        'face_count': faces['face_count'],
+        'face_quality': faces['face_quality'],
+        'eye_sharpness': faces['eye_sharpness'],
+        'face_sharpness': faces['face_sharpness'],
+        'tech_sharpness': round(sharpness['normalized'], 2),
+        'color_score': round(color['normalized'], 2),
+        'exposure_score': round(metrics['exposure_score'], 2),
     }
 
 
@@ -1959,14 +1978,8 @@ class Facet:
                 'image_width': img_w,
                 'image_height': img_h,
                 'aesthetic': None if aesthetic is None else round(aesthetic, 2),
-                'face_count': face_res['face_count'],
-                'face_quality': face_res['face_quality'],
-                'eye_sharpness': face_res['eye_sharpness'],
-                'face_sharpness': face_res['face_sharpness'],
                 'face_ratio': face_ratio,
-                'tech_sharpness': round(sharpness_data['normalized'], 2),
-                'color_score': round(color_data['normalized'], 2),
-                'exposure_score': round(histogram_data['exposure_score'], 2),
+                **measured_scores(sharpness_data, color_data, face_res, metrics),
                 'comp_score': round(final_comp, 2),
                 'isolation_bonus': round(isolation_bonus, 2),
                 'is_blink': is_blink,
@@ -2656,7 +2669,7 @@ class Facet:
         photo is selected again next run.
         """
         import time
-        from models.model_manager import ModelManager
+        from models.model_manager import ModelManager, card_gb
 
         columns = [col for _, col in self._IQA_MODELS]
         if not columns:
@@ -2687,7 +2700,8 @@ class Facet:
             return
 
         # Auto-detect VRAM and group models into passes
-        vram_gb = ModelManager.detect_vram()
+        accelerator = ModelManager.detect_accelerator()
+        vram_gb = card_gb(ModelManager, accelerator)
         model_names = [m for m, _ in self._IQA_MODELS]
         total_model_vram = sum(self._iqa_model_vram_gb(m) for m in model_names)
 
@@ -2697,7 +2711,7 @@ class Facet:
             passes = [[m] for m in model_names]  # one at a time
 
         device = describe_scoring_device(
-            ModelManager.detect_accelerator(), vram_gb, ModelManager.detect_system_ram_gb()
+            accelerator, vram_gb, ModelManager.detect_system_ram_gb()
         )
         logger.info("%d photos to score | %s | %d pass(es): %s",
                     total, device, len(passes), ", ".join("+".join(p) for p in passes))

@@ -136,6 +136,8 @@ class OllamaBackend(VLMBackend):
             "prompt": prompt,
             "images": [_encode_jpeg_base64(image)],
             "stream": False,
+            # Ollama accepts False for every model, and versions without the field ignore it
+            "think": False,
             "options": {"num_predict": int(max_new_tokens), "temperature": 0},
         }
         data = _post_json(f"{self.base_url}{_OLLAMA_GENERATE_PATH}", payload, self.timeout)
@@ -169,6 +171,7 @@ class OpenAICompatibleBackend(VLMBackend):
             ],
             "max_tokens": int(max_new_tokens),
             "temperature": 0,
+            # No field to switch off thinking: servers name it differently, and some refuse unknown ones
         }
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else None
         data = _post_json(f"{self.base_url}{_OPENAI_CHAT_PATH}", payload, self.timeout, headers)

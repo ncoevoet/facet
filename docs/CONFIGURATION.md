@@ -2871,6 +2871,8 @@ Selects where the caption/tag vision-language model runs. `local` (default) uses
 
 The backend drives captions (`--generate-captions` and `/api/caption`), the VLM critique (`/api/critique?mode=vlm`), VLM re-tagging (`--recompute-tags-vlm`) and the narrative-moment tie-break. A failed remote request fails only that photo (logged, no tags or caption). In-scan tagging still uses the profile's tagger; run `--recompute-tags-vlm` to apply a remote backend to an existing library.
 
+Photos are reduced to about 0.4 megapixels before they are sent, the same limit as for the built-in Qwen3 and Qwen3.5 models. For Ollama, Facet also switches off the model's thinking, which would use up the short answer. The `openai_compatible` servers have no common field for this, so switch thinking off on the server if the model has it on by default (vLLM: `--default-chat-template-kwargs '{"enable_thinking": false}'`).
+
 ## Distortion Attributes
 
 Advisory distortion labels. `--recompute-distortions` compares each photo's stored CLIP/SigLIP embedding with prompts for common defects (motion blur, color cast, oversharpening, …) and stores the likely ones. They never affect the score; they show as warning chips in the critique dialog.

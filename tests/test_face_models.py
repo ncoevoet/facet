@@ -27,7 +27,6 @@ from db.person_carry_over import (
     snapshot_named_person_faces,
 )
 from faces.clusterer import FaceClusterer
-from faces.merge_analyzer import get_merge_groups
 
 
 def _vec(dim, hot):
@@ -193,7 +192,7 @@ class TestMixedLibrary:
         assert clusterer.match_face_to_person(_vec(128, 0).tobytes(), 0.5) == sface_person
         assert clusterer.match_face_to_person(_vec(512, 0).tobytes(), 0.5) is None
 
-    def test_merge_suggestions_compare_one_model(self, tmp_path):
+    def test_person_centroids_load_for_one_model(self, tmp_path):
         db = _db(tmp_path)
         with sqlite3.connect(db) as conn:
             for name in ("A1", "A2"):
@@ -201,13 +200,9 @@ class TestMixedLibrary:
             _add_person(conn, "Legacy", _vec(512, 0), None)
             for name in ("S1", "S2"):
                 _add_person(conn, name, _vec(128, 0), SFACE_MODEL)
-            conn.execute("UPDATE persons SET face_count = 1")
-        arc_names = {p['name'] for g in get_merge_groups(db, 0.9, ARCFACE_MODEL)
-                     for p in g['persons']}
-        sf_names = {p['name'] for g in get_merge_groups(db, 0.9, SFACE_MODEL)
-                    for p in g['persons']}
-        assert arc_names == {"A1", "A2", "Legacy"}
-        assert sf_names == {"S1", "S2"}
+            conn.row_factory = sqlite3.Row
+            assert {p['name'] for p in load_person_centroids(conn, ARCFACE_MODEL)} == {"A1", "A2", "Legacy"}
+            assert {p['name'] for p in load_person_centroids(conn, SFACE_MODEL)} == {"S1", "S2"}
 
     def test_router_pairwise_suggestions_use_the_active_model(self, tmp_path, commercial):
         from contextlib import contextmanager

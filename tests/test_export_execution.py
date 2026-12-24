@@ -14,6 +14,7 @@ from db import DEFAULT_DB_PATH
 from processing import xmp_export
 from tests._sidecar_helpers import needs_exiftool, set_tags, settle_sidecar_job
 from tests.test_camera_dates import apply as correct_dates
+from tests.test_gps_xmp import _write_packet as write_location
 from tests.test_sidecar_unreviewed import _written, write_packet
 
 
@@ -166,7 +167,7 @@ def test_the_preview_of_a_corrected_photo_plans_dates_and_review_from_one_read(e
     apply, review = _previewed(edition_client, path)
     assert (len(reads), review) == (1, (None, None, None))
     assert _exported(edition_client, path, apply) == {'Rating': '4'}
-    dates = xmp_export._sidecar_dates(str(path) + '.xmp')
+    dates, _ = xmp_export._sidecar_held(str(path) + '.xmp')
     assert (dates.state, dates.taken, dates.taken_replaced) == ('set', '2024-12-20T21:03:10', '2024:01:02 03:04:05')
 
 
@@ -474,6 +475,40 @@ def test_change_before_admission_refuses_entire_scope_before_any_target_write(ed
         'preview_token': captured['preview_token'], 'selected_paths': captured['selected_paths']})
     assert applied.status_code == 202, applied.text
     assert done(applied.json())['written'] == 2
+
+
+@pytest.mark.parametrize('running', [False, True], ids=['before the export', 'while it runs'])
+def test_a_location_set_and_taken_back_after_the_preview_needs_a_new_one(edition_client, library, monkeypatch, running):
+    """The photo looks the same again, but the export would now take that location out of the sidecar."""
+    from api import export_execution
+
+    paths, _ = library
+    path = str(paths[1])
+    sidecar = Path(path + '.xmp')
+    write_location(path, exif_GPSLatitude='5,0.0N', exif_GPSLongitude='6,0.0E', facet_GPSState='set')
+    before = sidecar.read_bytes()
+    apply, _ = confirmed_body(edition_client, {'paths': list(map(str, paths)), 'overwrite': True})
+
+    def set_and_take_back():
+        with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+            file_place = conn.execute('SELECT gps_latitude, gps_longitude, gps_manually_set FROM photos WHERE path=?', (path,)).fetchone()
+            for place in ((5.0, 6.0, 1), file_place):
+                conn.execute('UPDATE photos SET gps_latitude=?, gps_longitude=?, gps_manually_set=? WHERE path=?', (*place, path))
+
+    real_write = export_execution.write_confirmed_metadata
+
+    def write_then_change_the_next_photo(*args, **kwargs):
+        result = real_write(*args, **kwargs)
+        set_and_take_back()
+        return result
+
+    if running:
+        monkeypatch.setattr(export_execution, 'write_confirmed_metadata', write_then_change_the_next_photo)
+    else:
+        set_and_take_back()
+    result = done(edition_client.post('/api/export/apply', json=apply).json())
+    assert (result['state'], result['first_error_code'], result['written']) == ('failed', 'preview_changed', int(running))
+    assert sidecar.read_bytes() == before
 
 
 def test_new_competing_packet_owner_stops_later_files_even_with_unchanged_directory_mtime(

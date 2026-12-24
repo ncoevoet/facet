@@ -21,7 +21,7 @@ Fehlende oder NULL-Werte für subject_sharpness, subject_prominence, subject_pla
 | Priorität | Kategorie | Erkennungsmethode |
 |----------|----------|------------------|
 | 8 | `art` | Tags: painting, statue, drawing, cartoon, anime |
-| 10 | `astro` | Tags: aurora, astrophotography, stars, milky way, UND mittlere Leuchtdichte ≤ 0.30 |
+| 10 | `astro` | Tags: aurora, astrophotography, stars, milky way, galaxy, nebula, UND mittlere Leuchtdichte ≤ 0.30 |
 | 15 | `concert` | Tags: concert |
 | 35 | `group_portrait` | Gesichtsanteil ≥ 5 % UND is_group_portrait |
 | 42 | `silhouette` | Hat Gesicht UND `is_silhouette` (das größte Gesicht ist dunkel vor hellerer Umgebung) |
@@ -44,7 +44,7 @@ Auf den CLIP-Tagging-Profilen (`legacy`/`8gb` sowie `12gb`/`16gb`/`24gb`, wenn i
 **Silhouette.** `is_silhouette` stammt aus einer gesichtsbezogenen Pixelregel (siehe [Boolesche Filter](#boolesche-filter)), nicht aus einem Tag.
 
 - Ist `exposure.silhouette_detection` auf `true` (Standard), überspringt der Gesamtwert einer Silhouette die Clipping-Strafe.
-- Ein Scan speichert `exposure_score` mit der Clipping-Strafe. `--recompute-average` berechnet ihn für jedes Foto mit `is_silhouette` ohne die Strafe neu, unabhängig von `exposure.silhouette_detection`.
+- Der `exposure_score` jedes Fotos mit `is_silhouette` wird ohne die Clipping-Strafe gespeichert, unabhängig von `exposure.silhouette_detection`. Bei Fotos, die mit 1.34.0 oder früher gescannt wurden, entfernt `--recompute-average` die Strafe.
 - Um die Flags einer bestehenden Bibliothek neu abzuleiten, führen Sie `python facet.py --recompute-silhouette` aus, danach `--recompute-average` zweimal (siehe [COMMANDS.md](COMMANDS.md)).
 
 **Astro.** Ein Foto braucht einen Astro-Tag *und* eine mittlere Leuchtdichte von höchstens 0.30 (`luminance_max`). Eine helle Szene mit dem Tag `aurora` oder `stars` ist kein Astro, und ein Foto ohne gespeicherte Leuchtdichte passt nie. Hat Ihre `scoring_config.json` ein eigenes `categories`-Array, tragen Sie `"luminance_max": 0.30` selbst in `astro.filters` ein; `python facet.py --doctor` meldet, wenn er fehlt.

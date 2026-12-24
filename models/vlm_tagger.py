@@ -27,6 +27,9 @@ logger = logging.getLogger("facet.vlm_tagger")
 # size, so its batches are never prepared ahead (see utils.prepare_ahead.extra_bytes).
 CAPPED_FAMILIES = ('qwen3', 'qwen3_5')
 
+# Most pixels of a photo a model reads, unless its settings say otherwise (``max_pixels``).
+DEFAULT_MAX_PIXELS = 512 * 28 * 28
+
 # Every tag in the config vocabulary is one or two words. A candidate longer than
 # this is a sentence, not a tag, so it is dropped rather than snake-cased whole.
 MAX_TAG_WORDS = 4
@@ -100,6 +103,18 @@ def _tag_spellings(tags) -> Dict[str, str]:
     return spellings
 
 
+def _reduced(image: PIL.Image.Image, max_pixels: int) -> PIL.Image.Image:
+    """``image`` in RGB with at most ``max_pixels`` pixels, or as it is when it already fits."""
+    width, height = image.size
+    if width * height <= max_pixels:
+        return image
+    if image.mode != 'RGB':  # Pillow resizes a palette image without smoothing
+        image = image.convert('RGB')
+    scale = math.sqrt(max_pixels / (width * height))
+    size = (max(1, int(width * scale)), max(1, int(height * scale)))
+    return image.resize(size, PIL.Image.Resampling.BICUBIC)
+
+
 class _TagsFinal:
     """Stopping criterion: a row is done once more tokens cannot change its tags.
 
@@ -158,6 +173,7 @@ class VLMTagger:
         self.model_config = model_config
         self.scoring_config = scoring_config
         self.backend = backend
+        self._max_pixels = model_config.get('max_pixels', DEFAULT_MAX_PIXELS)
         self.model: Any = None
         self.processor: Any = None
         # Preparing sets the tokenizer's padding, so only one thread prepares at a time: the
@@ -308,8 +324,7 @@ Tags:"""
         # Qwen3/Qwen3.5 support max_pixels to control VRAM during inference
         processor_kwargs = {'trust_remote_code': True}
         if self.family in CAPPED_FAMILIES:
-            max_pixels = self.model_config.get('max_pixels', 512 * 28 * 28)
-            processor_kwargs['max_pixels'] = max_pixels
+            processor_kwargs['max_pixels'] = self._max_pixels
 
         self.processor = keep_channels_last(AutoProcessor.from_pretrained(model_path, **processor_kwargs))
 
@@ -356,7 +371,7 @@ Tags:"""
         answer holds that many tags. Remote backends ignore it.
         """
         if self.backend is not None:
-            return self.backend.generate(as_pil(image), prompt, max_new_tokens)
+            return self.backend.generate(_reduced(as_pil(image), self._max_pixels), prompt, max_new_tokens)
 
         if self.model is None:
             self.load()

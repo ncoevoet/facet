@@ -1839,9 +1839,10 @@ class LibraryLock:
     waits and never holds it, is not.
     """
 
-    def __init__(self, db_path, kind, force=False, origin=None):
+    def __init__(self, db_path, kind, force=None, origin=None):
         self.lock_path = _library_lock_path(db_path)
         self.kind = kind
+        # None: the viewer or a command without --force-library-lock, so no message may name it.
         self.force = force
         # An explicit origin wins: the viewer's own locks pass JOB_ORIGIN_VIEWER, since
         # the variable is only set in the environment of the jobs it spawns.
@@ -1855,6 +1856,8 @@ class LibraryLock:
             self._acquire()
         except LibraryLockError as ex:
             if not self.force:
+                # The file can be locked by now, with only its description missing.
+                self.release()
                 raise
             logger.warning("%s Running anyway (%s).", ex, LIBRARY_LOCK_OVERRIDE_FLAG)
         self._awake.start()
@@ -1870,9 +1873,10 @@ class LibraryLock:
         try:
             self._open_and_hold()
         except OSError as ex:
+            override = '' if self.force is None else f", or add {LIBRARY_LOCK_OVERRIDE_FLAG} to run unguarded"
             raise LibraryLockUnusableError(
-                f"Cannot use the library lock file {self.lock_path}: {ex}. Fix that path, "
-                f"or re-run with {LIBRARY_LOCK_OVERRIDE_FLAG} to run unguarded."
+                f"Cannot use the library lock file {self.lock_path}: {ex}. Check the free space and your "
+                f"write access there, then run the same command again{override}."
             ) from ex
 
     def _open_and_hold(self):
@@ -1880,9 +1884,9 @@ class LibraryLock:
 
         Cleanup is armed before the payload is written, so a full disk
         (ENOSPC/EDQUOT) surfaces as the same clear ``LibraryLockError`` as an
-        unusable path instead of a raw traceback -- and the lock itself, which
-        is already held and is the actual mutex, is kept rather than dropped
-        for the sake of its descriptive JSON.
+        unusable path instead of a raw traceback. A forced job goes on and
+        keeps the lock, which is the actual mutex; any other job gives it back
+        (``acquire``), since the viewer lives on and would refuse every later job.
         """
         os.makedirs(os.path.dirname(self.lock_path), exist_ok=True)
         fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, LIBRARY_LOCK_FILE_MODE)
@@ -1933,7 +1937,11 @@ class LibraryLock:
             self._prev_sigterm_handler = None
         fd, self._fd = self._fd, None
         try:
-            os.ftruncate(fd, 0)
+            try:
+                os.ftruncate(fd, 0)
+            except OSError as ex:
+                # The payload only describes the holder: failing here must not hide why a job was refused.
+                logger.debug("Cannot empty %s: %s", self.lock_path, ex)
             _OS_LOCK.unlock(fd)
         finally:
             os.close(fd)
@@ -2379,9 +2387,14 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                 if str(f) in sizes and _resolved(f) not in deferred_paths and not _raw_paired_with_jpeg(f)
             }, args.dry_run)
 
+    # A RAW scanned before its JPEG was there has a row of its own, which --force and --force-since score again.
+    raw_paired_resolved = {_resolved(f) for f in all_files if _raw_paired_with_jpeg(f)}
+    raw_paired_unscanned = filter_unscanned_paths(args.db, raw_paired_resolved)
+    skipped_raws = raw_paired_unscanned if args.force or args.force_since else raw_paired_resolved
+
     # Filter the list to only include new, edited or un-scanned files
     todo_list = [f for f in all_files if _resolved(f) in unscanned
-                 and _resolved(f) not in deferred_paths and not _raw_paired_with_jpeg(f)]
+                 and _resolved(f) not in deferred_paths and _resolved(f) not in skipped_raws]
     # A RAW kept above for its JPEG but scanned after all, for example because
     # --retry-failed names it: its string becomes a key, so ask as for any new file.
     for f in todo_list:
@@ -2392,17 +2405,14 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     from utils.path_cache import cached_resolve, seed_resolved
     todo_paths = [str(f) for f in todo_list]
     seed_resolved({p: _resolved(f) for p, f in zip(todo_paths, todo_list)})
-    raw_paired_files = [f for f in all_files if _raw_paired_with_jpeg(f)]
-    raw_paired_skipped = len(raw_paired_files)
+    raw_paired_skipped = len(skipped_raws)
 
     # A RAW suppressed above by a newly-collected HEIF/JPEG sibling may already have
     # its own row from a scan run before that sibling extension was scannable (e.g.
     # .hif added to SCANNABLE_IMAGE_EXTENSIONS on an existing Canon RAW+HDR library).
     # That row is never deleted here -- it may carry ratings, tags or faces the user
     # set by hand -- so warn instead of silently leaving the library double-counted.
-    if raw_paired_files:
-        raw_paired_resolved = {_resolved(f) for f in raw_paired_files}
-        raw_paired_unscanned = filter_unscanned_paths(args.db, raw_paired_resolved)
+    if raw_paired_resolved:
         raw_paired_already_rowed = len(raw_paired_resolved) - len(raw_paired_unscanned)
         if raw_paired_already_rowed:
             logger.warning(

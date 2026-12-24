@@ -924,13 +924,13 @@ def test_the_job_receipt_reads_the_refusal_back(tmp_path, value, shown, name):
 
 
 def test_xml_writer_of_a_library_without_the_correction_carries_it_over(tmp_path):
-    from processing.xmp_export import _sidecar_dates, write_sidecar
+    from processing.xmp_export import _sidecar_held, write_sidecar
     image = _image(tmp_path, 'scan.jpg')
     sidecar = write_sidecar(image, _rating(CORRECTED), overwrite=True)['sidecar']
-    before = _sidecar_dates(sidecar)
+    before = _sidecar_held(sidecar)[0]
     assert before.taken == before.created == '2024-12-20T21:03:10'
     write_sidecar(image, _rating(dict(date_taken=None, date_manually_set=0)), overwrite=True)
-    assert _sidecar_dates(sidecar) == before
+    assert _sidecar_held(sidecar)[0] == before
 
 
 def test_a_camera_time_this_library_does_not_know_stays(tmp_path, exiftool):

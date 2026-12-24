@@ -172,26 +172,38 @@ class TestBackupDatabase:
         _rotate_backups([str(old)], 0)
         assert old.exists() and wal.exists()
 
-    @pytest.mark.parametrize('separator', ['-', '.'])
-    def test_files_of_a_snapshot_that_is_gone_go_and_others_stay(self, tmp_path, separator):
+    @pytest.mark.parametrize('stamp', ['-20250101-000000-abcdefab', '-20250101-000000-k3_x9qzw', '-20250101-000000', '.20250101_000000'])
+    def test_files_of_a_snapshot_that_is_gone_go_and_others_stay(self, tmp_path, stamp):
         db = tmp_path / 'lib.db'
         _make_db(db, 3)
         kept = Path(backup_database(str(db), keep=3))
-        gone = f'lib.db.backup{separator}20250101-000000-abcdef01'
+        gone = f'lib.db.backup{stamp}'
         orphans = [tmp_path / (gone + suffix) for suffix in ('-wal', '-shm')]
         others = [tmp_path / name for name in (
             kept.name + '-wal', kept.name + '-shm', 'lib.db-extra-wal', 'other.db.backup-20250101-000000-abcdef01-wal',
-            'other.db-wal', 'lib.db.before-wal')]
+            'other.db-wal', 'lib.db.before-wal', 'lib.db.backup-mine-wal', 'lib.db.backup-20250101-000000-abcdef01-copy-wal',
+            'lib.db.backup.20250101_000000.db-shm', 'lib.db.backup-20250101-000000-original', 'lib.db.backup-mine', 'lib.db.backup.before-upgrade')]
         for path in orphans + others:
             path.write_bytes(b'x')
         with closing(sqlite3.connect(db)) as live:
             live.execute('PRAGMA journal_mode = WAL')
             live.execute('CREATE TABLE late (x)')
             live.commit()
-            backup_database(str(db), keep=3)
+            for path in others[-2:]:
+                os.utime(path, (1, 1))
+            backup_database(str(db), keep=2)
             assert not any(path.exists() for path in orphans)
+            assert kept.exists()
             assert all(path.read_bytes() == b'x' for path in others)
             assert (tmp_path / 'lib.db-wal').stat().st_size > 0
+
+    @pytest.mark.skipif(os.name != 'nt', reason='elsewhere another spelling is another library')
+    def test_another_spelling_of_the_library_rotates_its_backups(self, tmp_path):
+        db = tmp_path / 'lib.db'
+        _make_db(db, 3)
+        old = Path(backup_database(str(db), keep=1))
+        new = Path(backup_database(str(tmp_path / 'LIB.db'), keep=1))
+        assert new.exists() and not old.exists()
 
     def test_missing_db_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):

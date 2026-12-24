@@ -4,6 +4,24 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Dark photos tagged only `galaxy` or `nebula` now get the `astro` category.** Run `python facet.py --recompute-average` to apply it to photos already scanned. If your `scoring_config.json` has its own `categories` list, add the two tags to `required_tags` there.
+
+### Fixed
+
+- **`--force` and `--force-since` score a RAW again that was scanned before its JPEG was there.** A RAW with scores of its own kept the old ones for ever once a JPEG or HEIF of the same name lay beside it. A RAW without scores of its own is still skipped for its JPEG.
+- **`--recompute-iqa` with `FACET_DEVICE=cpu` no longer plans by the memory of a graphics card it does not use.** On a PC with a large card it loaded all models at once into system memory; it now loads one after the other, as on a PC without a card.
+- **With a remote vision model (`vlm_backend`), `--recompute-tags-vlm` no longer sends every photo at full size**, about 40 times the image tokens the built-in model uses. Photos are now reduced to the built-in model's limit first. With Ollama, the model's thinking is also switched off, which could use up the whole answer.
+- **A scan gives a silhouette its full exposure score at once.** It took points off for the dark parts, as for an underexposed photo, and only `--recompute-average` put them back. Run that command once to correct silhouettes already scanned.
+- **Retrying the failed files of a scan no longer stops at a link that points to itself.** That file is counted as missing and the others are retried.
+- **`--copy-keepers` no longer puts the sidecars of two photos beside one copy.** This happened with the same photo in two folders, each with its own sidecar; both now get their own copy.
+- **`python database.py` no longer recommends an option it does not have.** When the lock file in `.facet_cache` cannot be written, the message names the file and says to check the free space and your write access. The same goes for `validate_db.py`, `tag_existing.py` and the viewer. When a full disk was the reason, the viewer also gives the lock back, so scans and other jobs run again as soon as there is space; before, they were refused until the viewer was restarted.
+- **After "Use the file's location", the next metadata export removes the coordinates Facet wrote to the sidecar**, or puts back the ones they replaced. Coordinates another program set or changed stay, and so do a location this library never had and coordinates last written by 1.34.0 or earlier.
+- **`python database.py --backup` no longer deletes a database copy you named yourself.** A copy such as `photo_scores_pro.db.backup-mine` counted as one of the backups to keep, so it was removed after a few more backups, and its `-wal` and `-shm` files even earlier.
+- Phone upload (`/dav`): a request whose address ends in a line break is refused; it used to reach the file without the line break, and could delete or replace it. A file name with a line break or another control character is refused with 400, also as the new name of a moved file.
+- Windows: a downloaded model file is no longer lost when a virus scanner still reads it as it gets its final name; Facet waits up to 10 seconds. The same goes, with a shorter wait, for the stored tag vectors and the list of models that have loaded before.
+
 ## [1.34.0] "Vif-argent" — 2026-12-24
 
 ### Added

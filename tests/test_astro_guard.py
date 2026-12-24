@@ -38,7 +38,7 @@ def test_the_shipped_astro_filter_carries_the_guard_and_night_is_untouched(cfg):
     assert by_name["night"]["filters"]["luminance_max"] == 0.15
 
 
-@pytest.mark.parametrize("tag", ["stars", "aurora", "milky way", "astrophotography"])
+@pytest.mark.parametrize("tag", ["stars", "aurora", "milky way", "astrophotography", "galaxy", "nebula"])
 def test_a_dark_astro_tagged_photo_is_astro(cfg, tag):
     assert _both_paths(cfg, _photo(tag, 0.10)) == ("astro", "astro")
 

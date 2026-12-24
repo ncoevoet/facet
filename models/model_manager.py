@@ -108,6 +108,14 @@ def build_permissive_face_analyzer(config):
     )
 
 
+def card_gb(manager, device: str | None) -> float:
+    """The size of the card the models run on, or 0.0 when they use system RAM.
+
+    ``detect_vram`` reports a CUDA card also when ``FACET_DEVICE=cpu`` keeps the models off it.
+    """
+    return manager.detect_vram() if device == CUDA_DEVICE else 0.0
+
+
 class ModelManager:
     """
     Manages AI models for aesthetic scoring, composition analysis, and tagging.

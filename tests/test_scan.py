@@ -1245,7 +1245,7 @@ class TestLibraryLock:
             facet.LibraryLock, "_write_payload",
             mock.Mock(side_effect=OSError(errno.ENOSPC, "No space left on device")),
         )
-        lock = facet.LibraryLock(db_path, kind="recompute")
+        lock = facet.LibraryLock(db_path, kind="recompute", force=False)
         try:
             with pytest.raises(facet.LibraryLockError) as exc_info:
                 lock.acquire()
@@ -1254,6 +1254,24 @@ class TestLibraryLock:
             assert facet.LIBRARY_LOCK_OVERRIDE_FLAG in message
         finally:
             lock.release()
+
+    @pytest.mark.parametrize("call", ["write", "ftruncate"])
+    def test_a_job_refused_by_a_full_disk_leaves_the_library_free(self, tmp_path, monkeypatch, call):
+        """The viewer outlives its refused job: a lock left behind refused every
+        later scan until the viewer was restarted."""
+        import facet
+
+        db_path = str(tmp_path / "photos.db")
+        refused = facet.LibraryLock(db_path, kind="retrain", origin="viewer")
+        with monkeypatch.context() as full_disk:
+            full_disk.setattr(facet.os, call, mock.Mock(side_effect=OSError(errno.ENOSPC, "No space left on device")))
+            with pytest.raises(facet.LibraryLockUnusableError):
+                refused.acquire()
+        try:
+            with facet.LibraryLock(db_path, kind="scan"):
+                assert facet.library_job_holder(db_path)["kind"] == "scan"
+        finally:
+            refused.release()
 
     def test_a_failed_payload_write_keeps_the_lock_itself(self, tmp_path, monkeypatch):
         """The payload is descriptive only -- the OS lock is the mutex, and it
@@ -1563,7 +1581,7 @@ class TestLibraryLock:
         db_path = str(db_dir / "photos.db")
         try:
             with pytest.raises(LibraryLockError) as exc_info:
-                LibraryLock(db_path, kind="recompute").acquire()
+                LibraryLock(db_path, kind="recompute", force=False).acquire()
         finally:
             os.chmod(cache_dir, 0o700)
 
@@ -1571,7 +1589,8 @@ class TestLibraryLock:
         assert _library_lock_path(db_path) in message
         assert LIBRARY_LOCK_OVERRIDE_FLAG in message
 
-    def test_cache_dir_occupied_by_a_regular_file_raises_a_clear_error(self, tmp_path):
+    @pytest.mark.parametrize('options, named', [({'force': False}, True), ({'origin': 'viewer'}, False)], ids=['facet.py', 'viewer'])
+    def test_cache_dir_occupied_by_a_regular_file_raises_a_clear_error(self, tmp_path, options, named):
         from facet import LibraryLock, LibraryLockError, LIBRARY_LOCK_OVERRIDE_FLAG
 
         db_dir = tmp_path / "library"
@@ -1579,9 +1598,9 @@ class TestLibraryLock:
         (db_dir / ".facet_cache").write_text("not a directory")
 
         with pytest.raises(LibraryLockError) as exc_info:
-            LibraryLock(str(db_dir / "photos.db"), kind="recompute").acquire()
+            LibraryLock(str(db_dir / "photos.db"), kind="recompute", **options).acquire()
 
-        assert LIBRARY_LOCK_OVERRIDE_FLAG in str(exc_info.value)
+        assert (LIBRARY_LOCK_OVERRIDE_FLAG in str(exc_info.value)) is named   # the viewer has no such option
 
     def test_an_unusable_lock_path_is_a_clear_cli_error_not_a_traceback(self, tmp_path):
         from facet import LIBRARY_LOCK_OVERRIDE_FLAG

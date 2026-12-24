@@ -31,6 +31,7 @@ import sqlite3
 import stat
 import subprocess
 from typing import Literal, Optional
+import unicodedata
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import JSONResponse
@@ -77,6 +78,7 @@ from processing.xmp_export import (
     OnlyCopyLeftError,
     UnrestorableDateError,
 )
+from utils.image_loading import WATCHABLE_IMAGE_EXTENSIONS
 from utils.sequence import BRACKET as BRACKET_KIND
 
 logger = logging.getLogger(__name__)
@@ -362,6 +364,8 @@ def _fetch_file_rating_rows(conn, paths, user_id, *, include_metadata=True):
         return result
     from db.camera_dates import attach_capture_times
     attach_capture_times(conn, list(result.values()))
+    from db.past_locations import attach_past_locations
+    attach_past_locations(conn, list(result.values()))
     from db.manual_tags import enrich_effective_tags, load_manual_tags_map
     from db.keyword_hierarchy import HierarchyError, load_hierarchy_map
     from db.metadata_edits import reviewed_fields
@@ -714,15 +718,36 @@ def _shot_bundles(files):
     return [bundle for bundles in shots.values() for bundle in bundles]
 
 
-def _bundle_dests(bundle, target_dir, *, reuse_copies=False):
+def _listed_name(path):
+    """The name of ``path`` as compared with a listing: some Mac drives list accents in another form."""
+    return unicodedata.normalize('NFC', os.path.basename(path)).casefold()
+
+
+def _note_sidecar(sidecars, path):
+    """File the name of ``path`` in ``sidecars`` under every photo name, without extension, it can lie beside."""
+    name = _listed_name(path)
+    for owner in sidecar_owners(name):
+        stem, extension = os.path.splitext(owner)
+        for photo in {owner, stem if extension in WATCHABLE_IMAGE_EXTENSIONS else owner}:
+            sidecars.setdefault(photo, set()).add(name)
+
+
+def _bundle_dests(bundle, target_dir, *, sidecars=None):
     """``{file: destination}`` for one of ``_shot_bundles``: free names, all with the same number.
 
     ``shot.raf`` becomes ``shot_1.raf`` and its ``shot.raf.xmp`` becomes ``shot_1.raf.xmp``, because
-    other programs find a sidecar by the name of its photo. With ``reuse_copies``, a name that
-    holds a copy of the file counts as free.
+    other programs find a sidecar by the name of its photo. With ``sidecars``, those of ``target_dir``
+    (see ``_note_sidecar``), a name that holds a copy of the file counts as free. The rest of the shot
+    does not join a photo that has other sidecars: that can be the same photo from another folder.
     """
-    def free(src, dest):
-        return not os.path.exists(dest) or (reuse_copies and _is_copy(dest, src))
+    def free(dests):
+        there = [src for src, dest in dests.items() if os.path.exists(dest)]
+        if not there:
+            return True
+        if sidecars is None or not all(_is_copy(dests[src], src) for src in there):
+            return False
+        names = [_listed_name(dest) for dest in dests.values()]
+        return len(there) == len(dests) or sidecars.get(os.path.splitext(names[0])[0], set()).issubset(names)
 
     length = len(os.path.splitext(os.path.basename(bundle[0]))[0])
     for number in itertools.count():
@@ -730,7 +755,7 @@ def _bundle_dests(bundle, target_dir, *, reuse_copies=False):
         for src in bundle:
             name = os.path.basename(src)
             dests[src] = _contained_dest(target_dir, numbered_name(name[:length], number, name[length:]))
-        if all(free(src, dest) for src, dest in dests.items()):
+        if free(dests):
             return dests
 
 
@@ -806,8 +831,13 @@ def _copy_files_into(files, target_dir, *, skip_identical=False):
     os.makedirs(target_dir, exist_ok=True)
     copied = already_present = 0
     failed: set[str] = set()
+    sidecars: dict[str, set[str]] | None = None
+    if skip_identical:
+        sidecars = {}
+        for name in os.listdir(target_dir):
+            _note_sidecar(sidecars, name)
     for bundle in _shot_bundles(files):
-        dests = _bundle_dests(bundle, target_dir, reuse_copies=skip_identical)
+        dests = _bundle_dests(bundle, target_dir, sidecars=sidecars)
         for src in _with_their_photos(bundle, failed):
             if skip_identical and _is_copy(dests[src], src):
                 already_present += 1
@@ -815,6 +845,8 @@ def _copy_files_into(files, target_dir, *, skip_identical=False):
             try:
                 _copy_file(src, dests[src])
                 copied += 1
+                if sidecars is not None:
+                    _note_sidecar(sidecars, dests[src])
             except OSError:
                 logger.exception("Failed to copy %s into %s", src, target_dir)
                 failed.add(src)
