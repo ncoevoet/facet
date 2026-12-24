@@ -4092,6 +4092,8 @@ export interface I18nKeys {
       readonly remove_tags: "assistant_activity.tools.remove_tags";
       readonly restore_weight_snapshot: "assistant_activity.tools.restore_weight_snapshot";
       readonly set_caption: "assistant_activity.tools.set_caption";
+      readonly set_annotations: "assistant_activity.tools.set_annotations";
+      readonly clear_annotations: "assistant_activity.tools.clear_annotations";
       readonly set_favorite: "assistant_activity.tools.set_favorite";
       readonly set_rating: "assistant_activity.tools.set_rating";
       readonly set_rejected: "assistant_activity.tools.set_rejected";
@@ -4550,6 +4552,18 @@ export interface I18nKeys {
     readonly waiting: "library_upgrade.waiting";
     readonly no_space: "library_upgrade.no_space";
     readonly failed: "library_upgrade.failed";
+  };
+  readonly photo_annotations: {
+    readonly title: "photo_annotations.title";
+    readonly show: "photo_annotations.show";
+    readonly hide: "photo_annotations.hide";
+    readonly retry: "photo_annotations.retry";
+    readonly other_shape: "photo_annotations.other_shape";
+    readonly shown_count: "photo_annotations.shown_count";
+    readonly show_scores: "photo_annotations.show_scores";
+    readonly show_members: "photo_annotations.show_members";
+    readonly score: "photo_annotations.score";
+    readonly reset: "photo_annotations.reset";
   };
 }
 
@@ -8150,6 +8164,8 @@ recompute_scores
 remove_tags
 restore_weight_snapshot
 set_caption
+set_annotations
+clear_annotations
 set_favorite
 set_rating
 set_rejected
@@ -8558,7 +8574,17 @@ library_upgrade{intro
 running
 waiting
 no_space
-failed}`;
+failed}
+photo_annotations{title
+show
+hide
+retry
+other_shape
+shown_count
+show_scores
+show_members
+score
+reset}`;
 
 function expand(tree: string): I18nKeys {
   const root: Record<string, unknown> = {};

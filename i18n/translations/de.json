@@ -4052,6 +4052,8 @@
       "remove_tags": "Tags entfernt",
       "restore_weight_snapshot": "Gewichtungen wiederhergestellt",
       "set_caption": "Beschriftung gesetzt",
+      "set_annotations": "Overlay gespeichert",
+      "clear_annotations": "Overlay entfernt",
       "set_favorite": "Favoriten geändert",
       "set_rating": "Bewertet",
       "set_rejected": "Abgelehnt",
@@ -4535,5 +4537,17 @@
     "waiting": "Ein anderer Facet-Auftrag verwendet die Bibliothek. Die Aktualisierung beginnt, sobald er beendet ist.",
     "no_space": "Neben der Datenbank ist nicht genug Speicherplatz frei. Geben Sie Speicherplatz frei: Facet versucht es alle 30 Sekunden erneut. Im Protokoll steht, wie viel nötig ist.",
     "failed": "Die Aktualisierung ist fehlgeschlagen. Facet versucht es alle 30 Sekunden erneut. Die Ursache steht im Protokoll."
+  },
+  "photo_annotations": {
+    "title": "Anmerkungen",
+    "show": "Anmerkungen anzeigen",
+    "hide": "Anmerkungen ausblenden",
+    "retry": "Anmerkungen erneut laden",
+    "other_shape": "Für ein Bild mit anderem Seitenverhältnis erstellt, daher werden sie auf diesem Foto nicht gezeichnet.",
+    "shown_count": "{shown} von {total} angezeigt",
+    "show_scores": "Werte anzeigen",
+    "show_members": "Mitglieder anzeigen",
+    "score": "Wert",
+    "reset": "Auf die Standardwerte des Plugins zurücksetzen"
   }
 }

@@ -4077,6 +4077,8 @@
       "remove_tags": "Removed tags",
       "restore_weight_snapshot": "Restored scoring weights",
       "set_caption": "Set a caption",
+      "set_annotations": "Saved an overlay",
+      "clear_annotations": "Cleared an overlay",
       "set_favorite": "Changed a favorite",
       "set_rating": "Rated",
       "set_rejected": "Rejected",
@@ -4535,5 +4537,17 @@
     "waiting": "Another Facet job is using the library. The upgrade starts when that job ends.",
     "no_space": "There is not enough free disk space next to the database. Free some space: Facet tries again every 30 seconds. The log says how much it needs.",
     "failed": "The upgrade did not work. Facet tries again every 30 seconds. The log says what went wrong."
+  },
+  "photo_annotations": {
+    "title": "Annotations",
+    "show": "Show annotations",
+    "hide": "Hide annotations",
+    "retry": "Retry loading annotations",
+    "other_shape": "Made for a picture of another shape, so they are not drawn on this photo.",
+    "shown_count": "{shown} of {total} shown",
+    "show_scores": "Show scores",
+    "show_members": "Show members",
+    "score": "Score",
+    "reset": "Reset to the plugin's defaults"
   }
 }

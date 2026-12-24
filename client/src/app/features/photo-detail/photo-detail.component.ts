@@ -40,6 +40,9 @@ import { CanvasBox, measureBox, sameBox } from '../../shared/utils/canvas-box';
 import { RENDERED_THUMBNAIL_EDGE, STORED_THUMBNAIL_EDGE, thumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
 import type { DisplayedRendition } from '../gallery/synced-zoom.component';
 import { PhotoObjectLayerComponent } from './photo-object-layer.component';
+import { PhotoAnnotationLayerComponent } from './photo-annotation-layer.component';
+import { PhotoAnnotationPanelComponent } from './photo-annotation-panel.component';
+import { PhotoAnnotationsState } from './photo-annotations.state';
 import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { IsLensNamePipe } from '../../shared/pipes/is-lens-name.pipe';
 import { ShutterSpeedPipe } from '../../shared/pipes/shutter-speed.pipe';
@@ -120,6 +123,8 @@ function inDetectedSet(photo: Photo): boolean {
     StackNavigatorComponent,
     ZoomPanDirective,
     PhotoObjectLayerComponent,
+    PhotoAnnotationLayerComponent,
+    PhotoAnnotationPanelComponent,
     PhotoMetricsTabsComponent,
     PhotoFaceLayerComponent,
     PersonFaceMenuComponent,
@@ -144,6 +149,7 @@ function inDetectedSet(photo: Photo): boolean {
     EvOffsetPipe,
     ComparisonCategoryExplainerComponent,
   ],
+  providers: [PhotoAnnotationsState],
   template: `
     @if (photo(); as p) {
       <!-- Header bar -->
@@ -198,6 +204,14 @@ function inDetectedSet(photo: Photo): boolean {
           [attr.aria-label]="faceBoxModeLabel() | translate">
           <mat-icon>{{ faceBoxModeIcon() }}</mat-icon>
         </button>
+
+        @if (annotations.switchable()) {
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="annotations.toggle()"
+            data-annotations-toggle [attr.aria-pressed]="annotations.enabled()"
+            [matTooltip]="I18N.photo_annotations.title | translate" [attr.aria-label]="I18N.photo_annotations.title | translate">
+            <mat-icon>{{ annotations.enabled() ? 'label' : 'label_off' }}</mat-icon>
+          </button>
+        }
 
         @if (auth.isEdition()) {
           <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="openManualFaces(p)"
@@ -288,6 +302,9 @@ function inDetectedSet(photo: Photo): boolean {
           </button>
           <mat-menu #moreActionsMenu="matMenu">
             <button mat-menu-item data-photo-face-menu (click)="cycleFaceBoxMode()"><mat-icon>{{ faceBoxModeIcon() }}</mat-icon>{{ faceBoxModeLabel() | translate }}</button>
+            @if (annotations.switchable()) {
+              <button mat-menu-item data-annotations-menu (click)="annotations.toggle()"><mat-icon>{{ annotations.enabled() ? 'label' : 'label_off' }}</mat-icon>{{ (annotations.enabled() ? I18N.photo_annotations.hide : I18N.photo_annotations.show) | translate }}</button>
+            }
             @if (auth.isEdition()) {
               <button mat-menu-item (click)="refreshPhoto(p)"><mat-icon>refresh</mat-icon> {{ I18N.photo_refresh.title | translate }}</button>
             }
@@ -372,6 +389,8 @@ function inDetectedSet(photo: Photo): boolean {
                 (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="stepCollectionPhoto(1); $event.stopPropagation()"><mat-icon aria-hidden="true">chevron_right</mat-icon></button>
             </div>
           }
+          <!-- Under the face layer, so a large annotated region never covers a clickable face. -->
+          <app-photo-annotation-layer [class.invisible]="!overlaysFit()" [transform]="zoom.transform()" />
           <app-photo-face-layer #faceOverlay [class.invisible]="!overlaysFit()"
             [path]="p.path"
             [imageWidth]="p.image_width"
@@ -388,11 +407,12 @@ function inDetectedSet(photo: Photo): boolean {
             [imageHeight]="p.image_height"
             [transform]="zoom.transform()"
             [revision]="objectsRevision()" />
-          @if (faceOverlay.canRetry() || objectOverlay.canRetry()) {
+          @if (faceOverlay.canRetry() || objectOverlay.canRetry() || annotations.canRetry()) {
             <div class="pointer-events-none absolute inset-x-2 top-2 z-10 flex flex-col items-center gap-1">
               @for (option of [
                 { layer: faceOverlay, label: I18N.photo_detail.retry_face_boxes },
                 { layer: objectOverlay, label: I18N.photo_detail.retry_object_boxes },
+                { layer: annotations, label: I18N.photo_annotations.retry },
               ]; track option.label) {
                 @if (option.layer.canRetry()) {
                   <div role="alert">
@@ -488,6 +508,10 @@ function inDetectedSet(photo: Photo): boolean {
                 </button>
               </div>
             </section>
+          }
+
+          @if (annotations.available() && annotations.enabled()) {
+            <app-photo-annotation-panel />
           }
 
           <!-- Capture date and scoring category on one line, the capture settings under it -->
@@ -1042,6 +1066,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   readonly photo = signal<Photo | null>(null);
   /** Bumped when the mark dialog adds or removes an object, so the object layer re-reads. */
   protected readonly objectsRevision = signal(0);
+  /** What plugins stored for the open photo, shared by the overlay layer and its controls. */
+  protected readonly annotations = inject(PhotoAnnotationsState);
   protected readonly photoMissing = signal(false);
   protected readonly downloading = signal(false);
   protected readonly copyingPhoto = signal(false);
@@ -1233,6 +1259,12 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
 
   constructor() {
     super();
+    // Keyed on the path, so a rating or tag change on the same photo does not read them again.
+    effect(() => { const path = this.photoPath(); untracked(() => void this.annotations.load(path)); });
+    effect(() => {
+      const photo = this.photo();
+      this.annotations.photoRatio.set(photo?.image_width && photo.image_height ? photo.image_width / photo.image_height : null);
+    });
     let trigger: 'imperative' | 'popstate' | 'hashchange' = 'imperative';
     this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
       if (event instanceof NavigationStart) { this.logicalChangeRevision++; trigger = event.navigationTrigger ?? 'imperative'; }
@@ -1262,6 +1294,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   private async refreshAfterAssistant(batch: AssistantChangeBatch): Promise<void> {
     const path = this.photo()?.path;
     if (!path || (batch.paths !== null && !batch.paths.includes(path))) return;
+    // The assistant may have stored or cleared this photo's overlay; this also retries a failed read.
+    void this.annotations.retry();
     try {
       const fresh = await this.fetchPhoto(path);
       // The user moved to another photo (ArrowRight) while this was in flight.
