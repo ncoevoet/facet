@@ -491,6 +491,7 @@ test.describe('typing ahead of a dialog', () => {
   test('Ctrl+K works in a field that shows its suggestions', async ({ page }) => {
     // A person field has its suggestions open as soon as it has the focus.
     await page.route('**/api/filter_options/persons**', (route) => route.fulfill({ json: { persons: [[1, 'Ada', 3], [2, 'Grace', 2]] } }));
+    await page.route(/\/person_thumbnail\//, (route) => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>' }));
     await page.goto(folderUrl('people'));
     await page.getByRole('button', { name: /filters/i, expanded: false }).first().click();
     const person = page.getByRole('combobox', { name: 'Person' });
