@@ -3368,7 +3368,7 @@ def _ai_edits_by_original(conn, photos):
 
 
 def process_bursts(db_path, config_path=None):
-    """Flags the highest-scoring image in groups of visually similar photos.
+    """Flags the best image in groups of visually similar photos: the one ``pick_burst_lead`` chooses.
 
     Reads every row once, groups the rows that carry a phash in memory, and writes ONLY the
     rows whose ``(is_burst_lead, burst_group_id)`` pair differs from the stored one, so a
@@ -3393,11 +3393,13 @@ def process_bursts(db_path, config_path=None):
         f", cosine>={embedding_cosine_threshold:.2f}" if embedding_cosine_threshold > 0 else "",
     )
 
+    from db.file_state import gone_paths, reassign_gone_leads
     from utils.date_utils import parse_date
-    from utils.selection import pick_lead
+    from utils.selection import pick_burst_lead
 
     with get_connection(db_path) as conn:
         rows = conn.execute(_BURST_ROWS_SQL).fetchall()
+        gone = gone_paths(conn)
 
         # Photos without phash are not part of burst detection.
         photos = [dict(r) for r in rows if r['phash'] is not None]
@@ -3527,8 +3529,9 @@ def process_bursts(db_path, config_path=None):
             for p in burst:  # grows as it goes, so an edit of an edit comes along too
                 burst.extend(edits_of.get(p['rid'], ()))
             # Composite best-of: aggregate dominates, eyes-open / expression /
-            # sharpness break near-ties toward the better keeper frame.
-            winner = pick_lead(burst)
+            # sharpness break near-ties toward the better keeper frame. A photo whose file is
+            # gone leads only a burst with no file left.
+            winner = pick_burst_lead([p for p in burst if p['path'] not in gone] or burst)
             grouped = len(burst) >= 2
             group_value = burst_id if grouped else None
             wanted[winner['rid']] = (1, group_value)
@@ -3582,7 +3585,6 @@ def process_bursts(db_path, config_path=None):
         logger.info("Burst state: %d rows changed", len(changes))
         logger.info("Assigned %d burst groups", group_id)
 
-    from db.file_state import reassign_gone_leads
     reassign_gone_leads(db_path)
 
     # Emit plugin events for burst groups

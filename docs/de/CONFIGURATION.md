@@ -1170,13 +1170,13 @@ Welche KI-Werkzeuge mit `import_ai_edit` eine Bearbeitung importieren dürfen (s
 
 ## Duplicate Detection
 
-Findet Duplikate in der gesamten Bibliothek: lockere pHash-Kandidaten, bestätigt durch eine Embedding-Ähnlichkeitsprüfung.
+Findet Duplikate in der gesamten Bibliothek: Fotos mit fast gleichem pHash sind Kandidaten, und eine Embedding-Ähnlichkeitsprüfung verwirft diejenigen, die verschieden aussehen.
 
 ```json
 {
   "duplicate_detection": {
     "similarity_threshold_percent": 90,
-    "prefilter_hamming": 12,
+    "prefilter_hamming": 6,
     "embedding_cosine_threshold": 0.90
   }
 }
@@ -1186,10 +1186,10 @@ Findet Duplikate in der gesamten Bibliothek: lockere pHash-Kandidaten, bestätig
 |---------|---------|-------------|
 | `enabled` | `false` | Optional (nicht in der ausgelieferten Datei). Globale Beinahe-Duplikaterkennung am Ende jedes Scans ausführen. Standardmäßig aus: der Durchlauf liest alle pHashes und Embeddings der Bibliothek, und `hide_duplicates` ist standardmäßig an, sodass das Aktivieren beim nächsten Scan Fotos ausblendet. `--detect-duplicates` startet ihn bei Bedarf |
 | `similarity_threshold_percent` | `90` | Strikte pHash-Schranke (90 % = Hamming-Distanz <= 6 von 64 Bits); der einzige Test, wenn einem der beiden Fotos ein Embedding fehlt |
-| `prefilter_hamming` | `12` | Optional (nicht in der ausgelieferten Datei). Lockere Hamming-Schranke für Kandidaten, wenn beide Fotos Embeddings besitzen (mindestens die strikte Schranke) |
+| `prefilter_hamming` | `6` | Optional (nicht in der ausgelieferten Datei). Hamming-Schranke für Kandidaten, wenn beide Fotos Embeddings besitzen (mindestens die strikte Schranke). Eine neu gespeicherte, verkleinerte oder umgewandelte Kopie weicht um 0 bis 2 Bits vom Original ab. Ein höherer Wert findet auch mehr beschnittene oder gerahmte Fassungen, blendet aber verschiedene Fotos einer Serie aus |
 | `embedding_cosine_threshold` | `0.90` | Optional (nicht in der ausgelieferten Datei). Ein Kandidat wird nur zusammengeführt, wenn der SigLIP/CLIP-Kosinus >= diesem Wert ist |
 
-- `python facet.py --detect-duplicates` erkennt und gruppiert Duplikate.
+- `python facet.py --detect-duplicates` erkennt und gruppiert Duplikate. Sichtbar bleibt das am besten bewertete Foto unter denen, die mindestens 90 % der Pixel des größten haben; eine kleine Kopie blendet ihr Original also nicht aus. Eine gespeicherte Größe von höchstens 640 Pixeln an der langen Seite gilt als unbekannt und schließt kein Foto aus. Die Markierungen in Ihrer Bibliothek bleiben unverändert, bis die Erkennung erneut läuft.
 - `python facet.py --sweep-dedup-thresholds [labels.json]` bewertet die Kosinus-Schranke: Mit einer Labels-JSON gibt es eine Precision/Recall-Tabelle aus, andernfalls die Kandidaten-Kosinus-Verteilung und wie viele strikte pHash-Treffer die Schranke verwirft.
 
 ---

@@ -1165,13 +1165,13 @@ Les outils d'IA autorisés à importer une retouche avec `import_ai_edit` (voir 
 
 ## Détection de doublons
 
-Trouve les photos en double dans toute la bibliothèque : candidats pHash larges, confirmés par un contrôle de similarité d'embedding.
+Trouve les photos en double dans toute la bibliothèque : les photos au pHash presque identique sont candidates, et un contrôle de similarité d'embedding écarte celles qui ne se ressemblent pas.
 
 ```json
 {
   "duplicate_detection": {
     "similarity_threshold_percent": 90,
-    "prefilter_hamming": 12,
+    "prefilter_hamming": 6,
     "embedding_cosine_threshold": 0.90
   }
 }
@@ -1181,10 +1181,10 @@ Trouve les photos en double dans toute la bibliothèque : candidats pHash large
 |---------|--------|-------------|
 | `enabled` | `false` | Optionnel (absent du fichier livré). Exécuter la détection globale des quasi-doublons à la fin de chaque scan. Désactivé par défaut : la passe lit tous les pHash et embeddings de la bibliothèque, et `hide_duplicates` est actif par défaut, donc l'activer masque des photos dès le scan suivant. `--detect-duplicates` la lance à la demande |
 | `similarity_threshold_percent` | `90` | Seuil strict du pHash (90 % = distance de Hamming <= 6 sur 64 bits) ; le seul test lorsqu'une des photos n'a pas d'embedding |
-| `prefilter_hamming` | `12` | Optionnel (absent du fichier livré). Seuil de Hamming large pour les candidats lorsque les deux photos ont des embeddings (au moins le seuil strict) |
+| `prefilter_hamming` | `6` | Optionnel (absent du fichier livré). Seuil de Hamming pour les candidats lorsque les deux photos ont des embeddings (au moins le seuil strict). Une copie réenregistrée, réduite ou convertie diffère de 0 à 2 bits de son original. Une valeur plus élevée trouve aussi davantage de versions recadrées ou encadrées, mais masque des photos différentes d'une même série |
 | `embedding_cosine_threshold` | `0.90` | Optionnel (absent du fichier livré). Un candidat n'est fusionné que si le cosinus SigLIP/CLIP est >= à cette valeur |
 
-- `python facet.py --detect-duplicates` détecte et regroupe les doublons.
+- `python facet.py --detect-duplicates` détecte et regroupe les doublons. La photo qui reste visible est la mieux notée parmi celles qui ont au moins 90 % des pixels de la plus grande : une petite copie ne masque donc pas son original. Une taille enregistrée d'au plus 640 pixels sur le grand côté compte comme inconnue et n'exclut aucune photo. Les marques de votre bibliothèque restent inchangées jusqu'à la prochaine détection.
 - `python facet.py --sweep-dedup-thresholds [labels.json]` évalue le seuil de cosinus : avec un JSON d'étiquettes il affiche précision et rappel, sinon la distribution des cosinus des candidats et le nombre de correspondances pHash strictes que le seuil rejette.
 
 ---

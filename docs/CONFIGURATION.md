@@ -1164,13 +1164,13 @@ Which AI tools may import an edit with `import_ai_edit` (see [AI Agents](AGENTS.
 
 ## Duplicate Detection
 
-Finds duplicate photos across the whole library: loose pHash candidates, confirmed by an embedding similarity check.
+Finds duplicate photos across the whole library: photos with nearly the same pHash are candidates, and an embedding similarity check rejects those that look different.
 
 ```json
 {
   "duplicate_detection": {
     "similarity_threshold_percent": 90,
-    "prefilter_hamming": 12,
+    "prefilter_hamming": 6,
     "embedding_cosine_threshold": 0.90
   }
 }
@@ -1180,10 +1180,10 @@ Finds duplicate photos across the whole library: loose pHash candidates, confirm
 |---------|---------|-------------|
 | `enabled` | `false` | Optional (not in the shipped file). Run global near-duplicate detection at the end of each scan. Off by default: the pass reads every pHash and embedding in the library, and `hide_duplicates` is on by default, so enabling it hides photos on the next scan. `--detect-duplicates` runs it on demand |
 | `similarity_threshold_percent` | `90` | Strict pHash gate (90% = Hamming distance <= 6 of 64 bits); the only test when either photo lacks an embedding |
-| `prefilter_hamming` | `12` | Optional (not in the shipped file). Loose Hamming gate for candidates when both photos have embeddings (at least the strict gate) |
+| `prefilter_hamming` | `6` | Optional (not in the shipped file). Hamming gate for candidates when both photos have embeddings (at least the strict gate). A copy that was saved again, resized or converted differs by 0 to 2 bits from its original. A higher value also finds more cropped or framed versions, but hides different photos of one series |
 | `embedding_cosine_threshold` | `0.90` | Optional (not in the shipped file). A candidate merges only when SigLIP/CLIP cosine >= this |
 
-- `python facet.py --detect-duplicates` detects and groups duplicates.
+- `python facet.py --detect-duplicates` detects and groups duplicates. The photo that stays visible is the best-scored one among those with at least 90 % of the pixels of the largest, so a small copy does not hide its original. A stored size of at most 640 pixels on the long side counts as unknown and excludes no photo. The marks in your library stay as they are until it runs again.
 - `python facet.py --sweep-dedup-thresholds [labels.json]` evaluates the cosine gate: with a labels JSON it prints precision/recall, otherwise the candidate-cosine distribution and how many strict-pHash matches the gate rejects.
 
 ---

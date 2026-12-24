@@ -421,7 +421,7 @@ El control **Conservar el % superior** de la barra de herramientas (modo de edic
 Una herramienta de IA puede traer a la biblioteca una copia editada de una foto con la herramienta del asistente `import_ai_edit` (ver [Agentes de IA](AGENTS.md)). El asistente envía la imagen misma, y Facet escribe su propia copia junto al original como `{name}_{suffix}_{revision}{ext}`, por ejemplo `IMG_3533_agy_1.JPG`, y la escanea por separado. Durante una importación Facet nunca borra ni sobrescribe un archivo.
 
 - La galería marca una edición con ✨ **IA** en la parte superior de su miniatura. ✨ se reserva para lo que una IA hizo o eligió.
-- Una edición siempre se une a la ráfaga de su original: la importación la coloca ahí y cada escaneo posterior la mantiene, sea cual sea su hora de captura. «Mejor de la ráfaga» muestra la de mayor puntuación, la edición o el original.
+- Una edición siempre se une a la ráfaga de su original: la importación la coloca ahí y cada escaneo posterior la mantiene, sea cual sea su hora de captura. «Mejor de la ráfaga» muestra la de mayor puntuación, la edición o el original, salvo que la detección de duplicados la oculte.
 - En la página de la foto, la tira de la ráfaga muestra primero los fotogramas que la galería conserva, luego las ediciones con IA, marcadas ✨ **IA**, y al final los parpadeos que oculta, marcados **PARPADEO**.
 
 ### Lista fijada por el asistente
@@ -493,7 +493,7 @@ Campos de respuesta y códigos de estado: [API.md](../API.md).
 - **Ocultar parpadeos**: oculta las fotos con parpadeos detectados
 - **Solo parpadeos / Solo duplicados**: muestra solo las fotos con parpadeo, o todos los miembros de cada grupo de duplicados. Los interruptores de ocultar se suspenden en esa vista.
 - **Mostrar solo rechazadas**: lista solo tus fotos rechazadas. Procésalas con seleccionar todo y **Descartar a carpeta**, o con **Enviar todas las rechazadas a la papelera (del sistema)** en Descarte. Ambos limitan el ámbito del filtro a 10 000 fotos; acota por fecha o álbum para más, y desactiva los filtros que ocultan grupos para incluir todos los fotogramas rechazados. Deshabilitado mientras hay un estado de revisión seleccionado.
-- **Mejor de ráfaga**: muestra solo la foto mejor puntuada de cada ráfaga. La exposición base de un bracketing y el fotograma central de una panorámica también siguen visibles, igual que con **Ocultar duplicados**.
+- **Mejor de ráfaga**: muestra solo la foto mejor puntuada de cada ráfaga. Si esa foto es un duplicado oculto, la copia visible ocupa su lugar cuando está en la misma ráfaga. La exposición base de un bracketing y el fotograma central de una panorámica también siguen visibles, igual que con **Ocultar duplicados**.
 - **Mejor del horquillado**: muestra solo la exposición base de cada bracketing. **Activado por defecto.** Independiente de Mejor de ráfaga, porque la principal de la ráfaga de un bracketing no siempre es su exposición base.
 - **Mejor del panorama**: muestra solo el fotograma central de cada conjunto de panorámica o panorámica HDR. **Activado por defecto.**
 - **Desplazamiento infinito**: las fotos se cargan al desplazarte

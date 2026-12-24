@@ -4,8 +4,10 @@ Tests for composite best-of lead selection (utils/selection.py), Topic 4 step 6.
 aggregate dominates; eyes-open / expression / sharpness only break near-ties.
 """
 
+import pytest
+
 from config_resolve import defaults_path
-from utils.selection import composite_lead_score, pick_lead
+from utils.selection import composite_lead_score, pick_burst_lead, pick_lead
 
 
 def _p(aggregate, **kw):
@@ -69,6 +71,20 @@ def test_learned_score_inert_when_absent():
     assert pick_lead([a, b]) is a
     # And a None learned_score must not change the score.
     assert composite_lead_score({'aggregate': 7.0, 'learned_score': None}) == 7.0
+
+
+@pytest.mark.parametrize('best, other, taken', [
+    ({}, {}, 'best'),
+    ((None, 0), (None, 0), 'best'),
+    ((4, 1), (4, 0), 'best'),
+    ((4, 0), (4, 1), 'other'),
+    ((4, 0), (5, 1), 'best'),       # the photo shown for its group is not in this burst
+    ((4, None), (4, 1), 'best'),    # not marked yet: the gallery shows it
+])
+def test_a_hidden_duplicate_gives_its_burst_to_the_photo_shown_for_its_group(best, other, taken):
+    photos = {name: _p(aggregate, **(dict(zip(('duplicate_group_id', 'is_duplicate_lead'), marks))))
+              for name, aggregate, marks in (('best', 9.0, best), ('other', 5.0, other))}
+    assert pick_burst_lead(list(photos.values())) is photos[taken]
 
 
 def test_process_bursts_uses_composite_tiebreak(tmp_path):

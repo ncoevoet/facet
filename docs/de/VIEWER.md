@@ -421,7 +421,7 @@ Das Steuerelement **Top % behalten** in der Symbolleiste (Bearbeitungsmodus) sor
 Ein KI-Werkzeug kann über das Assistenten-Werkzeug `import_ai_edit` eine bearbeitete Kopie eines Fotos in die Bibliothek bringen (siehe [KI-Agenten](AGENTS.md)). Der Assistent sendet das Bild selbst; Facet schreibt eine eigene Kopie neben das Original als `{name}_{suffix}_{revision}{ext}`, etwa `IMG_3533_agy_1.JPG`, und scannt sie einzeln. Beim Import löscht oder überschreibt Facet nie eine Datei.
 
 - Die Galerie markiert eine Bearbeitung oben auf der Kachel mit ✨ **KI**. ✨ steht nur für das, was eine KI gemacht oder ausgewählt hat.
-- Eine Bearbeitung landet immer in der Serie ihres Originals: Der Import legt sie dort ab, und jeder spätere Scan behält sie dort, unabhängig vom Aufnahmezeitpunkt. „Bestes der Serie“ zeigt die höher bewertete, Bearbeitung oder Original.
+- Eine Bearbeitung landet immer in der Serie ihres Originals: Der Import legt sie dort ab, und jeder spätere Scan behält sie dort, unabhängig vom Aufnahmezeitpunkt. „Bestes der Serie“ zeigt die höher bewertete, Bearbeitung oder Original, sofern die Duplikaterkennung sie nicht ausblendet.
 - Auf der Fotoseite listet der Serienstreifen zuerst die Aufnahmen, die die Galerie behält, dann die KI-Bearbeitungen mit ✨ **KI** und zuletzt die ausgeblendeten Blinzler mit **BLINZ**.
 
 ### Vom Assistenten angeheftete Liste
@@ -493,7 +493,7 @@ Antwortfelder und Statuscodes: [API.md](../API.md).
 - **Blinzler ausblenden** — Fotos mit erkanntem Blinzeln ausblenden
 - **Nur Blinker / Nur Duplikate** — Nur Fotos mit Blinzeln bzw. jedes Mitglied jeder Duplikatgruppe zeigen. Die Ausblend-Schalter ruhen für diese Ansicht.
 - **Nur Abgelehnte anzeigen** — Nur Ihre abgelehnten Fotos auflisten. Bearbeiten Sie sie mit „Alle auswählen“ und **In Ordner aussortieren** oder mit **Alle abgelehnten Fotos in den Papierkorb** im Aussortieren. Beide begrenzen den Filterbereich auf 10.000 Fotos; grenzen Sie für mehr nach Datum oder Album ein und schalten Sie die Gruppen-Ausblendfilter aus, um jede abgelehnte Aufnahme einzubeziehen. Deaktiviert, solange ein Auswahlstatus gewählt ist.
-- **Beste aus Serie** — Nur das am höchsten bewertete Foto jedes Serienbilds anzeigen. Die Basisbelichtung einer Belichtungsreihe und das mittlere Bild eines Panoramas bleiben ebenfalls sichtbar, auch bei **Duplikate ausblenden**.
+- **Beste aus Serie** — Nur das am höchsten bewertete Foto jedes Serienbilds anzeigen. Ist dieses Foto ein ausgeblendetes Duplikat, tritt die sichtbare Kopie an seine Stelle, wenn sie in derselben Serie liegt. Die Basisbelichtung einer Belichtungsreihe und das mittlere Bild eines Panoramas bleiben ebenfalls sichtbar, auch bei **Duplikate ausblenden**.
 - **Beste der Belichtungsreihe** — Nur die Basisbelichtung jeder Belichtungsreihe anzeigen. **Standardmäßig an.** Unabhängig von „Beste aus Serie“, da das Serien-Leitfoto einer Reihe nicht immer ihre Basisbelichtung ist.
 - **Beste des Panoramas** — Nur das mittlere Bild jedes Panoramas oder HDR-Panoramas anzeigen. **Standardmäßig an.**
 - **Endloses Scrollen** — Fotos werden beim Scrollen geladen

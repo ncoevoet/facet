@@ -553,7 +553,8 @@ only what reading those two will NOT tell you.
   under the default hide toggles. Its DB writes are the `photo_file_state` rows of the photos it
   moved or trashed, the eviction of the derived `stats_cache` rows, and the lead hand-over of
   `reassign_removed_leads` (`db/file_state.py`): that `is_sequence_lead` re-pick, a gone burst or
-  duplicate lead's `is_burst_lead` / `is_duplicate_lead`, and, for a gone bracket base, the
+  duplicate lead's `is_burst_lead` / `is_duplicate_lead` (a new duplicate lead also takes the
+  `is_burst_lead` of a copy it now hides in its burst), and, for a gone bracket base, the
   surviving frame nearest it relabelled `sequence_ev_offset = 0`. The
   `/culling` darkroom is set-aware unconditionally: `KEEP_WHOLE_SET_KINDS` (`bracket` / `panorama` /
   `hdr_panorama`) starts every frame of a set kept and records no comparison pairs on confirm, and

@@ -118,14 +118,14 @@ def join_ai_edits_to_original_sets(conn, edit_paths) -> int:
 
     An edit is a version of its original, so there is nothing to detect: it joins the
     original's burst, or starts one with the original when the original stands alone. The
-    lead is then chosen by ``pick_lead``, the rule the burst pass applies, so an edit that
+    lead is then chosen by ``pick_burst_lead``, the rule the burst pass applies, so an edit that
     scores best leads and the next full scan (which keeps the edit in this burst) agrees.
     The edit takes the original's tags when its own scoring produced none. A photo without
     a phash takes no part in bursts (the burst pass leaves it alone), so such a pair keeps
     the tags but is not grouped: a group id given to it would outlive the next pass and be
     handed to an unrelated burst. Returns how many edits were placed. Does not commit."""
     from db.tags import write_photo_tags
-    from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_lead
+    from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_burst_lead
 
     placed = 0
     for edit_path in edit_paths:
@@ -149,7 +149,7 @@ def join_ai_edits_to_original_sets(conn, edit_paths) -> int:
         cur = conn.execute(f"SELECT path, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
                            "WHERE burst_group_id = ? AND phash IS NOT NULL", (group,))
         names = [d[0] for d in cur.description]
-        lead = pick_lead([dict(zip(names, r)) for r in cur.fetchall()])['path']
+        lead = pick_burst_lead([dict(zip(names, r)) for r in cur.fetchall()])['path']
         conn.execute("UPDATE photos SET is_burst_lead = (path = ?) WHERE burst_group_id = ? AND phash IS NOT NULL",
                      (lead, group))
         placed += 1

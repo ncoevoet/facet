@@ -19,6 +19,7 @@ from config_resolve import defaults_path
 from db import file_state
 from db.file_state import FileState, on_disk_sql
 from db.schema import init_database
+from tests._write_log import log_writes, take_writes
 
 _VECTOR = np.array([1.0, 0.2, 0.3], dtype=np.float32).tobytes()
 _OTHER_VECTOR = np.array([0.2, 1.0, 0.3], dtype=np.float32).tobytes()
@@ -113,6 +114,140 @@ def test_a_gone_duplicate_lead_hands_over_to_a_surviving_copy(conn):
     assert len(_default_view(conn, HIDE_DUPLICATES_SQL)) == 1
 
 
+@pytest.mark.parametrize('kind, survivor', [('duplicate', '/lib/b.jpg'), ('burst', '/lib/small.jpg')])
+def test_a_small_copy_takes_over_a_burst_but_not_a_duplicate_group(conn, kind, survivor):
+    for path, lead, aggregate, width in (('/lib/a.jpg', 1, 7, 6000), ('/lib/b.jpg', 0, 5, 6000), ('/lib/small.jpg', 0, 9, 1500)):
+        _photo(conn, path, phash=_PHASH, aggregate=aggregate, image_width=width, image_height=width * 2 // 3,
+               **{f'{kind}_group_id': 7, f'is_{kind}_lead': lead})
+    conn.commit()
+    _gone(conn, '/lib/a.jpg')
+    file_state.reassign_removed_leads(conn, ['/lib/a.jpg'])
+
+    assert [path for (path,) in conn.execute(f'SELECT path FROM photos WHERE is_{kind}_lead = 1')] == [survivor]
+
+
+@pytest.mark.parametrize('order', ['burst first', 'duplicates first'])
+@pytest.mark.parametrize('frames, gone, shown', [
+    pytest.param([('orig', 0, 6.5, 6000), ('small', 1, 7, 1500)], [], 'orig', id='a photo and its small copy'),
+    pytest.param([('f1', 0, 6.5, 6000), ('f2', 0x3ff, 6.4, 6000), ('f3', 0xffc00, 6.3, 6000), ('small', 1, 7, 1500)],
+                 [], 'f1', id='a series with a small copy of one frame'),
+    pytest.param([('a', 0, 9, 6000), ('b', 1, 6.5, 6000), ('small', 1, 7, 1500)], ['a'], 'b',
+                 id='the shown copy is trashed'),
+    pytest.param([('f1', 0, 9, 6000), ('f2', 0x3ff, 8, 6000), ('small', 1, 7, 1500)], ['f1'], 'f2',
+                 id='the best frame is trashed'),
+    pytest.param([('f1', 0x3ff, 9, 6000), ('orig', 0, 6.5, 6000), ('small', 1, 7, 1500)], ['f1'], 'orig',
+                 id='a best frame without copies is trashed'),
+    pytest.param([('orig', 0, 6.5, 6000), ('small', 1, 7, 1500)], ['orig', 'small'], 'orig', id='every file is trashed'),
+])
+def test_a_burst_with_duplicates_shows_one_frame_however_often_the_passes_run(conn, quiet_plugins, order, frames, gone, shown):
+    from processing.scorer import process_bursts
+    from utils.duplicate import detect_duplicates
+
+    def run(first, second):
+        for detect in (first, second):
+            detect(_db_path(conn), defaults_path())
+
+    for name, phash, aggregate, width in frames:
+        _photo(conn, f'/lib/{name}.jpg', phash=f'{phash:016x}', aggregate=aggregate,
+               image_width=width, image_height=width * 2 // 3)
+    conn.commit()
+    passes = (process_bursts, detect_duplicates) if order == 'burst first' else (detect_duplicates, process_bursts)
+    run(*passes)
+    file_state.mark_gone(conn, [(f'/lib/{name}.jpg', FileState.TRASHED, None) for name in gone])
+    conn.commit()
+    assert _default_view(conn, HIDE_BURSTS_SQL, HIDE_DUPLICATES_SQL) == ({f'/lib/{shown}.jpg'} - {f'/lib/{name}.jpg' for name in gone})
+    assert [path for (path,) in conn.execute(
+        'SELECT path FROM photos WHERE is_burst_lead = 1 AND burst_group_id IS NOT NULL')] == [f'/lib/{shown}.jpg']
+
+    log_writes(conn)
+    run(*passes)
+    run(*reversed(passes))
+    assert take_writes(conn) == []
+
+
+@pytest.mark.parametrize('scope, bound, lead', [('1=1', (), '/lib/b.jpg'), ('path != ?', ('/lib/small.jpg',), '/lib/small.jpg')])
+def test_a_new_duplicate_lead_takes_its_burst_from_the_copy_it_hides(conn, scope, bound, lead):
+    """The gone photo led only the duplicates: it is in no burst, so the burst still has its lead."""
+    for path, aggregate, width, burst in (('/lib/a.jpg', 9, 6000, None), ('/lib/b.jpg', 5, 6000, 3), ('/lib/small.jpg', 7, 1500, 3)):
+        _photo(conn, path, phash=_PHASH, aggregate=aggregate, image_width=width, image_height=width * 2 // 3,
+               duplicate_group_id=7, is_duplicate_lead=int(path == '/lib/a.jpg'),
+               burst_group_id=burst, is_burst_lead=int(path != '/lib/b.jpg'))
+    conn.commit()
+    file_state.mark_gone(conn, [('/lib/a.jpg', FileState.TRASHED, None)], visibility_sql=scope, visibility_params=bound)
+
+    assert [path for (path,) in conn.execute(
+        'SELECT path FROM photos WHERE is_burst_lead = 1 AND burst_group_id = 3')] == [lead]
+    assert [path for (path,) in conn.execute('SELECT path FROM photos WHERE is_duplicate_lead = 1')] == ['/lib/b.jpg']
+
+
+@pytest.mark.parametrize('burst, burst_of_copy, orig_leads, kind', [
+    pytest.param(3, 3, 1, None, id='culling kept both, so both lead'),
+    pytest.param(3, 4, 0, None, id='the copy leads another burst'),
+    pytest.param(3, None, 0, None, id='the copy is in no burst'),
+    pytest.param(None, None, 0, None, id='neither is in a burst'),
+    pytest.param(3, 3, 0, 'bracket', id='the burst is one bracket'),
+])
+def test_the_hand_over_changes_no_lead(conn, burst, burst_of_copy, orig_leads, kind):
+    for path, group, burst_lead, duplicate_lead in (('/lib/orig.jpg', burst, orig_leads, 1), ('/lib/small.jpg', burst_of_copy, 1, 0)):
+        _photo(conn, path, burst_group_id=group, is_burst_lead=burst_lead, duplicate_group_id=7,
+               is_duplicate_lead=duplicate_lead, sequence_kind=kind, sequence_group_id=kind and 1)
+    conn.commit()
+    before = conn.total_changes
+    file_state.hand_over_burst_leads(conn, ['/lib/orig.jpg'])
+
+    assert conn.total_changes == before
+
+
+@pytest.mark.parametrize('orig_set', [(None, None), ('bracket', 2)], ids=['one frame is in no bracket', 'two brackets'])
+def test_the_hand_over_changes_a_burst_that_is_more_than_one_bracket(conn, orig_set):
+    for path, burst_lead, (kind, group) in ('/lib/orig.jpg', 0, orig_set), ('/lib/small.jpg', 1, ('bracket', 1)):
+        _photo(conn, path, burst_group_id=3, is_burst_lead=burst_lead, duplicate_group_id=7,
+               is_duplicate_lead=1 - burst_lead, sequence_kind=kind, sequence_group_id=group)
+    conn.commit()
+    file_state.hand_over_burst_leads(conn, ['/lib/orig.jpg'])
+
+    assert [path for (path,) in conn.execute('SELECT path FROM photos WHERE is_burst_lead = 1')] == ['/lib/orig.jpg']
+
+
+def test_a_rating_saved_during_a_hand_over_waits_for_the_duplicates_pass(conn, quiet_plugins, monkeypatch):
+    """The duplicate marks are right already, so the pass reads before its first write."""
+    from utils.duplicate import detect_duplicates
+
+    for name, width, burst_lead in ('orig', 6000, 0), ('small', 1500, 1):
+        _photo(conn, f'/lib/{name}.jpg', phash=_PHASH, aggregate=7, image_width=width, image_height=width * 2 // 3,
+               burst_group_id=3, is_burst_lead=burst_lead, duplicate_group_id=1, is_duplicate_lead=1 - burst_lead)
+    conn.commit()
+    hand_over = file_state.hand_over_burst_leads
+
+    def rate_and_hand_over(pass_conn, leads):
+        with closing(sqlite3.connect(_db_path(conn), timeout=0)) as viewer:
+            with pytest.raises(sqlite3.OperationalError, match='locked'):
+                viewer.execute('UPDATE photos SET star_rating = 5')
+        hand_over(pass_conn, leads)
+
+    monkeypatch.setattr(file_state, 'hand_over_burst_leads', rate_and_hand_over)
+    detect_duplicates(_db_path(conn), defaults_path())
+
+    assert [path for (path,) in conn.execute('SELECT path FROM photos WHERE is_burst_lead = 1')] == ['/lib/orig.jpg']
+
+
+def test_the_hand_over_reads_once_for_many_leads(conn):
+    leads = []
+    for group in range(5):
+        for name, burst_lead in ('orig', 0), ('small', 1):
+            _photo(conn, f'/lib/{name}{group}.jpg', burst_group_id=group, is_burst_lead=burst_lead,
+                   duplicate_group_id=group, is_duplicate_lead=1 - burst_lead)
+        leads.append(f'/lib/orig{group}.jpg')
+    conn.commit()
+    reads = []
+    conn.set_trace_callback(lambda sql: reads.append(sql) if sql.startswith('SELECT') else None)
+    file_state.hand_over_burst_leads(conn, leads)
+    conn.set_trace_callback(None)
+
+    assert len(reads) == 3
+    assert [path for (path,) in conn.execute('SELECT path FROM photos WHERE is_burst_lead = 1 ORDER BY path')] == leads
+
+
 def test_a_gone_bracket_base_leaves_the_nearest_exposure_visible(conn):
     for path, offset in (('/lib/dark.jpg', -2), ('/lib/base.jpg', 0), ('/lib/bright.jpg', 1)):
         _photo(conn, path, sequence_kind='bracket', sequence_group_id=1, sequence_ev_offset=offset)
@@ -191,8 +326,8 @@ def test_gone_lead_paths_walks_the_side_table_not_every_photo(conn, tmp_path):
     assert plan[0].startswith('SCAN fs') and plan[1].startswith('SEARCH p '), plan
 
 
-# Each grouping pass reads every row, gone ones included, so it elects the gone
-# frame again; the pass itself must end by handing the lead to a survivor.
+# Each grouping pass reads every row, gone ones included, yet must end with a
+# survivor as the lead.
 
 def test_the_burst_pass_hands_a_re_elected_gone_lead_over(conn, quiet_plugins):
     from processing.scorer import process_bursts

@@ -571,10 +571,10 @@ INDEXES = [
      'render_version, thumbnail_bytes'),
     # Covering index for the post-scan phases that read the whole library by
     # perceptual hash: process_bursts (phash, date_taken, aggregate, face_count,
-    # eyes_open_score, expression_score, tech_sharpness, is_burst_lead,
-    # burst_group_id) and detect_duplicates (phash, aggregate, face_count,
-    # eyes_open_score, expression_score, tech_sharpness, duplicate_group_id,
-    # is_duplicate_lead). `path` is last so it adds no ordering. The column list IS
+    # eyes_open_score, expression_score, tech_sharpness) and detect_duplicates (the
+    # same without date_taken), both with is_burst_lead, burst_group_id,
+    # duplicate_group_id and is_duplicate_lead: each pass keeps the burst lead and the
+    # duplicate lead in step. `path` is last so it adds no ordering. The column list IS
     # the contract: a column added to either SELECT without being added here
     # silently turns the read back into a scan of the 16 GB table. The precedent
     # for this tone is idx_shoot_type_evidence above. No other index leads with

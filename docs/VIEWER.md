@@ -422,7 +422,7 @@ The **Keep top %** control in the toolbar (edition mode) culls the whole filtere
 An AI tool can bring an edited copy of a photo into the library through the assistant tool `import_ai_edit` (see [AI Agents](AGENTS.md)). The assistant sends the image itself, and Facet writes its own copy beside the original as `{name}_{suffix}_{revision}{ext}`, for example `IMG_3533_agy_1.JPG`, then scans it on its own. Facet never deletes or overwrites a file during an import.
 
 - The gallery marks an edit with ✨ **AI** at the top of its tile. ✨ is kept for what an AI made or picked.
-- An edit always joins its original's burst: the import puts it there and every later scan keeps it there, whatever its capture time. The gallery's Best of Burst shows whichever scores higher, the edit or the original.
+- An edit always joins its original's burst: the import puts it there and every later scan keeps it there, whatever its capture time. The gallery's Best of Burst shows whichever scores higher, the edit or the original, unless duplicate detection hides that one.
 - On the photo page the burst strip lists the frames the gallery keeps first, then the AI edits, labelled ✨ **AI**, then the blinks it drops, labelled **BLINK**.
 
 ### Assistant-pinned list
@@ -494,7 +494,7 @@ Response fields and status codes: [API.md](API.md).
 - **Hide Blinks** — hide photos with detected blinks
 - **Blinks Only / Duplicates Only** — show only blinked photos, or every member of each duplicate group. The hide toggles are suspended for that view.
 - **Show Rejected Only** — list only your rejected photos. Process them with select-all and **Cull to folder**, or with **Trash all rejects (to OS trash)** in Culling. Both cap filter scope at 10,000 photos; narrow by date or album for more, and turn off the group-hiding filters to include every rejected frame. Disabled while a review status is selected.
-- **Best of Burst** — show only the top-scored photo of each burst. A bracket's base exposure and a panorama's middle frame stay visible too, also with **Hide Duplicates** on.
+- **Best of Burst** — show only the top-scored photo of each burst. If that photo is a hidden duplicate, the visible copy takes its place when it is in the same burst. A bracket's base exposure and a panorama's middle frame stay visible too, also with **Hide Duplicates** on.
 - **Best of bracket** — show only each bracket's base exposure. **On by default.** Independent of Best of Burst, because a bracket's burst lead is not always its base exposure.
 - **Best of panorama** — show only the middle frame of each panorama or HDR-panorama set. **On by default.**
 - **Infinite Scroll** — photos load as you scroll

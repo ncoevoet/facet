@@ -15,6 +15,8 @@ For photos with no faces, the eyes/expression terms are absent (NULL), so the
 score degrades to aggregate plus the sharpness nudge.
 """
 
+from utils.detection import DEFAULT_PHOTO_THUMBNAIL_SIZE
+
 # Tie-break weights, centered on a neutral 5.0 so a score equals aggregate when
 # the secondary signals are neutral/absent. Bounded swings:
 #   eyes:        +/-0.15   (5pts * 0.03)
@@ -60,10 +62,11 @@ def composite_lead_score(photo):
     return score
 
 
-# The ``photos`` columns ``composite_lead_score`` reads, as a SELECT list: every caller that
+# The ``photos`` columns ``pick_burst_lead`` reads, as a SELECT list: every caller that
 # picks a lead reads the same inputs, so the burst pass and the AI-edit join can never disagree.
 LEAD_SCORE_COLUMNS_SQL = (
     "aggregate, face_count, eyes_open_score, expression_score, tech_sharpness, "
+    "duplicate_group_id, is_duplicate_lead, "
     "(SELECT ls.learned_score FROM learned_scores ls "
     " WHERE ls.photo_path = photos.path AND ls.user_id IS NULL "
     " AND ls.category IS NULL) AS learned_score"
@@ -75,3 +78,38 @@ def pick_lead(photos):
     if not photos:
         return None
     return max(photos, key=composite_lead_score)
+
+
+def pick_burst_lead(photos):
+    """``pick_lead``, or the lead of its duplicate group when that one hides it and is in ``photos`` too.
+
+    The gallery hides both the other frames of a burst and the other copies of a photo, so with
+    two different leads it would show neither.
+    """
+    lead = pick_lead(photos)
+    if lead and lead.get('duplicate_group_id') is not None and lead.get('is_duplicate_lead') == 0:
+        return next((p for p in photos if p.get('is_duplicate_lead') == 1
+                     and p.get('duplicate_group_id') == lead['duplicate_group_id']), lead)
+    return lead
+
+
+# A smaller copy of a photo often scores higher than its original (it looks sharper), so it
+# may not stand for the group. A RAW and its JPEG differ by a few percent and both may.
+_FULL_SIZE_SHARE = 0.9
+
+
+def _known_pixels(photo):
+    """The pixels of ``photo``, 0 when unknown: many older rows hold the size of the thumbnail instead."""
+    width, height = photo.get('image_width') or 0, photo.get('image_height') or 0
+    return width * height if max(width, height) > DEFAULT_PHOTO_THUMBNAIL_SIZE else 0
+
+
+def pick_duplicate_lead(photos):
+    """``pick_lead`` among the members with at least 90 % of the pixels of the group's largest.
+
+    Needs ``image_width`` and ``image_height`` besides the inputs of ``composite_lead_score``.
+    A member of unknown size counts as full size.
+    """
+    pixels = [_known_pixels(p) for p in photos]
+    smallest = _FULL_SIZE_SHARE * max(pixels, default=0)
+    return pick_lead([p for p, size in zip(photos, pixels) if not size or size >= smallest])

@@ -1167,13 +1167,13 @@ Qué herramientas de IA pueden importar una edición con `import_ai_edit` (ver [
 
 ## Detección de duplicados
 
-Encuentra fotos duplicadas en toda la biblioteca: candidatos de pHash flexible, confirmados por una comprobación de similitud de embeddings.
+Encuentra fotos duplicadas en toda la biblioteca: las fotos con un pHash casi igual son candidatas, y una comprobación de similitud de embeddings descarta las que se ven distintas.
 
 ```json
 {
   "duplicate_detection": {
     "similarity_threshold_percent": 90,
-    "prefilter_hamming": 12,
+    "prefilter_hamming": 6,
     "embedding_cosine_threshold": 0.90
   }
 }
@@ -1183,10 +1183,10 @@ Encuentra fotos duplicadas en toda la biblioteca: candidatos de pHash flexible, 
 |---------|---------|-------------|
 | `enabled` | `false` | Opcional (ausente en el archivo incluido). Ejecutar la detección global de casi duplicados al final de cada escaneo. Desactivado por defecto: la pasada lee todos los pHash y embeddings de la biblioteca, y `hide_duplicates` está activo por defecto, así que activarla oculta fotos en el siguiente escaneo. `--detect-duplicates` la ejecuta a demanda |
 | `similarity_threshold_percent` | `90` | Filtro pHash estricto (90 % = distancia de Hamming <= 6 de 64 bits); el único criterio cuando a alguna de las fotos le falta un embedding |
-| `prefilter_hamming` | `12` | Opcional (ausente en el archivo incluido). Filtro de Hamming flexible para los candidatos cuando ambas fotos tienen embeddings (como mínimo el filtro estricto) |
+| `prefilter_hamming` | `6` | Opcional (ausente en el archivo incluido). Filtro de Hamming para los candidatos cuando ambas fotos tienen embeddings (como mínimo el filtro estricto). Una copia guardada de nuevo, reducida o convertida difiere en 0 a 2 bits de su original. Un valor más alto también encuentra más versiones recortadas o con marco, pero oculta fotos distintas de una misma serie |
 | `embedding_cosine_threshold` | `0.90` | Opcional (ausente en el archivo incluido). Un candidato solo se fusiona cuando el coseno SigLIP/CLIP >= esto |
 
-- `python facet.py --detect-duplicates` detecta y agrupa duplicados.
+- `python facet.py --detect-duplicates` detecta y agrupa duplicados. Queda visible la foto mejor puntuada entre las que tienen al menos el 90 % de los píxeles de la más grande, así que una copia pequeña no oculta su original. Un tamaño guardado de 640 píxeles o menos en el lado largo cuenta como desconocido y no excluye ninguna foto. Las marcas de tu biblioteca no cambian hasta que la detección se ejecute de nuevo.
 - `python facet.py --sweep-dedup-thresholds [labels.json]` evalúa el filtro coseno: con un JSON de etiquetas imprime una tabla de precisión/recall; de lo contrario, la distribución coseno de los candidatos y cuántas coincidencias de pHash estricto rechaza el filtro.
 
 ---

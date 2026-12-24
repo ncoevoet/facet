@@ -108,6 +108,13 @@ def hidden_duplicates_sql(table_alias: str = '') -> str:
     return f"({hide_duplicates_sql(table_alias)} IS NOT 1)"
 
 
+def gone_paths(conn) -> set:
+    """Paths of the photos whose file is gone."""
+    if not table_exists(conn, 'photo_file_state'):
+        return set()
+    return {path for (path,) in conn.execute("SELECT photo_path FROM photo_file_state")}
+
+
 def gone_lead_paths(conn, schema: str = 'main') -> list:
     """Paths of gone photos that still hold a lead in ``schema``.
 
@@ -134,6 +141,7 @@ def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility
     if not removed_paths:
         return
     from utils.panorama import KINDS
+    from utils.selection import pick_burst_lead, pick_duplicate_lead
     from utils.sequence import BRACKET
 
     removed = set(removed_paths)
@@ -183,22 +191,57 @@ def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility
                 bursts.setdefault(burst, []).append(path)
             if duplicate_lead and duplicate is not None:
                 duplicates.setdefault(duplicate, []).append(path)
-    _repick_group_leads(conn, 'burst_group_id', 'is_burst_lead', bursts, removed,
+    # The duplicates first: ``pick_burst_lead`` reads their leads.
+    duplicate_leads = _repick_group_leads(
+        conn, pick_duplicate_lead, 'duplicate_group_id', 'is_duplicate_lead', duplicates, removed,
+        '', visibility_sql, visibility_params, preferred=dup_bases)
+    _repick_group_leads(conn, pick_burst_lead, 'burst_group_id', 'is_burst_lead', bursts, removed,
                         "AND phash IS NOT NULL", visibility_sql, visibility_params, preferred=burst_bases)
-    _repick_group_leads(conn, 'duplicate_group_id', 'is_duplicate_lead', duplicates, removed,
-                        '', visibility_sql, visibility_params, preferred=dup_bases)
+    hand_over_burst_leads(conn, duplicate_leads, visibility_sql, visibility_params)
 
 
-def _repick_group_leads(conn, group_col, lead_col, groups, removed, extra_sql, visibility_sql, visibility_params,
+def hand_over_burst_leads(conn, duplicate_leads, visibility_sql='1=1', visibility_params=()):
+    """Let each of ``duplicate_leads`` lead its burst in place of a copy it hides, as ``pick_burst_lead`` would.
+
+    A burst that is one whole bracket keeps its lead: its base exposure is never hidden.
+    Does not commit.
+    """
+    from db.connection import select_in_chunks
+    from db.stacks import visibility_chunk_size
+    from utils.sequence import ONE_WHOLE_BRACKET_SQL
+
+    # Read in chunks: without good statistics SQLite reads most of ``photos`` for each of these reads,
+    # and one per lead kept the library locked for over a minute (8,000 leads).
+    lead_of = {(duplicate, burst): lead for lead, duplicate, burst in select_in_chunks(
+        conn, "SELECT path, duplicate_group_id, burst_group_id FROM photos "
+              "WHERE path IN ({placeholders}) AND is_burst_lead IS NOT 1 AND burst_group_id IS NOT NULL",
+        duplicate_leads)}
+    copies = [(path, duplicate, burst) for path, duplicate, burst in select_in_chunks(
+        conn, "SELECT path, duplicate_group_id, burst_group_id FROM photos "
+              "WHERE duplicate_group_id IN ({placeholders}) "
+              f"AND is_burst_lead = 1 AND is_duplicate_lead = 0 AND {visibility_sql}",
+        [duplicate for duplicate, _burst in lead_of], after=visibility_params,
+        chunk=visibility_chunk_size(len(visibility_params))) if (duplicate, burst) in lead_of]
+    brackets = {burst for (burst,) in select_in_chunks(
+        conn, "SELECT burst_group_id FROM photos WHERE burst_group_id IN ({placeholders}) "
+              f"GROUP BY burst_group_id HAVING {ONE_WHOLE_BRACKET_SQL}",
+        {burst for _path, _duplicate, burst in copies})}
+    changes = [change for path, duplicate, burst in copies if burst not in brackets
+               for change in ((1, lead_of[duplicate, burst]), (0, path))]
+    conn.executemany('UPDATE photos SET is_burst_lead = ? WHERE path = ?', changes)
+
+
+def _repick_group_leads(conn, pick, group_col, lead_col, groups, removed, extra_sql, visibility_sql, visibility_params,
                         preferred=None):
     """Hand each group's gone lead over to a survivor: ``preferred[group]`` when it
-    survives, which then becomes the group's only lead, else the best-scored one
-    unless a survivor already leads."""
-    from utils.selection import LEAD_SCORE_COLUMNS_SQL, pick_lead
+    survives, which then becomes the group's only lead, else the one ``pick`` chooses
+    unless a survivor already leads. Returns the new leads."""
+    from utils.selection import LEAD_SCORE_COLUMNS_SQL
 
+    new_leads = []
     for group, dead_paths in groups.items():
         cur = conn.execute(
-            f"SELECT path, {lead_col}, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
+            f"SELECT path, {lead_col}, image_width, image_height, {LEAD_SCORE_COLUMNS_SQL} FROM photos "
             f"WHERE {group_col} = ? {extra_sql} AND {visibility_sql} AND {on_disk_sql(correlated=True)}",
             (group, *visibility_params),
         )
@@ -211,17 +254,21 @@ def _repick_group_leads(conn, group_col, lead_col, groups, removed, extra_sql, v
         if any(row['path'] == chosen for row in survivors):
             conn.executemany(f'UPDATE photos SET {lead_col} = 0 WHERE path = ?',
                              [(row['path'],) for row in survivors if row[lead_col] and row['path'] != chosen])
-            conn.execute(f'UPDATE photos SET {lead_col} = 1 WHERE path = ?', (chosen,))
-        elif not any(row[lead_col] for row in survivors):
-            conn.execute(f'UPDATE photos SET {lead_col} = 1 WHERE path = ?', (pick_lead(survivors)['path'],))
+        elif any(row[lead_col] for row in survivors):
+            continue
+        else:
+            chosen = pick(survivors)['path']
+        conn.execute(f'UPDATE photos SET {lead_col} = 1 WHERE path = ?', (chosen,))
+        new_leads.append(chosen)
+    return new_leads
 
 
 def reassign_gone_leads(db_path) -> None:
     """Re-pick the lead of every set whose lead is gone, after a grouping pass.
 
-    The burst, duplicate, bracket and panorama passes read every photo row, gone
-    ones included, so a rescan can elect a trashed frame again. Only gone rows
-    still holding a lead are handed over.
+    The bracket and panorama passes read every photo row, gone ones included, so a
+    rescan can elect a trashed frame again. Only gone rows still holding a lead are
+    handed over.
     """
     from db.connection import get_connection
 

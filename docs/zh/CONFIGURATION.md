@@ -1162,13 +1162,13 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 
 ## 重复照片检测
 
-在全库范围内检测重复照片：先用宽松的 pHash 得到候选，再用嵌入相似度检查加以确认。
+在全库范围内检测重复照片：pHash 几乎相同的照片为候选，再用嵌入相似度检查剔除看起来不同的照片。
 
 ```json
 {
   "duplicate_detection": {
     "similarity_threshold_percent": 90,
-    "prefilter_hamming": 12,
+    "prefilter_hamming": 6,
     "embedding_cosine_threshold": 0.90
   }
 }
@@ -1178,10 +1178,10 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 |---------|---------|-------------|
 | `enabled` | `false` | 可选（随附文件中没有）。在每次扫描结束时运行全局近似重复检测。默认关闭：该过程会读取库中所有 pHash 和嵌入，而 `hide_duplicates` 默认开启，因此启用后下一次扫描就会隐藏照片。`--detect-duplicates` 可按需运行 |
 | `similarity_threshold_percent` | `90` | 严格的 pHash 门限（90% = 64 位中汉明距离 <= 6）；当两张照片中有一张缺少嵌入时，它就是唯一判据 |
-| `prefilter_hamming` | `12` | 可选（随附文件中没有）。两张照片都有嵌入时，用于筛出候选的宽松汉明门限（不低于严格门限） |
+| `prefilter_hamming` | `6` | 可选（随附文件中没有）。两张照片都有嵌入时，用于筛出候选的汉明门限（不低于严格门限）。重新保存、缩小或转换格式的副本与原图相差 0 到 2 位。数值更高时还能找到更多裁剪过或加了边框的版本，但会隐藏同一组连续照片中的不同照片 |
 | `embedding_cosine_threshold` | `0.90` | 可选（随附文件中没有）。只有 SigLIP/CLIP 余弦值 >= 此值时，候选才会合并 |
 
-- `python facet.py --detect-duplicates` 检测并归并重复照片。
+- `python facet.py --detect-duplicates` 检测并归并重复照片。保持可见的是像素数至少为最大一张 90% 的照片中得分最高的一张，因此小尺寸副本不会隐藏其原图。存储的长边不超过 640 像素时，尺寸视为未知，不会排除任何照片。再次运行之前，库中已有的标记保持不变。
 - `python facet.py --sweep-dedup-thresholds [labels.json]` 评估余弦门限：提供标注 JSON 时它会打印精确率/召回率，否则打印候选余弦值的分布，以及该门限拒绝了多少次严格 pHash 匹配。
 
 ---
