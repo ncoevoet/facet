@@ -321,9 +321,9 @@ export class CaptureDateDialogComponent {
     if (!this.current() || this.busy() || !preview?.changed || !this.valid()) return;
     this.busy.set(true); this.failed.set(false); this.dialog.disableClose = true;
     try {
-      await firstValueFrom(this.api.post<Preview>('/photos/capture_date/apply', { ...this.target, ...this.change(), preview_token: preview.preview_token }));
+      const applied = await firstValueFrom(this.api.post<Preview>('/photos/capture_date/apply', { ...this.target, ...this.change(), preview_token: preview.preview_token }));
       if (!this.current()) return;
-      const sample = this.data.paths.length === 1 && !this.data.filters ? preview.samples.find(p => p.path === this.data.paths[0]) : undefined;
+      const sample = this.data.paths.length === 1 && !this.data.filters ? applied.samples.find(p => p.path === this.data.paths[0]) : undefined;
       const result = sample ? { date_taken: sample.new_date, date_manually_set: 1,
         date_taken_camera: sample.camera_date ?? null, time_correction: sample.time_correction ?? null,
         time_correction_seconds: sample.time_correction_seconds ?? null } : undefined;
