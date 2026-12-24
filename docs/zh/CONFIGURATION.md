@@ -532,6 +532,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-4b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-4B tagging (~18GB VRAM)"
       }
     },
@@ -586,7 +587,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `ram_cache_reserve_gb` | `4.0`（可选，随附文件中没有） | 在 `"auto"` 下，缓存一个模型时要为主机留出的可用内存（GB） |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | 本配置档要运行的 PyIQA 模型（四个配置档都运行完整集合） |
 | `profiles.*.saliency_enabled` | `true`（所有配置档） | 本配置档是否运行 BiRefNet 主体显著性 |
-| `profiles.*.keep_loaded` | `["samp_net", "insightface"]`（12gb、16gb），`["insightface"]`（8gb）；legacy 和 24gb 中没有 | 在分块之间留在 CUDA 显卡上的小模型；`[]` 表示关闭（见说明） |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]`（12gb、16gb、24gb），`["insightface"]`（8gb）；legacy 中没有 | 在分块之间留在 CUDA 显卡上的小模型；`[]` 表示关闭（见说明） |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | SigLIP 2 NaFlex 嵌入模型（12gb/16gb/24gb） |
 | `clip.backend` | `"transformers"` | `"transformers"`（SigLIP 2 NaFlex）或 `"open_clip"`（旧版） |
 | `clip.embedding_dim` | `1152` | 嵌入维度（SigLIP 2 为 1152） |
@@ -612,7 +613,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 
 说明：
 - **`ram_cache_reserve_gb`：** 仅当可用内存大于模型大小加上此预留量时，模型才会留在内存中。在 CUDA GPU 上，该大小是模型在显卡上占用的权重大小；在 CPU 和 Apple MPS 上，则是模型在那里运行所需的内存。Q-ReAlign 在 CUDA GPU 上会保留；在 CPU 和 MPS 上仅在商业许可模式下保留。`"always"` 跳过该检查；`"never"` 不缓存任何内容。它必须是 >= 0 的数字，否则扫描会在启动时终止。在内存压力下，缓存会先释放最晚才会再用到的模型（见[多遍处理的工作方式](#多遍处理的工作方式)）。
-- **`keep_loaded`：** 仅限 CUDA。这些模型在分块之间留在显卡上，而不是每个分块都重新加载。只有最后一个阶段的模型可以留下：`samp_net`、`insightface`、`saliency`、`topiq_iaa`、`topiq_nr_face`、`liqe`。第一个分块照常加载所有模型，并测出每个阶段需要多少显存。只有当每个阶段在这些模型之外仍留出显卡显存的十分之一（至少 1.5 GiB）时，它们才会留下；开始时还要再多留十六分之一。每个阶段结束后都会查询 `nvidia-smi`，因此其他程序占用的显存也计算在内。显存空间不足、`nvidia-smi` 没有返回结果、发生任何内存或显存不足错误，或某个模型无法加载时，这些模型会被卸载，扫描的其余部分每个分块重新加载自己的模型；日志会说明一次原因。小于 7 GB 的显卡、CPU 和 Apple MPS 从不以这种方式把模型留在显卡上。如果某一步在这些模型旁边运行时内存或显存不足，会在卸载它们后重新运行。两种方式的评分相同。
+- **`keep_loaded`：** 仅限 CUDA。这些模型在分块之间留在显卡上，而不是每个分块都重新加载。只有最后一个阶段的模型可以留下：`samp_net`、`insightface`、`saliency`、`topiq_iaa`、`topiq_nr_face`、`liqe`。如果整个扫描规划为一个阶段，则它的所有模型都会留下，包括打标签的模型，除非该列表为空。第一个分块照常加载所有模型，并测出每个阶段需要多少显存。只有当每个阶段在这些模型之外仍留出显卡显存的十分之一（至少 1.5 GiB）时，它们才会留下；开始时还要再多留十六分之一。每个阶段结束后都会查询 `nvidia-smi`，因此其他程序占用的显存也计算在内。显存空间不足、`nvidia-smi` 没有返回结果、发生任何内存或显存不足错误，或某个模型无法加载时，这些模型会被卸载，扫描的其余部分每个分块重新加载自己的模型；日志会说明一次原因。规划为一个阶段的扫描在这些情况下会改用多个阶段继续，首次加载之前显存空间就已不足时也是如此；列表中的模型在那里仍可留下，但发生内存或显存不足错误或有模型加载失败之后除外。单独在显卡上也无法加载的可选模型会被跳过，不会改变规划。小于 7 GB 的显卡、CPU 和 Apple MPS 从不以这种方式把模型留在显卡上。某一步内存或显存不足时，在两种情况下会卸载其他模型后重新运行：规划为一个阶段的扫描，以及除最后一个阶段外、在保留的模型旁边运行的步骤。两种方式的评分相同。
 - **标签阈值与搜索阈值：** `tag_threshold_percent` 控制打标签（扫描、`--recompute-tags`、`tag_existing.py`）。`search_threshold_percent` 是照片库 0-50% 搜索滑块的默认值（`/api/config` 中的 `search_threshold_default`）。SigLIP 的默认值 `5` 偏向召回：在 34 张照片的样本上，它保留了全部 21 个真实匹配，同时放过了 13 个非匹配中的 3 个。
 
 **语义搜索与在不同配置档下建立索引的照片库：** `GET /api/search` 会根据与*已存储*嵌入维度匹配的 `clip` / `clip_legacy` 来选择文本编码器及其 `search_threshold_percent`，而不是当前生效的 `vram_profile`。因此，用 768 维 CLIP 建立索引、却在 16gb 机器上浏览的照片库，会使用 `clip_legacy` 搜索。如果已存储的维度与两个配置块都不匹配，则使用当前生效配置档的配置块。
@@ -812,15 +813,14 @@ Facet 会监控资源占用并据此调整。`memory_limit_percent` 是相对*�
 
 显存允许时，多个模型会在同一遍次中运行：
 
-| 显存 | 第 1 遍 | 第 2 遍 | 第 3 遍 | 第 4 遍 |
-|---|---|---|---|---|
-| 8GB（`8gb` 配置档） | CLIP | 显著性 + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 12GB（`12gb` 配置档） | Qwen3.5 标签 VLM + 显著性 | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
-| 16GB（`16gb` 配置档） | Qwen3.5 标签 VLM + SigLIP + TOPIQ | 显著性 + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 24GB（`24gb` 配置档） | Qwen3.5 4B 标签 VLM + SigLIP + 显著性 + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 32GB+（`24gb` 配置档） | 所有模型一起（单遍） | - | - | - |
+| 显存 | 第 1 遍 | 第 2 遍 | 第 3 遍 |
+|---|---|---|---|
+| 8GB（`8gb` 配置档） | CLIP | 显著性 + TOPIQ IAA + LIQE | TOPIQ NR-Face + SAMP-Net + InsightFace |
+| 12GB（`12gb` 配置档） | Qwen3.5 标签 VLM | SigLIP + 显著性 + TOPIQ + TOPIQ NR-Face | TOPIQ IAA + LIQE + SAMP-Net + InsightFace |
+| 16GB（`16gb` 配置档） | 所有模型一起，并保持加载 | - | - |
+| 24GB（`24gb` 配置档） | 所有模型一起，并保持加载 | - | - |
 
-这几行是显卡报告总显存分别为 8.0、11.7、15.99 和 23.99 GiB 时的分组；报告 31.8 GiB 或更多时只规划一遍。规划器会留出 1.3 GiB 给 CUDA、ONNX Runtime 和桌面。报告 11.5 至不足 14 GiB 的显卡会被自动选为 `12gb`（见[显存自动检测](#显存自动检测)）。这些行按默认设置不含 Q-ReAlign；[开启后](#扩展-iqa-层可选)分组中会多一个模型。
+这几行是显卡报告总显存分别为 8.0、11.7、15.99 和 23.99 GiB 时的分组。同一遍中的模型依次运行，因此一遍需要其所有模型的权重，再加上其中一个模型的工作显存。所有模型都放得下时，扫描只有一遍：`8gb` 配置档从 10.6 GiB 起，`16gb` 从 15.3 GiB 起，`24gb` 从 20.1 GiB 起。否则，任何一遍占用的显存都不超过最大的模型单独运行所需的量，并在此前提下使用尽可能少的遍数：14 至不足 15.3 GiB 的显卡采用 12GB 那一行的分组，不足 6.4 GiB 的显卡需要四遍或更多。规划器会留出 3 GiB 给 CUDA、ONNX Runtime、桌面和其他程序。只有一遍的扫描在加载第一个模型之前，Facet 会向 `nvidia-smi` 查询还有多少空闲显存。如果剩余的空闲显存会少于显卡的十分之一（至少 1.5 GiB），或者之后显存不足，扫描会改用多遍继续：16GB 显卡为三遍，24GB 显卡为两遍。日志会说明原因。报告 11.5 至不足 14 GiB 的显卡会被自动选为 `12gb`（见[显存自动检测](#显存自动检测)）。这些行按默认设置不含 Q-ReAlign；[开启后](#扩展-iqa-层可选)分组中会多一个模型，此时 16GB 显卡需要四遍。
 
 ### 命令行选项
 

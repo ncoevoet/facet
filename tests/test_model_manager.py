@@ -154,16 +154,16 @@ class TestDetectSystemRam:
 
 class TestModelRegistry:
     def test_get_model_vram_known(self, manager):
-        assert manager.get_model_vram('clip') == 5
+        assert manager.get_model_vram('clip') == 4.3  # ViT-L-14 of the legacy profile
         assert manager.get_model_vram('vlm_tagger') == 18
-        assert manager.get_model_vram('topiq') == 2.5
+        assert manager.get_model_vram('topiq') == 3.5
 
     def test_saliency_and_topiq_planner_entries_are_the_measured_figures(self, manager):
-        """Issue #184: BiRefNet peaks ~3 GB and TOPIQ 2.41 GB NVML; the old 2/2 under-booked both."""
+        """BiRefNet reserved 2.55 GiB at most and TOPIQ 3.15 on a square photo; 10 % is added."""
         from models.model_manager import ModelManager
-        assert ModelManager.MODEL_VRAM_REQUIREMENTS['saliency'] == 3
-        assert ModelManager.MODEL_VRAM_REQUIREMENTS['topiq'] == 2.5
-        assert manager.get_model_vram('saliency') == 3
+        assert ModelManager.MODEL_VRAM_REQUIREMENTS['saliency'] == 2.9
+        assert ModelManager.MODEL_VRAM_REQUIREMENTS['topiq'] == 3.5
+        assert manager.get_model_vram('saliency') == 2.9
 
     def test_get_model_vram_unknown_returns_default_4(self, manager):
         assert manager.get_model_vram('does_not_exist') == 4
@@ -217,21 +217,21 @@ class TestAestheticSelection:
 
 class TestPassGrouping:
     def test_group_passes_single_bin_when_capacity_ample(self, manager):
-        # Capacity = vram - 1.3 safety margin (18.7).
+        # Capacity = vram - 3.0 safety margin (17.0).
         bins = manager.group_passes_by_vram(['topiq', 'clip', 'samp_net'], 20.0)
         assert len(bins) == 1
         assert set(bins[0]) == {'topiq', 'clip', 'samp_net'}
 
     def test_group_passes_splits_when_capacity_tight(self, manager):
-        # clip (5) + insightface (2) + samp_net (2) = 9 GB; cap = 9-1.3 = 7.7 → split.
-        bins = manager.group_passes_by_vram(['clip', 'insightface', 'samp_net'], 9.0)
+        # Weights 1.8 + 1.0 + 0.2 and the 2.5 clip works with = 5.5 GB; cap = 8-3.0 = 5.0 → split.
+        bins = manager.group_passes_by_vram(['clip', 'insightface', 'samp_net'], 8.0)
         assert len(bins) >= 2
 
     def test_group_passes_first_fit_descending_order(self, manager):
         # Verify bin-packing is first-fit DECREASING by requirement.
-        # At vram=20, capacity = 20-1.3 = 18.7. vlm_tagger (18 GB) gets placed
-        # first; topiq (2.5 GB) tries to share its bin but 18+2.5=20.5 > 18.7,
-        # so it spills to a new bin. clip (5 GB) joins topiq (2.5+5=7.5 ≤ 18.7).
+        # At vram=20, capacity = 20-3.0 = 17. vlm_tagger (18 GB) gets placed
+        # first and alone; clip (4.3 GB) opens a new bin, and topiq joins it
+        # (weights 1.8 + 0.2 and the 3.3 topiq works with = 5.3 ≤ 17).
         bins = manager.group_passes_by_vram(
             ['clip', 'vlm_tagger', 'topiq'], 20.0
         )
@@ -240,27 +240,25 @@ class TestPassGrouping:
         other_bin = next(b for b in bins if 'vlm_tagger' not in b)
         assert set(other_bin) == {'clip', 'topiq'}
 
-    def test_the_cuda_margin_is_a_named_constant_of_1_3_gib(self):
+    def test_the_cuda_margin_is_a_named_constant_of_3_gib(self):
         from models.model_manager import ModelManager
-        assert ModelManager._CUDA_PASS_MARGIN_GB == 1.3
+        assert ModelManager._CUDA_PASS_MARGIN_GB == 3.0
 
-    def test_a_roster_that_only_fits_under_the_old_margin_now_splits(self, manager):
-        # clip (5) + saliency (3) + topiq (2.5) = 10.5 declared. A card reporting
-        # 11.7 GiB leaves 10.4 after the 1.3 margin (10.7 at the old 1.0 margin).
+    def test_a_roster_that_only_fits_without_the_whole_margin_splits(self, manager):
+        # Weights 1.8 (clip) + 0.5 (saliency) + 0.2 (topiq) and the 3.3 topiq works with = 5.8.
         roster = ['clip', 'saliency', 'topiq']
-        assert len(manager.group_passes_by_vram(roster, 11.7)) == 2
-        # 11.99 GiB leaves 10.69, so the whole roster still shares one pass.
-        assert len(manager.group_passes_by_vram(roster, 11.99)) == 1
+        assert len(manager.group_passes_by_vram(roster, 8.79)) == 2
+        assert len(manager.group_passes_by_vram(roster, 8.8)) == 1
 
     def test_the_16gb_roster_on_a_11_7_gib_card_plans_four_passes(self, manager):
         roster = ['qwen3_5_tagger', 'qrealign', 'clip', 'saliency', 'topiq_iaa',
                   'topiq', 'topiq_nr_face', 'liqe', 'samp_net', 'insightface']
         bins = manager.group_passes_by_vram(roster, 11.7)
         assert [set(b) for b in bins] == [
-            {'qwen3_5_tagger', 'qrealign'},
-            {'clip', 'saliency', 'topiq_iaa'},
-            {'topiq', 'topiq_nr_face', 'liqe', 'samp_net'},
-            {'insightface'},
+            {'qwen3_5_tagger'},
+            {'clip', 'topiq'},
+            {'qrealign', 'saliency', 'topiq_iaa'},
+            {'liqe', 'topiq_nr_face', 'samp_net', 'insightface'},
         ]
 
     def test_group_passes_cpu_uses_ram(self, manager, monkeypatch):

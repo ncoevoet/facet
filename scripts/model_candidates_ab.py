@@ -89,7 +89,7 @@ GIB = 1024 ** 3
 SEED = 42
 N_BOOT = 2000
 MIN_SCORED_PCT = 96               # winner rule 1
-CUDA_PASS_MARGIN_GB = 1.3         # == ModelManager._CUDA_PASS_MARGIN_GB (a test pins it)
+CUDA_PASS_MARGIN_GB = 3.0         # == ModelManager._CUDA_PASS_MARGIN_GB (a test pins it)
 ATTEMPT_MARGIN_GB = 0.5           # matrix rule: run when estimate <= capacity + margin
 CPU_RAM_BUDGET_GIB = 8.0
 LOAD_WINDOW_S = 5.0                 # one reading of the machine's load covers this long
@@ -267,11 +267,11 @@ class Candidate:
 # Estimates are planner figures (MODEL_VRAM_REQUIREMENTS / QREALIGN_LITE_*), a test pins
 # the Lite and Mini ones; every other figure is a spec estimate (the run records the real peaks).
 CANDIDATES = (
-    Candidate("qrealign_mini", ("cpu", "8gb", "12gb", "16gb"), 3.0, 5.0),
-    Candidate("qrealign_lite", ("cpu", "8gb", "12gb", "16gb"), 10.0, 18.0),
+    Candidate("qrealign_mini", ("cpu", "8gb", "12gb", "16gb"), 3.4, 5.0),
+    Candidate("qrealign_lite", ("cpu", "8gb", "12gb", "16gb"), 12.4, 18.0),
     Candidate("qwen3_5_0_8b", ("cpu", "8gb"), 2.0, 3.5),
     Candidate("qwen3_5_0_8b", ("12gb", "16gb"), 2.0, 3.5, role="faster"),
-    Candidate("qwen3_5_4b", ("12gb", "16gb"), 10.0, 8.0),
+    Candidate("qwen3_5_4b", ("12gb", "16gb"), 10.3, 8.0),
     Candidate("birefnet_hr", ("cpu", "8gb", "12gb", "16gb"), 10.5, 11.6),
     *(Candidate(unit, ("cpu",), 4.0, 7.5, role="timing") for unit in MINICPM_SLICES),
     *(Candidate(unit, ("8gb",), 4.0, 7.5) for unit in MINICPM_SLICES),
@@ -304,7 +304,7 @@ TASK_ANCHORS = {"aesthetic": ("aesthetic", "aesthetic_iaa"), "quality": ("liqe_s
 
 
 def tier_capacity(tier):
-    """Per-pass capacity in GiB: cap - 1.3 on CUDA, the 8 GiB RSS budget on CPU."""
+    """Per-pass capacity in GiB: cap - ``CUDA_PASS_MARGIN_GB`` on CUDA, the 8 GiB RSS budget on CPU."""
     if tier.device == "cpu":
         return CPU_RAM_BUDGET_GIB
     return tier.cap_gib - CUDA_PASS_MARGIN_GB

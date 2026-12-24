@@ -8,7 +8,7 @@ Supports PyIQA, Qwen2-VL, and CLIP models with automatic selection.
 import contextlib
 import logging
 import math
-from typing import Dict, List
+from typing import Callable, Dict, List, Sequence
 
 import licensing
 from models.weights import SAMP_NET_DEFAULT_PATH, pretrained_model_path
@@ -149,13 +149,11 @@ class ModelManager:
     # CUDA pass (GPU mode only; CPU mode budgets RAM through
     # ``_cpu_pass_capacity_gb``). ``detect_vram()`` reports the card's total, not
     # what is free, so this has to cover everything a pass does not declare: the
-    # CUDA context, the ONNX Runtime arena InsightFace keeps, other non-torch
-    # residue that outlives a pass (``_reclaim_freed_memory`` already returns
-    # what torch holds) and the desktop. 1.3 GiB is the whole-card plateau
-    # (desktop included) measured between passes over a ten-chunk capped run
-    # for issue #184; single boundaries reached ~1.8 GiB, which the rounded-up
-    # MODEL_VRAM_REQUIREMENTS entries absorb (that run never exceeded its cap).
-    _CUDA_PASS_MARGIN_GB = 1.3
+    # CUDA context (0.2 GiB), what unloaded models leave behind (up to 0.9: the
+    # ONNX Runtime arena of InsightFace and a torch block after TOPIQ) and
+    # 1.9 GiB for the desktop and other programs, which took 0.8 to 1.4 GiB on
+    # the PC these figures were measured on.
+    _CUDA_PASS_MARGIN_GB = 3.0
     _HOST_OS_RESERVE_GB = 1.0
     _RAM_PER_DECLARED_GB = 1.6
 
@@ -1434,33 +1432,54 @@ class ModelManager:
         from config.scoring_config import ScoringConfig
         return ScoringConfig.profile_for_vram(vram_gb)
 
-    # VRAM requirements for each model (in GB)
-    # Note: These are runtime estimates including inference memory, not just model weights
+    # VRAM each model needs when it runs alone (in GB): weights and working memory.
+    # "Measured" is the highest memory PyTorch reserved over five runs with the input that needs
+    # most (2026-12-24, RTX 4070 Ti SUPER, Windows); the entry is that plus 10 %, rounded up.
     MODEL_VRAM_REQUIREMENTS = {
-        'clip': 5,            # SigLIP 2 NaFlex SO400M (~5GB); ViT-L-14 was ~4GB
-        'clip_aesthetic': 4,  # Always uses ViT-L-14
-        'samp_net': 2,
-        'insightface': 2,
+        'clip': 3.5,          # SigLIP 2 with 128 photos at once: measured 2.04, 3.12 beside its text half
+        'clip_aesthetic': 4.3,  # ViT-L-14 with 128 photos at once: measured 3.84
+        'samp_net': 0.8,      # measured 0.69
+        'insightface': 1.0,   # measured 0.45, an ONNX Runtime arena that PyTorch cannot take back
         'qwen2_vl': 6,
         'vlm_tagger': 18,    # 16GB weights + 2GB inference
         'qwen3_vl_tagger': 7,  # 4GB weights + 3GB inference (vision token KV cache)
-        'qwen3_5_tagger': 7,     # Qwen3.5-2B: ~4GB weights + 3GB inference
-        'qwen3_5_4b_tagger': 10, # Qwen3.5-4B: ~8GB weights + 2GB inference
-        # PyIQA models (lightweight, high accuracy)
-        'topiq': 2.5,         # measured 2.41 GiB NVML / 2.19 reserved (issue #184)
-        'hyperiqa': 2,
-        'dbcnn': 2,
-        'musiq': 2,
-        'clipiqa+': 4,
-        'topiq_iaa': 2,       # Shares backbone with TOPIQ
-        'topiq_nr_face': 2,   # Shares backbone with TOPIQ
-        'liqe': 2,            # CLIP-based quality assessment
-        'qrealign': 3,        # Q-ReAlign-Mini 0.8B (no quantisation needed)
-        'qrealign_quality': 3,  # same native scorer, quality task
+        'qwen3_5_tagger': 5.3,   # Qwen3.5-2B: measured 4.79
+        'qwen3_5_4b_tagger': 10.3, # Qwen3.5-4B: measured 9.30
+        # PyIQA models (lightweight, high accuracy); square photos need most
+        'topiq': 3.5,         # measured 3.15
+        'hyperiqa': 2.2,      # measured 1.93
+        'dbcnn': 3.7,         # measured 3.31
+        'musiq': 0.8,         # measured 0.72
+        'clipiqa+': 2.1,      # measured 1.91
+        'topiq_iaa': 1.4,     # measured 1.22
+        'topiq_nr_face': 1.0, # measured 0.79
+        'liqe': 1.8,          # measured 1.63
+        'qrealign': 3.4,      # Q-ReAlign-Mini 0.8B (no quantisation needed): measured 3.06
+        'qrealign_quality': 3.4,  # same native scorer, quality task
         'faces_permissive': 1,  # YuNet + SFace + MediaPipe (small ONNX/CPU models)
         'aesthetic_v25': 2,   # Aesthetic Predictor V2.5 (SigLIP head)
         'deqa': 16,           # DeQA-Score VLM (very heavy)
-        'saliency': 3,        # BiRefNet saliency detection (weights + one image's activations, issue #184)
+        'saliency': 2.9,      # BiRefNet, one 1024 px picture at a time: measured 2.55
+    }
+
+    # The part of MODEL_VRAM_REQUIREMENTS a loaded model holds while another one of its pass runs:
+    # its weights (measured plus 10 %, rounded up). A model without an entry counts in full.
+    MODEL_VRAM_WEIGHTS = {
+        'clip': 0.9,
+        'clip_aesthetic': 1.8,
+        'samp_net': 0.2,
+        'qwen3_5_tagger': 4.6,
+        'qwen3_5_4b_tagger': 9.4,
+        'topiq': 0.2,
+        'hyperiqa': 0.2,
+        'dbcnn': 0.1,
+        'musiq': 0.2,
+        'topiq_iaa': 0.6,
+        'topiq_nr_face': 0.3,
+        'liqe': 0.7,
+        'qrealign': 1.8,
+        'qrealign_quality': 1.8,
+        'saliency': 0.5,
     }
 
     # RAM requirements for CPU-only execution (in GB)
@@ -1490,10 +1509,50 @@ class ModelManager:
     }
 
     def get_model_vram(self, model_name: str) -> float:
-        """Get VRAM requirement for a model in GB."""
+        """VRAM in GB a model needs when it runs alone."""
+        return self._vram_alone_and_held(model_name)[0]
+
+    def _vram_alone_and_held(self, model_name: str) -> tuple[float, float]:
+        """GB a model needs when it runs alone, and the part it holds while another one runs."""
         if model_name in ('qrealign', 'qrealign_quality') and self._qrealign_is_lite():
-            return self.QREALIGN_LITE_VRAM_GB
-        return self.MODEL_VRAM_REQUIREMENTS.get(model_name, 4)
+            return self.QREALIGN_LITE_VRAM_GB, self.QREALIGN_LITE_VRAM_GB
+        if model_name == 'clip' and self.get_clip_config().get('backend') != 'transformers':
+            model_name = 'clip_aesthetic'  # the same ViT-L-14
+        alone = self.MODEL_VRAM_REQUIREMENTS.get(model_name, 4)
+        return alone, self.MODEL_VRAM_WEIGHTS.get(model_name, alone)
+
+    def get_pass_vram(self, models: List[str]) -> float:
+        """VRAM in GB of a pass: the weights of all its models and the working memory of one.
+
+        Its models run one after another, and what one has freed serves the next.
+        """
+        figures = [self._vram_alone_and_held(model) for model in models]
+        return round(sum(held for _, held in figures) + max(alone - held for alone, held in figures), 2)
+
+    def split_pass(self, models: List[str]) -> List[List[str]]:
+        """The plan with the lowest peak for ``models`` that proved too much for the card in one pass."""
+        return self._pack_for_card(models, max(map(self.get_model_vram, models)))
+
+    def _pack_for_card(self, models: List[str], limit: float) -> List[List[str]]:
+        return self._pack(models, limit, self.get_pass_vram, self.get_active_profile().get('keep_loaded', ()))
+
+    @staticmethod
+    def _pack(models: List[str], limit: float, need: Callable[[List[str]], float],
+              kept: Sequence[str] = ()) -> List[List[str]]:
+        """First-fit decreasing: the largest model first, each into the first pass whose ``need`` stays in ``limit``.
+
+        A ``kept`` model goes into the last such pass, where it can stay loaded. A model over the
+        limit gets a pass of its own.
+        """
+        passes: List[List[str]] = []
+        for model in sorted(models, key=lambda model: -need([model])):
+            for group in reversed(passes) if model in kept else passes:
+                if need([*group, model]) <= limit:
+                    group.append(model)
+                    break
+            else:
+                passes.append([model])
+        return passes
 
     def get_model_ram(self, model_name: str) -> float:
         """Get RAM requirement for CPU execution in GB."""
@@ -1502,7 +1561,7 @@ class ModelManager:
         return self.MODEL_RAM_REQUIREMENTS.get(model_name, 2.0)
 
     # Q-ReAlign-Lite is 4B parameters (Mini is 0.8B): the table entries above are Mini's.
-    QREALIGN_LITE_VRAM_GB = 10
+    QREALIGN_LITE_VRAM_GB = 12.4  # measured 11.27
     QREALIGN_LITE_RAM_GB = 18.0
 
     def _qrealign_is_lite(self) -> bool:
@@ -1741,7 +1800,11 @@ class ModelManager:
         """
         Group models into passes that fit within VRAM or RAM budget.
 
-        For GPU mode (vram > 0): groups by VRAM requirements.
+        For GPU mode (vram > 0): one pass when ``get_pass_vram`` of all models fits. Otherwise the
+        plan with the lowest peak, which is the heaviest model alone, in as few passes as that
+        allows: more models per pass would raise the peak and save no time. The profile's
+        ``keep_loaded`` models go into the last pass that has room, the only one whose models can
+        stay loaded.
 
         For CPU mode (vram = 0): groups by RAM requirements, within the
         budget ``_cpu_pass_capacity_gb`` derives from the cgroup limit where
@@ -1762,45 +1825,25 @@ class ModelManager:
         Returns:
             List of model groups, each group fits in available resources
         """
-        cpu_mode = available_vram == 0.0
-        if cpu_mode:
-            from utils.system_memory import memory_limit_bytes
-            limit_bytes = memory_limit_bytes()
-            capacity = self._cpu_pass_capacity_gb(limit_bytes)
-            get_requirement = self.get_model_ram
-        else:
-            # GPU mode: VRAM-based grouping, less the CUDA overhead margin
-            limit_bytes = None
-            capacity = available_vram - self._CUDA_PASS_MARGIN_GB
-            get_requirement = self.get_model_vram
+        if available_vram > 0.0:
+            self._cpu_plan = None
+            limit = available_vram - self._CUDA_PASS_MARGIN_GB
+            if models and self.get_pass_vram(models) > limit:
+                limit = min(limit, max(map(self.get_model_vram, models)))
+            return self._pack_for_card(models, limit)
 
-        # First-fit decreasing bin-packing: sort largest first, place each
-        # model into the first bin with enough remaining capacity
-        sorted_models = sorted(models, key=get_requirement, reverse=True)
-        bins: List[List[str]] = []       # model names per bin
-        bin_usage: List[float] = []      # current usage per bin
+        from utils.system_memory import memory_limit_bytes
+        limit_bytes = memory_limit_bytes()
+        capacity = self._cpu_pass_capacity_gb(limit_bytes)
 
-        for model in sorted_models:
-            required = get_requirement(model)
-            placed = False
-            for i, usage in enumerate(bin_usage):
-                if usage + required <= capacity:
-                    bins[i].append(model)
-                    bin_usage[i] += required
-                    placed = True
-                    break
-            if not placed:
-                bins.append([model])
-                bin_usage.append(required)
+        def ram(group):
+            return sum(map(self.get_model_ram, group))
 
-        if cpu_mode:
-            for group, usage in zip(bins, bin_usage):
-                if usage > capacity:
-                    self._warn_unfittable_pass(group, usage, capacity, limit_bytes)
-
-        self._cpu_plan = bins if cpu_mode else None
-
-        return bins
+        self._cpu_plan = self._pack(models, capacity, ram)
+        for group in self._cpu_plan:
+            if ram(group) > capacity:
+                self._warn_unfittable_pass(group, ram(group), capacity, limit_bytes)
+        return self._cpu_plan
 
     def get_loaded_models(self) -> List[str]:
         """Get list of currently loaded model names."""

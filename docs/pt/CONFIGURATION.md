@@ -532,6 +532,7 @@ Seleciona quais modelos são usados por perfil de VRAM.
         "tagging_model": "qwen3.5-4b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-4B tagging (~18GB VRAM)"
       }
     },
@@ -586,7 +587,7 @@ Seleciona quais modelos são usados por perfil de VRAM.
 | `ram_cache_reserve_gb` | `4.0` (opcional, ausente do arquivo fornecido) | RAM (GB) a deixar livre ao lado de um modelo em cache sob `"auto"` |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | Modelos PyIQA a executar para este perfil (os quatro perfis executam o conjunto completo) |
 | `profiles.*.saliency_enabled` | `true` (todos os perfis) | Executa a saliência de assunto do BiRefNet para este perfil |
-| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb), `["insightface"]` (8gb); ausente em legacy e 24gb | Modelos pequenos que ficam numa placa CUDA entre blocos; `[]` desativa (veja as notas) |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb, 24gb), `["insightface"]` (8gb); ausente em legacy | Modelos pequenos que ficam numa placa CUDA entre blocos; `[]` desativa (veja as notas) |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | Modelo de embedding SigLIP 2 NaFlex (12gb/16gb/24gb) |
 | `clip.backend` | `"transformers"` | `"transformers"` (SigLIP 2 NaFlex) ou `"open_clip"` (legado) |
 | `clip.embedding_dim` | `1152` | Dimensões do embedding (1152 para SigLIP 2) |
@@ -612,7 +613,7 @@ Seleciona quais modelos são usados por perfil de VRAM.
 
 Notas:
 - **`ram_cache_reserve_gb`:** um modelo só é mantido enquanto a RAM disponível for maior que o tamanho dele mais esta reserva. Em uma GPU CUDA, esse tamanho é o dos pesos que ele ocupava na placa; em CPU e Apple MPS, é a RAM de que o modelo precisa para rodar ali. O Q-ReAlign é mantido em uma GPU CUDA; em CPU e MPS, somente no modo de licença comercial. `"always"` pula a verificação; `"never"` não coloca nada em cache. Deve ser um número >= 0, ou a varredura para na inicialização. Sob pressão de memória, o cache devolve primeiro o modelo que será necessário mais tarde (veja [Como Funcionam as Múltiplas Passagens](#como-funcionam-as-múltiplas-passagens)).
-- **`keep_loaded`:** somente CUDA. Estes modelos ficam na placa entre blocos em vez de serem carregados para cada um. Só podem ficar modelos da última passagem: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. O primeiro bloco carrega tudo como sempre e mostra de quanto cada passagem precisa. Os modelos só ficam enquanto cada passagem deixar livre ao lado deles um décimo da placa, no mínimo 1,5 GiB, e no início mais um dezesseis avos da placa. O `nvidia-smi` é consultado após cada passagem, portanto a memória usada por outros programas conta. Se faltar espaço, se o `nvidia-smi` não responder, após qualquer erro de falta de memória ou se um modelo não carregar, eles são descarregados e cada bloco volta a carregar seus modelos até o fim da varredura; o log indica o motivo uma vez. Placas com menos de 7 GB, a CPU e o Apple MPS nunca mantêm assim um modelo na placa. Uma etapa que fica sem memória ao lado deles recomeça sem eles. As pontuações são as mesmas nos dois casos.
+- **`keep_loaded`:** somente CUDA. Estes modelos ficam na placa entre blocos em vez de serem carregados para cada um. Só podem ficar modelos da última passagem: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. Quando toda a varredura é planejada como uma única passagem, ficam todos os seus modelos, o tagger também, a menos que a lista esteja vazia. O primeiro bloco carrega tudo como sempre e mostra de quanto cada passagem precisa. Os modelos só ficam enquanto cada passagem deixar livre ao lado deles um décimo da placa, no mínimo 1,5 GiB, e no início mais um dezesseis avos da placa. O `nvidia-smi` é consultado após cada passagem, portanto a memória usada por outros programas conta. Se faltar espaço, se o `nvidia-smi` não responder, após qualquer erro de falta de memória ou se um modelo não carregar, eles são descarregados e cada bloco volta a carregar seus modelos até o fim da varredura; o log indica o motivo uma vez. Nesses casos, uma varredura planejada como uma única passagem continua com várias passagens, assim como quando já falta espaço antes do primeiro carregamento; ali os modelos da lista podem ficar carregados, exceto após um erro de falta de memória ou um carregamento que falhou. Um modelo opcional que não carrega nem sozinho na placa é ignorado e não muda o plano. Placas com menos de 7 GB, a CPU e o Apple MPS nunca mantêm assim um modelo na placa. Uma etapa que fica sem memória recomeça sem os outros modelos em dois casos: em uma varredura planejada como uma única passagem e ao lado dos modelos que continuam carregados em qualquer passagem, exceto a última. As pontuações são as mesmas nos dois casos.
 - **Limiares de tag e de busca:** `tag_threshold_percent` controla o tagging (varredura, `--recompute-tags`, `tag_existing.py`). `search_threshold_percent` é o valor padrão do controle deslizante de busca de 0-50% da galeria (`search_threshold_default` em `/api/config`). O padrão `5` do SigLIP favorece a abrangência (recall): em uma amostra de 34 fotos, manteve as 21 correspondências verdadeiras e deixou passar 3 de 13 não correspondências.
 
 **Busca semântica e uma biblioteca incorporada sob um perfil diferente:** `GET /api/search` escolhe o codificador de texto e o seu `search_threshold_percent` a partir do bloco, `clip` ou `clip_legacy`, que corresponde à dimensão de embedding *armazenada*, não ao `vram_profile` ativo. Uma biblioteca incorporada com CLIP de 768 dimensões e navegada em uma máquina 16gb, portanto, busca com `clip_legacy`. Se a dimensão armazenada não corresponder a nenhum dos dois blocos, se usa o bloco do perfil ativo.
@@ -811,15 +812,14 @@ O Facet monitora o uso de recursos e ajusta da seguinte forma. `memory_limit_per
 
 Quando a VRAM permite, vários modelos rodam na mesma passagem:
 
-| VRAM | Passagem 1 | Passagem 2 | Passagem 3 | Passagem 4 |
-|---|---|---|---|---|
-| 8GB (perfil `8gb`) | CLIP | saliência + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 12GB (perfil `12gb`) | Tagger Qwen3.5 + saliência | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
-| 16GB (perfil `16gb`) | Tagger Qwen3.5 + SigLIP + TOPIQ | saliência + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 24GB (perfil `24gb`) | Tagger Qwen3.5 4B + SigLIP + saliência + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 32GB+ (perfil `24gb`) | Todos os modelos juntos (passagem única) | - | - | - |
+| VRAM | Passagem 1 | Passagem 2 | Passagem 3 |
+|---|---|---|---|
+| 8GB (perfil `8gb`) | CLIP | saliência + TOPIQ IAA + LIQE | TOPIQ NR-Face + SAMP-Net + InsightFace |
+| 12GB (perfil `12gb`) | Tagger Qwen3.5 | SigLIP + saliência + TOPIQ + TOPIQ NR-Face | TOPIQ IAA + LIQE + SAMP-Net + InsightFace |
+| 16GB (perfil `16gb`) | Todos os modelos juntos, e eles ficam carregados | - | - |
+| 24GB (perfil `24gb`) | Todos os modelos juntos, e eles ficam carregados | - | - |
 
-As linhas são os planos para placas que informam 8,0, 11,7, 15,99 e 23,99 GiB de VRAM total; 31,8 GiB ou mais planeja uma única passagem. O planejador mantém 1,3 GiB livres para o CUDA, o ONNX Runtime e o desktop. Uma placa que informa de 11,5 a menos de 14 GiB é selecionada automaticamente como `12gb` (veja [Detecção Automática de VRAM](#detecção-automática-de-vram)). As linhas não incluem o Q-ReAlign, como no padrão; [ligado](#camada-iqa-estendida-opcional), ele acrescenta um modelo ao plano.
+As linhas são os planos para placas que informam 8,0, 11,7, 15,99 e 23,99 GiB de VRAM total. Os modelos de uma passagem rodam um após o outro, portanto uma passagem precisa dos pesos de todos os seus modelos e da memória de trabalho de um só. Quando todos os modelos cabem, a varredura é uma única passagem: a partir de 10,6 GiB com o perfil `8gb`, 15,3 GiB com `16gb` e 20,1 GiB com `24gb`. Caso contrário, nenhuma passagem ocupa mais do que o modelo mais pesado precisa sozinho, com o menor número de passagens que isso permite: placas de 14 a menos de 15,3 GiB usam as passagens da linha de 12GB, e as de menos de 6,4 GiB precisam de quatro ou mais. O planejador mantém 3 GiB livres para o CUDA, o ONNX Runtime, o desktop e outros programas. Antes de uma varredura de passagem única carregar o primeiro modelo, o Facet pergunta ao `nvidia-smi` quanta memória da placa está livre. Se fosse ficar livre menos de um décimo da placa (no mínimo 1,5 GiB), ou se a memória acabar mais tarde, a varredura continua com várias passagens: três numa placa de 16GB, duas numa de 24GB. O log indica o motivo. Uma placa que informa de 11,5 a menos de 14 GiB é selecionada automaticamente como `12gb` (veja [Detecção Automática de VRAM](#detecção-automática-de-vram)). As linhas não incluem o Q-ReAlign, como no padrão; [ligado](#camada-iqa-estendida-opcional), ele acrescenta um modelo ao plano, e uma placa de 16GB precisa então de quatro passagens.
 
 ### Opções de CLI
 

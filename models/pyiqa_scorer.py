@@ -68,11 +68,10 @@ def _ensure_pyiqa():
     return pyiqa
 
 
-# Model info: name, pyiqa_id, vram_gb, lower_is_better, score_range, and the
+# Model info: name, pyiqa_id, lower_is_better, score_range, and the
 # optional 'task' (forwarded per call as task_= for multi-head metrics).
 class _PyIQARequired(TypedDict):
     pyiqa_id: str
-    vram_gb: float
     lower_better: bool
     score_range: tuple[float, float]
     description: str
@@ -86,63 +85,54 @@ class PyIQAModelInfo(_PyIQARequired, total=False):
 PYIQA_MODELS: dict[str, PyIQAModelInfo] = {
     'topiq': {
         'pyiqa_id': 'topiq_nr',
-        'vram_gb': 2,
         'lower_better': False,
         'score_range': (0, 1),  # Normalized 0-1
         'description': 'TOPIQ NR - Best accuracy, ResNet50 backbone',
     },
     'hyperiqa': {
         'pyiqa_id': 'hyperiqa',
-        'vram_gb': 2,
         'lower_better': False,
         'score_range': (0, 1),
         'description': 'HyperIQA - Very efficient, good accuracy',
     },
     'dbcnn': {
         'pyiqa_id': 'dbcnn',
-        'vram_gb': 2,
         'lower_better': False,
         'score_range': (0, 1),
         'description': 'DBCNN - Dual-branch CNN',
     },
     'musiq': {
         'pyiqa_id': 'musiq',
-        'vram_gb': 2,
         'lower_better': False,
         'score_range': (0, 100),  # MUSIQ outputs 0-100
         'description': 'MUSIQ - Multi-scale, handles any resolution',
     },
     'musiq-koniq': {
         'pyiqa_id': 'musiq-koniq',
-        'vram_gb': 2,
         'lower_better': False,
         'score_range': (0, 100),
         'description': 'MUSIQ trained on KonIQ-10k',
     },
     'clipiqa+': {
         'pyiqa_id': 'clipiqa+',
-        'vram_gb': 4,
         'lower_better': False,
         'score_range': (0, 1),
         'description': 'CLIP-IQA+ with learned prompts',
     },
     'topiq_iaa': {
         'pyiqa_id': 'topiq_iaa',
-        'vram_gb': 2,
         'lower_better': False,
         'score_range': (1, 10),  # AVA MOS scale (1-10)
         'description': 'TOPIQ IAA - AVA-trained aesthetic merit scoring',
     },
     'topiq_nr_face': {
         'pyiqa_id': 'topiq_nr-face',
-        'vram_gb': 2,
         'lower_better': False,
         'score_range': (0, 1),
         'description': 'TOPIQ NR-Face - Purpose-built face quality scoring',
     },
     'liqe': {
         'pyiqa_id': 'liqe',
-        'vram_gb': 2,
         'lower_better': False,
         'score_range': (0, 5),  # LIQE outputs 0-5 quality score
         'description': 'LIQE - Quality score + distortion type diagnosis',
@@ -617,11 +607,6 @@ class PyIQAScorer:
                 logger.error("  %s failed for %d image(s) (%s)", self.model_name, count, msg)
 
     @property
-    def vram_gb(self) -> float:
-        """Get estimated VRAM requirement in GB."""
-        return self.model_info['vram_gb']
-
-    @property
     def description(self) -> str:
         """Get model description."""
         return self.model_info['description']
@@ -630,24 +615,3 @@ class PyIQAScorer:
 def get_available_models() -> dict:
     """Get dict of available pyiqa models with their info."""
     return PYIQA_MODELS.copy()
-
-
-def select_best_model(available_vram_gb: float) -> str:
-    """Select best quality model based on available VRAM.
-
-    Args:
-        available_vram_gb: Available GPU VRAM in GB
-
-    Returns:
-        Model name to use
-    """
-    # Priority order: best accuracy first
-    priority = ['topiq', 'hyperiqa', 'dbcnn', 'musiq-koniq', 'musiq', 'clipiqa+']
-
-    for model_name in priority:
-        info = PYIQA_MODELS[model_name]
-        if info['vram_gb'] <= available_vram_gb:
-            return model_name
-
-    # Fallback to most lightweight
-    return 'topiq'

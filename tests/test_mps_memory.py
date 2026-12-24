@@ -45,6 +45,7 @@ def _make_processor(device, model_group):
     proc.restricted = True
     proc._decode_executor = None  # no scan running: the chunk decodes synchronously
     proc.on_step = None  # no scan dialog listening for step progress
+    proc.on_error = None  # nor for failures, which a one-pass CUDA plan holds back until its step ends
     proc.metrics = {
         'save_time': 0.0,
         'io_time': 0.0,

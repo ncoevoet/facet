@@ -73,7 +73,7 @@ Facet registra ogni scansione (stato, modalità, directory, contatori) e ogni er
 
 ### Modalità di elaborazione
 
-**Multi-pass (predefinita):** rileva la VRAM e carica i modelli uno alla volta. Ogni passaggio carica il proprio modello, elabora tutte le foto, poi lo scarica, così i modelli di alta qualità funzionano anche con VRAM limitata. Su una GPU CUDA con abbastanza memoria libera, i piccoli modelli come InsightFace restano caricati tra un blocco e l'altro (`keep_loaded`, vedi [CONFIGURATION.md](CONFIGURATION.md)).
+**Multi-pass (predefinita):** rileva la VRAM e carica i modelli uno alla volta. Ogni passaggio carica il proprio modello, elabora tutte le foto, poi lo scarica, così i modelli di alta qualità funzionano anche con VRAM limitata. Su una GPU CUDA con abbastanza memoria libera, i piccoli modelli come InsightFace, o tutti i modelli di una scansione a cui basta un solo passaggio, restano caricati tra un blocco e l'altro (`keep_loaded`, vedi [CONFIGURATION.md](CONFIGURATION.md)).
 
 **Single-pass (`--single-pass`):** carica tutti i modelli in una volta. Più veloce, ma richiede più VRAM.
 

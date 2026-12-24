@@ -534,6 +534,7 @@ Selects which models are used per VRAM profile.
         "tagging_model": "qwen3.5-4b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-4B tagging (~18GB VRAM)"
       }
     },
@@ -588,7 +589,7 @@ Selects which models are used per VRAM profile.
 | `ram_cache_reserve_gb` | `4.0` (optional, not in the shipped file) | RAM (GB) to leave free beside a cached model under `"auto"` |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | PyIQA models to run for this profile (all four profiles run the full set) |
 | `profiles.*.saliency_enabled` | `true` (all profiles) | Run BiRefNet subject saliency for this profile |
-| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb), `["insightface"]` (8gb); absent in legacy and 24gb | Small models that stay on a CUDA card between chunks; `[]` switches it off (see the notes) |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb, 24gb), `["insightface"]` (8gb); absent in legacy | Small models that stay on a CUDA card between chunks; `[]` switches it off (see the notes) |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | SigLIP 2 NaFlex embedding model (12gb/16gb/24gb) |
 | `clip.backend` | `"transformers"` | `"transformers"` (SigLIP 2 NaFlex) or `"open_clip"` (legacy) |
 | `clip.embedding_dim` | `1152` | Embedding dimensions (1152 for SigLIP 2) |
@@ -614,7 +615,7 @@ Selects which models are used per VRAM profile.
 
 Notes:
 - **`ram_cache_reserve_gb`:** a model is kept only while free RAM exceeds its size plus this reserve. On a CUDA GPU that size is the weights it held on the card; on CPU and Apple MPS it is the RAM the model needs to run there. Q-ReAlign is kept on a CUDA GPU; on CPU and MPS only in commercial licensing mode. `"always"` skips the check; `"never"` caches nothing. It must be a number >= 0, or the scan stops at startup. Under memory pressure the cache releases the model needed farthest in the future first (see [How Multi-Pass Works](#how-multi-pass-works)).
-- **`keep_loaded`:** CUDA only. These models stay on the card between chunks instead of being loaded for each one. Only models of the last pass can stay: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. The first chunk loads everything as usual and shows what each pass needs. The models stay only while every pass leaves a tenth of the card free beside them, at least 1.5 GiB, and a sixteenth of the card more to begin with. `nvidia-smi` is asked after every pass, so memory used by other programs counts. With too little room, without an answer from `nvidia-smi`, after any out-of-memory error or when a model does not load, they are unloaded and every chunk loads its models again for the rest of the scan; the log says why, once. Cards under 7 GB, the CPU and Apple MPS never keep a model on the card this way. A step that runs out of memory beside them starts again without them. Scores are the same either way.
+- **`keep_loaded`:** CUDA only. These models stay on the card between chunks instead of being loaded for each one. Only models of the last pass can stay: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. When the whole scan is planned as one pass, all of its models stay, the tagger too, unless the list is empty. The first chunk loads everything as usual and shows what each pass needs. The models stay only while every pass leaves a tenth of the card free beside them, at least 1.5 GiB, and a sixteenth of the card more to begin with. `nvidia-smi` is asked after every pass, so memory used by other programs counts. With too little room, without an answer from `nvidia-smi`, after any out-of-memory error or when a model does not load, they are unloaded and every chunk loads its models again for the rest of the scan; the log says why, once. A scan planned as one pass goes on with several passes in these cases, and also when there is too little room before its first load; there the listed models may stay loaded, except after an out-of-memory error or a failed load. An optional model that does not load alone on the card either is skipped and does not change the plan. Cards under 7 GB, the CPU and Apple MPS never keep a model on the card this way. A step that runs out of memory starts again without the other models in two cases: in a scan planned as one pass, and beside the kept models in any pass but the last. Scores are the same either way.
 - **Tag vs search thresholds:** `tag_threshold_percent` gates tagging (scan, `--recompute-tags`, `tag_existing.py`). `search_threshold_percent` is the default of the gallery's 0-50% search slider (`search_threshold_default` in `/api/config`). The SigLIP default `5` favours recall: on a 34-photo sample it kept all 21 true matches and let 3 of 13 non-matches through.
 
 **Semantic search and a library embedded under a different profile:** `GET /api/search` picks the text encoder and its `search_threshold_percent` from whichever of `clip` / `clip_legacy` matches the *stored* embedding dimension, not the active `vram_profile`. A library embedded with 768-dim CLIP and browsed on a 16gb box therefore searches with `clip_legacy`. If the stored dimension matches neither block, the active profile's block is used.
@@ -814,15 +815,14 @@ Facet monitors resource usage and adjusts as follows. `memory_limit_percent` is 
 
 When VRAM allows, several models run in the same pass:
 
-| VRAM | Pass 1 | Pass 2 | Pass 3 | Pass 4 |
-|---|---|---|---|---|
-| 8GB (`8gb` profile) | CLIP | saliency + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 12GB (`12gb` profile) | Qwen3.5 tagger + saliency | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
-| 16GB (`16gb` profile) | Qwen3.5 tagger + SigLIP + TOPIQ | saliency + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 24GB (`24gb` profile) | Qwen3.5 4B tagger + SigLIP + saliency + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 32GB+ (`24gb` profile) | All models together (single pass) | - | - | - |
+| VRAM | Pass 1 | Pass 2 | Pass 3 |
+|---|---|---|---|
+| 8GB (`8gb` profile) | CLIP | saliency + TOPIQ IAA + LIQE | TOPIQ NR-Face + SAMP-Net + InsightFace |
+| 12GB (`12gb` profile) | Qwen3.5 tagger | SigLIP + saliency + TOPIQ + TOPIQ NR-Face | TOPIQ IAA + LIQE + SAMP-Net + InsightFace |
+| 16GB (`16gb` profile) | All models together, and they stay loaded | - | - |
+| 24GB (`24gb` profile) | All models together, and they stay loaded | - | - |
 
-The rows are the plans for cards reporting 8.0, 11.7, 15.99 and 23.99 GiB of total VRAM; 31.8 GiB or more plans a single pass. The planner keeps 1.3 GiB free for CUDA, ONNX Runtime and the desktop. A card reporting 11.5 to under 14 GiB is selected as `12gb` automatically (see [VRAM Auto-Detection](#vram-auto-detection)). The rows leave Q-ReAlign out, as by default; [switched on](#extended-iqa-tier-optional) it adds a model to the plan.
+The rows are the plans for cards reporting 8.0, 11.7, 15.99 and 23.99 GiB of total VRAM. Models of a pass run one after another, so a pass needs the weights of all its models and the working memory of one. When all models fit, the scan is one pass: from 10.6 GiB with the `8gb` profile, 15.3 GiB with `16gb` and 20.1 GiB with `24gb`. Otherwise no pass takes more than the heaviest model needs alone, in as few passes as that allows: cards from 14 to under 15.3 GiB run the passes of the 12GB row, and cards under 6.4 GiB need four or more. The planner keeps 3 GiB free for CUDA, ONNX Runtime, the desktop and other programs. Before a one-pass scan loads its first model, Facet asks `nvidia-smi` how much card memory is free. If less than a tenth of the card (at least 1.5 GiB) would stay free, or if memory runs out later, the scan goes on with several passes: three on a 16GB card, two on a 24GB card. The log says why. A card reporting 11.5 to under 14 GiB is selected as `12gb` automatically (see [VRAM Auto-Detection](#vram-auto-detection)). The rows leave Q-ReAlign out, as by default; [switched on](#extended-iqa-tier-optional) it adds a model to the plan, and a 16GB card then needs four passes.
 
 ### CLI Options
 

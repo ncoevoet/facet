@@ -351,6 +351,18 @@ def test_qrealign_sizes_match_the_schema_and_each_has_a_budget():
     assert ModelManager.QREALIGN_LITE_RAM_GB > ModelManager.MODEL_RAM_REQUIREMENTS["qrealign"]
 
 
+@pytest.mark.parametrize("size, qrealign", [("mini", 3.4), ("lite", 12.4)])
+def test_recompute_iqa_counts_the_memory_the_scan_planner_counts(size, qrealign):
+    from types import SimpleNamespace
+
+    from processing.scorer import Facet
+
+    facet = Facet.__new__(Facet)
+    facet.config = SimpleNamespace(get_qrealign_size=lambda: size)
+    models = [name for name, _ in Facet._BASE_IQA_MODELS] + ["qrealign"]
+    assert [facet._iqa_model_vram_gb(name) for name in models] == [1.4, 1.0, 1.8, qrealign]
+
+
 def test_recompute_iqa_qrealign_gets_a_real_device(monkeypatch):
     """--recompute-iqa builds a lightweight Facet (device None); Q-ReAlign must not get None."""
     from types import SimpleNamespace

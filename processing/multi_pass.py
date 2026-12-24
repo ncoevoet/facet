@@ -282,6 +282,14 @@ def tagging_model_to_key(tagging_model, default=None):
     return entry[0] if entry else default
 
 
+def _card_gb(model_manager) -> float:
+    """The size of the card the models run on, or 0.0 when they use system RAM.
+
+    ``detect_vram`` reports a CUDA card also when ``FACET_DEVICE=cpu`` keeps the models off it.
+    """
+    return model_manager.detect_vram() if getattr(model_manager, 'device', None) == 'cuda' else 0.0
+
+
 class ChunkedMultiPassProcessor:
     """
     Orchestrates sequential model passes with image caching.
@@ -350,13 +358,17 @@ class ChunkedMultiPassProcessor:
     _vision_tag_sorter: VisionTagSorter | None = None
 
     # Models of the last pass that may stay on the card between chunks (``keep_loaded`` of the
-    # profile), empty once that is off for the scan, and whether they stay by now: the first
-    # chunk only measures. A card under KEEP_MIN_CARD_GB (6 GB cards) keeps nothing. Every pass
+    # profile, or every model of a one-pass plan), empty once that is off for the scan, and whether
+    # they stay by now: the first chunk only measures. A card under KEEP_MIN_CARD_GB (6 GB cards) keeps nothing. Every pass
     # must leave a tenth of the card and at least KEEP_MIN_FREE_BYTES free.
     KEEP_MIN_CARD_GB = 7.0
     KEEP_MIN_FREE_BYTES = 1.5 * BYTES_PER_GB
     _keep_loaded: frozenset = frozenset()
     _keeping = False
+    # The passes from the next chunk on, once all models in one pass proved too much for the card.
+    _smaller_plan: List[List[str]] | None = None
+    # Optional models of a one-pass plan that did not load alone on the card either.
+    _never_load: frozenset = frozenset()
 
     # Default pass configuration
     DEFAULT_PASSES = [
@@ -414,7 +426,7 @@ class ChunkedMultiPassProcessor:
 
         # VRAM detection and pass grouping
         _ensure_imports()
-        self.available_vram = model_manager.detect_vram()
+        self.available_vram = _card_gb(model_manager)
         self.accelerator = ModelManager.detect_accelerator()
         self.pass_groups = None
 
@@ -582,8 +594,8 @@ class ChunkedMultiPassProcessor:
         else:
             logger.info("Pass grouping (optimized for %.0fGB VRAM):", self.available_vram)
             for i, group in enumerate(self.pass_groups, 1):
-                total_vram = sum(self.model_manager.get_model_vram(m) for m in group)
-                logger.info("  Pass %d: %s [%sGB VRAM]", i, " + ".join(group), total_vram)
+                logger.info("  Pass %d: %s [%.1fGB VRAM]", i, " + ".join(group),
+                            self.model_manager.get_pass_vram(group))
 
         if len(self.pass_groups) == 1:
             logger.info("  -> Single pass (all models loaded together)")
@@ -711,12 +723,10 @@ class ChunkedMultiPassProcessor:
         if self._may_hold_extra_ram():
             self._network_reader = NetworkReadAhead(self.model_manager._available_bytes)
 
-        self._keep_loaded = self._models_to_keep_loaded() if total > self.chunk_size else frozenset()
-        self._keeping = False
-        if self._keep_loaded:
-            self._largest_peak = 0  # of any pass, counting the kept models in every one
+        if getattr(self.model_manager, 'device', None) == 'cuda':
             self._memory_errors_before = out_of_memory_errors()
-            torch.cuda.reset_peak_memory_stats()
+        self._check_room_for_one_pass()
+        self._start_plan(total > self.chunk_size)
 
         pbar = tqdm(total=total, desc="Multi-pass processing") if show_progress else None
 
@@ -767,6 +777,8 @@ class ChunkedMultiPassProcessor:
             self._ahead_gate = None
             self._keep_loaded = frozenset()
             self._keeping = False
+            self._smaller_plan = None
+            self._never_load = frozenset()
             self._pending_timeouts = {}
             self._ahead_failed = frozenset()
             self._next_paths = []
@@ -816,6 +828,8 @@ class ChunkedMultiPassProcessor:
 
         failed_stages: List[str] = []
         supplementary = self._supplementary_models()
+        if self._smaller_plan:
+            self._start_plan(bool(self._next_paths))
         self.metrics['kept_loaded_chunks'] += self._keeping
 
         # Load images into memory once. The first photos may already be decoded (the
@@ -896,11 +910,19 @@ class ChunkedMultiPassProcessor:
             # Run inference for each model in this pass
             infer_start = time.perf_counter()
             device = getattr(self.model_manager, 'device', 'cpu')
-            for model_name in list(loaded_models):
+            for model_name in model_group:
+                if model_name not in loaded_models:
+                    if not self._smaller_plan:
+                        continue  # it did not load
+                    # One pass proved too much in this chunk: its other models run one by one
+                    self._unload_group(list(loaded_models), loaded_models)
+                    loaded_models.update(self._load_pass_models([model_name], supplementary, failed_stages))
+                    if model_name not in loaded_models:
+                        continue
                 model_start = time.perf_counter()
                 self._step('analyze', model_name)
                 try:
-                    self._run_pass_with_room(group_idx, model_name, loaded_models[model_name], images, results)
+                    self._run_pass_with_room(group_idx, model_name, loaded_models, images, results)
                 except Exception as ex:
                     licensing.reraise_if_refused()
                     note_error(ex)
@@ -995,11 +1017,66 @@ class ChunkedMultiPassProcessor:
         self._reclaim_freed_memory()
 
     def _models_to_keep_loaded(self) -> frozenset:
-        """The profile's ``keep_loaded`` models that run in the last pass; none off CUDA or on a small card."""
+        """The profile's ``keep_loaded`` models that run in the last pass, or every model of a one-pass plan.
+
+        None off CUDA, on a small card or with an empty ``keep_loaded``.
+        """
         if getattr(self.model_manager, 'device', None) != 'cuda' or self.available_vram < self.KEEP_MIN_CARD_GB:
             return frozenset()
         names = self.model_manager.get_active_profile().get('keep_loaded', ())
-        return frozenset(names) & frozenset(self.pass_groups[-1])
+        last_pass = frozenset(self.pass_groups[-1])
+        return last_pass if names and len(self.pass_groups) == 1 else frozenset(names) & last_pass
+
+    def _can_split_pass(self) -> bool:
+        """Whether the plan is one CUDA pass of several models that has not been split yet."""
+        return (getattr(self.model_manager, 'device', None) == 'cuda' and not self._smaller_plan
+                and len(self.pass_groups) == 1 and len(self.pass_groups[0]) > 1)
+
+    def _split_pass(self, reason: str):
+        """Plan several passes for the rest of the scan; what is left of this chunk runs model by model."""
+        self._smaller_plan = self.model_manager.split_pass(self.pass_groups[0])
+        self._keep_nothing()
+        logger.info("%d passes instead of one for the rest of the scan: %s", len(self._smaller_plan), reason)
+
+    def _keep_nothing(self):
+        self._keep_loaded, self._keeping = frozenset(), False
+        self.metrics['least_free_card_bytes'] = None
+
+    def _start_plan(self, more_chunks: bool):
+        """Go on with the smaller plan if there is one; with ``more_chunks``, models may stay for them."""
+        if self._smaller_plan:
+            self.pass_groups, self._smaller_plan = self._smaller_plan, None
+        self._keep_loaded = self._models_to_keep_loaded() if more_chunks else frozenset()
+        self._keeping = False
+        if self._keep_loaded:
+            self._largest_peak = 0  # of any pass, counting the kept models in every one
+            torch.cuda.reset_peak_memory_stats()
+
+    def _check_room_for_one_pass(self):
+        """Split a one-pass plan before its first load when other programs hold too much of the card."""
+        if not self._can_split_pass():
+            return
+        need = self.model_manager.get_pass_vram(self.pass_groups[0]) * BYTES_PER_GB
+        shortage = self._shortage(self._usable_card_bytes(), need)
+        if shortage:
+            self._split_pass(shortage)
+
+    @staticmethod
+    def _usable_card_bytes() -> int | None:
+        """What is free on the card plus what PyTorch holds of it already, or None if it cannot be read."""
+        free = free_card_bytes()
+        return None if free is None else free + torch.cuda.memory_reserved()
+
+    def _shortage(self, usable: int | None, need: float, spare: float = 0) -> str | None:
+        """Why the models do not fit into the ``usable`` bytes of the card, or None if they do.
+
+        Beside the ``need`` a tenth of the card must stay free, at least ``KEEP_MIN_FREE_BYTES``,
+        and the ``spare``.
+        """
+        if usable is None:
+            return "nvidia-smi does not say how much card memory is free"
+        wanted = max(self.available_vram * BYTES_PER_GB / 10, self.KEEP_MIN_FREE_BYTES) + spare
+        return "too little card memory is free" if usable - need < wanted else None
 
     def _end_pass(self, group_idx: int, loaded_models: Dict[str, Any]):
         """Unload a pass group, except the ``_keep_loaded`` models while the card has room for them.
@@ -1014,39 +1091,39 @@ class ChunkedMultiPassProcessor:
         if not self._keep_loaded or (last and not self._next_paths):
             self._unload_group(model_group, loaded_models)
             return
-        free = free_card_bytes()
-        reserved = torch.cuda.memory_reserved()
+        usable = self._usable_card_bytes()
         peak = torch.cuda.max_memory_reserved()
         self._unload_group(model_group, loaded_models, self._keep_loaded if last else frozenset())
-        card = self.available_vram * BYTES_PER_GB
-        wanted = max(card / 10, self.KEEP_MIN_FREE_BYTES)
         starting = last and not self._keeping
         if starting:
             self._largest_peak += torch.cuda.memory_reserved()  # the earlier passes ran without them
-            wanted += card / 16
         self._largest_peak = max(self._largest_peak, peak)
-        if free is not None and self._keeping:
+        if usable is not None and self._keeping:
             least = self.metrics['least_free_card_bytes']
-            now = free + reserved - peak
+            now = usable - peak
             self.metrics['least_free_card_bytes'] = now if least is None else min(least, now)
         if out_of_memory_errors() > self._memory_errors_before:
-            self._stop_keeping("a step ran out of memory or a model did not load")
-        elif free is None:
-            self._stop_keeping("nvidia-smi does not say how much card memory is free")
-        elif free + reserved - self._largest_peak < wanted:
-            self._stop_keeping("too little card memory is free")
+            shortage: str | None = "a step ran out of memory or a model did not load"
+        else:
+            spare = self.available_vram * BYTES_PER_GB / 16 if starting else 0
+            shortage = self._shortage(usable, self._largest_peak, spare)
+        if shortage:
+            self._stop_keeping(shortage)
         elif starting:
             self._keeping = True
-            logger.info("Stay loaded between chunks: %s", ", ".join(sorted(self._keep_loaded)))
+            logger.info("Stay loaded between chunks: %s", ", ".join(sorted(self._keep_loaded - self._never_load)))
         torch.cuda.reset_peak_memory_stats()
 
-    def _run_pass_with_room(self, group_idx: int, model_name: str, model: Any, images: Dict, results: Dict):
-        """Run a model pass; one that runs out of memory beside kept models starts again without them.
+    def _run_pass_with_room(self, group_idx: int, model_name: str, loaded_models: Dict[str, Any],
+                            images: Dict, results: Dict):
+        """Run a model pass; one that runs out of memory beside other models starts again without them.
 
-        The kept models belong to the last pass, which has them loaded either way. A stopped run
-        leaves neither results nor reported failures behind.
+        Those are the kept models of the last pass, which has them loaded either way, or the other
+        models of a one-pass plan. A stopped run leaves neither results nor reported failures behind.
         """
-        if self._keeping and group_idx < len(self.pass_groups) - 1:
+        model = loaded_models[model_name]
+        one_pass = self._can_split_pass()
+        if one_pass or (self._keeping and group_idx < len(self.pass_groups) - 1):
             before = {path: dict(result) for path, result in results.items()}
             failures: List[tuple] = []
             on_error, self.on_error = self.on_error, lambda *failure: failures.append(failure)
@@ -1061,15 +1138,24 @@ class ChunkedMultiPassProcessor:
                 self.on_error = on_error
                 for failure in failures if on_error else ():
                     on_error(*failure)
-            self._stop_keeping(f"{model_name} ran out of memory beside the kept models")
+            if one_pass:
+                self._split_pass(f"{model_name} ran out of memory beside the other models")
+                self._unload_group([name for name in loaded_models if name != model_name], loaded_models)
+            else:
+                self._stop_keeping(f"{model_name} ran out of memory beside the kept models")
         self._run_model_pass(model_name, model, images, results)
 
     def _stop_keeping(self, reason: str):
-        """Unload the kept models; every chunk loads its models again for the rest of the scan."""
+        """Unload the kept models, for the rest of the scan if it runs in several passes.
+
+        A one-pass plan is split instead, and the profile's ``keep_loaded`` models may stay loaded
+        beside the smaller passes, except after an out-of-memory error.
+        """
         self._unload_group(sorted(self._keep_loaded), {})
-        self._keep_loaded = frozenset()
-        self._keeping = False
-        self.metrics['least_free_card_bytes'] = None
+        if self._can_split_pass():
+            self._split_pass(reason)
+            return
+        self._keep_nothing()
         logger.info("No model stays loaded between chunks for the rest of the scan: %s", reason)
 
     # ------------------------------------------------------------------
@@ -1629,27 +1715,58 @@ class ChunkedMultiPassProcessor:
         pass's ``unload_model`` collects and trims the heap, which frees
         nothing while the refcount is above zero.
 
+        In a one-pass plan, a required model that does not load beside the others
+        splits the plan (:meth:`_split_pass`); an optional one does so only if it
+        then loads alone. What the first try failed at then says nothing any more:
+        ``failed_stages`` is emptied and the caller loads every model it did not
+        get here on its own.
+
         Args:
             model_group: Model names this pass runs
             supplementary: Names whose load failure skips the model
             failed_stages: Appended with the names whose failure makes the
-                chunk retryable
+                chunk retryable; emptied before a second try
 
         Returns:
-            Dict of model name -> loaded model, in pass order.
+            Dict of model name -> loaded model, in pass order; none or only one
+            after a split.
         """
-        loaded_models = {}
+        loaded_models: Dict[str, Any] = {}
         by_model_key = 'model_load_overlapped_by_model' if beside_decode else 'model_load_by_model'
-        for model_name in model_group:
+        one_pass = self._can_split_pass()
+        unsure: List[str] = []  # optional models: is the card too full beside the others, or do they never load?
+        optional_errors = 0
+
+        def load(model_name):
+            nonlocal optional_errors
+            errors_before = out_of_memory_errors(this_thread=True) if one_pass else 0
             model_start = time.perf_counter()
             try:
                 model = self.model_manager.load_model_only(model_name)
-                if model is None and self._keeping and model_group is not self.pass_groups[-1]:
-                    self._stop_keeping(f"{model_name} did not load beside the kept models")
-                    model = self.model_manager.load_model_only(model_name)
             finally:
                 stage_timing.add_by_model(self.metrics, by_model_key, model_name,
                                           time.perf_counter() - model_start)
+            if model is None and one_pass and model_name in supplementary:
+                optional_errors += out_of_memory_errors(this_thread=True) - errors_before
+            return model
+
+        for model_name in model_group:
+            model = load(model_name)
+            if model is None and one_pass and model_name not in self._never_load:
+                beside_others = loaded_models or self._keeping
+                if model_name in supplementary:
+                    if beside_others:
+                        unsure.append(model_name)
+                        continue
+                    self._never_load |= {model_name}
+                elif beside_others:
+                    self._unload_group(model_group, loaded_models)
+                    failed_stages.clear()  # of this, the only pass: every model gets a second try
+                    self._split_pass(f"{model_name} did not load beside the other models")
+                    return {}
+            if model is None and self._keeping and model_group is not self.pass_groups[-1]:
+                self._stop_keeping(f"{model_name} did not load beside the kept models")
+                model = load(model_name)
             if model is None:
                 if model_name in supplementary:
                     logger.warning("Supplementary model '%s' failed to load, skipping.", model_name)
@@ -1660,7 +1777,19 @@ class ChunkedMultiPassProcessor:
                 failed_stages.append(model_name)
                 continue
             loaded_models[model_name] = model
-        return loaded_models
+        if unsure:
+            model = None  # else the last one loaded stays on the card
+            self._unload_group(model_group, loaded_models)
+            failed_stages.clear()
+            for model_name in unsure:
+                model = load(model_name)
+                if model is not None:
+                    self._split_pass(f"{model_name} did not load beside the other models")
+                    return {model_name: model}
+            self._never_load |= set(unsure)
+        if one_pass:  # errors of models that do not even load alone on the card say nothing about room for the others
+            self._memory_errors_before += optional_errors
+        return self._load_pass_models(model_group, supplementary, failed_stages, beside_decode) if unsure else loaded_models
 
     def _record_chunk_pass_failure(self, images: Dict, results: Dict, failed_stages: List[str]):
         """Record every image in a chunk whose required model pass failed.
@@ -2928,8 +3057,7 @@ def run_single_pass(paths: List[str], pass_name: str, scorer, model_manager) -> 
             quality_model = quality_config.get('model', 'auto')
 
             if quality_model == 'auto':
-                available_vram = model_manager.detect_vram()
-                model_name = model_manager.select_quality_model(available_vram)
+                model_name = model_manager.select_quality_model(_card_gb(model_manager))
             elif quality_model in pyiqa_models:
                 model_name = quality_model
             else:

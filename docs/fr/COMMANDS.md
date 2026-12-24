@@ -73,7 +73,7 @@ Facet enregistre chaque analyse (statut, mode, répertoires, compteurs) et chaqu
 
 ### Modes de traitement
 
-**Multi-passes (par défaut) :** détecte la VRAM et charge les modèles un par un. Chaque passe charge son modèle, traite toutes les photos, puis le décharge, de sorte que des modèles de haute qualité s'exécutent même avec une VRAM limitée. Sur un GPU CUDA avec assez de mémoire libre, les petits modèles comme InsightFace restent chargés entre les blocs (`keep_loaded`, voir [CONFIGURATION.md](CONFIGURATION.md)).
+**Multi-passes (par défaut) :** détecte la VRAM et charge les modèles un par un. Chaque passe charge son modèle, traite toutes les photos, puis le décharge, de sorte que des modèles de haute qualité s'exécutent même avec une VRAM limitée. Sur un GPU CUDA avec assez de mémoire libre, les petits modèles comme InsightFace, ou tous les modèles d'un scan qui tient en une seule passe, restent chargés entre les blocs (`keep_loaded`, voir [CONFIGURATION.md](CONFIGURATION.md)).
 
 **Passe unique (`--single-pass`) :** charge tous les modèles en même temps. Plus rapide, mais nécessite plus de VRAM.
 

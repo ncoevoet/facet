@@ -3328,6 +3328,10 @@
           "liqe"
         ],
         "saliency_enabled": true,
+        "keep_loaded": [
+          "samp_net",
+          "insightface"
+        ],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-4B tagging (~18GB VRAM)"
       }
     },

@@ -73,7 +73,7 @@ Facet zeichnet jeden Scan (Status, Modus, Verzeichnisse, Zähler) und jeden Fehl
 
 ### Verarbeitungsmodi
 
-**Multi-Pass (Standard):** erkennt den VRAM und lädt die Modelle nacheinander. Jeder Pass lädt sein Modell, verarbeitet alle Fotos und entlädt es dann, sodass hochwertige Modelle auch mit begrenztem VRAM laufen. Auf einer CUDA-GPU mit genug freiem Speicher bleiben kleine Modelle wie InsightFace zwischen den Chunks geladen (`keep_loaded`, siehe [CONFIGURATION.md](CONFIGURATION.md)).
+**Multi-Pass (Standard):** erkennt den VRAM und lädt die Modelle nacheinander. Jeder Pass lädt sein Modell, verarbeitet alle Fotos und entlädt es dann, sodass hochwertige Modelle auch mit begrenztem VRAM laufen. Auf einer CUDA-GPU mit genug freiem Speicher bleiben kleine Modelle wie InsightFace, oder alle Modelle eines Scans, der mit einem Pass auskommt, zwischen den Chunks geladen (`keep_loaded`, siehe [CONFIGURATION.md](CONFIGURATION.md)).
 
 **Single-Pass (`--single-pass`):** lädt alle Modelle gleichzeitig. Schneller, benötigt aber mehr VRAM.
 

@@ -534,6 +534,7 @@ Seleziona quali modelli vengono usati per ciascun profilo VRAM.
         "tagging_model": "qwen3.5-4b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-4B tagging (~18GB VRAM)"
       }
     },
@@ -588,7 +589,7 @@ Seleziona quali modelli vengono usati per ciascun profilo VRAM.
 | `ram_cache_reserve_gb` | `4.0` (opzionale, assente dal file fornito) | RAM (GB) da lasciare libera accanto a un modello in cache con `"auto"` |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | Modelli PyIQA da eseguire per questo profilo (tutti e quattro i profili eseguono il set completo) |
 | `profiles.*.saliency_enabled` | `true` (tutti i profili) | Esegue la saliency del soggetto BiRefNet per questo profilo |
-| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb), `["insightface"]` (8gb); assente in legacy e 24gb | Piccoli modelli che restano su una scheda CUDA tra un blocco e l'altro; `[]` lo disattiva (vedi le note) |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb, 24gb), `["insightface"]` (8gb); assente in legacy | Piccoli modelli che restano su una scheda CUDA tra un blocco e l'altro; `[]` lo disattiva (vedi le note) |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | Modello di embedding SigLIP 2 NaFlex (12gb/16gb/24gb) |
 | `clip.backend` | `"transformers"` | `"transformers"` (SigLIP 2 NaFlex) o `"open_clip"` (legacy) |
 | `clip.embedding_dim` | `1152` | Dimensioni dell'embedding (1152 per SigLIP 2) |
@@ -614,7 +615,7 @@ Seleziona quali modelli vengono usati per ciascun profilo VRAM.
 
 Note:
 - **`ram_cache_reserve_gb`:** un modello viene mantenuto solo finché la RAM libera supera la sua dimensione più questa riserva. Su una GPU CUDA questa dimensione è quella dei pesi che occupava sulla scheda; su CPU e Apple MPS è la RAM di cui il modello ha bisogno per girare lì. Q-ReAlign viene mantenuto su una GPU CUDA; su CPU e MPS solo in modalità di licenza commerciale. `"always"` salta il controllo; `"never"` non mette nulla in cache. Deve essere un numero >= 0, altrimenti la scansione si ferma all'avvio. Sotto pressione di memoria la cache rilascia per primo il modello che servirà più tardi (vedi [Come funziona il multi-passaggio](#come-funziona-il-multi-passaggio)).
-- **`keep_loaded`:** solo CUDA. Questi modelli restano sulla scheda tra un blocco e l'altro invece di essere caricati per ciascuno. Possono restare solo modelli dell'ultimo passaggio: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. Il primo blocco carica tutto come sempre e mostra di quanto ha bisogno ogni passaggio. I modelli restano solo finché ogni passaggio lascia libero accanto a loro un decimo della scheda, almeno 1,5 GiB, e all'inizio un sedicesimo della scheda in più. `nvidia-smi` viene interrogato dopo ogni passaggio, quindi la memoria usata da altri programmi conta. Se manca spazio, se `nvidia-smi` non risponde, dopo qualsiasi errore di memoria esaurita o se un modello non si carica, vengono rimossi dalla memoria e ogni blocco ricarica i propri modelli per il resto della scansione; il log ne indica il motivo una volta. Le schede sotto i 7 GB, la CPU e Apple MPS non mantengono mai così un modello sulla scheda. Un passaggio che esaurisce la memoria accanto a loro ricomincia senza di loro. I punteggi sono gli stessi in entrambi i casi.
+- **`keep_loaded`:** solo CUDA. Questi modelli restano sulla scheda tra un blocco e l'altro invece di essere caricati per ciascuno. Possono restare solo modelli dell'ultimo passaggio: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. Quando l'intera scansione è pianificata come un solo passaggio, restano tutti i suoi modelli, anche il tagger, a meno che la lista sia vuota. Il primo blocco carica tutto come sempre e mostra di quanto ha bisogno ogni passaggio. I modelli restano solo finché ogni passaggio lascia libero accanto a loro un decimo della scheda, almeno 1,5 GiB, e all'inizio un sedicesimo della scheda in più. `nvidia-smi` viene interrogato dopo ogni passaggio, quindi la memoria usata da altri programmi conta. Se manca spazio, se `nvidia-smi` non risponde, dopo qualsiasi errore di memoria esaurita o se un modello non si carica, vengono rimossi dalla memoria e ogni blocco ricarica i propri modelli per il resto della scansione; il log ne indica il motivo una volta. In questi casi una scansione pianificata come un solo passaggio continua con più passaggi, come quando lo spazio manca già prima del primo caricamento; lì i modelli della lista possono restare caricati, tranne dopo un errore di memoria esaurita o un caricamento fallito. Un modello opzionale che non si carica nemmeno da solo sulla scheda viene saltato e non cambia il piano. Le schede sotto i 7 GB, la CPU e Apple MPS non mantengono mai così un modello sulla scheda. Una fase che esaurisce la memoria ricomincia senza gli altri modelli in due casi: in una scansione pianificata come un solo passaggio, e accanto ai modelli rimasti caricati in ogni passaggio tranne l'ultimo. I punteggi sono gli stessi in entrambi i casi.
 - **Soglie dei tag e della ricerca:** `tag_threshold_percent` governa il tagging (scansione, `--recompute-tags`, `tag_existing.py`). `search_threshold_percent` è il predefinito del cursore di ricerca 0-50% della galleria (`search_threshold_default` in `/api/config`). Il predefinito SigLIP `5` favorisce il richiamo: su un campione di 34 foto ha mantenuto tutte le 21 corrispondenze vere e ha lasciato passare 3 non corrispondenze su 13.
 
 **Ricerca semantica e libreria incorporata con un profilo diverso:** `GET /api/search` sceglie l'encoder di testo e la sua `search_threshold_percent` da quello tra `clip` / `clip_legacy` che corrisponde alla dimensione di embedding *memorizzata*, non al `vram_profile` attivo. Una libreria incorporata con CLIP a 768 dimensioni e sfogliata su una macchina 16gb cerca quindi con `clip_legacy`. Se la dimensione memorizzata non corrisponde a nessuno dei due blocchi, viene usato il blocco del profilo attivo.
@@ -816,15 +817,14 @@ Facet monitora l'utilizzo delle risorse e si regola come segue. `memory_limit_pe
 
 Quando la VRAM lo consente, più modelli vengono eseguiti nello stesso passaggio:
 
-| VRAM | Passaggio 1 | Passaggio 2 | Passaggio 3 | Passaggio 4 |
-|---|---|---|---|---|
-| 8GB (profilo `8gb`) | CLIP | salienza + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 12GB (profilo `12gb`) | Tagger Qwen3.5 + salienza | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
-| 16GB (profilo `16gb`) | Tagger Qwen3.5 + SigLIP + TOPIQ | salienza + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 24GB (profilo `24gb`) | Tagger Qwen3.5 4B + SigLIP + salienza + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 32GB+ (profilo `24gb`) | Tutti i modelli insieme (single-pass) | - | - | - |
+| VRAM | Passaggio 1 | Passaggio 2 | Passaggio 3 |
+|---|---|---|---|
+| 8GB (profilo `8gb`) | CLIP | salienza + TOPIQ IAA + LIQE | TOPIQ NR-Face + SAMP-Net + InsightFace |
+| 12GB (profilo `12gb`) | Tagger Qwen3.5 | SigLIP + salienza + TOPIQ + TOPIQ NR-Face | TOPIQ IAA + LIQE + SAMP-Net + InsightFace |
+| 16GB (profilo `16gb`) | Tutti i modelli insieme, e restano caricati | - | - |
+| 24GB (profilo `24gb`) | Tutti i modelli insieme, e restano caricati | - | - |
 
-Le righe sono i piani per schede che riportano 8,0, 11,7, 15,99 e 23,99 GiB di VRAM totale; 31,8 GiB o più pianifica un singolo passaggio. Il pianificatore tiene liberi 1,3 GiB per CUDA, ONNX Runtime e il desktop. Una scheda che riporta da 11,5 a meno di 14 GiB viene selezionata automaticamente come `12gb` (vedi [Rilevamento automatico della VRAM](#rilevamento-automatico-della-vram)). Le righe non includono Q-ReAlign, come per impostazione predefinita; [se attivato](#extended-iqa-tier-optional), aggiunge un modello al piano.
+Le righe sono i piani per schede che riportano 8,0, 11,7, 15,99 e 23,99 GiB di VRAM totale. I modelli di un passaggio vengono eseguiti uno dopo l'altro, quindi un passaggio ha bisogno dei pesi di tutti i suoi modelli e della memoria di lavoro di uno solo. Quando ci stanno tutti i modelli, la scansione è un solo passaggio: da 10,6 GiB con il profilo `8gb`, 15,3 GiB con `16gb` e 20,1 GiB con `24gb`. Altrimenti nessun passaggio occupa più di quanto serve da solo al modello più pesante, con il minor numero di passaggi che questo consente: le schede da 14 a meno di 15,3 GiB usano i passaggi della riga 12GB, e quelle sotto i 6,4 GiB ne richiedono quattro o più. Il pianificatore tiene liberi 3 GiB per CUDA, ONNX Runtime, il desktop e altri programmi. Prima che una scansione in un solo passaggio carichi il suo primo modello, Facet chiede a `nvidia-smi` quanta memoria della scheda è libera. Se resterebbe libero meno di un decimo della scheda (almeno 1,5 GiB), o se la memoria si esaurisce più tardi, la scansione continua con più passaggi: tre su una scheda da 16GB, due su una da 24GB. Il log ne indica il motivo. Una scheda che riporta da 11,5 a meno di 14 GiB viene selezionata automaticamente come `12gb` (vedi [Rilevamento automatico della VRAM](#rilevamento-automatico-della-vram)). Le righe non includono Q-ReAlign, come per impostazione predefinita; [se attivato](#extended-iqa-tier-optional), aggiunge un modello al piano, e una scheda da 16GB richiede allora quattro passaggi.
 
 ### Opzioni CLI
 

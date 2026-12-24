@@ -2750,13 +2750,11 @@ class Facet:
         )
 
     def _iqa_model_vram_gb(self, model_name):
-        """VRAM budget of one recompute-iqa model: pyiqa table, or the native Q-ReAlign size."""
+        """VRAM budget of one recompute-iqa model."""
         from models.model_manager import ModelManager
-        if model_name == 'qrealign':
-            return (ModelManager.QREALIGN_LITE_VRAM_GB if self.config.get_qrealign_size() == 'lite'
-                    else ModelManager.MODEL_VRAM_REQUIREMENTS['qrealign'])
-        from models.pyiqa_scorer import PYIQA_MODELS
-        return PYIQA_MODELS[model_name]['vram_gb']
+        if model_name == 'qrealign' and self.config.get_qrealign_size() == 'lite':
+            return ModelManager.QREALIGN_LITE_VRAM_GB
+        return ModelManager.MODEL_VRAM_REQUIREMENTS[model_name]
 
     def _make_iqa_scorer(self, model_name):
         """Loaded scorer for one recompute-iqa model; Q-ReAlign is native, the rest pyiqa."""

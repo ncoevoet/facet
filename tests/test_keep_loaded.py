@@ -1,8 +1,4 @@
-"""``models.profiles.*.keep_loaded``: small models that stay on the card between two chunks.
-
-A pretend card does the arithmetic: what other programs hold, PyTorch's reserved memory and its
-peak, and InsightFace's pool, which PyTorch does not count.
-"""
+"""``models.profiles.*.keep_loaded``: small models that stay on the card between two chunks."""
 
 import json
 import logging
@@ -20,18 +16,17 @@ from PIL import Image
 
 torch = pytest.importorskip("torch")
 
-import processing.multi_pass as multi_pass  # noqa: E402
 from analyzers.face_blendshapes import BlendshapeScorer  # noqa: E402
 from config import ScoringConfig  # noqa: E402
 from config_resolve import defaults_path  # noqa: E402
 from models.model_manager import ModelManager  # noqa: E402
-from tests.test_scan_decode_overlap import GIB, _Manager, _processor, _stub_decode  # noqa: E402
+from tests._card_support import GIB, OOM, PretendCard  # noqa: E402
+from tests.test_scan_decode_overlap import _Manager, _processor, _stub_decode  # noqa: E402
 from utils.device import free_card_bytes  # noqa: E402
 from utils.prepare_ahead import (  # noqa: E402
     AheadGate, PrepareAhead, StoppedForRoom, note_error, out_of_memory_errors, stop_at_out_of_memory)
 
 MIB = 1024 ** 2
-OOM = RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
 CUDNN = RuntimeError("GET was unable to find an engine to execute this computation")
 BOTH = ("samp_net", "insightface")
 GROUPS = [["qwen3_5_tagger", "clip"], ["saliency", "samp_net", "insightface"]]
@@ -43,65 +38,21 @@ SIZES = {
 FIRST_PEAK, HELD, POOL = 7900 * MIB, 200 * MIB, 500 * MIB
 
 
-class _Model:
-    pass
-
-
-class _Card(_Manager):
+class _Card(PretendCard, _Manager):
     """The model manager and the graphics card its models are loaded on."""
 
-    def __init__(self, size=16 * GIB, others=0, keep=BOTH, reports=None, on_error=None, **kwargs):
-        self.reports, self.on_error, self.results = reports, on_error, {}
-        self.size, self.others, self.readable, self.peak, self.readings = size, others, True, 0, 0
+    def __init__(self, size=16 * GIB, others=0, keep=BOTH, on_error=None, **kwargs):
+        self.on_error, self.results = on_error, {}
+        self.insert(size, others)
         super().__init__(profile={"keep_loaded": list(keep)}, **kwargs)
 
-    def detect_vram(self):
-        if self.reports is not None:
-            return self.reports
-        return self.size / GIB if self.device == "cuda" else 0.0
-
-    def _sum(self, part):
-        return sum(SIZES[name][part] for name in self.models) * MIB
-
-    def reserved(self):
-        return self._sum(0)
-
-    def free(self):
-        return self.size - self.others - self.reserved() - self._sum(2) if self.readable else None
-
-    def work(self, name):
-        self.peak = max(self.peak, self.reserved() + SIZES[name][1] * MIB)
-
-    def reset_peak(self):
-        self.peak = self.reserved()
-
-    def load_model_only(self, name):
-        if name in self.models:
-            return self.models[name]
-        self.events.append(("load", name))
-        if name in self.fail_load:
-            return None
-        self.models[name] = _Model()
-        self.work(name)
-        return self.models[name]
-
-    def unload_model(self, name, reclaim=True):
-        if self.models.pop(name, None) is not None:
-            self.events.append(("unload", name))
+    def figures(self, name):
+        return [part * MIB for part in SIZES[name]]
 
 
 def _scan(monkeypatch, card, chunks=3, during=None, groups=GROUPS, unreadable=()):
     """Scan ``chunks`` chunks; ``during(chunk, model)`` runs while that model works on that chunk."""
-    def reading(value):
-        def read():
-            card.readings += 1
-            return value()
-        return read
-
-    monkeypatch.setattr(multi_pass, "free_card_bytes", reading(card.free))
-    for name, value in (("memory_reserved", card.reserved), ("max_memory_reserved", lambda: card.peak),
-                        ("reset_peak_memory_stats", card.reset_peak)):
-        monkeypatch.setattr(torch.cuda, name, reading(value))
+    card.connect(monkeypatch, torch.cuda)
     proc = _processor(card, groups, monkeypatch, chunk=1, on_error=card.on_error)
     decode = _stub_decode(proc)
     monkeypatch.setattr(proc, "_load_images", lambda paths, **kwargs: {
@@ -127,10 +78,6 @@ def _today(monkeypatch, **kwargs):
     return card.events
 
 
-def _loads(card, name):
-    return card.events.count(("load", name))
-
-
 def _after(card, event):
     return card.events[card.events.index(event) + 1:]
 
@@ -151,7 +98,7 @@ class TestKept:
     def test_the_listed_models_load_once_and_every_other_model_once_per_chunk(self, monkeypatch, log):
         card = _Card()
         proc = _scan(monkeypatch, card)
-        assert {name: _loads(card, name) for name in SIZES} == {
+        assert {name: card.loads(name) for name in SIZES} == {
             "qwen3_5_tagger": 3, "clip": 3, "saliency": 3, "samp_net": 1, "insightface": 1}
         assert [e[1:] for e in card.events if e[0] == "run"] == [
             (name, chunk) for chunk in range(3) for group in GROUPS for name in group]
@@ -176,13 +123,13 @@ class TestKept:
     def test_only_models_of_the_last_pass_stay(self, monkeypatch):
         card = _Card(keep=("clip", "samp_net"))
         _scan(monkeypatch, card)
-        assert _loads(card, "clip") == 3 and _loads(card, "samp_net") == 1 and _loads(card, "insightface") == 3
+        assert card.loads("clip") == 3 and card.loads("samp_net") == 1 and card.loads("insightface") == 3
 
-    def test_a_chunk_without_a_readable_photo_leaves_them_loaded_when_the_plan_is_one_pass(self, monkeypatch):
+    def test_a_chunk_without_a_readable_photo_leaves_all_models_loaded_when_the_plan_is_one_pass(self, monkeypatch):
         card = _Card()
         _scan(monkeypatch, card, chunks=5, groups=[["clip", *BOTH]], unreadable={"/p/2.jpg"})
         assert ("run", "clip", 2) not in card.events
-        assert [_loads(card, name) for name in ("clip", *BOTH)] == [5, 1, 1]
+        assert [card.loads(name) for name in ("clip", *BOTH)] == [1, 1, 1]
 
     def test_the_decode_ahead_does_not_reserve_ram_for_a_model_that_stays(self, monkeypatch):
         card = _Card()
@@ -196,30 +143,30 @@ class TestKept:
     def test_the_shipped_profiles_name_the_measured_models(self):
         profiles = json.loads(Path(defaults_path()).read_text(encoding="utf-8"))["models"]["profiles"]
         assert {name: profile.get("keep_loaded") for name, profile in profiles.items()} == {
-            "legacy": None, "8gb": ["insightface"], "12gb": list(BOTH), "16gb": list(BOTH), "24gb": None}
+            "legacy": None, "8gb": ["insightface"], **dict.fromkeys(("12gb", "16gb", "24gb"), list(BOTH))}
 
 
 class TestNothingChanges:
-    @pytest.mark.parametrize("device, reports", [("cpu", 0.0), ("mps", 0.0), ("cpu", 16.0)])
+    @pytest.mark.parametrize("device, size", [("cpu", 0), ("mps", 0), ("cpu", 16 * GIB)])
     def test_off_cuda_no_model_stays_and_neither_the_card_nor_the_driver_is_asked(
-            self, monkeypatch, device, reports, log):
+            self, monkeypatch, device, size, log):
         """The last case is ``FACET_DEVICE=cpu`` on a PC with a CUDA card."""
-        card = _Card(device=device, reports=reports)
+        card = _Card(device=device, size=size)
         _scan(monkeypatch, card)
         assert card.readings == 0 and log(STOPPED) == []
-        assert card.events == _today(monkeypatch, device=device, reports=reports)
+        assert card.events == _today(monkeypatch, device=device, size=size)
 
     @pytest.mark.parametrize("size, keeps", [(5.99, False), (7.79, True)])
     def test_a_6_gb_card_keeps_nothing_even_when_it_has_room(self, monkeypatch, size, keeps):
         groups = [["samp_net", "insightface"]]
         card = _Card(size=int(size * GIB))
         _scan(monkeypatch, card, groups=groups)
-        assert _loads(card, "insightface") == (1 if keeps else 3) and (card.readings > 0) is keeps
+        assert card.loads("insightface") == (1 if keeps else 3) and (card.readings > 0) is keeps
 
     def test_an_empty_list_switches_it_off(self, monkeypatch, log):
         card = _Card(keep=())
         proc = _scan(monkeypatch, card)
-        assert _loads(card, "insightface") == 3 and card.readings == 0
+        assert card.loads("insightface") == 3 and card.readings == 0
         assert proc.metrics["kept_loaded_chunks"] == 0 and log("Models kept on the card") == []
 
 
@@ -236,7 +183,7 @@ class TestRoom:
             self, monkeypatch, log, size, wanted, missing, loads):
         card = _Card(size=size, others=self._others(size, wanted) + missing)
         _scan(monkeypatch, card)
-        assert _loads(card, "insightface") == _loads(card, "samp_net") == loads
+        assert card.loads("insightface") == card.loads("samp_net") == loads
         assert len(log(STOPPED)) == (0 if loads == 1 else 1)
 
     def test_without_room_the_scan_runs_as_without_the_key(self, monkeypatch):
@@ -257,7 +204,7 @@ class TestRoom:
                 held.extend(ref() is not None for ref in kept)
 
         proc = _scan(monkeypatch, card, during=during)
-        assert _loads(card, "insightface") == loads
+        assert card.loads("insightface") == loads
         assert held == [not missing] * 2, "a released model is still referenced"
         assert (proc.metrics["least_free_card_bytes"] is None) is bool(missing)
         assert len(log("Least free")) == (0 if missing else 1)
@@ -273,7 +220,7 @@ class TestRoom:
             card.others = 8 * GIB if (chunk, name) == (1, "clip") else 0
 
         _scan(monkeypatch, card, chunks=5, during=during)
-        assert _loads(card, "insightface") == 5
+        assert card.loads("insightface") == 5
 
     @pytest.mark.parametrize("large_chunk", [0, 1])
     def test_the_largest_peak_of_any_chunk_must_still_fit(self, monkeypatch, log, large_chunk):
@@ -286,7 +233,7 @@ class TestRoom:
                 card.others = self._others(card.size, 16 * GIB // 10 + 1)
 
         _scan(monkeypatch, card, chunks=4, during=during)
-        assert _loads(card, "insightface") == 3
+        assert card.loads("insightface") == 3
         assert len(log(STOPPED)) == 1 and "too little card memory" in log(STOPPED)[0]
 
     @pytest.mark.parametrize("chunk, loads", [(0, 4), (1, 4), (2, 3)])
@@ -297,7 +244,7 @@ class TestRoom:
             card.readable = now < chunk
 
         _scan(monkeypatch, card, chunks=4, during=during)
-        assert _loads(card, "insightface") == loads and len(log(STOPPED)) == 1
+        assert card.loads("insightface") == loads and len(log(STOPPED)) == 1
         assert "nvidia-smi" in log(STOPPED)[0]
 
 
@@ -313,7 +260,7 @@ class TestOutOfMemory:
                 ooms.append(1) if seen_by_torch else note_error(OOM)
 
         _scan(monkeypatch, card, chunks=4, during=during)
-        assert _loads(card, "insightface") == _loads(card, "samp_net") == loads
+        assert card.loads("insightface") == card.loads("samp_net") == loads
         after = _after(card, ("run", "clip", chunk))
         between = after[:after.index(("load", "saliency"))]
         assert (("unload", "insightface") in between) is (chunk > 0)
@@ -340,7 +287,7 @@ class TestOutOfMemory:
 
         _scan(monkeypatch, card, during=during)
         assert room == [False, True] and gave_up == ([] if error else ["clip"])
-        assert card.events.count(("run", "clip", 1)) == 2 and _loads(card, "clip") == 3
+        assert card.events.count(("run", "clip", 1)) == 2 and card.loads("clip") == 3
         assert log("inference failed") == []
         assert log(STOPPED) == [STOPPED + ": clip ran out of memory beside the kept models"]
 
@@ -354,7 +301,7 @@ class TestOutOfMemory:
 
         _scan(monkeypatch, card, during=during)
         assert gave_up == ["saliency"] and card.events.count(("run", "saliency", 1)) == 1
-        assert _loads(card, "insightface") == 2
+        assert card.loads("insightface") == 2
 
     def test_a_stopped_step_leaves_neither_results_nor_reports(self, monkeypatch):
         reports, seen = [], []
@@ -478,14 +425,14 @@ class TestOutOfMemory:
         monkeypatch.setattr(proc, "_run_model_pass", run_pass)
         proc._keeping = True
         with pytest.raises(type(error)):
-            proc._run_pass_with_room(0, "clip", None, {}, {})
+            proc._run_pass_with_room(0, "clip", {"clip": None}, {}, {})
         assert reports == [("/p/1.jpg", "clip", "unreadable")] and proc.on_error is on_error
 
     def test_a_model_that_does_not_come_back_from_the_ram_cache_is_cleaned_up_first(self, monkeypatch):
         cleaned = mock.Mock()
         monkeypatch.setattr("utils.device.clear_device_cache", cleaned)
         manager = types.SimpleNamespace(
-            _cpu_cache={"saliency": _Model()}, device="cuda", _move_to_device=mock.Mock(side_effect=OOM))
+            _cpu_cache={"saliency": object()}, device="cuda", _move_to_device=mock.Mock(side_effect=OOM))
         with pytest.raises(StoppedForRoom), stop_at_out_of_memory():
             ModelManager._restore_from_cache(manager, "saliency")
         cleaned.assert_called_once_with("cuda")
@@ -549,7 +496,7 @@ class TestOutOfMemory:
         note_error(OOM)
         card = _Card()
         _scan(monkeypatch, card)
-        assert _loads(card, "insightface") == 1
+        assert card.loads("insightface") == 1
 
     def test_a_model_that_does_not_load_beside_them_is_loaded_again_without_them(self, monkeypatch, log):
         card = _Card()
@@ -567,7 +514,7 @@ class TestOutOfMemory:
         card.unload_model = unload_and_make_room
         proc = _scan(monkeypatch, card, during=during)
         assert ("run", "clip", 1) in card.events and log("failed to load") == []
-        assert _loads(card, "clip") == 4 and _loads(card, "insightface") == 3
+        assert card.loads("clip") == 4 and card.loads("insightface") == 3
         assert proc.metrics["kept_loaded_chunks"] == 1 and len(log(STOPPED)) == 1
 
 

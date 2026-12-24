@@ -80,6 +80,7 @@ def _count_error(error: BaseException) -> bool:
     global _noted_errors
     out_of_memory = _is_out_of_memory(error)
     _noted_errors += out_of_memory
+    _this_thread.noted = getattr(_this_thread, 'noted', 0) + out_of_memory
     return out_of_memory
 
 
@@ -130,9 +131,13 @@ def _torch_memory_errors() -> int:
     return sum(torch.cuda.memory_stats(gpu).get('num_ooms', 0) for gpu in range(torch.cuda.device_count()))
 
 
-def out_of_memory_errors() -> int:
-    """The noted errors plus those PyTorch raised on any GPU, whoever caught them."""
-    return _noted_errors + _torch_memory_errors()
+def out_of_memory_errors(this_thread: bool = False) -> int:
+    """The noted errors plus those PyTorch raised on any GPU, whoever caught them.
+
+    ``this_thread`` leaves out what other threads noted, such as the one that decodes the next photos.
+    """
+    noted = getattr(_this_thread, 'noted', 0) if this_thread else _noted_errors
+    return noted + _torch_memory_errors()
 
 
 class AheadGate:
