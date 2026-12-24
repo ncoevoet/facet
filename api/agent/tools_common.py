@@ -213,13 +213,27 @@ def tool_refusal(name: str, resolved: Any, settings: dict,
     return None
 
 
+def within_allowlist(name: str, resolved: Any) -> bool:
+    """False for a tool an add-on's permissions do not name; every other grant has no allowlist."""
+    return resolved.allowed_tools is None or name in resolved.allowed_tools
+
+
+def reads_photos(resolved: Any) -> bool:
+    """Whether an answer may show what the library holds: false for an add-on that may write but not read photos."""
+    return within_allowlist("get_photo", resolved)
+
+
 def tool_visible(name: str, resolved: Any, settings: dict) -> bool:
-    """Whether ``tools/list`` offers ``name``: the level, the requirement predicate, then the profile."""
+    """Whether ``tools/list`` offers ``name``: the allowlist, the level, the requirement predicate, then the profile."""
     from api.agent import tokens
+    if not within_allowlist(name, resolved):
+        return False
     if tokens.level_rank(resolved.level) < tokens.level_rank(TOOL_LEVELS[name]):
         return False
     if tool_refusal(name, resolved, settings) is not None:
         return False
+    if resolved.is_addon:
+        return True  # the profile is for small models; an add-on's list is already its own
     return settings.get("tool_profile", PROFILE_FULL) != PROFILE_CORE or name in CORE_TOOLS
 
 
@@ -228,7 +242,8 @@ def unavailable_tools(resolved: Any, settings: dict) -> frozenset[str]:
     from api.agent import tokens
     rank = tokens.level_rank(resolved.level)
     return frozenset(name for name, floor in TOOL_LEVELS.items()
-                     if tokens.level_rank(floor) <= rank and tool_refusal(name, resolved, settings) is not None)
+                     if within_allowlist(name, resolved) and tokens.level_rank(floor) <= rank
+                     and tool_refusal(name, resolved, settings) is not None)
 
 
 def hidden_tools(resolved: Any, settings: dict) -> dict:
@@ -239,7 +254,8 @@ def hidden_tools(resolved: Any, settings: dict) -> dict:
     """
     from api.agent import tokens
     rank = tokens.level_rank(resolved.level)
-    above = [name for name, floor in TOOL_LEVELS.items() if tokens.level_rank(floor) > rank]
+    above = [name for name, floor in TOOL_LEVELS.items()
+             if within_allowlist(name, resolved) and tokens.level_rank(floor) > rank]
     needs = max((tokens.effective_requirement(TOOL_LEVELS[n]) for n in above), key=tokens.level_rank, default=None)
     out: dict[str, Any] = {"count": len(above), "needs": needs}
     if above:

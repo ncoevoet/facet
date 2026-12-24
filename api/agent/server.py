@@ -347,6 +347,9 @@ def mount_agent(app: FastAPI) -> StreamableHTTPSessionManager:
         if resolved.inpage:
             # The in-page agent is inside the tab: no tab counts, no tab-routing facts.
             return {"server_version": version, "ui_tools_version": tools_version()}
+        if resolved.is_addon:
+            # An add-on never reaches a tab, so it is not told about them.
+            return {"server_version": version}
         tabs, out_of_reach = registry.reach_counts(resolved.principal, resolved.level, resolved.minted_level)
         return {"server_version": version, "tabs": tabs,
                 "out_of_reach_tabs": out_of_reach,

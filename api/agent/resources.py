@@ -131,6 +131,8 @@ def _limit(value: Any) -> tuple[Any, bool]:
 
 def list_resources(resolved: tokens.ResolvedGrant, settings: dict) -> ListResourcesResult:
     """The resources whose tools this key is offered, by the filter ``tools/list`` and ``prompts/list`` use."""
+    if resolved.is_addon:
+        return ListResourcesResult(resources=[])  # an add-on reads through its tools only
     seen = prompts.visible_tools(resolved, settings)
     return ListResourcesResult(resources=[
         Resource(uri=spec.uri, name=spec.name, description=spec.description, mime_type=MIME, _meta=UNTRUSTED_META)
@@ -141,7 +143,7 @@ async def read_resource(request: Any, uri: str, client: Optional[InternalClient]
     """Gate (bearer, rate limit, audit) like a prompt, then run the reader as the caller."""
     resolved = await prompts.authorize(request, uri)
     spec = RESOURCES.get(str(uri))
-    if spec is None or client is None:
+    if spec is None or client is None or resolved.is_addon:
         raise MCPError(INVALID_PARAMS, f"Unknown resource: {str(uri)[:64]}", data={"uri": str(uri)[:64]})
     grant = await asyncio.to_thread(tokens.verify_request, bearer_token(request.headers), request)
     settings = request.scope[SETTINGS_SCOPE_KEY]

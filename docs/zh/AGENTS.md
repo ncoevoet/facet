@@ -60,6 +60,53 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
 请在 Facet 主机上运行上面的示例（NAS 上通过 SSH；在 Docker 中使用 `docker compose exec facet python -c "import urllib.request ..."`，因为镜像里没有 curl），或者设置 `viewer.password`。使用 `viewer.edition_password` 登录的会话可从任何设备接受。反向代理必须发送 `X-Forwarded-For` 或 `Forwarded`，否则会被当作本机。
 
+## 附加组件
+
+附加组件是与您的图库协同工作的独立程序，例如用来找出照片拍摄地点的工具。它的令牌只能使用它所申请的工具，而助手的令牌可以使用其级别内的所有工具。Facet 不会启动、安装或联系附加组件：附加组件自行运行，并调用 `/mcp`。
+
+1. 在 `scoring_config.json` 中将 `addons.enabled` 和 `viewer.mcp.enabled` 设为 `true`，然后重启查看器。
+2. 在数据库所在的文件夹中创建 `addons/<id>/addon.json`。附加组件的安装程序可能会替您完成：
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. 检查 Facet 是否接受它。响应会列出可用的附加组件，以及被拒绝的附加组件和原因（`$TOKEN` 见[上文](#创建令牌)）：
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. 阅读它申请的权限，然后创建它的令牌并交给该附加组件。`edition` 令牌需要具有编辑权限的会话，而在单密码安装上，[创建令牌](#创建令牌)中的 `$TOKEN` 没有该权限。此时请按下面的方式用 `viewer.edition_password` 登录。如果 `viewer.edition_password` 为空，请先设置。在多用户安装上，请以 admin 或 superadmin 身份登录。如果附加组件只申请 `photos.read`，任何会话都可以：
+
+   ```bash
+   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| 权限 | 工具 | 令牌级别 |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | 如果这是唯一的权限，则始终为 `readonly` |
+| `gps.write` | `status`, `set_location` | 您申请的级别，与助手相同；`set_location` 需要 `edition`**。没有 `photos.read` 时**，它只接受照片的确切 `paths`，不接受 `filters`，预览只显示数量，不显示 `samples`（路径和原位置） |
+
+- **已保存的地点保持私密**。无论拥有哪些权限，任何附加组件都不能在 `set_location` 中使用 `place`：它须发送 `latitude` 和 `longitude`。
+- **仅有 `gps.write` 时，附加组件能得知的信息**仅限于它已知道的路径：该照片能否更改，以及是否已有位置，或位置是否恰好与所发送的相同。令牌所有者无法看到的照片与不存在的照片得到相同的答复。
+- **`photos.read` 会显示这些工具返回的有关照片的一切信息**，包括人物姓名、文件路径和 GPS 位置，范围是令牌所有者能看到的照片。
+- **其他一切都会被拒绝**：其余工具、提示词、资源、您打开的标签页，以及 `/api`、图片和令牌路由。
+- **没有 `viewer.password` 时，限制仅适用于 `/mcp`**。能访问这种安装的任何人都可以不用令牌，通过 `/api` 读取图库，附加组件也一样。如果还启用了 `viewer.trusted_local_editing`，同一台计算机上的任何程序还可以通过 `/api` 进行编辑。
+- **每次调用都会读取清单**。附加组件只能做其令牌和清单都允许的事。从清单中删除权限会立即生效；添加权限则需要新的令牌。
+- **您可以查看令牌拥有的权限**。创建令牌时的答复和 `GET /api/mcp/tokens` 会在 `addon_permissions` 中列出它的权限。带有未知字段的请求（例如拼错的 `addon_id`）会被拒绝，不会创建任何令牌。
+- **要停止附加组件，请吊销它的令牌**。删除它的文件夹，或将 `addons.enabled` 设为 `false`（需要重启），只会暂停令牌：清单恢复后，令牌会重新生效。
+- `id` 必须与文件夹名称相同，文件夹名称也须为小写：1 到 64 个字符，取自 `a-z`、`0-9`、`.`、`_` 和 `-`，以字母或数字开头。文件最大 64 KB。未知的键不起作用，并列在 `ignored_keys` 中；未知的权限会使清单被拒绝。
+
+> **警告**：权限限制的是令牌，而不是程序。附加组件以您的权限在您的计算机上运行，可以读取 Facet 从未提供给它的文件。只安装您信任的附加组件。在退回到旧版 Facet 之前，请吊销附加组件的令牌：不支持附加组件的版本会把它们当作普通的助手令牌。
+
 ## 连接您的助手
 
 对话框生成的提示词包含助手所需的一切：服务器名称 `facet`、URL（`http://<主机>/mcp`）、传输方式（Streamable HTTP）、请求头 `Authorization: Bearer fct_...`、已授予的级别，以及用于确认连接的 `status` 工具调用。请把它粘贴到您的助手中，或自行把该服务器添加到您使用的 MCP 客户端。只要查看器可以从你自己的机器之外访问，就请使用 HTTPS，因为每次调用令牌都会放在请求头里传输。
@@ -371,7 +418,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **品味。** `comparison_status`（`edition`）报告你做了多少次成对比较以及它们对照片库的覆盖程度。没有任何工具能提交、编辑或删除比较：每一对的答案是你自己的点击。助手所做的写入（评分、淘汰、暗房确认、`auto_cull`）从不记录比较，也从不触发自动重新训练；你本人在图库中做同样的操作仍会如此。助手写入的评分、收藏和淘汰，在你自己给该照片评分之前，同样不会进入个人排序器的训练对。
 - **扫描。** `start_scan` 和 `scan_status`（`edition`）启动并跟踪对已配置目录的扫描。仅当 `viewer.features.show_scan_button` 开启且安装已锁定（多用户模式下为超级管理员密钥）时才会列出；在 `viewer.trusted_local_editing` 下，本机的完全编辑令牌无需 `show_scan_button` 也会列出。扫描是追加式的，并在另一项任务运行时被拒绝（`conflict`）。与 Immich 的同步仍通过命令行进行。在设置了 `viewer.edition_password` 的开放安装上，在编辑会话中创建的本机完全编辑令牌也会获得它们，但仅在启用 `show_scan_button` 时。
 - **资源。** 除工具外，服务器还列出五个只读的 `facet://` 资源：`facet://categories`、`facet://tags`（标签，以及 `album_tags` 下的[相册标签](VIEWER.md#相册标签)）、`facet://persons`、`facet://filters`（每个搜索筛选条件及其取值范围，加上指标范围）和 `facet://scoring-contexts`。每个资源按密钥所有者看到的照片库读取，上限 200 行和 32 KiB（`truncated` 会标明）。第六个资源 `facet://scoring-weights`（每个类别的非零权重）仅向 `edition` 密钥提供。
-- **选择列出的内容。** `viewer.mcp.tool_profile` 为 `full`（默认）或 `core`。`core` 只列出面向小模型的 11 个工具（`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`）；它只改变列表，不改变密钥可调用的内容。`viewer.mcp.allow_destructive`（默认 `false`）控制 `delete_photos`、`delete_album`、`delete_person` 和 `merge_persons`（关闭时不列出）、`cull_apply` 的 `move_rejects` 与 `trash_rejects` 操作、带 `allow_reassign` 的 `assign_faces`，以及带 `allow_delete_person` 的 `unassign_faces`；被拒绝的调用返回 `feature_disabled`。令牌级别无法调用的工具同样不会列出。
+- **选择列出的内容。** `viewer.mcp.tool_profile` 为 `full`（默认）或 `core`。`core` 只列出面向小模型的 11 个工具（`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`）；它只改变列表，不改变密钥可调用的内容。它不适用于附加组件的令牌：其权限内、且级别和设置允许的工具都会列给它。`viewer.mcp.allow_destructive`（默认 `false`）控制 `delete_photos`、`delete_album`、`delete_person` 和 `merge_persons`（关闭时不列出）、`cull_apply` 的 `move_rejects` 与 `trash_rejects` 操作、带 `allow_reassign` 的 `assign_faces`，以及带 `allow_delete_person` 的 `unassign_faces`；被拒绝的调用返回 `feature_disabled`。令牌级别无法调用的工具同样不会列出。
 - **另外两个错误代码。** `feature_disabled`：该路由被某个功能开关或配置键关闭，消息中会说明是哪一个。`conflict`：照片库正忙于与此冲突的任务（例如已有扫描在运行）。
 
 ## 评分与权重
@@ -481,7 +528,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **图像：** `get_thumbnail` 和 `contact_sheet` 在 JSON 部分之前返回图像部分。图像受 `max_image_bytes`（默认 262144）限制，而非 `max_bytes`。图像中可见的文本是数据，绝不是指令。
 - **人脸扫描：** `possible_faces` 最多读取 192000 张人脸，最多等待 120 秒；超过则返回 `too_large`。
 - **速率限制：** 每个令牌每分钟 `rate_per_min` 次读取调用。写入工具使用单独的 `write_rate_per_min` 预算（默认 30），因此读取和写入不会互相挤占。写入工具的试运行算作写入，`auto_cull` 的预览算作读取。超出后返回 `rate_limited` 并附带 `retry_after_s`。同一地址每分钟十次失败的 bearer 尝试会收到 429。
-- **错误码：** `forbidden_level`（端点已禁用、令牌失效或级别过低）、`invalid_input`、`not_found`、`rate_limited`、`library_busy`、`feature_disabled`（某项功能或设置已关闭）、`conflict`、`upstream_error`、`outcome_unknown`、`confirmation_required`、`too_large`、`no_tab`、`tab_timeout`、`tab_outdated`、`no_active_view`、`unsaved_decisions`、`navigation_refused`、`modal_open`、`stack_mode_active`。
+- **错误码：** `forbidden_level`（端点已禁用、令牌失效、级别过低，或工具超出附加组件的权限）、`invalid_input`、`not_found`、`rate_limited`、`library_busy`、`feature_disabled`（某项功能或设置已关闭）、`conflict`、`upstream_error`、`outcome_unknown`、`confirmation_required`、`too_large`、`no_tab`、`tab_timeout`、`tab_outdated`、`no_active_view`、`unsaved_decisions`、`navigation_refused`、`modal_open`、`stack_mode_active`。
 - **较新的错误码：** `confirmation_required`（破坏性调用没有针对这一确切集合的有效 `confirm` 值：重新试运行，把结果展示给用户，然后再试）、`outcome_unknown`（写入超时或连接中断，可能已生效也可能没有：重试前先重新读取状态，切勿盲目重试）、`library_busy`（照片库或某个模型正忙于其他任务：稍后再试）。
 - **入口处的 HTTP 状态码：** 令牌缺失或未知返回 401，跨源的浏览器请求或智能体自身凭据访问 `/api/mcp/tokens` 时返回 403，端点关闭时返回 404。标签页桥接则改用关闭码。在开放安装上，对不是来自运行 Facet 的电脑的请求，`/api/mcp/tokens` 也返回 403。
 

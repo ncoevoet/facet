@@ -581,7 +581,8 @@ class TestTheTabOfAnInPageCall:
         tabs = [SimpleNamespace(tab_id="mine", route=mine, focused=False, last_active=1),
                 SimpleNamespace(tab_id="focused", route=focused, focused=True, last_active=2)]
         registry = SimpleNamespace(tabs_for=lambda *args: tabs, pick=TabRegistry.pick)
-        resolved = SimpleNamespace(principal="u", level="readonly", minted_level=None, inpage=True, caller_tab=caller)
+        resolved = SimpleNamespace(principal="u", level="readonly", minted_level=None, inpage=True, caller_tab=caller,
+                                   is_addon=False)
         return show.comparison_open(registry, resolved, None)
 
     def test_a_comparison_in_another_tab_does_not_stop_the_show(self):

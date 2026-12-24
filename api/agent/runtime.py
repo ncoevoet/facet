@@ -23,7 +23,7 @@ from api.agent import limits, nonce, tokens
 from api.agent.internal_client import err
 from api.agent.live_updates import CALL_CONTEXT
 from api.agent.tokens import bearer_token
-from api.agent.tools_common import TOOL_LEVELS, tool_refusal
+from api.agent.tools_common import TOOL_LEVELS, tool_refusal, within_allowlist
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,10 @@ def _row_count(envelope: dict) -> int:
 
 
 def level_refusal(name: str, resolved: Any, floor: Optional[str] = None) -> Optional[dict]:
-    """The ``forbidden_level`` envelope when ``resolved`` is below the tool's floor, else None."""
+    """The ``forbidden_level`` envelope when ``name`` is outside an add-on's permissions or above the grant's
+    level, else None."""
+    if not within_allowlist(name, resolved):
+        return err("forbidden_level", f"This add-on's permissions do not include {name}")
     floor = floor or TOOL_LEVELS[name]
     if tokens.level_rank(resolved.level) >= tokens.level_rank(floor):
         return None

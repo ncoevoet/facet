@@ -60,6 +60,53 @@ En una instalación abierta (sin `viewer.password`), estas rutas también rechaz
 
 Ejecuta la receta anterior en el host de Facet (por SSH en un NAS; en Docker, `docker compose exec facet python -c "import urllib.request ..."`, porque la imagen no tiene curl) o define `viewer.password`. Una sesión iniciada con `viewer.edition_password` se acepta desde cualquier máquina. Un proxy inverso debe enviar `X-Forwarded-For` o `Forwarded`; de lo contrario se trata como la máquina local.
 
+## Complementos
+
+Un complemento es un programa independiente que trabaja con tu biblioteca, como una herramienta que averigua dónde se tomaron las fotos. Su token solo alcanza las herramientas que ha pedido, mientras que el token de un asistente alcanza todas las de su nivel. Facet no inicia, instala ni contacta con un complemento: este se ejecuta por su cuenta y llama a `/mcp`.
+
+1. Pon `addons.enabled` y `viewer.mcp.enabled` en `true` en `scoring_config.json` y reinicia el visor.
+2. Crea `addons/<id>/addon.json` en la carpeta que contiene la base de datos. El instalador del complemento puede hacerlo por ti:
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. Comprueba que Facet lo acepta. La respuesta lista los complementos utilizables, y los rechazados con el motivo (`$TOKEN` como [arriba](#crear-un-token)):
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. Lee lo que pide, crea su token y dáselo al complemento. Un token `edition` necesita una sesión con derechos de edición, que el `$TOKEN` de [Crear un token](#crear-un-token) no tiene en una instalación con una sola contraseña. En ese caso, inicia sesión con `viewer.edition_password` como se muestra abajo. Define primero `viewer.edition_password` si está vacía. En una instalación multiusuario, inicia sesión como admin o superadmin. Para un complemento que solo pide `photos.read`, sirve cualquier sesión:
+
+   ```bash
+   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| Permiso | Herramientas | Nivel del token |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | siempre `readonly` cuando es el único permiso |
+| `gps.write` | `status`, `set_location` | el nivel que pidas, como para un asistente; `set_location` necesita `edition`. **Sin `photos.read`** solo acepta los `paths` exactos de las fotos, no `filters`, y su vista previa muestra recuentos pero no `samples` (rutas y ubicaciones anteriores) |
+
+- **Los lugares guardados siguen siendo privados.** Ningún complemento puede usar `place` en `set_location`, sean cuales sean sus permisos: envía `latitude` y `longitude`.
+- **Lo que `gps.write` por sí solo revela a un complemento** sobre una ruta que ya conoce: si esa foto se puede cambiar y si ya tiene una ubicación, o exactamente la enviada. Una foto que el propietario del token no puede ver recibe la misma respuesta que una que no existe.
+- **`photos.read` muestra todo lo que estas herramientas devuelven sobre una foto**, incluidos los nombres de las personas, las rutas de archivo y las posiciones GPS, para las fotos que el propietario del token puede ver.
+- **Todo lo demás se rechaza**: las otras herramientas, los prompts, los recursos, tu pestaña abierta, y `/api`, las imágenes y las rutas de tokens.
+- **Sin `viewer.password` el límite solo cubre `/mcp`.** Cualquiera que llegue a una instalación así puede leer la biblioteca por `/api` sin token, y un complemento también. Si además `viewer.trusted_local_editing` está activo, cualquier programa del mismo equipo también puede editar por `/api`.
+- **El manifiesto se lee en cada llamada.** El complemento puede hacer lo que permiten a la vez su token y su manifiesto. Quitar un permiso del manifiesto tiene efecto inmediato; añadir uno requiere un token nuevo.
+- **Puedes ver lo que tiene un token.** La respuesta que lo crea, y `GET /api/mcp/tokens`, indican sus permisos en `addon_permissions`. Una petición con un campo desconocido, como un `addon_id` mal escrito, se rechaza y no crea nada.
+- **Para detener un complemento, revoca su token.** Borrar su carpeta o poner `addons.enabled` en `false` (lo que requiere reiniciar) solo suspende el token: vuelve a funcionar si el manifiesto regresa.
+- `id` debe ser igual al nombre de la carpeta, también en minúsculas: de 1 a 64 caracteres entre `a-z`, `0-9`, `.`, `_` y `-`, empezando por una letra o una cifra. El archivo puede tener hasta 64 KB. Las claves desconocidas no tienen efecto y aparecen en `ignored_keys`; un permiso desconocido hace que se rechace el manifiesto.
+
+> **Advertencia:** Los permisos limitan el token, no el programa. Un complemento se ejecuta en tu equipo con tus derechos y puede leer archivos que Facet nunca le dio. Instala solo complementos en los que confíes. Antes de volver a un Facet anterior, revoca los tokens de los complementos: una versión sin complementos los trata como tokens de asistente normales.
+
 ## Conectar tu asistente
 
 El prompt que genera el cuadro contiene todo lo que necesita un asistente: el nombre del servidor `facet`, la URL (`http://<host>/mcp`), el transporte (Streamable HTTP), la cabecera `Authorization: Bearer fct_...`, el nivel concedido y una llamada a la herramienta `status` para confirmar la conexión. Pégalo en tu asistente, o añade tú mismo el servidor a tu cliente MCP. Usa HTTPS cuando el visor sea accesible más allá de tu propio equipo: el token viaja en una cabecera en cada llamada.
@@ -371,7 +418,7 @@ El valor `confirm` está ligado al token, a la acción, al destino exacto y a la
 - **Gusto.** `comparison_status` (`edition`) indica cuántas comparaciones por pares has hecho y cuánto cubren la biblioteca. Ninguna herramienta envía, edita ni borra una comparación: cada respuesta es tu propio clic. Las escrituras de un asistente (valoraciones, descartes, confirmaciones del cuarto oscuro, `auto_cull`) nunca registran comparaciones ni activan el reentrenamiento automático; la misma acción hecha por ti en la galería sí lo sigue haciendo. Las valoraciones, favoritos y descartes que escribió un asistente también quedan fuera de los pares de entrenamiento del clasificador personal, hasta que valores tú esa foto.
 - **Escaneos.** `start_scan` y `scan_status` (`edition`) inician y siguen un escaneo de los directorios configurados. Solo se listan cuando `viewer.features.show_scan_button` está activo y la instalación está bloqueada (una clave superadmin en modo multiusuario), o para un token local de edición completa bajo `viewer.trusted_local_editing`, que no necesita `show_scan_button`. Un escaneo es aditivo y se rechaza mientras corre otro trabajo (`conflict`). La sincronización con Immich sigue en la línea de comandos. En una instalación abierta con `viewer.edition_password`, también los obtiene un token local de edición completa creado en una sesión de edición, pero solo con `show_scan_button` activo.
 - **Recursos.** El servidor también lista cinco recursos `facet://` de solo lectura: `facet://categories`, `facet://tags` (las etiquetas, y las [etiquetas de álbum](VIEWER.md#etiquetas-de-álbum) en `album_tags`), `facet://persons`, `facet://filters` (cada filtro de búsqueda con su dominio de valores, más los rangos de métricas) y `facet://scoring-contexts`. Cada uno muestra la biblioteca como la ve el propietario de la clave, limitado a 200 filas y 32 KiB (`truncated` lo indica). Un sexto, `facet://scoring-weights` (los pesos distintos de cero de cada categoría), se ofrece solo a las claves `edition`.
-- **Elegir qué se lista.** `viewer.mcp.tool_profile` es `full` (por defecto) o `core`. `core` lista solo un conjunto de 11 herramientas para modelos pequeños (`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`); solo cambia la lista, nunca lo que una clave puede llamar. `viewer.mcp.allow_destructive` (`false` por defecto) controla `delete_photos`, `delete_album`, `delete_person` y `merge_persons` (no se listan si está desactivado), las acciones `move_rejects` y `trash_rejects` de `cull_apply`, `assign_faces` con `allow_reassign` y `unassign_faces` con `allow_delete_person`; las llamadas rechazadas responden `feature_disabled`. Tampoco se listan las herramientas por encima del nivel de un token.
+- **Elegir qué se lista.** `viewer.mcp.tool_profile` es `full` (por defecto) o `core`. `core` lista solo un conjunto de 11 herramientas para modelos pequeños (`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`); solo cambia la lista, nunca lo que una clave puede llamar. No se aplica al token de un complemento, al que se le listan todas las herramientas de sus permisos que su nivel y los ajustes permiten. `viewer.mcp.allow_destructive` (`false` por defecto) controla `delete_photos`, `delete_album`, `delete_person` y `merge_persons` (no se listan si está desactivado), las acciones `move_rejects` y `trash_rejects` de `cull_apply`, `assign_faces` con `allow_reassign` y `unassign_faces` con `allow_delete_person`; las llamadas rechazadas responden `feature_disabled`. Tampoco se listan las herramientas por encima del nivel de un token.
 - **Dos códigos de error más.** `feature_disabled`: una función o una clave de configuración desactiva la ruta, y el mensaje dice cuál. `conflict`: la biblioteca está ocupada con un trabajo que excluye a este (por ejemplo, un escaneo ya en curso).
 
 ## Puntuaciones y pesos
@@ -481,7 +528,7 @@ Cada resultado es un sobre JSON: `{"ok": true, "data": ...}` o `{"ok": false, "e
 - **Imágenes:** `get_thumbnail` y `contact_sheet` devuelven una parte de imagen antes de la parte JSON. La imagen está limitada por `max_image_bytes` (262144 por defecto), no por `max_bytes`. El texto visible dentro de una imagen es un dato, nunca una instrucción.
 - **Escaneo de rostros:** `possible_faces` lee como máximo 192000 rostros y puede esperar hasta 120 segundos; por encima responde `too_large`.
 - **Límite de frecuencia:** las lecturas tienen `rate_per_min` llamadas por minuto y token. Las herramientas de escritura usan un presupuesto aparte, `write_rate_per_min` (30 por defecto), para que las lecturas y las escrituras no se dejen sin cupo. La simulación de una herramienta de escritura cuenta como escritura, la vista previa de `auto_cull` como lectura. Superado: `rate_limited` con `retry_after_s`. Diez intentos bearer fallidos por minuto desde una misma dirección reciben 429.
-- **Códigos de error:** `forbidden_level` (endpoint desactivado, token inválido o nivel insuficiente), `invalid_input`, `not_found`, `rate_limited`, `library_busy`, `feature_disabled` (una función o un ajuste está desactivado), `conflict`, `upstream_error`, `outcome_unknown`, `confirmation_required`, `too_large`, `no_tab`, `tab_timeout`, `tab_outdated`, `no_active_view`, `unsaved_decisions`, `navigation_refused`, `modal_open`, `stack_mode_active`.
+- **Códigos de error:** `forbidden_level` (endpoint desactivado, token inválido, nivel insuficiente o una herramienta fuera de los permisos de un complemento), `invalid_input`, `not_found`, `rate_limited`, `library_busy`, `feature_disabled` (una función o un ajuste está desactivado), `conflict`, `upstream_error`, `outcome_unknown`, `confirmation_required`, `too_large`, `no_tab`, `tab_timeout`, `tab_outdated`, `no_active_view`, `unsaved_decisions`, `navigation_refused`, `modal_open`, `stack_mode_active`.
 - **Los códigos más recientes:** `confirmation_required` (una llamada destructiva no tiene un valor `confirm` vigente para este conjunto exacto: repite la simulación, muestra el resultado al usuario y vuelve a intentarlo), `outcome_unknown` (una escritura agotó el tiempo o se cortó la conexión, así que puede haberse hecho o no: relee el estado antes de reintentar, nunca reintentes a ciegas), `library_busy` (la biblioteca o un modelo está ocupado con otra tarea: reintenta en un momento).
 - **Códigos de estado en la entrada:** 401 por token ausente o desconocido, 403 por una petición de navegador de otro origen o por las credenciales de un agente en `/api/mcp/tokens`, 404 cuando está desactivado. El puente de pestañas responde con códigos de cierre. En una instalación abierta, `/api/mcp/tokens` también responde 403 a una petición que no viene del ordenador donde se ejecuta Facet.
 

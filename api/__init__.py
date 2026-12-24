@@ -718,6 +718,7 @@ def create_app() -> FastAPI:
     from api.routers.immich_diagnostics import router as immich_diagnostics_router
     from api.routers.updates import router as updates_router
     from api.routers.mcp_tokens import router as mcp_tokens_router
+    from api.routers.addons import router as addons_router
     from api.routers.ai_edits import router as ai_edits_router
 
     from api.routers.photo_refresh import router as photo_refresh_router
@@ -780,6 +781,7 @@ def create_app() -> FastAPI:
     app.include_router(immich_router)
     app.include_router(immich_diagnostics_router)
     app.include_router(mcp_tokens_router)
+    app.include_router(addons_router)
 
     # Agent (MCP) endpoint: POST /mcp. Appended here, before the SPA catch-all below.
     # An install upgraded without re-running `pip install -r requirements.txt` has no
