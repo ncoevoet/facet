@@ -60,6 +60,53 @@ Bei einer offenen Installation (ohne `viewer.password`) lehnen diese Routen auß
 
 Führen Sie das Rezept oben auf dem Facet-Host aus (per SSH auf einem NAS; unter Docker `docker compose exec facet python -c "import urllib.request ..."`, denn das Image enthält kein curl) oder setzen Sie `viewer.password`. Eine mit `viewer.edition_password` angemeldete Sitzung wird von jedem Rechner akzeptiert. Ein Reverse-Proxy muss `X-Forwarded-For` oder `Forwarded` senden, sonst wird er wie der lokale Rechner behandelt.
 
+## Add-ons
+
+Ein Add-on ist ein eigenständiges Programm, das mit Ihrer Bibliothek arbeitet, etwa ein Werkzeug, das herausfindet, wo Fotos aufgenommen wurden. Sein Token erreicht nur die Werkzeuge, um die es gebeten hat, während das Token eines Assistenten jedes Werkzeug seiner Stufe erreicht. Facet startet, installiert und kontaktiert kein Add-on: Es läuft eigenständig und ruft `/mcp` auf.
+
+1. Setzen Sie `addons.enabled` und `viewer.mcp.enabled` in `scoring_config.json` auf `true` und starten Sie den Viewer neu.
+2. Legen Sie `addons/<id>/addon.json` in dem Ordner an, der die Datenbank enthält. Das Installationsprogramm eines Add-ons kann das übernehmen:
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. Prüfen Sie, ob Facet es annimmt. Die Antwort listet die nutzbaren Add-ons auf und die abgelehnten mit dem Grund (`$TOKEN` wie [oben](#token-erstellen)):
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. Lesen Sie, was es verlangt, erstellen Sie dann sein Token und geben Sie es dem Add-on. Ein `edition`-Token braucht eine Sitzung mit Bearbeitungsrechten, die das `$TOKEN` aus [Token erstellen](#token-erstellen) bei einer Installation mit einem einzigen Passwort nicht hat. Melden Sie sich dort wie unten mit `viewer.edition_password` an. Legen Sie `viewer.edition_password` zuerst fest, falls es leer ist. Bei einer Mehrbenutzer-Installation melden Sie sich als Admin oder Superadmin an. Für ein Add-on, das nur `photos.read` verlangt, genügt jede Sitzung:
+
+   ```bash
+   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| Berechtigung | Werkzeuge | Token-Stufe |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | immer `readonly`, wenn es die einzige Berechtigung ist |
+| `gps.write` | `status`, `set_location` | die angeforderte Stufe, wie bei einem Assistenten; `set_location` braucht `edition`. **Ohne `photos.read`** nimmt es nur die genauen `paths` von Fotos an, keine `filters`, und seine Vorschau zeigt Anzahlen, aber keine `samples` (Pfade und alte Standorte) |
+
+- **Gespeicherte Orte bleiben privat.** Kein Add-on kann `place` in `set_location` verwenden, egal welche Berechtigungen es hat: Es sendet `latitude` und `longitude`.
+- **Was `gps.write` allein einem Add-on verrät** über einen Pfad, den es schon kennt: ob sich das Foto ändern lässt und ob es bereits einen Standort hat oder genau den gesendeten. Ein Foto, das der Besitzer des Tokens nicht sehen kann, erhält dieselbe Antwort wie eines, das es nicht gibt.
+- **`photos.read` zeigt alles über ein Foto, was diese Werkzeuge zurückgeben**, auch Namen von Personen, Dateipfade und GPS-Positionen, für die Fotos, die der Besitzer des Tokens sehen kann.
+- **Alles andere wird abgelehnt**: die übrigen Werkzeuge, die Prompts, die Ressourcen, Ihr offener Tab sowie `/api`, die Bilder und die Token-Routen.
+- **Ohne `viewer.password` gilt die Grenze nur für `/mcp`.** Wer eine solche Installation erreicht, kann die Bibliothek ohne Token über `/api` lesen, also auch ein Add-on. Ist zusätzlich `viewer.trusted_local_editing` aktiv, kann jedes Programm auf demselben Rechner über `/api` auch bearbeiten.
+- **Das Manifest wird bei jedem Aufruf gelesen.** Das Add-on darf, was sowohl sein Token als auch sein Manifest erlauben. Eine aus dem Manifest entfernte Berechtigung entfällt sofort; eine hinzugefügte braucht ein neues Token.
+- **Sie sehen, was ein Token darf.** Die Antwort beim Erstellen und `GET /api/mcp/tokens` nennen seine Berechtigungen in `addon_permissions`. Eine Anfrage mit einem unbekannten Feld, etwa einem falsch geschriebenen `addon_id`, wird abgelehnt und erstellt nichts.
+- **Um ein Add-on zu stoppen, widerrufen Sie sein Token.** Seinen Ordner zu löschen oder `addons.enabled` auf `false` zu setzen (mit Neustart) setzt das Token nur aus: Es funktioniert wieder, wenn das Manifest zurückkommt.
+- `id` muss dem Namen des Ordners entsprechen, auch in Kleinschreibung: 1 bis 64 Zeichen aus `a-z`, `0-9`, `.`, `_` und `-`, beginnend mit einem Buchstaben oder einer Ziffer. Die Datei darf bis zu 64 KB groß sein. Unbekannte Schlüssel haben keine Wirkung und stehen in `ignored_keys`; eine unbekannte Berechtigung führt zur Ablehnung des Manifests.
+
+> **Warnung:** Die Berechtigungen begrenzen das Token, nicht das Programm. Ein Add-on läuft mit Ihren Rechten auf Ihrem Rechner und kann Dateien lesen, die Facet ihm nie gegeben hat. Installieren Sie nur Add-ons, denen Sie vertrauen. Widerrufen Sie die Add-on-Tokens, bevor Sie zu einem älteren Facet zurückkehren: Eine Version ohne Add-ons behandelt sie wie gewöhnliche Assistenten-Tokens.
+
 ## Ihren Assistenten verbinden
 
 Der Prompt des Dialogs enthält alles, was ein Assistent braucht: den Servernamen `facet`, die URL (`http://<Host>/mcp`), den Transport (Streamable HTTP), den Header `Authorization: Bearer fct_...`, die gewährte Stufe und einen Aufruf des Werkzeugs `status` zur Bestätigung der Verbindung. Fügen Sie ihn in Ihren Assistenten ein oder tragen Sie den Server selbst in Ihren MCP-Client ein. Verwenden Sie HTTPS, sobald der Viewer über Ihren eigenen Rechner hinaus erreichbar ist: Das Token wird bei jedem Aufruf in einem Header übertragen.
@@ -371,7 +418,7 @@ Der `confirm`-Wert ist an das Token, die Aktion, das genaue Ziel und die Optione
 - **Geschmack.** `comparison_status` (`edition`) meldet, wie viele Paarvergleiche Sie gemacht haben und wie gut sie die Bibliothek abdecken. Kein Werkzeug reicht einen Vergleich ein, ändert oder löscht ihn: Die Antwort auf ein Paar ist Ihr eigener Klick. Schreibvorgänge eines Assistenten (Bewertungen, Ablehnungen, Dunkelkammer-Bestätigungen, `auto_cull`) zeichnen nie Vergleiche auf und lösen nie das automatische Nachtraining aus; dieselbe Aktion von Ihnen in der Galerie tut es weiterhin. Von einem Assistenten geschriebene Bewertungen, Favoriten und Ablehnungen bleiben außerdem aus den Trainingspaaren des persönlichen Rankers heraus, bis Sie das Foto selbst bewerten.
 - **Scans.** `start_scan` und `scan_status` (`edition`) starten und verfolgen einen Scan der konfigurierten Verzeichnisse. Sie werden nur aufgelistet, wenn `viewer.features.show_scan_button` aktiv und die Installation gesperrt ist (ein Superadmin-Schlüssel im Mehrbenutzermodus), oder für ein lokales Token mit voller Bearbeitung unter `viewer.trusted_local_editing`, das `show_scan_button` nicht braucht. Scans sind additiv und werden abgelehnt, solange ein anderer Auftrag läuft (`conflict`). Der Abgleich mit Immich bleibt auf der Kommandozeile. Auf einer offenen Installation mit `viewer.edition_password` erhält sie auch ein lokales Token mit voller Bearbeitung aus einer Bearbeitungssitzung, aber nur mit aktivem `show_scan_button`.
 - **Ressourcen.** Der Server listet außerdem fünf schreibgeschützte `facet://`-Ressourcen: `facet://categories`, `facet://tags` (die Tags sowie die [Album-Tags](VIEWER.md#album-tags) unter `album_tags`), `facet://persons`, `facet://filters` (jeder Suchfilter mit seinem Wertebereich plus die Metrikbereiche) und `facet://scoring-contexts`. Jede zeigt die Bibliothek so, wie der Besitzer des Schlüssels sie sieht, begrenzt auf 200 Zeilen und 32 KiB (`truncated` zeigt es an). Eine sechste, `facet://scoring-weights` (die Gewichte ungleich null jeder Kategorie), wird nur `edition`-Schlüsseln angeboten.
-- **Festlegen, was aufgelistet wird.** `viewer.mcp.tool_profile` ist `full` (Standard) oder `core`. `core` listet nur einen Satz von 11 Werkzeugen für kleine Modelle (`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`); das ändert nur die Liste, nie, was ein Schlüssel aufrufen darf. `viewer.mcp.allow_destructive` (Standard `false`) steuert `delete_photos`, `delete_album`, `delete_person` und `merge_persons` (deaktiviert nicht aufgelistet), die Aktionen `move_rejects` und `trash_rejects` von `cull_apply`, `assign_faces` mit `allow_reassign` und `unassign_faces` mit `allow_delete_person`; abgelehnte Aufrufe antworten `feature_disabled`. Werkzeuge über der Stufe eines Tokens werden ebenfalls nicht aufgelistet.
+- **Festlegen, was aufgelistet wird.** `viewer.mcp.tool_profile` ist `full` (Standard) oder `core`. `core` listet nur einen Satz von 11 Werkzeugen für kleine Modelle (`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`); das ändert nur die Liste, nie, was ein Schlüssel aufrufen darf. Für das Token eines Add-ons gilt es nicht: Ihm werden alle Werkzeuge seiner Berechtigungen aufgelistet, die seine Stufe und die Einstellungen erlauben. `viewer.mcp.allow_destructive` (Standard `false`) steuert `delete_photos`, `delete_album`, `delete_person` und `merge_persons` (deaktiviert nicht aufgelistet), die Aktionen `move_rejects` und `trash_rejects` von `cull_apply`, `assign_faces` mit `allow_reassign` und `unassign_faces` mit `allow_delete_person`; abgelehnte Aufrufe antworten `feature_disabled`. Werkzeuge über der Stufe eines Tokens werden ebenfalls nicht aufgelistet.
 - **Zwei weitere Fehlercodes.** `feature_disabled`: Eine Funktion oder ein Konfigurationsschlüssel schaltet die Route ab, und die Meldung sagt, was es ist. `conflict`: Die Bibliothek ist mit einem Auftrag beschäftigt, der diesen ausschließt (zum Beispiel ein bereits laufender Scan).
 
 ## Scores und Gewichte
@@ -481,7 +528,7 @@ Jedes Ergebnis ist ein JSON-Umschlag: `{"ok": true, "data": ...}` oder `{"ok": f
 - **Bilder:** `get_thumbnail` und `contact_sheet` liefern einen Bildteil vor dem JSON-Teil. Das Bild wird durch `max_image_bytes` (Standard 262144) begrenzt, nicht durch `max_bytes`. Text, der in einem Bild sichtbar ist, sind Daten, nie eine Anweisung.
 - **Gesichtsscan:** `possible_faces` liest höchstens 192000 Gesichter und wartet bis zu 120 Sekunden; darüber antwortet es `too_large`.
 - **Ratenlimit:** Lesezugriffe erhalten `rate_per_min` Aufrufe pro Minute und Token. Schreibwerkzeuge verbrauchen ein getrenntes Budget `write_rate_per_min` (Standard 30), damit Lese- und Schreibzugriffe einander nicht aushungern. Der Probelauf eines Schreibwerkzeugs zählt als Schreibzugriff, eine `auto_cull`-Vorschau als Lesezugriff. Darüber hinaus: `rate_limited` mit `retry_after_s`. Zehn fehlgeschlagene Bearer-Versuche pro Minute von einer Adresse beantwortet der Server mit 429.
-- **Fehlercodes:** `forbidden_level` (Endpunkt deaktiviert, ungültiges Token oder zu niedrige Stufe), `invalid_input`, `not_found`, `rate_limited`, `library_busy`, `feature_disabled` (eine Funktion oder Einstellung ist ausgeschaltet), `conflict`, `upstream_error`, `outcome_unknown`, `confirmation_required`, `too_large`, `no_tab`, `tab_timeout`, `tab_outdated`, `no_active_view`, `unsaved_decisions`, `navigation_refused`, `modal_open`, `stack_mode_active`.
+- **Fehlercodes:** `forbidden_level` (Endpunkt deaktiviert, ungültiges Token, zu niedrige Stufe oder ein Werkzeug außerhalb der Berechtigungen eines Add-ons), `invalid_input`, `not_found`, `rate_limited`, `library_busy`, `feature_disabled` (eine Funktion oder Einstellung ist ausgeschaltet), `conflict`, `upstream_error`, `outcome_unknown`, `confirmation_required`, `too_large`, `no_tab`, `tab_timeout`, `tab_outdated`, `no_active_view`, `unsaved_decisions`, `navigation_refused`, `modal_open`, `stack_mode_active`.
 - **Die neueren Codes:** `confirmation_required` (ein destruktiver Aufruf hat keinen gültigen `confirm`-Wert für genau diese Menge: erneut einen Probelauf machen, dem Benutzer das Ergebnis zeigen, dann wiederholen), `outcome_unknown` (ein Schreibvorgang hat das Zeitlimit überschritten oder die Verbindung brach ab, er kann also erfolgt sein oder nicht: vor einer Wiederholung den Zustand neu lesen, nie blind wiederholen), `library_busy` (die Bibliothek oder ein Modell ist mit einem anderen Job beschäftigt: gleich noch einmal versuchen).
 - **HTTP-Codes am Eingang:** 401 bei fehlendem oder unbekanntem Token, 403 bei Browser-Anfragen einer anderen Origin oder bei den eigenen Zugangsdaten eines Agenten auf `/api/mcp/tokens`, 404 bei deaktiviertem Endpunkt. Die Tab-Brücke antwortet stattdessen mit Close-Codes. Auf einer offenen Installation antwortet `/api/mcp/tokens` außerdem mit 403 auf eine Anfrage, die nicht vom Rechner stammt, auf dem Facet läuft.
 

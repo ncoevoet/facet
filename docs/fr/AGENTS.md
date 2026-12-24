@@ -60,6 +60,53 @@ Sur une installation ouverte (sans `viewer.password`), ces routes refusent aussi
 
 Exécutez la recette ci-dessus sur l'hôte Facet (en SSH sur un NAS ; sous Docker, `docker compose exec facet python -c "import urllib.request ..."`, car l'image n'a pas curl) ou définissez `viewer.password`. Une session ouverte avec `viewer.edition_password` est acceptée depuis n'importe quelle machine. Un proxy inverse doit envoyer `X-Forwarded-For` ou `Forwarded`, sinon il est traité comme la machine locale.
 
+## Modules complémentaires
+
+Un module complémentaire est un programme à part qui travaille avec votre bibliothèque, par exemple un outil qui retrouve où les photos ont été prises. Son jeton n'atteint que les outils qu'il a demandés, alors que celui d'un assistant atteint tous les outils de son niveau. Facet ne démarre, n'installe et ne contacte aucun module : celui-ci s'exécute de lui-même et appelle `/mcp`.
+
+1. Mettez `addons.enabled` et `viewer.mcp.enabled` à `true` dans `scoring_config.json`, puis redémarrez la visionneuse.
+2. Créez `addons/<id>/addon.json` dans le dossier qui contient la base de données. L'installateur du module peut le faire pour vous :
+
+   ```json
+   {
+     "id": "my-addon",
+     "name": "My add-on",
+     "version": "1.0.0",
+     "facet_api": 1,
+     "permissions": ["photos.read", "gps.write"]
+   }
+   ```
+
+3. Vérifiez que Facet l'accepte. La réponse liste les modules utilisables, et les refusés avec la raison (`$TOKEN` comme [ci-dessus](#créer-un-jeton)) :
+
+   ```bash
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
+   ```
+
+4. Lisez ce qu'il demande, puis créez son jeton et donnez-le au module. Un jeton `edition` exige une session avec les droits d'édition, que le `$TOKEN` de [Créer un jeton](#créer-un-jeton) n'a pas sur une installation à mot de passe unique. Dans ce cas, connectez-vous avec `viewer.edition_password` comme ci-dessous. Définissez d'abord `viewer.edition_password` s'il est vide. Sur une installation multi-utilisateurs, connectez-vous en tant qu'admin ou superadmin. Pour un module qui ne demande que `photos.read`, n'importe quelle session convient :
+
+   ```bash
+   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
+   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
+   ```
+
+| Autorisation | Outils | Niveau du jeton |
+|---|---|---|
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | toujours `readonly` quand c'est la seule autorisation |
+| `gps.write` | `status`, `set_location` | le niveau que vous demandez, comme pour un assistant ; `set_location` exige `edition`. **Sans `photos.read`**, il n'accepte que les `paths` exacts des photos, pas de `filters`, et son aperçu montre des nombres mais pas de `samples` (chemins et anciennes positions) |
+
+- **Les lieux enregistrés restent privés.** Aucun module ne peut utiliser `place` dans `set_location`, quelles que soient ses autorisations : il envoie `latitude` et `longitude`.
+- **Ce que `gps.write` seul apprend à un module** sur un chemin qu'il connaît déjà : si la photo peut être modifiée, et si elle a déjà une position, ou exactement celle envoyée. Une photo que le propriétaire du jeton ne peut pas voir reçoit la même réponse qu'une photo qui n'existe pas.
+- **`photos.read` montre tout ce que ces outils renvoient sur une photo**, y compris les noms des personnes, les chemins des fichiers et les positions GPS, pour les photos que le propriétaire du jeton peut voir.
+- **Tout le reste est refusé** : les autres outils, les invites, les ressources, votre onglet ouvert, ainsi que `/api`, les images et les routes des jetons.
+- **Sans `viewer.password`, la limite ne couvre que `/mcp`.** Quiconque atteint une telle installation peut lire la bibliothèque par `/api` sans jeton, et un module aussi. Si `viewer.trusted_local_editing` est également actif, tout programme du même ordinateur peut aussi modifier par `/api`.
+- **Le manifeste est lu à chaque appel.** Le module peut faire ce que permettent à la fois son jeton et son manifeste. Retirer une autorisation du manifeste prend effet aussitôt ; en ajouter une demande un nouveau jeton.
+- **Vous voyez ce que détient un jeton.** La réponse qui le crée, et `GET /api/mcp/tokens`, nomment ses permissions dans `addon_permissions`. Une requête avec un champ inconnu, par exemple un `addon_id` mal orthographié, est refusée et ne crée rien.
+- **Pour arrêter un module, révoquez son jeton.** Supprimer son dossier, ou mettre `addons.enabled` à `false` (ce qui demande un redémarrage), ne fait que suspendre le jeton : il fonctionne de nouveau si le manifeste revient.
+- `id` doit être égal au nom du dossier, en minuscules lui aussi : 1 à 64 caractères parmi `a-z`, `0-9`, `.`, `_` et `-`, en commençant par une lettre ou un chiffre. Le fichier peut faire jusqu'à 64 Ko. Les clés inconnues sont sans effet et listées dans `ignored_keys` ; une autorisation inconnue fait refuser le manifeste.
+
+> **Avertissement :** Les autorisations limitent le jeton, pas le programme. Un module s'exécute sur votre ordinateur avec vos droits et peut lire des fichiers que Facet ne lui a jamais donnés. N'installez que des modules de confiance. Avant de revenir à un Facet plus ancien, révoquez les jetons des modules : une version sans modules les traite comme des jetons d'assistant ordinaires.
+
 ## Connecter votre assistant
 
 L'invite de la boîte contient tout ce dont un assistant a besoin : le nom du serveur `facet`, l'URL (`http://<hôte>/mcp`), le transport (Streamable HTTP), l'en-tête `Authorization: Bearer fct_...`, le niveau accordé et un appel à l'outil `status` pour confirmer la connexion. Collez-la dans votre assistant, ou ajoutez vous-même ce serveur à votre client MCP. Utilisez HTTPS dès que la visionneuse est accessible au-delà de votre machine : le jeton transite dans un en-tête à chaque appel.
@@ -371,7 +418,7 @@ La valeur `confirm` est liée au jeton, à l'action, à la cible exacte et aux o
 - **Goût.** `comparison_status` (`edition`) indique combien de comparaisons par paires vous avez faites et dans quelle mesure elles couvrent la bibliothèque. Aucun outil ne soumet, ne modifie ni ne supprime de comparaison : la réponse à une paire est votre propre clic. Les écritures d'un assistant (notes, rejets, confirmations de la chambre noire, `auto_cull`) n'enregistrent jamais de comparaison et n'arment jamais le réentraînement automatique ; la même action faite par vous dans la galerie le fait toujours. Les notes, favoris et rejets qu'un assistant a écrits sont aussi exclus des paires d'entraînement du classeur personnel, jusqu'à ce que vous notiez vous-même cette photo.
 - **Scans.** `start_scan` et `scan_status` (`edition`) lancent et suivent un scan des répertoires configurés. Ils ne sont listés que si `viewer.features.show_scan_button` est actif et que l'installation est verrouillée (une clé superadmin en mode multi-utilisateur), ou pour un jeton local d'édition complète sous `viewer.trusted_local_editing`, qui n'a pas besoin de `show_scan_button`. Un scan est additif et refusé tant qu'une autre tâche tourne (`conflict`). La synchronisation avec Immich reste en ligne de commande. Sur une installation ouverte avec `viewer.edition_password`, un jeton local d'édition complète créé dans une session d'édition les obtient aussi, mais seulement avec `show_scan_button` actif.
 - **Ressources.** Le serveur liste aussi cinq ressources `facet://` en lecture seule : `facet://categories`, `facet://tags` (les tags, et les [tags d'album](VIEWER.md#tags-dalbum) sous `album_tags`), `facet://persons`, `facet://filters` (chaque filtre de recherche avec son domaine de valeurs, plus les plages de métriques) et `facet://scoring-contexts`. Chacune est lue comme le propriétaire de la clé voit la bibliothèque, limitée à 200 lignes et 32 Kio (`truncated` l'indique). Une sixième, `facet://scoring-weights` (les poids non nuls de chaque catégorie), n'est proposée qu'aux clés `edition`.
-- **Choisir ce qui est listé.** `viewer.mcp.tool_profile` vaut `full` (par défaut) ou `core`. `core` ne liste qu'un ensemble de 11 outils pour les petits modèles (`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`) ; cela ne change que la liste, jamais ce qu'une clé peut appeler. `viewer.mcp.allow_destructive` (`false` par défaut) conditionne `delete_photos`, `delete_album`, `delete_person` et `merge_persons` (non listés si désactivé), les actions `move_rejects` et `trash_rejects` de `cull_apply`, `assign_faces` avec `allow_reassign` et `unassign_faces` avec `allow_delete_person` ; un appel refusé répond `feature_disabled`. Les outils au-dessus du niveau d'un jeton ne sont pas listés non plus.
+- **Choisir ce qui est listé.** `viewer.mcp.tool_profile` vaut `full` (par défaut) ou `core`. `core` ne liste qu'un ensemble de 11 outils pour les petits modèles (`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`) ; cela ne change que la liste, jamais ce qu'une clé peut appeler. Il ne s'applique pas au jeton d'un module, qui voit dans la liste tous les outils de ses permissions que son niveau et les réglages autorisent. `viewer.mcp.allow_destructive` (`false` par défaut) conditionne `delete_photos`, `delete_album`, `delete_person` et `merge_persons` (non listés si désactivé), les actions `move_rejects` et `trash_rejects` de `cull_apply`, `assign_faces` avec `allow_reassign` et `unassign_faces` avec `allow_delete_person` ; un appel refusé répond `feature_disabled`. Les outils au-dessus du niveau d'un jeton ne sont pas listés non plus.
 - **Deux codes d'erreur de plus.** `feature_disabled` : une fonction ou une clé de configuration désactive la route, et le message dit laquelle. `conflict` : la bibliothèque est occupée par une tâche incompatible avec celle-ci (par exemple un scan déjà en cours).
 
 ## Scores et pondérations
@@ -481,7 +528,7 @@ Chaque résultat est une enveloppe JSON : `{"ok": true, "data": ...}` ou `{"ok"
 - **Images :** `get_thumbnail` et `contact_sheet` renvoient une partie image avant la partie JSON. L'image est plafonnée par `max_image_bytes` (262144 par défaut), pas par `max_bytes`. Le texte visible dans une image est une donnée, jamais une instruction.
 - **Analyse de visages :** `possible_faces` lit au plus 192000 visages et peut attendre jusqu'à 120 secondes ; au-delà, il répond `too_large`.
 - **Limite de débit :** la lecture dispose de `rate_per_min` appels par minute et par jeton. Les outils d'écriture puisent dans un budget distinct, `write_rate_per_min` (30 par défaut), si bien que lectures et écritures ne s'affament pas mutuellement. La simulation d'un outil d'écriture compte comme une écriture, l'aperçu d'`auto_cull` comme une lecture. Au-delà : `rate_limited` avec `retry_after_s`. Dix échecs d'authentification par minute depuis une même adresse déclenchent un 429.
-- **Codes d'erreur :** `forbidden_level` (point d'accès désactivé, jeton invalide ou niveau insuffisant), `invalid_input`, `not_found`, `rate_limited`, `library_busy`, `feature_disabled` (une fonction ou un réglage est désactivé), `conflict`, `upstream_error`, `outcome_unknown`, `confirmation_required`, `too_large`, `no_tab`, `tab_timeout`, `tab_outdated`, `no_active_view`, `unsaved_decisions`, `navigation_refused`, `modal_open`, `stack_mode_active`.
+- **Codes d'erreur :** `forbidden_level` (point d'accès désactivé, jeton invalide, niveau insuffisant, ou outil hors des permissions d'un module), `invalid_input`, `not_found`, `rate_limited`, `library_busy`, `feature_disabled` (une fonction ou un réglage est désactivé), `conflict`, `upstream_error`, `outcome_unknown`, `confirmation_required`, `too_large`, `no_tab`, `tab_timeout`, `tab_outdated`, `no_active_view`, `unsaved_decisions`, `navigation_refused`, `modal_open`, `stack_mode_active`.
 - **Les codes récents :** `confirmation_required` (un appel destructif n'a pas de valeur `confirm` valide pour cet ensemble exact : refaites une simulation, montrez le résultat à l'utilisateur, puis réessayez), `outcome_unknown` (une écriture a expiré ou la connexion a été coupée, elle a donc pu avoir lieu ou non : relisez l'état avant de réessayer, ne réessayez jamais à l'aveugle), `library_busy` (la bibliothèque ou un modèle est occupé par une autre tâche : réessayez dans un instant).
 - **Codes HTTP à l'entrée :** 401 pour un jeton absent ou inconnu, 403 pour une requête de navigateur d'une autre origine ou pour les identifiants d'un agent sur `/api/mcp/tokens`, 404 quand le point d'accès est désactivé. Le pont d'onglet répond par des codes de fermeture. Sur une installation ouverte, `/api/mcp/tokens` répond aussi 403 à une requête qui ne vient pas de l'ordinateur qui exécute Facet.
 

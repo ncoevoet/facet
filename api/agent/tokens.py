@@ -23,17 +23,23 @@ are revocable, and they are bound to the credentials of their owner at mint time
 ``min(token.level, live level)``. The internal JWT is minted fresh with CURRENT
 generation claims, so without this comparison a rotated password would silently
 re-bless an old token.
+
+A token minted for an add-on (``addon_id``, ``api.addons``) also stops at the tools its permissions
+name: ``resolve`` re-reads the manifest and carries the allowlist on the grant, and a token whose
+add-on is switched off, removed or no longer valid is refused until the add-on is back; revoke it to end it.
 """
 
 import hashlib
+import json
 import secrets
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Collection, Optional
 
+from api.addons import tools_for
 from api.auth import (
     EDITION_PASSWORD_KEY, CurrentUser, VIEWER_PASSWORD_KEY, _is_open_install, _trusted_local_editing_enabled,
     ACCOUNT_GENERATION_CLAIM, account_generation, password_generation, request_is_local_for, trusted_local_for,
@@ -53,7 +59,8 @@ LEGACY_PRINCIPAL = "_legacy"
 GENERATION_LENGTH = 16
 
 PUBLIC_COLUMNS = ("id", "user_id", "name", "token_prefix", "level", "created_at",
-                  "last_used_at", "revoked", "revoked_at")
+                  "last_used_at", "revoked", "revoked_at", "addon_id",
+                  "addon_permissions")
 
 _last_touched: dict[int, float] = {}
 _touch_lock = threading.Lock()
@@ -136,7 +143,10 @@ def snapshot(principal: str) -> tuple[str, str]:
 
 
 def _public(row: sqlite3.Row) -> dict:
-    return {column: row[column] for column in PUBLIC_COLUMNS}
+    public = {column: row[column] for column in PUBLIC_COLUMNS}
+    if public["addon_permissions"] is not None:
+        public["addon_permissions"] = json.loads(public["addon_permissions"])
+    return public
 
 
 def bearer_token(headers: Any) -> Optional[str]:
@@ -154,13 +164,15 @@ class TokenLimitReached(Exception):
 
 @retry_on_locked()
 def mint(principal: str, name: str, level: str, minted_level: str = "readonly",
-         max_live: Optional[int] = None) -> tuple[dict, str]:
+         max_live: Optional[int] = None, *, addon_id: Optional[str] = None,
+         addon_permissions: Collection[str] = ()) -> tuple[dict, str]:
     """Create a token; return ``(public row, plaintext)``. The plaintext is never stored.
 
     ``minted_level`` is the level of the minting session; single-password routing caps a
     token's tab reach with it. ``max_live`` is enforced inside the INSERT (the count and the
     insert are one statement under the write lock), so concurrent mints cannot overshoot it;
-    :class:`TokenLimitReached` when it is already held.
+    :class:`TokenLimitReached` when it is already held. ``addon_id`` makes it an add-on's token,
+    held to the tools of ``addon_permissions``.
     """
     plaintext = TOKEN_PREFIX + secrets.token_urlsafe(32)
     user_gen, edition_gen = snapshot(principal)
@@ -168,10 +180,12 @@ def mint(principal: str, name: str, level: str, minted_level: str = "readonly",
     with get_db() as conn:
         cursor = conn.execute(
             "INSERT INTO mcp_tokens (user_id, name, token_prefix, token_hash, level, user_gen, "
-            "edition_gen, created_at, minted_level) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? "
+            "edition_gen, created_at, minted_level, addon_id, addon_permissions) "
+            "SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? "
             "WHERE ? < 0 OR (SELECT COUNT(*) FROM mcp_tokens WHERE user_id = ? AND revoked = 0) < ?",
             (principal, name, plaintext[:DISPLAY_PREFIX_LENGTH], _hash(plaintext), level,
-             user_gen, edition_gen, _now_iso(), minted_level, cap, principal, cap))
+             user_gen, edition_gen, _now_iso(), minted_level, addon_id,
+             None if addon_id is None else json.dumps(sorted(set(addon_permissions))), cap, principal, cap))
         if cursor.rowcount == 0:
             conn.rollback()
             raise TokenLimitReached(principal)
@@ -192,12 +206,13 @@ def verify(plaintext: Optional[str]) -> Optional["TokenGrant"]:
         return None
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id, user_id, name, level, user_gen, edition_gen, minted_level FROM mcp_tokens "
-            "WHERE token_hash = ? AND revoked = 0", (_hash(plaintext),)).fetchone()
+            "SELECT id, user_id, name, level, user_gen, edition_gen, minted_level, addon_id, addon_permissions "
+            "FROM mcp_tokens WHERE token_hash = ? AND revoked = 0", (_hash(plaintext),)).fetchone()
     if row is None:
         return None
     return TokenGrant(row["id"], row["user_id"], row["name"], row["level"],
-                      row["user_gen"], row["edition_gen"], row["minted_level"] or row["level"])
+                      row["user_gen"], row["edition_gen"], row["minted_level"] or row["level"],
+                      addon_id=row["addon_id"], addon_permissions=tuple(json.loads(row["addon_permissions"] or "[]")))
 
 
 def verify_request(plaintext: Optional[str], request: Any) -> Optional["TokenGrant"]:
@@ -267,6 +282,12 @@ class ResolvedGrant:
     local_edition: bool = False
     # The bridge id of the tab an in-page call came from: the only tab such a call may read.
     caller_tab: Optional[str] = None
+    # An add-on's token: the only tools it may see or call. None for every other grant, which has no allowlist.
+    allowed_tools: Optional[frozenset[str]] = None
+
+    @property
+    def is_addon(self) -> bool:
+        return self.allowed_tools is not None
 
     def jwt_claims(self) -> Optional[dict]:
         """Claims for the 60-second internal JWT, or None on an open install.
@@ -414,6 +435,9 @@ class TokenGrant:
     local: bool = False
     # ... and ``viewer.trusted_local_editing`` was on for it. Both default False: fail closed.
     trusted_local: bool = False
+    # Set for an add-on's token: whose it is, and the permissions it was minted with.
+    addon_id: Optional[str] = None
+    addon_permissions: tuple[str, ...] = ()
 
     @property
     def rate_key(self) -> int:
@@ -433,6 +457,13 @@ class TokenGrant:
 
     def resolve(self) -> Optional[ResolvedGrant]:
         """Effective grant against the live config, or None when the token is dead."""
+        resolved = self._resolve_owner()
+        if resolved is None or self.addon_id is None:
+            return resolved
+        allowed = tools_for(self.addon_id, self.addon_permissions)
+        return None if allowed is None else replace(resolved, allowed_tools=allowed)
+
+    def _resolve_owner(self) -> Optional[ResolvedGrant]:
         mode = install_mode()
         if mode == "unreadable":
             return None
