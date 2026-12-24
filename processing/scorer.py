@@ -47,6 +47,7 @@ from processing.progress import emit_progress
 from processing.edited_photos import shows_another_picture
 from processing.scan_state import filter_unscanned_paths
 from utils.cpu_limit import usable_cores
+from utils.exiftool_process import run_exiftool_once
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
 from utils.pil_preprocessing import keep_channels_last
@@ -2913,16 +2914,13 @@ class Facet:
             note_error(e)
 
         # 2. Fallback to subprocess ExifTool (Best for CR3/RAW)
-        import subprocess
         try:
             from exiftool import WITHOUT_XMP_DATE_ARGS, parse_exif_data, without_facet_date
 
             def read(*extra_args):
-                result = subprocess.run(
-                    ['exiftool', '-j', '-n', *extra_args, str(image_path)],
-                    capture_output=True, text=True, check=True, timeout=30
-                )
-                return json.loads(result.stdout)[0]
+                result = run_exiftool_once('exiftool', ['-j', '-n', *extra_args], [str(image_path)], timeout=30)
+                result.check_returncode()
+                return json.loads(result.stdout.decode('utf-8', errors='replace'))[0]
             raw_data = without_facet_date(read(), lambda: read(*WITHOUT_XMP_DATE_ARGS))
             exif_data.update(parse_exif_data(raw_data or {}))
 

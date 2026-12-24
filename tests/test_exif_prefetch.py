@@ -335,7 +335,7 @@ class TestExiftoolLayer:
         def killed_child(*args, **kwargs):
             calls.append(args)
             stop.set()                       # Ctrl-C: the child dies with a nonzero exit, no exception
-            return subprocess.CompletedProcess(args, 1, stdout="", stderr="")
+            return subprocess.CompletedProcess(args, 1, stdout=b"", stderr=b"")
 
         with mock.patch.object(exiftool_batch.subprocess, "run", side_effect=killed_child):
             result = self._batch().get_metadata_batch(
@@ -348,7 +348,7 @@ class TestExiftoolLayer:
 
         def failing(*args, **kwargs):
             calls.append(args)
-            return subprocess.CompletedProcess(args, 1, stdout="", stderr="")
+            return subprocess.CompletedProcess(args, 1, stdout=b"", stderr=b"")
 
         with mock.patch.object(exiftool_batch.subprocess, "run", side_effect=failing):
             self._batch().get_metadata_batch([f"/p/{i}.jpg" for i in range(150)], chunk_size=100)

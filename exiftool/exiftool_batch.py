@@ -9,11 +9,13 @@ import atexit
 import json
 import logging
 import math
+import re
 import subprocess
 import threading
 
 from int_affinity import storable_int
 from utils.capture_dates import format_capture_date, is_same_walltime, parse_capture_date
+from utils.exiftool_process import fits_argument_line, run_exiftool_once
 from utils.path_cache import cached_resolve
 from utils.prepare_ahead import note_error
 
@@ -23,6 +25,14 @@ STAY_OPEN_TIMEOUT_SECONDS = 30
 
 # Reads every tag but the XMP DateTimeOriginal, which is where an embed puts a corrected time.
 WITHOUT_XMP_DATE_ARGS = ('--XMP-exif:DateTimeOriginal',)
+
+# ExifTool prints these letters of a file name as ``?``, which can be the name of another photo.
+_NOT_PRINTED_RE = re.compile('[\ud800-\udfff\ufffe\uffff]')
+
+
+def _first_key_wins(pairs):
+    """Keeps ExifTool's own ``SourceFile``: a photo can hold a tag of that name, printed after it."""
+    return dict(reversed(pairs))
 
 
 class ExifToolBatch:
@@ -97,15 +107,18 @@ class ExifToolBatch:
             extra_args: Further exiftool arguments for this read
 
         Returns:
-            Dict with EXIF fields, or empty dict on failure
+            Dict with EXIF fields, or empty dict on failure and for a file name the
+            persistent process cannot take (see ``fits_argument_line``)
         """
-        if self.process is None:
+        if self.process is None or not fits_argument_line(str(image_path)):
             return {}
 
         with self._lock:
             timer = threading.Timer(STAY_OPEN_TIMEOUT_SECONDS, self._kill_process)
             try:
-                self.process.stdin.write('\n'.join(('-j', '-n', *extra_args, str(image_path), '-execute')) + '\n')
+                # ExifTool before 13.01 reads a name on Windows as UTF-8 only when told so.
+                self.process.stdin.write('\n'.join((
+                    '-charset', 'filename=UTF8', '-j', '-n', *extra_args, str(image_path), '-execute')) + '\n')
                 self.process.stdin.flush()
                 timer.start()
 
@@ -157,7 +170,8 @@ class ExifToolBatch:
             extra_args: Further exiftool arguments for these reads
 
         Returns:
-            Dict mapping path -> EXIF dict
+            Dict mapping path -> EXIF dict, without the photos ExifTool cannot read and
+            those whose name it cannot print back (see ``_NOT_PRINTED_RE``)
         """
         if not image_paths:
             return {}
@@ -166,7 +180,7 @@ class ExifToolBatch:
             return stop_event is not None and stop_event.is_set()
 
         results = {}
-        paths_list = [str(p) for p in image_paths]
+        paths_list = [path for path in map(str, image_paths) if not _NOT_PRINTED_RE.search(path)]
         total_chunks = (len(paths_list) + chunk_size - 1) // chunk_size
         success_chunks = 0
         failed_chunks = 0
@@ -186,19 +200,13 @@ class ExifToolBatch:
                 current_timeout = timeout_per_chunk if attempt == 0 else timeout_per_chunk * 2
                 try:
                     # Run exiftool as a subprocess for this chunk
-                    result = subprocess.run(
-                        ['exiftool', '-j', '-n', *extra_args] + chunk,
-                        capture_output=True,
-                        text=True,
-                        encoding='utf-8',
-                        errors='replace',
-                        timeout=current_timeout
-                    )
+                    result = run_exiftool_once('exiftool', ['-j', '-n', *extra_args], chunk, timeout=current_timeout)
+                    stdout = result.stdout.decode('utf-8', errors='replace')
 
                     # Exit 1 means some files in the chunk could not be read; exiftool
                     # still prints JSON for the rest, with an 'Error' item per bad file.
-                    if result.returncode in (0, 1) and result.stdout.strip():
-                        data = json.loads(result.stdout)
+                    if result.returncode in (0, 1) and stdout.strip():
+                        data = json.loads(stdout, object_pairs_hook=_first_key_wins)
                         for item in data:
                             source = item.get('SourceFile')
                             if source and 'Error' not in item:
