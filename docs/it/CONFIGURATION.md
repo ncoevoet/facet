@@ -2575,7 +2575,7 @@ L'esportazione dei sidecar può trasformare il punteggio di una foto in stelle. 
 |---------|---------|-------------|
 | `enabled` | `false` | Scrive le stelle calcolate dal punteggio `aggregate` |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Punteggio minimo per 5, 4, 3 e 2 stelle. Sotto l'ultimo la foto resta senza valutazione |
-| `only_when_unrated` | `true` | Salta una foto che hai valutato, messo tra i preferiti, tenuto o scartato; `false` lascia che il punteggio sostituisca le tue stelle |
+| `only_when_unrated` | `true` | Salta una foto che hai valutato, messo tra i preferiti, tenuto o scartato, e mantiene una valutazione scritta nel file da un altro programma (salvo che tu abbia azzerato la tua in Facet); `false` lascia che il punteggio sostituisca le tue stelle e quella valutazione |
 
 ## Esportazione social
 

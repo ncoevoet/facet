@@ -134,7 +134,7 @@ En una GPU CUDA, en cuanto un chunk está decodificado, el mismo worker de decod
 | `python facet.py --export-sidecars /path` | Exporta sidecars solo para las fotos bajo una ruta |
 | `python facet.py --export-sidecars --user alice` | Modo multiusuario: exporta las valoraciones y Keep/rechazo de Alice, para las fotos que ella ve |
 | `python facet.py --export-sidecars --embed-originals` | Escribe además los metadatos **dentro** de los originales JPEG/HEIC/TIFF/PNG/DNG |
-| `python facet.py --export-sidecars --score-to-stars` | Define `xmp:Rating` a partir de la puntuación para las fotos que no has valorado |
+| `python facet.py --export-sidecars --score-to-stars` | Define `xmp:Rating` a partir de la puntuación para las fotos que no has valorado y cuyo archivo no tiene una valoración propia, y para las fotos cuya valoración restableciste en Facet |
 
 Si un sidecar XMP seleccionado desaparece o cambia mientras se está leyendo, la importación omite esa foto y continúa. Repite la importación cuando el sidecar esté estable.
 
@@ -160,7 +160,7 @@ Si un sidecar XMP seleccionado desaparece o cambia mientras se está leyendo, la
 **Importación de sidecars.**
 
 - Las palabras clave importadas pasan a ser [tags manuales](INTEROP.md#tags-manuales-y-palabras-clave-xmp); no hace falta `--migrate-tags`.
-- Una decisión de Facet (Keep, rechazo o indeciso) sin valoración ni etiqueta de color estándar se aplica sin la comprobación de la fecha de escaneo.
+- Una decisión de Facet (Keep, rechazo o indeciso) sigue la misma comprobación de «gana el más reciente», también sin valoración ni etiqueta de color estándar al lado.
 - Con `--user`, las palabras clave y el GPS siguen siendo globales. Con `--export-sidecars --user`, las palabras clave, el GPS y la fecha de captura siguen siendo globales.
 - Cómo se compara un sidecar con las ediciones locales: [Vista previa de importación y conflictos](INTEROP.md#vista-previa-de-importación-de-sidecars-y-conflictos-de-revisión).
 

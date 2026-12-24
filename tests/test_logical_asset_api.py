@@ -743,6 +743,22 @@ def test_direct_review_apis_update_one_logical_authority_from_either_file(editio
         assert conn.execute('SELECT star_rating,is_kept,is_rejected FROM photos WHERE path=?', (bundle['paths'][1],)).fetchone() == (2, 0, 1)
 
 
+@pytest.mark.parametrize('route', ['/api/photo/toggle_rejected', '/api/photos/batch_reject'])
+@pytest.mark.parametrize('stars', [0, 3])
+def test_a_reject_clears_only_the_stars_and_favorite_a_group_has(edition_client, bundle, monkeypatch, route, stars):
+    from api import config
+    monkeypatch.setitem(config.VIEWER_CONFIG, 'edition_password', 'test-only')
+    key = submit(edition_client, bundle, draft(edition_client, bundle), acknowledge_review_conflicts=True).json()['asset_id']
+    path = bundle['paths'][1]
+    with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+        conn.execute('UPDATE photos SET star_rating=?, is_favorite=0 WHERE path IN (?,?)', (stars, *bundle['paths']))
+    body = {'photo_paths': [path]} if route.endswith('batch_reject') else {'photo_path': path}
+    assert edition_client.post(route, json=body).status_code == 200
+    with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+        stored = dict(conn.execute('SELECT field,value FROM logical_review_fields WHERE asset_id=?', (key,)).fetchall())
+    assert stored == {'decision': 2, **({'star_rating': 0} if stars else {})}
+
+
 @pytest.mark.parametrize('route,extra', [('set_rating', {'rating': 4}), ('toggle_favorite', {}), ('toggle_rejected', {})])
 def test_direct_review_hidden_companion_never_writes_original(edition_client, bundle, monkeypatch, route, extra):
     from api import config, logical_reviews

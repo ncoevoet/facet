@@ -587,7 +587,7 @@ describe('Export editor background jobs with HttpClient', () => {
     const captured = preview(request.request.body);
     captured.items = [{ photo_path: '/a.jpg', source_name: 'a.jpg', target_name: 'a.jpg.xmp',
       state: 'ready', companion: false, target_exists: false, metadata: {
-        star_rating: 0, is_favorite: true, is_rejected: false, is_kept: true, date_taken: null,
+        star_rating: 0, is_favorite: reviewed, is_rejected: false, is_kept: reviewed, date_taken: null,
         date_manually_set: false, gps_manually_set: gpsState !== null, gps_latitude: gpsState === 'set' ? 12 : null, gps_longitude: gpsState === 'set' ? 34 : null,
         tags: ['literal/slash'], ai_tags: [], manual_tags: ['literal/slash'],
         hierarchy_paths: ['Animals|Domestic|Cat', 'Animals|Wild|Cat'], caption: '', category: '', person_names: [], regions: [],
@@ -602,7 +602,7 @@ describe('Export editor background jobs with HttpClient', () => {
     const values = Array.from(details.querySelectorAll('dl > dt')).map(label => [label.textContent, label.nextElementSibling?.textContent?.trim()]);
     expect(values).toContainEqual(['export.preview.rating {}', reviewed ? '0' : '—']);
     expect(values).toContainEqual(['export.preview.color_label {}', reviewed ? 'Yellow' : '—']);
-    expect(values).toContainEqual(['rating.favorite {}', 'organization_history.yes {}']);
+    expect(values).toContainEqual(['rating.favorite {}', reviewed ? 'organization_history.yes {}' : 'organization_history.no {}']);
     expect(values).toContainEqual(['export.preview.decision {}', reviewed ? 'review.kept {}' : '—']);
     expect(values).toContainEqual(['export.preview.hierarchical_keywords {}', 'Animals|Domestic|Cat\nAnimals|Wild|Cat']);
     expect(details.querySelector('[data-export-hierarchy]')?.textContent).not.toContain('literal/slash');

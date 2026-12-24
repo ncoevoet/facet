@@ -558,6 +558,12 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
             return ok(data, **({"truncated": True} if truncated or upstream.get("truncated") else {}))
         return await run_tool(ctx, "filter_options", handler)
 
+    async def fetch_page(name: str, grant, settings, query: Optional[str], page: int, limit: int, **extra):
+        """One page of a named list, and the page size after the ``max_rows`` cap."""
+        size = min(limit, settings["max_rows"])
+        return await client.call(grant, name, query={"search": query or "", "page": page, "per_page": size, **extra},
+                                 timeout=settings["call_timeout_s"]), size
+
     async def list_persons(
         ctx: Context,
         query: Annotated[Optional[str], Field(max_length=100)] = None,
@@ -568,10 +574,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         tab_id: Optional[str] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            size = min(limit, settings["max_rows"])
-            upstream = await client.call(grant, "list_persons", query={
-                "search": query or "", "page": page, "per_page": size, "include_hidden": include_hidden},
-                timeout=settings["call_timeout_s"])
+            upstream, size = await fetch_page("list_persons", grant, settings, query, page, limit,
+                                              include_hidden=include_hidden)
             if not upstream["ok"]:
                 return upstream
             body = upstream["data"] or {}
@@ -598,9 +602,7 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         tab_id: Optional[str] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            size = min(limit, settings["max_rows"])
-            upstream = await client.call(grant, "list_albums", query={
-                "search": query or "", "page": page, "per_page": size}, timeout=settings["call_timeout_s"])
+            upstream, size = await fetch_page("list_albums", grant, settings, query, page, limit)
             if not upstream["ok"]:
                 return upstream
             body = upstream["data"] or {}

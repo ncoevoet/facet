@@ -134,7 +134,7 @@ Auf einer CUDA-GPU beginnt der Decode-Worker, sobald ein Chunk dekodiert ist, mi
 | `python facet.py --export-sidecars /path` | Sidecars nur für Fotos unterhalb eines Pfads exportieren |
 | `python facet.py --export-sidecars --user alice` | Mehrbenutzermodus: Alices Bewertungen und Keep/Ablehnung exportieren, für Fotos, die sie sehen kann |
 | `python facet.py --export-sidecars --embed-originals` | Metadaten zusätzlich **in** JPEG/HEIC/TIFF/PNG/DNG-Originale schreiben |
-| `python facet.py --export-sidecars --score-to-stars` | `xmp:Rating` aus dem Score für Fotos setzen, die Sie nicht bewertet haben |
+| `python facet.py --export-sidecars --score-to-stars` | `xmp:Rating` aus dem Score für Fotos setzen, die Sie nicht bewertet haben und deren Datei keine eigene Bewertung enthält, sowie für Fotos, deren Bewertung Sie in Facet zurückgesetzt haben |
 
 Verschwindet oder ändert sich ein ausgewählter XMP-Sidecar während des Lesens, überspringt der Import dieses Foto und fährt fort. Wiederholen Sie den Import, sobald der Sidecar stabil ist.
 
@@ -160,7 +160,7 @@ Verschwindet oder ändert sich ein ausgewählter XMP-Sidecar während des Lesens
 **Sidecar-Import.**
 
 - Importierte Stichwörter werden zu [manuellen Tags](INTEROP.md#manuelle-tags-und-xmp-stichwörter); ein `--migrate-tags` ist nicht nötig.
-- Eine Facet-Entscheidung (Keep, Ablehnung oder unentschieden) ohne Standard-Bewertung oder -Label wird ohne die Prüfung gegen den Scanzeitpunkt angewendet.
+- Eine Facet-Entscheidung (Keep, Ablehnung oder unentschieden) folgt derselben „neueste gewinnt“-Prüfung, auch ohne Standard-Bewertung oder -Label daneben.
 - Mit `--user` bleiben Stichwörter und GPS global. Mit `--export-sidecars --user` bleiben Stichwörter, GPS und Aufnahmedatum global.
 - Wie eine Sidecar gegen lokale Änderungen abgewogen wird: [Sidecar-Importvorschau und Konflikte](INTEROP.md#sidecar-importvorschau-und-konflikte).
 

@@ -91,6 +91,8 @@ def apply(conn, body, user, sql, patch, review_rejected):
         change = dict(patch)
         if change.get('is_favorite') == 1 and 'is_kept' not in change:
             change.update(is_kept=int(bool(state['values']['is_kept'])), is_rejected=0)
+        if change.get('is_rejected'):
+            change = logical_reviews.reject_patch(change, state['values'])
         body_state = SimpleNamespace(asset_id=state['asset_id'], group_revision=state['group_revision'],
                                      revision=state['revision'], input_token=state['input_token'], patch=change, reset=[])
         logical_reviews.apply(conn, body_state, user, record_history=False)

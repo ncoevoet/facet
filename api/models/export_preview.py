@@ -61,7 +61,8 @@ class ExportMetadata(BaseModel):
     person_names: list[str]
     regions: list[ExportFaceRegion]
     aggregate: float | None
-    # None: the export leaves what the file holds (a photo nobody reviewed).
+    # None: the export leaves what the file holds (a field nobody reviewed, or a rating
+    # somebody else gave). 0, '' and 'undecided': the file has none afterwards.
     xmp_rating: int | None
     xmp_label: str | None
     review_decision: Literal['kept', 'rejected', 'undecided'] | None

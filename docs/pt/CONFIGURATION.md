@@ -2562,7 +2562,7 @@ A exportação de sidecars pode transformar a pontuação de uma foto em estrela
 |---------|---------|-------------|
 | `enabled` | `false` | Grava estrelas calculadas a partir da pontuação `aggregate` |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Pontuação mínima para 5, 4, 3 e 2 estrelas. Abaixo da última, a foto fica sem avaliação |
-| `only_when_unrated` | `true` | Ignora uma foto que você avaliou, favoritou, manteve ou rejeitou; `false` deixa a pontuação substituir as suas estrelas |
+| `only_when_unrated` | `true` | Ignora uma foto que você avaliou, favoritou, manteve ou rejeitou, e mantém uma classificação que outro programa gravou no arquivo (a menos que você tenha redefinido a sua no Facet); `false` deixa a pontuação substituir as suas estrelas e essa classificação |
 
 ## Exportação social
 

@@ -2587,7 +2587,7 @@ Der Sidecar-Export kann die Wertung eines Fotos in Sterne umwandeln. Standardmä
 |---------|---------|-------------|
 | `enabled` | `false` | Aus der Wertung `aggregate` berechnete Sterne schreiben |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Niedrigste Wertung für 5, 4, 3 und 2 Sterne. Unterhalb der letzten bleibt das Foto ohne Sterne |
-| `only_when_unrated` | `true` | Ein Foto überspringen, das Sie bewertet, als Favorit markiert, behalten oder abgelehnt haben; bei `false` ersetzt die Wertung Ihre Sterne |
+| `only_when_unrated` | `true` | Ein Foto überspringen, das Sie bewertet, als Favorit markiert, behalten oder abgelehnt haben, und eine Bewertung behalten, die ein anderes Programm in die Datei geschrieben hat (außer Sie haben Ihre eigene in Facet zurückgesetzt); bei `false` ersetzt die Wertung Ihre Sterne und diese Bewertung |
 
 ## Social-Export
 

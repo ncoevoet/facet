@@ -2571,7 +2571,7 @@ Sidecar export can turn a photo's score into stars. Off by default: only the rat
 |---------|---------|-------------|
 | `enabled` | `false` | Write stars computed from the `aggregate` score |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Lowest score for 5, 4, 3 and 2 stars. Below the last one the photo stays unrated |
-| `only_when_unrated` | `true` | Skip a photo you rated, favorited, kept or rejected; `false` lets the score replace your stars |
+| `only_when_unrated` | `true` | Skip a photo you rated, favorited, kept or rejected, and keep a rating another program wrote in the file (unless you reset your own in Facet); `false` lets the score replace your stars and that rating |
 
 ## Social Export
 

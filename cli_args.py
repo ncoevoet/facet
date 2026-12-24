@@ -455,7 +455,8 @@ Configuration:
                              '(JPEG/HEIC/TIFF/PNG/DNG via exiftool); RAW originals are never modified')
     export_group.add_argument('--score-to-stars', action='store_true',
                         help='With --export-sidecars: derive xmp:Rating from the aggregate score for '
-                             'photos the user has not manually rated (overrides xmp_export config for this run)')
+                             'photos the user has not rated and whose file holds no rating of its own '
+                             '(overrides xmp_export config for this run)')
     export_group.add_argument('--user', type=str, default=None, metavar='USERNAME',
                         help='With --import-sidecars/--export-sidecars/--export-manifest/'
                              '--import-lightroom/--immich-sync/--auto-cull in '

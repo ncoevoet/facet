@@ -4,7 +4,6 @@ ExifTool stores IPTC text as Latin unless the block declares UTF-8, and turns ev
 other letter into a question mark. A killed ExifTool leaves a temporary file beside
 its target, and refuses that target for as long as the file is there.
 """
-import json
 import os
 import subprocess
 import time
@@ -14,13 +13,12 @@ from PIL import Image
 
 from processing import xmp_export
 from processing.xmp_export import (
-    XmpRating, _iptc_takes_any_text, _iptc_text_args, _remove_stale_temp, _undamaged_iptc, exiftool_available,
-    exiftool_defective_version, write_metadata,
+    XmpRating, _iptc_takes_any_text, _iptc_text_args, _remove_stale_temp, _undamaged_iptc, write_metadata,
 )
+from tests._sidecar_helpers import needs_exiftool, read_tags, set_tags
+from tests.conftest import symlink_or_skip
 
 NAMES = ['北京湖', 'Москва', 'café']
-needs_exiftool = pytest.mark.skipif(
-    not exiftool_available() or exiftool_defective_version() is not None, reason='needs a safe exiftool')
 
 
 @pytest.fixture()
@@ -28,15 +26,6 @@ def photo(tmp_path):
     path = str(tmp_path / 'p.jpg')
     Image.new('RGB', (16, 16), 'red').save(path)
     return path
-
-
-def _set(path, *assignments):
-    subprocess.run(['exiftool', '-q', '-m', '-overwrite_original', *assignments, path], check=True)
-
-
-def _read(path, *tags):
-    out = subprocess.run(['exiftool', '-json', *tags, path], check=True, capture_output=True, text=True).stdout
-    return json.loads(out)[0]
 
 
 def _embed(path, **fields):
@@ -100,34 +89,34 @@ class TestABlockThatCannotBeRead:
 class TestEmbeddedText:
     def test_names_outside_western_european_reach_iptc_whole(self, photo):
         _embed(photo, tags=NAMES, caption='Озеро в Пекине')
-        iptc = _read(photo, '-IPTC:all')
+        iptc = read_tags(photo, '-IPTC:all')
         assert iptc['Keywords'] == NAMES and iptc['Caption-Abstract'] == 'Озеро в Пекине'
         assert iptc['CodedCharacterSet'] == 'UTF8'
 
     def test_plain_text_already_there_is_kept(self, photo):
-        _set(photo, '-IPTC:By-line=Jose Munoz', '-IPTC:Keywords=lake')
+        set_tags(photo, '-IPTC:By-line=Jose Munoz', '-IPTC:Keywords=lake')
         _embed(photo, tags=NAMES)
-        iptc = _read(photo, '-IPTC:all')
+        iptc = read_tags(photo, '-IPTC:all')
         assert iptc['By-line'] == 'Jose Munoz' and iptc['Keywords'] == ['lake', *NAMES]
 
     def test_older_latin_text_is_not_reread_as_utf8(self, photo):
-        _set(photo, '-IPTC:By-line=José Muñoz')
+        set_tags(photo, '-IPTC:By-line=José Muñoz')
         _embed(photo, tags=NAMES, caption='Озеро')
-        iptc = _read(photo, '-IPTC:all')
+        iptc = read_tags(photo, '-IPTC:all')
         assert iptc['By-line'] == 'José Muñoz' and 'CodedCharacterSet' not in iptc
         assert iptc['Keywords'] == 'café' and 'Caption-Abstract' not in iptc
-        assert _read(photo, '-XMP-dc:Subject')['Subject'] == NAMES
+        assert read_tags(photo, '-XMP-dc:Subject')['Subject'] == NAMES
 
     def test_a_caption_latin_cannot_hold_takes_the_older_one_out(self, photo):
-        _set(photo, '-IPTC:By-line=José Muñoz', '-IPTC:Caption-Abstract=Old caption')
+        set_tags(photo, '-IPTC:By-line=José Muñoz', '-IPTC:Caption-Abstract=Old caption')
         _embed(photo, caption='Озеро')
-        iptc = _read(photo, '-IPTC:all', '-XMP-dc:Description')
+        iptc = read_tags(photo, '-IPTC:all', '-XMP-dc:Description')
         assert 'Caption-Abstract' not in iptc and iptc['Description'] == 'Озеро' and iptc['By-line'] == 'José Muñoz'
 
     def test_an_accented_name_of_an_earlier_export_keeps_no_other_out(self, photo):
         _embed(photo, tags=['café'], caption='Été à la plage')
         _embed(photo, tags=['café', 'Москва'], caption='Озеро')
-        iptc = _read(photo, '-IPTC:all')
+        iptc = read_tags(photo, '-IPTC:all')
         assert iptc['Keywords'] == ['café', 'Москва'] and iptc['Caption-Abstract'] == 'Озеро'
         assert iptc['CodedCharacterSet'] == 'UTF8'
 
@@ -136,26 +125,26 @@ class TestEmbeddedText:
         path = str(tmp_path / 'Été' / 'p.jpg')
         Image.new('RGB', (16, 16), 'red').save(path)
         _embed(path, tags=NAMES)
-        assert _read(path, '-IPTC:Keywords')['Keywords'] == NAMES
+        assert read_tags(path, '-IPTC:Keywords')['Keywords'] == NAMES
 
     def test_a_block_that_declares_utf8_takes_them(self, photo):
-        _set(photo, '-IPTC:CodedCharacterSet=UTF8', '-IPTC:By-line=José Muñoz')
+        set_tags(photo, '-IPTC:CodedCharacterSet=UTF8', '-IPTC:By-line=José Muñoz')
         _embed(photo, tags=NAMES)
-        iptc = _read(photo, '-IPTC:all')
+        iptc = read_tags(photo, '-IPTC:all')
         assert iptc['By-line'] == 'José Muñoz' and iptc['Keywords'] == NAMES
 
     def test_names_an_older_export_damaged_do_not_join_the_keywords(self, photo):
-        _set(photo, *(f'-XMP-dc:Subject={name}' for name in NAMES), *(f'-IPTC:Keywords={name}' for name in NAMES))
-        assert _read(photo, '-IPTC:Keywords')['Keywords'] == ['???', '??????', 'café']
+        set_tags(photo, *(f'-XMP-dc:Subject={name}' for name in NAMES), *(f'-IPTC:Keywords={name}' for name in NAMES))
+        assert read_tags(photo, '-IPTC:Keywords')['Keywords'] == ['???', '??????', 'café']
         _embed(photo, tags=NAMES)
-        assert _read(photo, '-XMP-dc:Subject')['Subject'] == NAMES
-        assert _read(photo, '-IPTC:Keywords')['Keywords'] == NAMES
+        assert read_tags(photo, '-XMP-dc:Subject')['Subject'] == NAMES
+        assert read_tags(photo, '-IPTC:Keywords')['Keywords'] == NAMES
 
     def test_a_second_export_changes_nothing(self, photo):
         _embed(photo, tags=NAMES)
-        first = _read(photo, '-IPTC:all', '-XMP-dc:Subject')
+        first = read_tags(photo, '-IPTC:all', '-XMP-dc:Subject')
         _embed(photo, tags=NAMES)
-        assert _read(photo, '-IPTC:all', '-XMP-dc:Subject') == first
+        assert read_tags(photo, '-IPTC:all', '-XMP-dc:Subject') == first
 
 
 class TestLeftoverTemporaryFile:
@@ -186,16 +175,19 @@ class TestLeftoverTemporaryFile:
         _remove_stale_temp(str(tmp_path / 'p.jpg.xmp'), 60)
         assert os.path.exists(temp)
 
-    def test_a_folder_or_a_link_of_that_name_stays(self, tmp_path):
+    def test_a_folder_of_that_name_stays(self, tmp_path):
         os.mkdir(tmp_path / 'a.jpg_exiftool_tmp')
-        old = self._leftover(str(tmp_path / 'kept'), 3600)
-        os.symlink(old, tmp_path / 'b.jpg_exiftool_tmp')
-        for name in ('a.jpg', 'b.jpg'):
-            (tmp_path / name).write_bytes(b'the file')
-        for name in ('a.jpg', 'b.jpg', 'none.jpg'):
+        (tmp_path / 'a.jpg').write_bytes(b'the file')
+        for name in ('a.jpg', 'none.jpg'):
             _remove_stale_temp(str(tmp_path / name), 0)
-        assert os.path.isdir(tmp_path / 'a.jpg_exiftool_tmp') and os.path.islink(tmp_path / 'b.jpg_exiftool_tmp')
-        assert os.path.exists(old)
+        assert os.path.isdir(tmp_path / 'a.jpg_exiftool_tmp')
+
+    def test_a_link_of_that_name_stays(self, tmp_path):
+        old = self._leftover(str(tmp_path / 'kept'), 3600)
+        symlink_or_skip(tmp_path / 'b.jpg_exiftool_tmp', old)
+        (tmp_path / 'b.jpg').write_bytes(b'the file')
+        _remove_stale_temp(str(tmp_path / 'b.jpg'), 0)
+        assert os.path.islink(tmp_path / 'b.jpg_exiftool_tmp') and os.path.exists(old)
 
     @needs_exiftool
     @pytest.mark.parametrize('embed', [False, True])
@@ -204,8 +196,8 @@ class TestLeftoverTemporaryFile:
         temps = [self._leftover(photo + '.xmp', 3600)] + ([self._leftover(photo, 3600)] if embed else [])
         result = write_metadata(photo, XmpRating(star_rating=3), embed_original=embed)
         assert result['ok'] and not any(os.path.exists(temp) for temp in temps)
-        assert _read(photo + '.xmp', '-XMP:Rating')['Rating'] == 3
-        assert _read(photo, '-XMP:Rating').get('Rating') == (3 if embed else None)
+        assert read_tags(photo + '.xmp', '-XMP:Rating')['Rating'] == 3
+        assert read_tags(photo, '-XMP:Rating').get('Rating') == (3 if embed else None)
 
     @needs_exiftool
     def test_a_recent_one_still_refuses_the_export(self, photo):
@@ -213,4 +205,4 @@ class TestLeftoverTemporaryFile:
         temp = self._leftover(photo + '.xmp', 0)
         with pytest.raises(RuntimeError, match='Temporary file already exists'):
             write_metadata(photo, XmpRating(star_rating=3))
-        assert os.path.exists(temp) and _read(photo + '.xmp', '-XMP:Rating')['Rating'] == 1
+        assert os.path.exists(temp) and read_tags(photo + '.xmp', '-XMP:Rating')['Rating'] == 1

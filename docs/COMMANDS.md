@@ -134,7 +134,7 @@ On a CUDA GPU, once a chunk is decoded the same decode worker starts on the firs
 | `python facet.py --export-sidecars /path` | Export sidecars only for photos under a path |
 | `python facet.py --export-sidecars --user alice` | Multi-user mode: export Alice's ratings and Keep/Reject, for photos she can see |
 | `python facet.py --export-sidecars --embed-originals` | Also write metadata **into** JPEG/HEIC/TIFF/PNG/DNG originals |
-| `python facet.py --export-sidecars --score-to-stars` | Set `xmp:Rating` from the score for photos you have not rated |
+| `python facet.py --export-sidecars --score-to-stars` | Set `xmp:Rating` from the score for photos you have not rated and whose file holds no rating of its own, and for photos whose rating you reset in Facet |
 
 If a selected XMP sidecar disappears or changes while it is being read, the import skips that photo and continues. Re-run the import when the sidecar is stable.
 
@@ -160,7 +160,7 @@ If a selected XMP sidecar disappears or changes while it is being read, the impo
 **Sidecar import.**
 
 - Imported keywords become [manual tags](INTEROP.md#manual-tags-and-xmp-keywords); no `--migrate-tags` is needed.
-- A Facet decision (Keep, Reject or undecided) with no standard rating or label is applied without the scan-time check.
+- A Facet decision (Keep, Reject or undecided) follows the same newest-wins check, also with no standard rating or label beside it.
 - With `--user`, keywords and GPS stay global. With `--export-sidecars --user`, keywords, GPS and capture date stay global.
 - How a sidecar is weighed against local edits: [Sidecar import preview and review conflicts](INTEROP.md#sidecar-import-preview-and-review-conflicts).
 

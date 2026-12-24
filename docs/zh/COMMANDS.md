@@ -134,7 +134,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --export-sidecars /path` | 仅导出某个路径下照片的附属文件 |
 | `python facet.py --export-sidecars --user alice` | 多用户模式：导出 Alice 的评分和保留/淘汰，仅限她可见的照片 |
 | `python facet.py --export-sidecars --embed-originals` | 同时把元数据写入 JPEG/HEIC/TIFF/PNG/DNG 原始文件**本身** |
-| `python facet.py --export-sidecars --score-to-stars` | 对你没有评过分的照片，由评分推导出 `xmp:Rating` |
+| `python facet.py --export-sidecars --score-to-stars` | 对你没有评过分、且文件中没有自带星级的照片，以及你在 Facet 中重置过星级的照片，由评分推导出 `xmp:Rating` |
 
 如果选中的 XMP 附属文件在读取期间消失或发生变化，导入会跳过该照片并继续。请在附属文件稳定后重新导入。
 
@@ -160,7 +160,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 **附属文件导入。**
 
 - 导入的关键字会成为[手动标签](INTEROP.md#手动标签与-xmp-关键字)；不需要 `--migrate-tags`。
-- 没有标准评分或标记的 Facet 决定（保留、淘汰或未决定）会不经扫描时间检查直接应用。
+- Facet 决定（保留、淘汰或未决定）同样采用“较新者优先”检查，即使旁边没有标准评分或标记也是如此。
 - 使用 `--user` 时，关键字和 GPS 仍为全局。使用 `--export-sidecars --user` 时，关键字、GPS 和拍摄日期仍为全局。
 - 附属文件如何与本地编辑比较：[附属文件导入预览与冲突](INTEROP.md#附属文件导入预览与冲突)。
 

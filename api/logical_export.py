@@ -1,12 +1,13 @@
 """Logical review authority over an explicitly authorized physical metadata target."""
 from api import logical_reviews
 from api.db_helpers import _label_scope
-from db.metadata_edits import reviewed_paths
+from db.logical_review import DECISION
+from db.metadata_edits import reviewed_fields
 from db.metadata_provenance import photo_provenance
 
 
 def attach(conn, rows, user_id, *, reviewed):
-    """Give each grouped row the review of its group; ``reviewed`` also says whether one was made.
+    """Give each grouped row the review of its group; ``reviewed`` also says which fields it covers.
 
     Only a metadata export reads that answer, and it costs a read per group.
     """
@@ -22,24 +23,28 @@ def attach(conn, rows, user_id, *, reviewed):
         if key not in states:
             states[key] = logical_reviews.read(conn, key, user_id)
             if reviewed:
-                made[key] = _reviewed(conn, states[key], user_id)
+                made[key] = sorted(_reviewed_fields(conn, states[key], user_id))
         state = states[key]
         row.update(state['values'])
         if reviewed:
-            row['reviewed'] = made[key]
+            row['reviewed_fields'] = made[key]
         row['_logical_review'] = state
 
 
-def _reviewed(conn, state, user_id):
-    """A review of the group itself, now or before a reset, or else of the file whose review the group takes.
+def _reviewed_fields(conn, state, user_id):
+    """The fields reviewed on the group itself, now or before a reset, or on the file whose review the group takes.
 
-    ``revision`` counts every change this account made to the group review and is kept
-    by a reset, which removes the values.
+    The field versions count every change this account made to the group review and are
+    kept by a reset, which removes the values.
     """
-    if state['revision']:
-        return True
+    owner = _label_scope(user_id)
     source = {**state['values'], 'path': state['source_path']}
-    return bool(reviewed_paths(conn, [source], _label_scope(user_id)))
+    fields = reviewed_fields(conn, [source], owner)[state['source_path']]
+    if state['revision']:
+        for (field,) in conn.execute('SELECT field FROM logical_review_field_versions WHERE asset_id=? AND owner=?',
+                                     (state['asset_id'], owner)):
+            fields |= DECISION if field == 'decision' else {field}
+    return fields
 
 
 def guard(row):

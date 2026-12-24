@@ -144,7 +144,9 @@ class TestNumberOutOfRange:
         with caplog.at_level(logging.WARNING, logger="api"):
             resp = edition_client.request(method, route.format(n=2**63), json=body)
         assert (resp.status_code, resp.json()) == (422, {"detail": "A number in the request is out of range"})
-        assert [(r.levelno, r.exc_info) for r in caplog.records if r.name == "api"] == [(logging.WARNING, None)]
+        # A busy machine also logs the request itself as slow.
+        records = [r for r in caplog.records if r.name == "api" and not r.getMessage().startswith("SLOW")]
+        assert [(r.levelno, r.exc_info) for r in records] == [(logging.WARNING, None)]
 
     def test_another_overflow_is_still_a_500(self, caplog):
         app = _make_app()

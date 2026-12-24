@@ -19,7 +19,8 @@ Facets eigener XMP-Namensraum `https://github.com/ncoevoet/facet/ns/1.0/` ergän
 | Tag | Werte | Zweck |
 |---|---|---|
 | `facet:ReviewDecision` | `kept`, `rejected`, `undecided` | Facets Bewertungsentscheidung |
-| `facet:ScoreRating` | eine Anzahl Sterne | Die Sterne, die Facet aus dem Score eines Fotos abgeleitet hat, das niemand bewertet hat |
+| `facet:ScoreRating` | eine Anzahl Sterne | Die Sterne, die Facet aus dem Score abgeleitet hat |
+| `facet:Favorite` | `0` | Ein Favorit, den Sie in Facet zurückgenommen haben, sodass auch ein Import ihn zurücknimmt |
 | `facet:GPSState` | `set`, `cleared` | Ob Facet den Ort gesetzt oder gelöscht hat |
 | `facet:DateState` | `set` | Das Aufnahmedatum im Sidecar stammt von Facet |
 | `facet:KeywordState` | JSON (`version` 1; Listen `owned`, `deleted`, `ai`, `manual`) | Welche Stichwörter Facet geschrieben hat |
@@ -29,18 +30,22 @@ Mit `facet:KeywordState` entfernt `--reconcile-keywords` nur Namen, die Facet ge
 
 So wendet `--import-sidecars` eine Facet-Entscheidung an:
 
-- Es wendet eine Entscheidung an, wenn die Standard-Bewertungsfelder mit ihr übereinstimmen oder fehlen.
+- Es wendet eine Entscheidung an, wenn die Standard-Bewertungsfelder mit ihr übereinstimmen oder fehlen. Ein Sidecar mit einer Entscheidung, aber ohne Bewertung, lässt Ihre Sterne, wie sie sind, außer bei einer Ablehnung.
 - Weicht der Standard-Ablehnungsstatus ab, hat ein anderer Editor die Standardfelder geändert. Facet ignoriert seine private Entscheidung und nutzt für die Standardfelder die „neueste gewinnt“-Prüfung mit dem Scanzeitpunkt.
-- Eine zusammen mit Standard-Bewertungsfeldern exportierte Entscheidung nutzt ebenfalls die „neueste gewinnt“-Prüfung, sodass ein älterer Export eine neuere Entscheidung nicht zurücksetzen kann. Ausnahme ist ein Foto, das Sie in Facet nie bewertet haben (keine Sterne, kein Favorit, kein Behalten, keine Ablehnung, weder jetzt noch vor einem Zurücksetzen): Es übernimmt Sterne, Farblabel und Entscheidung des Sidecars, wie alt die Datei auch ist. Bewertungen aus der Zeit vor dem ersten Scan werden importiert, und eine neu gescannte Bibliothek bekommt ihre Entscheidungen zurück.
-- Importe nur der Entscheidung bleiben ausdrücklich (Sie verlangen sie) und werden ohne die Scanzeit-Prüfung angewendet.
+- Auch jede Entscheidung nutzt die „neueste gewinnt“-Prüfung, sodass ein älterer Export eine neuere Entscheidung nicht zurücksetzen kann. Ausnahme ist ein Foto, das Sie in Facet nie bewertet haben (keine Sterne, kein Favorit, kein Behalten, keine Ablehnung, weder jetzt noch vor einem Zurücksetzen): Es übernimmt Sterne, Farblabel und Entscheidung des Sidecars, wie alt die Datei auch ist. Bewertungen aus der Zeit vor dem ersten Scan werden importiert, und eine neu gescannte Bibliothek bekommt ihre Entscheidungen zurück. Sterne mit Facets eigener Kennzeichnung (`facet:ScoreRating`) werden nicht importiert: Niemand hat sie vergeben.
 
 Weitere Regeln:
 
 - Manuelles GPS, das bereits in Facet vorhanden ist, bleibt erhalten, außer Sie fügen `--overwrite-manual-gps` hinzu. Ungültige oder unvollständige Koordinaten werden ignoriert.
 - `--user alice` beschränkt Importe und Exporte auf die sichtbaren Ordner und privaten Entscheidungen dieses Benutzers. GPS bleibt gemeinsam. Ohne `--user` arbeitet die CLI mit dem globalen Zustand.
 - Globale Importe (ohne `--user`), auch Vorschauen mit `--dry-run`, benötigen den Anmeldeschlüssel des Viewers nicht.
-- Der Export schreibt Sterne, Farblabel und Entscheidung nur für ein Foto, das Sie bewertet oder bewertet und wieder zurückgesetzt haben. In der Datei jedes anderen Fotos bleiben die der Kamera oder eines anderen Editors stehen; nur aus dem Score abgeleitete Sterne (`score_to_rating`) werden weiterhin geschrieben. Facet kennzeichnet diese Sterne als seine eigenen (`facet:ScoreRating`): Ein späterer Export entfernt sie, sobald der Score keine mehr ergibt oder die Zuordnung ausgeschaltet ist, es sei denn, ein anderes Programm hat die Bewertung inzwischen geändert; Sterne, die eine Version vor 1.34.0 geschrieben hat, tragen diese Kennzeichnung nicht und bleiben stehen. Ohne ExifTool ersetzt ein Export, der vorhandene Sidecars überschreiben soll, die ganze Datei, diese Werte eingeschlossen.
+- Der Export schreibt ein Feld nur, wenn Sie es in Facet gesetzt haben, jetzt oder vor einem Zurücksetzen: die Sterne, wenn Sie das Foto bewertet haben, das Farblabel, wenn Sie es als Favorit markiert haben, beides, wenn Sie es abgelehnt haben, und die Entscheidung nach jedem dieser Schritte oder nach „Behalten“. Alles andere bleibt so, wie die Kamera oder ein anderer Editor es geschrieben hat. Haben Sie das Foto bewertet, als Favorit markiert oder behalten oder eine Ablehnung zurückgenommen, wird eine Ablehnung in der Datei (Bewertung −1 oder rotes Farblabel) entfernt.
+- Aus dem Score abgeleitete Sterne (`score_to_rating`) kennzeichnet Facet als seine eigenen (`facet:ScoreRating`). Bei einem Foto, dem Sie nie Sterne gegeben haben, werden sie nur geschrieben, wenn das Sidecar keine Bewertung, eine 0 oder Sterne mit dieser Kennzeichnung enthält und das Foto selbst keine eigene Bewertung hat; mit `only_when_unrated: false` ersetzen sie jede Bewertung. Auch ein Foto, das Sie bewertet und wieder zurückgesetzt haben, bekommt sie. Ohne ExifTool sieht Facet eine Bewertung im Foto selbst nicht.
+- Ein späterer Export nimmt die gekennzeichneten Sterne zurück, sobald der Score keine mehr ergibt, die Zuordnung ausgeschaltet ist oder Sie das Foto als Favorit markieren oder behalten (die letzten beiden nur mit `only_when_unrated: true`, dem Standard), es sei denn, ein anderes Programm hat die Bewertung inzwischen geändert. Dafür ist ExifTool nötig.
+- Sterne, die eine Version vor 1.34.0 geschrieben hat, tragen keine Kennzeichnung. Facet hält sie deshalb für die Bewertung eines Menschen: Es aktualisiert und entfernt sie nicht. Ein Export mit `only_when_unrated: false` erneuert und kennzeichnet sie, ersetzt aber auch die Bewertungen aus anderen Programmen, und diese lassen sich nicht wiederherstellen. Nutzen Sie ihn nur für Ordner, in denen es keine gibt.
+- Ohne ExifTool ersetzt ein Export, der vorhandene Sidecars überschreiben soll, die ganze Datei, diese Werte eingeschlossen.
 - Mit ExifTool wird der Export in vorhandene Sidecars zusammengeführt. Ohne ExifTool lässt der Export ein vorhandenes Editor-Sidecar unangetastet und schreibt eine Ersatzdatei.
+- Wurde ExifTool beim Schreiben abgebrochen, kann die einzige Kopie eines Sidecars unter einem temporären Namen liegen (`photo.jpg.xmp_exiftool_tmp`). Der Export ändert dann keine der beiden Dateien. Die Befehlszeile überspringt dieses Foto, nennt beide Dateien und exportiert die anderen. Der Viewer lehnt die ganze Vorschau ab, bis die Datei umbenannt ist, und das Serverprotokoll nennt beide Dateien. Geben Sie der temporären Datei den Namen des Sidecars und exportieren Sie erneut.
 - ExifTool-Exporte benötigen die mitgelieferten Facet-Tagdefinitionen. Fehlen sie, stoppt der Export vor jeder Änderung; installieren Sie Facet neu.
 
 ## Die RAW-Sidecar-Namensfalle
@@ -285,9 +290,9 @@ Fehlt die Datenbank, ist sie nicht lesbar oder ungültig, endet die Vorschau mit
 - **gps** behält manuelle Orte, sofern nicht `--overwrite-manual-gps` angegeben ist.
 - **keywords** sind additiv und gemeinsam, auch mit `--user`.
 
-**Änderungszeitmarken.** Facet hält fest, wann jedes Bewertungsfeld zuletzt geändert wurde, je Foto und Konto, einschließlich Zurücksetzungen. Ein Sidecar, das älter als diese Änderung ist, ist ein Konflikt `newer_local_edit`, und diese Bewertungsgruppe bleibt unverändert. `--overwrite-sidecar-review` hebt dies und die Scanzeit-Prüfung auf. Eine Quelle `local` bedeutet einen unbekannten Schreiber, nicht unbedingt eine Person. Beschriftungen, Gesichter und unmarkiertes externes GPS werden nie importiert.
+**Änderungszeitmarken.** Facet hält fest, wann jedes Bewertungsfeld zuletzt geändert wurde, je Foto und Konto, einschließlich Zurücksetzungen. Ein Sidecar, das älter als diese Änderung ist, ist ein Konflikt `newer_local_edit`, und diese Bewertungsgruppe bleibt unverändert. Ein Wert, der aus demselben Sidecar mit demselben Datum stammt, zählt nicht als solche Änderung. `--overwrite-sidecar-review` hebt dies und die Scanzeit-Prüfung auf. Eine Quelle `local` bedeutet einen unbekannten Schreiber, nicht unbedingt eine Person. Beschriftungen, Gesichter und unmarkiertes externes GPS werden nie importiert.
 
-- Felder, die geändert wurden, bevor Facet Änderungen aufzeichnete, haben keine bekannte Änderungszeit. Es gilt die Scanzeit-Regel, gemeldet als `untracked_legacy_edit`.
+- Felder, die geändert wurden, bevor Facet Änderungen aufzeichnete, haben keine bekannte Änderungszeit. Es gilt die Scanzeit-Regel, gemeldet als `untracked_legacy_edit`. Eine Bewertung, die vor Version 1.24.0 zurückgesetzt wurde, hat keine Spur hinterlassen; das Foto gilt als nie bewertet.
 - Die Vorschau öffnet auch ältere Datenbanken ohne Upgrade; ein fehlendes Behalten-Feld gilt als unentschieden.
 - Die Zeit des Sidecars ist `xmp:MetadataDate`, oder die Änderungszeit der Datei, wenn sie fehlt oder ungültig ist.
 - Die Details listen die ersten 1.000 Fotos im Umfang und 100 Hinweise pro Foto auf, mit Zählungen des Ausgelassenen.

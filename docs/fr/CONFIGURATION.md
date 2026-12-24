@@ -2571,7 +2571,7 @@ L'export de fichiers annexes peut convertir le score d'une photo en étoiles. D�
 |---------|--------|-------------|
 | `enabled` | `false` | Écrire des étoiles calculées à partir du score `aggregate` |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Score minimal pour 5, 4, 3 et 2 étoiles. Sous le dernier, la photo reste sans note |
-| `only_when_unrated` | `true` | Ignorer une photo que vous avez notée, mise en favori, gardée ou rejetée ; `false` laisse le score remplacer vos étoiles |
+| `only_when_unrated` | `true` | Ignorer une photo que vous avez notée, mise en favori, gardée ou rejetée, et garder une note qu'un autre programme a écrite dans le fichier (sauf si vous avez remis la vôtre à zéro dans Facet) ; `false` laisse le score remplacer vos étoiles et cette note |
 
 ## Export social
 

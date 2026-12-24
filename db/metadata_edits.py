@@ -49,15 +49,15 @@ def review_edit_state(conn, path, user_id, *, has_table=None):
         'SELECT * FROM photo_metadata_edits WHERE photo_path=? AND user_id=?', (path, user_id or ''))}
 
 
-def reviewed_paths(conn, rows, user_id):
-    """The paths of ``rows`` that ``user_id`` has reviewed: a value now, or an edit
+def reviewed_fields(conn, rows, user_id):
+    """The review fields ``user_id`` has reviewed, by path of ``rows``: a value now, or an edit
     time left by one that was cleared. ``rows`` carry that account's own values."""
-    reviewed = {row['path'] for row in rows if any(row[field] for field in REVIEW_FIELDS)}
-    without_value = [row['path'] for row in rows if row['path'] not in reviewed]
-    if without_value and table_exists(conn, 'photo_metadata_edits'):
-        reviewed.update(row[0] for row in select_in_chunks(
-            conn, 'SELECT DISTINCT photo_path FROM photo_metadata_edits '
-                  'WHERE photo_path IN ({placeholders}) AND user_id=?', without_value, after=[user_id or '']))
+    reviewed = {row['path']: {field for field in REVIEW_FIELDS if row[field]} for row in rows}
+    if reviewed and table_exists(conn, 'photo_metadata_edits'):
+        for path, field in select_in_chunks(
+                conn, 'SELECT photo_path, field FROM photo_metadata_edits '
+                      'WHERE photo_path IN ({placeholders}) AND user_id=?', list(reviewed), after=[user_id or '']):
+            reviewed[path].add(field)
     return reviewed
 
 

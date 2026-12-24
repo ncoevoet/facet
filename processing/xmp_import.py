@@ -20,7 +20,8 @@ recently modified file.
 Conflict policy for untracked rows (no review edit receipt): ratings / labels
 apply **newest-wins** by ``xmp:MetadataDate`` (falling back to the sidecar file
 mtime) versus the photo's ``scanned_at``; when the photo has no ``scanned_at``,
-the sidecar wins. A row with no review at all (no stars, favourite, Keep or
+the sidecar wins. Stars that Facet made from the score (``facet:ScoreRating``) are
+nobody's rating: the stars held in the database stay. A row with no review at all (no stars, favourite, Keep or
 reject) takes the sidecar whatever its age: it has nothing to protect. A row with receipts is judged by its receipt clocks instead,
 so a rescan never hides a sidecar edited after the last Facet review edit. Keywords
 never touch ``photos.tags`` (the tagger owns that column and rewrites it on every
@@ -69,6 +70,7 @@ from db.manual_tags import (
 from db.keyword_hierarchy import HierarchyError, assign_path, parse_imported_path, plan_path_import
 from processing.rating_writer import upsert_rating_state
 from processing.xmp_export import (
+    FAVORITE_TAKEN_BACK,
     HIER_CATEGORY,
     HIER_PEOPLE,
     LABEL_FAVORITE,
@@ -79,6 +81,7 @@ from processing.xmp_export import (
     NS_LR,
     NS_RDF,
     NS_XMP,
+    is_score_rating,
     sidecar_scope,
     valid_coordinate_pair,
 )
@@ -184,6 +187,8 @@ def parse_sidecar(path: str):
 
     Maps ``xmp:Rating`` (−1 → rejected, 0-5 → stars), ``xmp:Label`` (Red →
     rejected, Yellow → favorite), ``dc:subject`` → tags, and ``xmp:MetadataDate``.
+    Stars marked as made from the score read as none, and without ``has_stars`` the
+    packet says nothing about the rating.
     """
     try:
         with open(path, "rb") as handle:
@@ -198,12 +203,18 @@ def _parse_sidecar_data(data: bytes) -> dict:
     rating_raw = _find_scalar(root, f"{{{NS_XMP}}}Rating")
     label = _find_scalar(root, f"{{{NS_XMP}}}Label")
     metadata_date = _find_scalar(root, f"{{{NS_XMP}}}MetadataDate")
+    decision = _find_scalar(root, f"{{{NS_FACET}}}ReviewDecision")
+    if decision not in {"kept", "rejected", "undecided"}:
+        decision = None
+    score_stars = is_score_rating(rating_raw, _find_scalar(root, f"{{{NS_FACET}}}ScoreRating"))
+
+    favorite_mark = _find_scalar(root, f"{{{NS_FACET}}}Favorite")
 
     invalid_rating = False
     star_rating = 0
     is_rejected = False
     is_favorite = False
-    if rating_raw is not None:
+    if rating_raw is not None and not score_stars:
         try:
             value = int(float(rating_raw))
         except (ValueError, OverflowError):
@@ -218,9 +229,6 @@ def _parse_sidecar_data(data: bytes) -> dict:
     elif label == LABEL_FAVORITE:
         is_favorite = True
 
-    decision = _find_scalar(root, f"{{{NS_FACET}}}ReviewDecision")
-    if decision not in {"kept", "rejected", "undecided"}:
-        decision = None
     raw_hierarchy_state = _find_scalar(root, f"{{{NS_FACET}}}HierarchyState")
     hierarchy_state = parse_keyword_state(raw_hierarchy_state)
     return {
@@ -236,7 +244,11 @@ def _parse_sidecar_data(data: bytes) -> dict:
         "is_rejected": is_rejected,
         "tags": _find_subjects(root),
         "metadata_date": _parse_date(metadata_date),
-        "has_rating": rating_raw is not None or label is not None,
+        # A Facet export leaves the rating out when the account never gave one; its
+        # cleared rating is a 0.
+        "has_stars": not score_stars and (rating_raw is not None or decision is None),
+        "has_rating": (label is not None or favorite_mark == FAVORITE_TAKEN_BACK
+                       or (decision if score_stars else rating_raw) is not None),
         "invalid_rating": invalid_rating,
     }
 
@@ -445,25 +457,26 @@ def _discover_sidecar(image_path: str, naming: str, shared_stems: set[str],
 def _sidecar_review(parsed, held, wins):
     """The review ``(stars, favorite, rejected, kept)`` a sidecar leaves of the ``held`` one.
 
-    ``wins`` says whether its standard fields may replace the held ones.
+    ``wins`` says whether it may replace the held one.
     """
     star, favorite, rejected, kept = held
     if parsed["has_rating"] and wins:
-        star = parsed["star_rating"]
-        favorite = parsed["is_favorite"]
         rejected = parsed["is_rejected"]
+        if rejected:
+            star = 0
+        elif parsed["has_stars"]:
+            star = parsed["star_rating"]
+        favorite = parsed["is_favorite"] and not rejected
 
     # Facet exports consistent private/standard rejection state. Editors
     # preserve unknown tags, so disagreement means the private decision is
-    # stale: leave the standard fields to the timestamp gate. Missing
-    # standard fields still allow deliberate decision-only imports. Every
-    # Facet export of a reviewed photo stamps a decision, so one riding with
-    # standard fields follows their timestamp gate too.
+    # stale: leave the standard fields to the timestamp gate. Every Facet
+    # export of a reviewed photo stamps a decision, alone if the photo was
+    # only kept, so a decision follows the timestamp gate too.
     decision = parsed["review_decision"]
     decision_conflicts = (parsed["has_rating"] and decision is not None
                           and parsed["is_rejected"] != (decision == "rejected"))
-    if (decision is not None and not decision_conflicts
-            and (not parsed["has_rating"] or wins)):
+    if decision is not None and not decision_conflicts and wins:
         kept = decision == "kept"
         rejected = decision == "rejected"
         if rejected:
@@ -680,11 +693,9 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             new_keywords = new_keywords[:room]
         if "keywords" not in fields:
             new_keywords = []
-        star = row["star_rating"] or 0
-        favorite = bool(row["is_favorite"])
-        rejected = bool(row["is_rejected"])
-        kept = bool(row["is_kept"])
-        untouched = not (star or favorite or rejected or kept)
+        original_review = {field: row[field] or 0 for field in REVIEW_FIELDS}
+        held = tuple(original_review.values())
+        untouched = not any(held)
 
         metadata_epoch = _to_epoch(parsed["metadata_date"])
         sidecar_epoch = packet_mtime if metadata_epoch is None else metadata_epoch
@@ -697,15 +708,15 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
         # falls back to the legacy scan-time gate.
         sidecar_wins = (overwrite_review or bool(clocks) or untouched
                         or photo_epoch is None or sidecar_epoch >= photo_epoch)
-        held = (star, favorite, rejected, kept)
         proposed = _sidecar_review(parsed, held, sidecar_wins)
+        source_at = datetime.fromtimestamp(sidecar_epoch, timezone.utc).isoformat()
+        this_packet = ('xmp', sidecar, source_at)
         gps = parsed["gps"]
         manual_gps = row["gps_manually_set"]
         gps_changed = gps is not None and (
             not manual_gps
             or (overwrite_manual_gps and gps != (row["gps_latitude"], row["gps_longitude"])))
 
-        original_review = {field: row[field] or 0 for field in REVIEW_FIELDS}
         proposed_review = dict(zip(REVIEW_FIELDS, proposed))
         review_changes = {field: {"before": original_review[field], "after": proposed_review[field]}
                           for field in REVIEW_FIELDS if original_review[field] != proposed_review[field]}
@@ -715,19 +726,21 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             diagnostics.append({"field": "review", "reason": "invalid_rating"})
             review_changes = {}
         elif review_changes:
+            # A value that came from this very packet is no edit made after it.
             stale = [field for field in review_changes if field in clocks
+                     and tuple(clocks[field][name] for name in ('source', 'source_path', 'source_at')) != this_packet
                      and (_to_epoch(_parse_date(clocks[field]['changed_at'])) or 0) > sidecar_epoch]
             if stale and not overwrite_review:
                 conflicts += 1
                 diagnostics.append({"field": "review", "reason": "newer_local_edit", "fields": stale,
                                     "incoming": review_changes})
                 review_changes = {}
-            elif not clocks and any(original_review.values()):
+            elif not clocks and not untouched:
                 legacy_review_warnings += 1
                 diagnostics.append({"field": "review", "reason": "untracked_legacy_edit"})
                 if not dry_run and legacy_review_warnings <= 20:
                     logger.warning("Review edit time is unknown for %s; applying the legacy scan-time policy. Preview first with --dry-run.", row["path"])
-        if parsed['has_rating'] and not sidecar_wins and "review" in fields:
+        if (parsed['has_rating'] or parsed['review_decision'] is not None) and not sidecar_wins and "review" in fields:
             # Counted only when the refusal kept something out: a sidecar that
             # says what Facet already holds lost nothing, and a rating that
             # cannot be read is not imported at any age.
@@ -746,7 +759,6 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             changes['keywords'] = {"added": new_keywords}
         if hierarchy_plan:
             changes['hierarchy'] = {'assigned': [raw for _, raw in hierarchy_plan]}
-        source_at = datetime.fromtimestamp(sidecar_epoch, timezone.utc).isoformat()
         _plan_entry(entries, row['path'], sidecar, changes, diagnostics[:100],
                     diagnostics_omitted=max(0, len(diagnostics) - 100),
                     source={"metadata_date": parsed['metadata_date'].isoformat() if parsed['metadata_date'] else None,
