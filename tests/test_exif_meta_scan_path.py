@@ -62,7 +62,7 @@ def test_subprocess_fallback_parses_through_parse_exif_data(tmp_path, monkeypatc
     payload = [{'SourceFile': str(path), 'Model': 'Cam', 'FocalLengthIn35mmFormat': 35, 'FileSize': 777,
                 'Flash': 16, 'WhiteBalance': 'PRESET0', 'MeteringMode': 5, 'ExposureCompensation': -0.3,
                 'Artist': 'Ann', 'Copyright': '(c) 2024'}]
-    monkeypatch.setattr('subprocess.run', lambda *a, **k: SimpleNamespace(stdout=json.dumps(payload)))
+    monkeypatch.setattr('subprocess.run', lambda args, **k: subprocess.CompletedProcess(args, 0, json.dumps(payload).encode()))
     data = facet.get_exif_data(str(path))
     assert data['camera_model'] == 'Cam'
     assert (data['focal_length_35mm'], data['file_size']) == (35, 777)

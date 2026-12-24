@@ -774,7 +774,7 @@ class TestExiftoolPreviewFallback:
         preview_bytes = _jpeg_bytes((2000, 1500))
         calls = {"n": 0}
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             calls["n"] += 1
             if '-j' in cmd:
                 return listing
@@ -807,7 +807,7 @@ class TestExiftoolPreviewFallback:
         Image.fromarray(buf).save(img_bytes, format='JPEG', quality=100)
         preview_bytes = img_bytes.getvalue()
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             if '-j' in cmd:
                 return listing
             return self._binary_result(preview_bytes)
@@ -831,7 +831,7 @@ class TestExiftoolPreviewFallback:
         })
         preview_bytes = _jpeg_bytes((320, 240))
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             if '-j' in cmd:
                 return listing
             return self._binary_result(preview_bytes)
@@ -847,7 +847,7 @@ class TestExiftoolPreviewFallback:
 
         calls = []
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             calls.append(cmd)
             raise AssertionError("exiftool should never be invoked when unresolved")
 
@@ -862,7 +862,7 @@ class TestExiftoolPreviewFallback:
 
         calls = []
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             calls.append(cmd)
             raise AssertionError("exiftool must not run for a LibRawIOError")
 
@@ -886,7 +886,7 @@ class TestExiftoolPreviewFallback:
         good_bytes = _jpeg_bytes((1200, 900))
         calls = []
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             if '-j' in cmd:
                 return listing
             calls.append(cmd)
@@ -905,7 +905,7 @@ class TestExiftoolPreviewFallback:
         import processing.xmp_export as xmp_export
         monkeypatch.setattr(xmp_export, "_resolve_exiftool", lambda: "/usr/bin/exiftool")
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
 
         monkeypatch.setattr(image_loading.subprocess, "run", _fake_run)
@@ -925,7 +925,7 @@ class TestExiftoolPreviewFallback:
             "SubIFD2:JpgFromRaw": "(Binary data 50000 bytes, use -b option to extract)",
         })
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             if '-j' in cmd:
                 return listing
             raise AssertionError("test only inspects the listing parse")
@@ -939,6 +939,31 @@ class TestExiftoolPreviewFallback:
         assert [size for size, _tag in candidates] == [90751, 50000, 100]
         assert candidates[0][1] == "SubIFD1:PreviewImage"
 
+    def test_a_group_name_the_file_made_up_never_reaches_exiftool(self, monkeypatch, tmp_path):
+        """An XMP prefix is free text; on Windows a full-width quote in it becomes a real one."""
+        import processing.xmp_export as xmp_export
+        monkeypatch.setattr(xmp_export, "_resolve_exiftool", lambda: "/usr/bin/exiftool")
+        hostile = "XMP-a\u3000-if\u3000\uff02open\uff08F\uff0cq\uff08\uff1eran\uff09\uff09\uff02\u3000-XMP-a:PreviewImage"
+        listing = self._listing_result({
+            "SourceFile": "x",
+            hostile: "(Binary data 99999 bytes, use -b option to extract)",
+            "XMP-a -if 1 -XMP-a:PreviewImage": "(Binary data 99998 bytes, use -b option to extract)",
+            "XMP-\uff41:PreviewImage": "(Binary data 99997 bytes, use -b option to extract)",
+            "SubIFD1:PreviewImage": "(Binary data 90751 bytes, use -b option to extract)",
+        })
+        asked = []
+
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
+            if '-j' in cmd:
+                return listing
+            asked.append(cmd[2])
+            return self._binary_result(_jpeg_bytes((2000, 1500)))
+
+        monkeypatch.setattr(image_loading.subprocess, "run", _fake_run)
+
+        assert image_loading.extract_exiftool_preview(_raw_file(tmp_path, "made-up.dng")) is not None
+        assert asked == ["-SubIFD1:PreviewImage"]
+
     @pytest.mark.parametrize("long_edge,expect_none", [(1023, True), (1024, False)])
     def test_min_long_edge_boundary(self, monkeypatch, tmp_path, long_edge, expect_none):
         import processing.xmp_export as xmp_export
@@ -951,7 +976,7 @@ class TestExiftoolPreviewFallback:
         })
         preview_bytes = _jpeg_bytes((long_edge, long_edge - 200))
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             if '-j' in cmd:
                 return listing
             return self._binary_result(preview_bytes)
@@ -987,7 +1012,7 @@ class TestExiftoolPreviewFallback:
             "SubIFD1:PreviewImage": "(Binary data 90751 bytes, use -b option to extract)",
         })
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
             if '-j' in cmd:
                 return listing
             return self._binary_result(preview_bytes)
@@ -1008,7 +1033,7 @@ class TestExiftoolPreviewFallback:
         assert result.size == expected.size
         assert ImageChops.difference(result, expected).getbbox() is None
 
-    def test_listing_and_extraction_pass_double_dash_before_the_path(self, monkeypatch, tmp_path):
+    def test_listing_and_extraction_pass_the_path_as_a_name_only(self, monkeypatch, tmp_path):
         import processing.xmp_export as xmp_export
         monkeypatch.setattr(xmp_export, "_resolve_exiftool", lambda: "/usr/bin/exiftool")
 
@@ -1020,8 +1045,8 @@ class TestExiftoolPreviewFallback:
         preview_bytes = _jpeg_bytes((2000, 1500))
         calls = []
 
-        def _fake_run(cmd, capture_output=True, timeout=None):
-            calls.append(cmd)
+        def _fake_run(cmd, capture_output=True, timeout=None, input=None):
+            calls.append((cmd, input))
             if '-j' in cmd:
                 return listing
             return self._binary_result(preview_bytes)
@@ -1033,9 +1058,11 @@ class TestExiftoolPreviewFallback:
 
         assert result is not None
         assert len(calls) == 2
-        for cmd in calls:
-            assert cmd[-2] == '--'
-            assert cmd[-1] == str(path)
+        for cmd, names in calls:
+            if os.name == 'nt':
+                assert (cmd[-2:], names) == (['-@', '-'], str(path).encode())
+            else:
+                assert (cmd[-2:], names) == (['--', str(path)], None)
 
 
 @pytest.mark.skipif(shutil.which("exiftool") is None, reason="exiftool not installed")
@@ -1075,15 +1102,13 @@ class TestExiftoolPreviewFallbackWithRealBinaries:
         assert image_loading.extract_exiftool_preview(str(path)) is None
 
     def test_real_exiftool_handles_a_dash_prefixed_relative_filename(self, monkeypatch, tmp_path):
-        path = tmp_path / "-ver.jpg"
-        Image.new('RGB', (64, 48), (1, 2, 3)).save(str(path))
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        Image.new('RGB', (64, 48), (1, 2, 3)).save(tmp_path / "-ver.jpg", exif=exif)
         monkeypatch.chdir(tmp_path)
 
-        # Without "--" before the path, exiftool would try to parse "-ver.jpg"
-        # as an option and either error out or misbehave; with it, the
-        # listing call succeeds and this small no-preview JPEG returns None
-        # rather than raising.
-        assert image_loading.extract_exiftool_preview("-ver.jpg") is None
+        # Read as an option, "-ver.jpg" names no file, so no orientation comes back.
+        assert image_loading._exiftool_preview_candidates("exiftool", "-ver.jpg") == ([], 6)
 
 
 class TestDngJxlPreviewFallback:

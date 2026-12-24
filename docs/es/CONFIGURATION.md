@@ -24,6 +24,7 @@ Cada ajuste se incluye en `config/scoring_config.default.json`. Tu propio `scori
 - [Decodificación RAW](#decodificación-raw)
 - [Mapeo de tono HDR PQ](#mapeo-de-tono-hdr-pq)
 - [Detección de ráfagas](#detección-de-ráfagas)
+- [Estadísticas de uso](#estadísticas-de-uso)
 - [Puntuación de ráfagas](#puntuación-de-ráfagas)
 - [Detección de duplicados](#detección-de-duplicados)
 - [Detección de rostros](#detección-de-rostros)
@@ -1022,6 +1023,12 @@ Avisa a los usuarios en modo edición cuando existe una versión más reciente d
 | `enabled` | `true` | `false` desactiva la comprobación; no se solicita nada nunca |
 | `check_url` | API de GitHub de la última versión | Dónde buscar la versión publicada más reciente |
 | `interval_days` | `7` | Cuánto se cachea un resultado antes de volver a preguntar |
+
+---
+
+## Estadísticas de uso
+
+Facet desactiva las estadísticas de uso de las bibliotecas de Hugging Face, de ONNX Runtime, de OpenVINO y de Angular CLI (usada para compilar el cliente web). Un valor ya definido solo se conserva si permite las estadísticas: `0`, `false`, `no` u `off` en `HF_HUB_DISABLE_TELEMETRY` y `ORT_DISABLE_TELEMETRY`, solo `0` en `OPENVINO_TELEMETRY_OPTOUT`. En Windows, ONNX Runtime solo permite a Facet suprimir los eventos no esenciales: puede que aún se registre un evento de inicio, y la configuración de datos de diagnóstico de Windows decide si se envía. Facet sigue conectándose a Hugging Face, GitHub, Google y otros servidores para descargar modelos, y puede volver a contactar con Hugging Face al cargar uno.
 
 ---
 

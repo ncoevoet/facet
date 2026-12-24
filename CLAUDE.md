@@ -581,6 +581,12 @@ only what reading those two will NOT tell you.
   behind count nowhere. A new writer of culling decisions ends with
   `follow_decisions` (`api/db_helpers.py`), once for the whole action, as the confirms, the sweep and undo do:
   the gallery hides rejected photos and all but the leads, so a rejected lead hides its group.
+- **ExifTool options can run commands, so a photo must never supply one.** A file name reaches ExifTool only
+  through `run_exiftool_process`, `run_exiftool_once` (`utils/exiftool_process.py`) or, where
+  `fits_argument_line` allows it, the running reader of `ExifToolBatch`. On Windows it must never be on a
+  command line, not even after `--`: full-width quotes and spaces become real ones there. Text read from a
+  file (a tag or group name) becomes an option only after a check for plain ASCII, and never says which photo
+  a result belongs to.
 - **Every model the viewer runs on MPS takes `api.model_cache.accelerator_lock(device)`** around
   both its load and its inference. PyTorch's MPS backend is not thread-safe and all models share the
   one device, so two unlocked ones running together (two searches, a search and a saliency overlay)

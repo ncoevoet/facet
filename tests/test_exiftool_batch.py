@@ -6,14 +6,21 @@ must not hang forever on a dead or stalled process).
 """
 
 import collections
+import io
 import os
+import shutil
+import subprocess
 import threading
 import time
+import types
 
 import pytest
+from PIL import Image
 
 import exiftool.exiftool_batch as exiftool_batch
 from exiftool.exiftool_batch import ExifToolBatch, parse_exif_data
+from processing.scorer import Facet
+from utils.exiftool_process import run_exiftool_once
 
 _MODEL_BY_PATH = {'A': 'CAM_A', 'B': 'CAM_B'}
 
@@ -261,6 +268,117 @@ class TestParseExifDataIso:
         assert result['f_stop'] == 2.8
         assert isinstance(result['f_stop'], float)
         assert isinstance(result['focal_length'], float)
+
+
+class TestFileNamesAreNeverOptions:
+    """A photo's name must not reach ExifTool as an option: ``-if`` runs a command."""
+
+    @pytest.fixture
+    def reader(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        reader = ExifToolBatch()
+        monkeypatch.setattr(exiftool_batch, '_exiftool_instance', reader)
+        yield reader
+        reader.close()
+
+    @staticmethod
+    def _jpeg(path, artist):
+        exif = Image.Exif()
+        exif[0x013B] = artist
+        exif[0x8825] = {1: 'N', 2: (48.0, 0.0, 0.0)}  # the EXIF readers after ExifTool fill the artist, but no GPS
+        Image.new('RGB', (8, 8)).save(path, 'JPEG', exif=exif)
+
+    @pytest.mark.parametrize('name', [
+        "a\n-if\nsystem('touch ran')\nb.jpg", 'a\rb.jpg', '-Artist=x.jpg', '\u2212Artist=x.jpg', '#a.jpg',
+        ' a.jpg', 'a\udcff.jpg', ''], ids=ascii)
+    def test_the_persistent_process_is_not_given_such_a_name(self, name):
+        reader = ExifToolBatch.__new__(ExifToolBatch)
+        reader._lock = threading.Lock()
+        reader.process = types.SimpleNamespace(
+            stdin=types.SimpleNamespace(write=lambda data: pytest.fail(f'sent {data!r}')))
+        assert reader.get_metadata(name) == {}
+
+    @pytest.mark.skipif(shutil.which('exiftool') is None, reason='needs ExifTool')
+    def test_a_name_made_to_run_a_command_is_only_a_name(self, tmp_path, reader):
+        """Linux and macOS allow line breaks; on Windows the ANSI code page makes real quotes of full-width ones."""
+        self._jpeg(tmp_path / 'a', 'neighbour')
+        name = tmp_path / ('a\uff02\u3000-if\u3000\uff02open(F,q(\uff1eran))\uff02\u3000\uff02b.jpg' if os.name == 'nt'
+                           else 'a\n-if\nopen(F,q(>ran))\nb.jpg')
+        self._jpeg(name, 'mine')
+        single = Facet.get_exif_data(None, str(name))
+        batch = exiftool_batch.get_exif_batch([str(name)])
+        assert not (tmp_path / 'ran').exists()
+        assert (single['artist'], single['gps_latitude']) == ('mine', 48.0)
+        assert [exif['artist'] for exif in batch.values()] == ['mine']
+
+    @pytest.mark.skipif(shutil.which('exiftool') is None, reason='needs ExifTool')
+    def test_letters_outside_the_code_page_are_no_wildcards(self, tmp_path, reader):
+        self._jpeg(tmp_path / '\u0444\u043e\u0442\u043e.jpg', 'mine')
+        self._jpeg(tmp_path / 'abcd.jpg', 'neighbour')
+        found = exiftool_batch.get_exif_batch([tmp_path / '\u0444\u043e\u0442\u043e.jpg'])
+        assert {os.path.basename(path): exif['artist'] for path, exif in found.items()} == {
+            '\u0444\u043e\u0442\u043e.jpg': 'mine'}
+
+    @pytest.mark.skipif(shutil.which('exiftool') is None, reason='needs ExifTool')
+    def test_a_relative_name_with_a_leading_dash_is_read_and_changes_no_other_photo(self, tmp_path, reader):
+        self._jpeg(tmp_path / '-Artist=x.jpg', 'mine')
+        self._jpeg(tmp_path / 'b.jpg', 'neighbour')
+        before = (tmp_path / 'b.jpg').read_bytes()
+        found = exiftool_batch.get_exif_batch(['-Artist=x.jpg', 'b.jpg'])
+        assert (tmp_path / 'b.jpg').read_bytes() == before
+        assert {os.path.basename(path): exif['artist'] for path, exif in found.items()} == {
+            '-Artist=x.jpg': 'mine', 'b.jpg': 'neighbour'}
+
+    def test_the_separate_call_ends_the_options_before_the_name(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr('exiftool.get_exif_single', lambda path: {})
+        monkeypatch.setattr(subprocess, 'run', lambda args, **kwargs: calls.append((args, kwargs.get('input'))) or (
+            subprocess.CompletedProcess(args, 0, b'[{"Model": "Canon"}]')))
+        assert Facet.get_exif_data(None, '-Artist=x.jpg')['camera_model'] == 'Canon'
+        assert calls == [
+            (['exiftool', '-j', '-n', '-charset', 'filename=UTF8', '-@', '-'], os.path.abspath('-Artist=x.jpg').encode())
+            if os.name == 'nt' else (['exiftool', '-j', '-n', '--', '-Artist=x.jpg'], None)]
+
+    @pytest.mark.skipif(os.name != 'nt', reason='only Windows sends names through stdin')
+    def test_a_name_that_does_not_fit_on_a_line_is_left_out(self, monkeypatch):
+        """A library scanned on Linux can hold one."""
+        sent = []
+        monkeypatch.setattr(subprocess, 'run', lambda args, **kwargs: sent.append(kwargs['input']))
+        unfit = ['D:/a\n-if\n1\nb.jpg', 'D:/a\udcff.jpg']
+        assert run_exiftool_once('exiftool', ['-j'], unfit, timeout=5).returncode == 1
+        assert sent == []
+        run_exiftool_once('exiftool', ['-j'], ['D:/a.jpg', *unfit, 'D:/b.jpg'], timeout=5)
+        assert sent == [b'D:\\a.jpg\nD:\\b.jpg']
+
+    @pytest.mark.skipif(shutil.which('exiftool') is None, reason='needs ExifTool')
+    def test_a_photo_cannot_give_its_data_to_another(self, tmp_path):
+        """ExifTool prints a tag named ``SourceFile`` like the path of the photo itself."""
+        self._jpeg(tmp_path / 'a.jpg', 'mine')
+        packet = ('<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                  '<rdf:Description xmlns:e="http://example.invalid/"><e:SourceFile>' + (tmp_path / 'a.jpg').as_posix()
+                  + '</e:SourceFile></rdf:Description></rdf:RDF></x:xmpmeta>')
+        Image.new('RGB', (8, 8)).save(tmp_path / 'b.jpg', xmp=packet.encode())
+        found = exiftool_batch.get_exif_batch([tmp_path / 'a.jpg', tmp_path / 'b.jpg'])
+        assert {os.path.basename(path): exif['artist'] for path, exif in found.items()} == {'a.jpg': 'mine', 'b.jpg': None}
+
+    def test_the_running_reader_is_told_how_names_are_written(self, monkeypatch):
+        """ExifTool before 13.01 opens the neighbour ``Ã©tÃ©.jpg`` for ``été.jpg`` on Windows otherwise."""
+        sent = []
+        inst = _make_instance(monkeypatch)
+        stdin = _NullStdin()
+        stdin.write = sent.append
+        inst.process = _FakeProc(stdin, io.StringIO('{ready}\n'))
+        assert inst.get_metadata('/p/été.jpg') == {}
+        assert ''.join(sent).splitlines() == ['-charset', 'filename=UTF8', '-j', '-n', '/p/été.jpg', '-execute']
+
+    @pytest.mark.parametrize('letter', ['\udce9', '\uffff'], ids=ascii)
+    def test_a_name_exiftool_prints_differently_stays_out_of_the_batch(self, monkeypatch, letter):
+        """``caf?.jpg`` would get the data of ``caf\\udce9.jpg``. The caller reads such a photo alone."""
+        read = []
+        monkeypatch.setattr(exiftool_batch, 'run_exiftool_once', lambda exe, options, paths, **_: read.extend(paths) or (
+            subprocess.CompletedProcess([], 0, b'[{"SourceFile": "/p/a.jpg"}]')))
+        ExifToolBatch.__new__(ExifToolBatch).get_metadata_batch(['/p/a.jpg', f'/p/caf{letter}.jpg'])
+        assert read == ['/p/a.jpg']
 
 
 if __name__ == '__main__':

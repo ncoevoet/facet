@@ -24,6 +24,7 @@ Jede Einstellung wird in `config/scoring_config.default.json` ausgeliefert. Ihre
 - [RAW-Dekodierung](#raw-dekodierung)
 - [HDR-PQ-Tone-Mapping](#hdr-pq-tone-mapping)
 - [Serienbild-Erkennung](#burst-detection)
+- [Nutzungsstatistiken](#nutzungsstatistiken)
 - [Serienbild-Bewertung](#burst-scoring)
 - [Duplikat-Erkennung](#duplicate-detection)
 - [Gesichtserkennung](#face-detection)
@@ -1023,6 +1024,12 @@ Teilt Edition-Nutzern mit, wann ein neueres Facet veröffentlicht wurde. Das ist
 | `enabled` | `true` | `false` deaktiviert die Prüfung; es wird nie etwas angefragt |
 | `check_url` | GitHub-API für die neueste Version | Wo nach der neuesten veröffentlichten Version gesucht wird |
 | `interval_days` | `7` | Wie lange ein Ergebnis zwischengespeichert wird, bevor erneut gefragt wird |
+
+---
+
+## Nutzungsstatistiken
+
+Facet schaltet die Nutzungsstatistiken der Hugging-Face-Bibliotheken, von ONNX Runtime, OpenVINO und der Angular CLI (zum Bauen des Web-Clients) ab. Ein selbst gesetzter Wert bleibt nur erhalten, wenn er die Statistiken erlaubt: `0`, `false`, `no` oder `off` bei `HF_HUB_DISABLE_TELEMETRY` und `ORT_DISABLE_TELEMETRY`, nur `0` bei `OPENVINO_TELEMETRY_OPTOUT`. Unter Windows kann Facet bei ONNX Runtime nur die nicht essenziellen Ereignisse unterdrücken: Ein Startereignis kann weiterhin geschrieben werden, und Ihre Windows-Einstellung für Diagnosedaten entscheidet, ob es gesendet wird. Zum Herunterladen von Modellen verbindet sich Facet weiterhin mit Hugging Face, GitHub, Google und anderen Hosts und kontaktiert Hugging Face beim Laden eines Modells unter Umständen erneut.
 
 ---
 

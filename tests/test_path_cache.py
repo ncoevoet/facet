@@ -61,7 +61,7 @@ def test_the_pipelines_read_through_the_seeded_cache(tmp_path, fresh_cache, coun
 
     class _Ran:
         returncode = 0
-        stdout = json.dumps([{'SourceFile': key, 'Make': 'Canon'}])
+        stdout = json.dumps([{'SourceFile': key, 'Make': 'Canon'}]).encode()
 
     monkeypatch.setattr(exiftool_batch.subprocess, 'run', lambda *a, **k: _Ran())
     tool = exiftool_batch.ExifToolBatch.__new__(exiftool_batch.ExifToolBatch)
