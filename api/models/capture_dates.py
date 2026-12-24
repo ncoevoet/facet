@@ -38,11 +38,21 @@ class CaptureDateSample(BaseModel):
     path: str
     old_date: str | None
     new_date: str
+    # The camera's own time (kept beside the correction) and the resulting correction,
+    # corrected - camera, as text (``+3m``, ``-9h41m``) and in seconds; null when the camera
+    # time is not known. All local walltimes, zone unknown.
+    camera_date: str | None = None
+    time_correction: str | None = None
+    time_correction_seconds: int | None = None
+    # The photo already carries a correction, so a shift adds to it.
+    already_corrected: bool = False
 
 
 class CaptureDatePreview(BaseModel):
     changed: int
     skipped: int
+    # Changed photos that already carry a correction (a shift adds to it).
+    already_corrected: int = 0
     samples: list[CaptureDateSample]
     preview_token: str
 
@@ -50,3 +60,6 @@ class CaptureDatePreview(BaseModel):
 class CaptureDateReset(BaseModel):
     date_taken: str | None
     date_manually_set: int = 0
+    date_taken_camera: str | None = None
+    time_correction: str | None = None
+    time_correction_seconds: int | None = None

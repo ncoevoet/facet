@@ -4109,7 +4109,7 @@
     "use_file": "Usa data del file",
     "preview": "Anteprima",
     "apply": "Applica correzione ({count})",
-    "hint": "Sposta l’ora locale della fotocamera senza dedurre fuso orario o ora legale. Gli originali cambiano solo con l’esportazione esplicita dei metadati.",
+    "hint": "Sposta l’ora di scatto; l’ora della fotocamera resta accanto alla correzione. Nessuna deduzione di fuso orario o ora legale. Gli originali cambiano solo con l’esportazione esplicita dei metadati.",
     "mode_shift": "Sposta di",
     "mode_exact": "Imposta ora esatta",
     "mode": "Modalità di correzione",
@@ -4131,7 +4131,13 @@
     "reference": "Foto di riferimento:",
     "exact_label_set": "Data e ora di scatto",
     "invalid_set": "Inserisci una data e un'ora valide; seleziona al massimo 1000 foto.",
-    "summary_set": "Imposta su {amount} le foto senza data di scatto; le foto datate mantengono la loro"
+    "summary_set": "Imposta su {amount} le foto senza data di scatto; le foto datate mantengono la loro",
+    "corrected_time": "Ora corretta",
+    "camera_time": "Ora della fotocamera",
+    "camera_time_unknown": "non registrata",
+    "offset_tooltip": "Correzione applicata all’ora della fotocamera",
+    "already_corrected": "{count} foto hanno già un’ora corretta: lo spostamento si aggiunge a essa.",
+    "already_corrected_one": "1 foto ha già un’ora corretta: lo spostamento si aggiunge a essa."
   },
   "organization_history": {
     "title": "Cronologia delle modifiche",

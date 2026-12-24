@@ -4109,7 +4109,7 @@
     "use_file": "Usar fecha del archivo",
     "preview": "Vista previa",
     "apply": "Aplicar corrección ({count})",
-    "hint": "Desplaza la hora local de la cámara sin deducir zona horaria ni horario de verano. Los originales solo cambian al exportar explícitamente los metadatos.",
+    "hint": "Desplaza la hora de captura; la hora de la cámara se conserva junto a la corrección. Sin deducir zona horaria ni horario de verano. Los originales solo cambian al exportar explícitamente los metadatos.",
     "mode_shift": "Desplazar",
     "mode_exact": "Hora exacta",
     "mode": "Modo de corrección",
@@ -4131,7 +4131,13 @@
     "reference": "Foto de referencia:",
     "exact_label_set": "Fecha y hora de captura",
     "invalid_set": "Introduzca una fecha y hora válidas; seleccione como máximo 1000 fotos.",
-    "summary_set": "Establecer en {amount} las fotos sin fecha de captura; las fotos con fecha conservan la suya"
+    "summary_set": "Establecer en {amount} las fotos sin fecha de captura; las fotos con fecha conservan la suya",
+    "corrected_time": "Hora corregida",
+    "camera_time": "Hora de la cámara",
+    "camera_time_unknown": "no registrada",
+    "offset_tooltip": "Corrección aplicada a la hora de la cámara",
+    "already_corrected": "{count} fotos ya tienen una hora corregida: el desplazamiento se suma a ella.",
+    "already_corrected_one": "1 foto ya tiene una hora corregida: el desplazamiento se suma a ella."
   },
   "organization_history": {
     "title": "Historial de organización",

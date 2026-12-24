@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from db.preview_versions import attach_preview_versions
+from db.camera_dates import attach_capture_times_async
 from api.auth import CurrentUser, get_optional_user, require_edition
 from api.config import _FULL_CONFIG
 from api.database import get_async_db, get_db
@@ -287,6 +288,7 @@ async def get_capsule_photos(
 
             tags_limit = VIEWER_CONFIG.get("display", {}).get("tags_per_photo", 10)
             photos = split_photo_tags(rows, tags_limit)
+            await attach_capture_times_async(conn, photos)
 
             for photo in photos:
                 photo["date_formatted"] = format_date(photo.get("date_taken"))

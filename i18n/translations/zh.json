@@ -4109,7 +4109,7 @@
     "use_file": "使用文件日期",
     "preview": "预览",
     "apply": "应用校正（{count}）",
-    "hint": "偏移相机记录的本地时间，不推断时区或夏令时。只有明确导出元数据时才会更改原始文件。",
+    "hint": "偏移拍摄时间；相机自身的时间会保留在校正旁。不推断时区或夏令时。只有明确导出元数据时才会更改原始文件。",
     "mode_shift": "偏移",
     "mode_exact": "设置准确时间",
     "mode": "校正方式",
@@ -4131,7 +4131,13 @@
     "reference": "参考照片：",
     "exact_label_set": "拍摄日期和时间",
     "invalid_set": "请输入有效的日期和时间；最多选择 1000 张照片。",
-    "summary_set": "将无拍摄日期的照片设为 {amount}；已有日期的照片保持不变"
+    "summary_set": "将无拍摄日期的照片设为 {amount}；已有日期的照片保持不变",
+    "corrected_time": "校正后的时间",
+    "camera_time": "相机时间",
+    "camera_time_unknown": "未记录",
+    "offset_tooltip": "应用于相机时间的校正",
+    "already_corrected": "{count} 张照片已有校正后的时间：偏移会在其基础上叠加。",
+    "already_corrected_one": "1 张照片已有校正后的时间：偏移会在其基础上叠加。"
   },
   "organization_history": {
     "title": "整理历史",

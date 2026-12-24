@@ -1151,6 +1151,13 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
         if verbose:
             logger.info("  Removed %d deleted photos", len(deleted_paths))
 
+    dest_tables = {r[0] for r in dest_conn.execute(
+        "SELECT name FROM main.sqlite_master WHERE type='table'"
+    ).fetchall()}
+    src_tables = {r[0] for r in dest_conn.execute(
+        "SELECT name FROM src.sqlite_master WHERE type='table'"
+    ).fetchall()}
+
     # --- Update metadata for existing photos ---
     # Use intersection of src/dest columns to handle any schema skew gracefully
     src_photo_cols = [r[1] for r in dest_conn.execute("PRAGMA src.table_info(photos)").fetchall()]
@@ -1195,6 +1202,20 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             return (f"{col} = CASE WHEN {viewer_review_preserved('main.photos', col)} "
                     f"THEN main.photos.{col} ELSE {src_val} END")
         return f"{col} = {src_val}"
+
+    # --- Merge photo_camera_dates (the camera time kept beside a corrected date) ---
+    # The camera row follows the date merge in _photo_set_expr, so it is decided before that
+    # changes date_manually_set: a viewer photo without a correction takes the source's date and
+    # its camera row (a "Use file date" in the source refreshed it). A corrected one keeps its
+    # own, even when the source has the same date by now: that date can have another camera time.
+    merge_camera_dates = 'photo_camera_dates' in dest_tables and 'photo_camera_dates' in src_tables
+    if merge_camera_dates:
+        follows_source = "COALESCE(m.date_manually_set, 0) = 0" if 'date_manually_set' in dest_photo_col_set else '1'
+        dest_conn.execute(
+            "INSERT OR REPLACE INTO main.photo_camera_dates (photo_path, camera_date, recorded_at) "
+            "SELECT s.photo_path, s.camera_date, s.recorded_at FROM src.photo_camera_dates s "
+            f"JOIN main.photos m ON m.path = s.photo_path WHERE {follows_source}"
+        )
 
     if update_cols:
         set_clause = ', '.join(_photo_set_expr(c) for c in update_cols)
@@ -1252,13 +1273,6 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             logger.info("    Processed %d thumbnails", processed)
 
     # --- Sync faces ---
-    dest_tables = {r[0] for r in dest_conn.execute(
-        "SELECT name FROM main.sqlite_master WHERE type='table'"
-    ).fetchall()}
-    src_tables = {r[0] for r in dest_conn.execute(
-        "SELECT name FROM src.sqlite_master WHERE type='table'"
-    ).fetchall()}
-
     if 'faces' in dest_tables and 'faces' in src_tables:
         src_face_cols = [r[1] for r in dest_conn.execute("PRAGMA src.table_info(faces)").fetchall()]
         dest_face_col_set = {r[1] for r in dest_conn.execute("PRAGMA main.table_info(faces)").fetchall()}
@@ -1395,6 +1409,29 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
         )
     if 'photo_file_state' in dest_tables:
         reassign_removed_leads(dest_conn, gone_lead_paths(dest_conn, 'main'))
+
+    # New photos, and corrected ones without a camera row, get the source's (the rest was
+    # merged before the date). The photo join keeps the FK satisfied.
+    if merge_camera_dates:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.photo_camera_dates (photo_path, camera_date, recorded_at) "
+            "SELECT s.photo_path, s.camera_date, s.recorded_at FROM src.photo_camera_dates s "
+            "JOIN main.photos m ON m.path = s.photo_path"
+        )
+    # The source's present correction can be in the file too ("Write metadata to file"), and a
+    # viewer that keeps its own date would not know it from the past ones alone.
+    if 'photo_date_corrections' in dest_tables and 'date_manually_set' in src_photo_cols:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.photo_date_corrections (photo_path, corrected_date) "
+            "SELECT s.path, s.date_taken FROM src.photos s JOIN main.photos m ON m.path = s.path "
+            "WHERE s.date_manually_set = 1 AND s.date_taken IS NOT NULL"
+        )
+    if 'photo_date_corrections' in dest_tables and 'photo_date_corrections' in src_tables:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.photo_date_corrections (photo_path, corrected_date) "
+            "SELECT s.photo_path, s.corrected_date FROM src.photo_date_corrections s "
+            "JOIN main.photos m ON m.path = s.photo_path"
+        )
 
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that
