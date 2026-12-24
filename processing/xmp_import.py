@@ -81,6 +81,7 @@ from processing.xmp_export import (
     NS_LR,
     NS_RDF,
     NS_XMP,
+    _parse_xmp,
     is_score_rating,
     sidecar_scope,
     valid_coordinate_pair,
@@ -134,18 +135,6 @@ def _to_epoch(dt) -> float | None:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.timestamp()
-
-
-def _parse_xmp(data: bytes):
-    """Parse XMP bytes, rejecting any ``DOCTYPE`` declaration.
-
-    A standard XMP packet never declares a DTD, so refusing one closes the
-    entity-expansion ("billion laughs") DoS class without adding a third-party
-    parser. Returns the root element.
-    """
-    if b"<!DOCTYPE" in data.upper():
-        raise ET.ParseError("DOCTYPE declarations are not allowed in XMP sidecars")
-    return ET.fromstring(data)
 
 
 def _coordinate(raw: str | None, axis: str) -> float | None:

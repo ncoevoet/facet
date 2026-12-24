@@ -26,9 +26,11 @@ import ntpath
 import os
 import shutil
 import sqlite3
+import subprocess
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, model_validator
 
 from api import sidecar_jobs
@@ -47,7 +49,13 @@ from api.db_helpers import (
 )
 from api.models.scan import CullApplyResponse, MarkMissingResponse, PhotoDeleteResponse
 from api.models.sidecar_jobs import SidecarJobStatus
-from api.models.export_preview import ExportApplyRequest, ExportPreviewRequest, ExportPreviewResponse
+from api.models.export_preview import (
+    ExportApplyRequest,
+    ExportPreviewRequest,
+    ExportPreviewResponse,
+    MetadataRepairRefusal,
+    UnrestorableDateRefusal,
+)
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.raw_processing import find_companion_raw, windows_entry_path
 from comparison.training_scope import read_snapshot
@@ -60,6 +68,8 @@ from processing.xmp_export import (
     write_metadata,
     DefectiveExifToolError,
     MetadataPreconditionError,
+    OnlyCopyLeftError,
+    UnrestorableDateError,
 )
 from utils.sequence import BRACKET as BRACKET_KIND
 
@@ -67,11 +77,43 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["export"])
 
+# Declared so the generated client types carry the refusal's code, date and file name.
+_REFUSED_PREVIEW = {409: {'model': UnrestorableDateRefusal | MetadataRepairRefusal, 'description':
+                          'A capture date could not be put back later, or the metadata of a photo needs repair. '
+                          'Any other conflict carries only `detail`.'}}
+_REFUSED_WRITE = {412: {'model': UnrestorableDateRefusal, 'description':
+                        'A capture date could not be put back later. Metadata that needs repair or an ExifTool '
+                        'that needs an upgrade carries only `detail`.'}}
 
-@router.post('/api/export/preview', response_model=ExportPreviewResponse)
+
+@router.post('/api/export/preview', response_model=ExportPreviewResponse, responses=_REFUSED_PREVIEW)
 def api_export_preview(body: ExportPreviewRequest, response: Response, user: CurrentUser = Depends(require_edition)):
     """Inspect exact export membership, filenames and effective metadata without target writes."""
     return _export_preview_response(body, response, user.user_id)
+
+
+def _photo_refusal(ex: MetadataPreconditionError, photo: str, status_code: int) -> JSONResponse:
+    """The refusal of the file ``photo``: a message, with a code, the file name and any date for a client
+    that translates it. Only the log names the folder."""
+    logger.warning("Metadata export of %s refused: %s", photo, ex, exc_info=ex.__cause__)
+    name = os.path.basename(photo)
+    refusal: UnrestorableDateRefusal | MetadataRepairRefusal
+    if isinstance(ex, UnrestorableDateError):
+        refusal = UnrestorableDateRefusal(detail=sidecar_jobs.unrestorable_date_message(ex, name),
+                                          code=sidecar_jobs.UNRESTORABLE_DATE_CODE, value=ex.value, source_name=name)
+    else:
+        refusal = MetadataRepairRefusal(detail=f'{name}: {sidecar_jobs.METADATA_REPAIR_MESSAGE}',
+                                        code=sidecar_jobs.METADATA_REPAIR_CODE, source_name=name)
+    return JSONResponse(refusal.model_dump(), status_code=status_code, headers={'Cache-Control': 'no-store'})
+
+
+def _refused_write(ex: MetadataPreconditionError | DefectiveExifToolError, photo: str) -> JSONResponse:
+    """The 412 of a single-photo write that changed nothing."""
+    if isinstance(ex, UnrestorableDateError):
+        return _photo_refusal(ex, photo, 412)
+    logger.warning("Metadata export refused: %s", ex)
+    raise HTTPException(412, sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE if isinstance(ex, DefectiveExifToolError)
+                        else sidecar_jobs.METADATA_REPAIR_MESSAGE) from ex
 
 
 def _export_preview_response(body, response, user_id):
@@ -82,9 +124,19 @@ def _export_preview_response(body, response, user_id):
             conn.execute('PRAGMA query_only=ON')
             conn.execute('BEGIN')
             return export_preview(conn, body, user_id)
-    except (MetadataPreconditionError, DefectiveExifToolError) as ex:
+    except OnlyCopyLeftError as ex:
+        # Nothing to repair: the file has to be renamed, and only the log may name it with its folder.
         logger.warning('Export preview refused: %s', ex)
-        raise HTTPException(409, 'Metadata needs inspection or a supported ExifTool before export') from None
+        raise HTTPException(409, f'{os.path.basename(ex.photo)}: Metadata needs inspection before export; '
+                                 'see the server log') from None
+    except MetadataPreconditionError as ex:
+        if isinstance(ex.__cause__, subprocess.TimeoutExpired):
+            logger.exception('Export preview timed out reading the metadata of %s', ex.photo)
+            raise HTTPException(503, 'Export files could not be inspected; no export was started') from None
+        return _photo_refusal(ex, ex.photo, 409)
+    except DefectiveExifToolError as ex:
+        logger.warning('Export preview refused: %s', ex)
+        raise HTTPException(409, sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE) from None
     except OSError:
         logger.exception('Export preview filesystem inspection failed')
         raise HTTPException(503, 'Export files could not be inspected; no export was started') from None
@@ -302,6 +354,8 @@ def _fetch_file_rating_rows(conn, paths, user_id, *, include_metadata=True):
     result = {row["path"]: dict(row) for row in rows}
     if not include_metadata:
         return result
+    from db.camera_dates import attach_capture_times
+    attach_capture_times(conn, list(result.values()))
     from db.manual_tags import enrich_effective_tags, load_manual_tags_map
     from db.keyword_hierarchy import HierarchyError, load_hierarchy_map
     from db.metadata_edits import reviewed_fields
@@ -481,7 +535,9 @@ def _write_sidecars_for_paths(conn, paths, user_id, overwrite):
             logger.exception("Failed to write metadata for %s", path)
             errors += 1
             if first_error is None:
-                if isinstance(ex, MetadataPreconditionError):
+                if isinstance(ex, UnrestorableDateError):
+                    first_error = sidecar_jobs.unrestorable_date_message(ex, os.path.basename(real_disk))
+                elif isinstance(ex, MetadataPreconditionError):
                     first_error = sidecar_jobs.METADATA_REPAIR_MESSAGE
                 elif isinstance(ex, DefectiveExifToolError):
                     first_error = sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE
@@ -1105,11 +1161,8 @@ def _write_photo_metadata(path, user_id, action, **options):
     real_disk = resolve_photo_disk_path(path)
     try:
         return write_metadata(real_disk, _rating_from(row, regions_map), **options)
-    except MetadataPreconditionError as ex:
-        logger.warning("Metadata export refused: %s", ex)
-        raise HTTPException(status_code=412, detail="Existing metadata needs repair before exporting") from ex
-    except DefectiveExifToolError as ex:
-        raise HTTPException(status_code=412, detail=sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE) from ex
+    except (MetadataPreconditionError, DefectiveExifToolError) as ex:
+        return _refused_write(ex, real_disk)
     except (OSError, RuntimeError):
         logger.exception("Failed to %s metadata for %s", action, path)
         raise HTTPException(status_code=500, detail=f"Failed to {action} metadata")
@@ -1117,7 +1170,7 @@ def _write_photo_metadata(path, user_id, action, **options):
 
 # --- Endpoints ---
 
-@router.post("/api/photo/export_xmp")
+@router.post("/api/photo/export_xmp", responses=_REFUSED_WRITE)
 def api_export_xmp(
     body: ExportXmpRequest,
     user: CurrentUser = Depends(require_edition),
@@ -1132,7 +1185,7 @@ def api_export_xmp(
     return _write_photo_metadata(body.path, user.user_id, "write", overwrite=body.overwrite, embed_original=False)
 
 
-@router.post("/api/photo/embed_metadata")
+@router.post("/api/photo/embed_metadata", responses=_REFUSED_WRITE)
 def api_embed_metadata(
     body: EmbedMetadataRequest,
     user: CurrentUser = Depends(require_edition),
@@ -1233,7 +1286,7 @@ def api_retry_sidecar_job(job_id: str, response: Response, user: CurrentUser = D
         return _start_sidecar_export_job(db_path, paths, user.user_id, overwrite)
 
 
-@router.post('/api/export/sidecar_jobs/{job_id}/preview', response_model=ExportPreviewResponse)
+@router.post('/api/export/sidecar_jobs/{job_id}/preview', response_model=ExportPreviewResponse, responses=_REFUSED_PREVIEW)
 def api_preview_export_retry(job_id: str, response: Response, user: CurrentUser = Depends(require_edition)):
     """Fresh read-only preview of this receipt's exact unfinished file units."""
     with _sidecar_job_request(response) as db_path:

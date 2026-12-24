@@ -21,7 +21,7 @@ from api import config, signed_tokens
 from api.models.export_preview import ExportPreviewRequest
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.related_files import related_files
-from processing.xmp_export import preview_metadata_write
+from processing.xmp_export import MetadataPreconditionError, preview_metadata_write
 from api.logical_export import guard as logical_guard, provenance as export_provenance, representation
 
 MAX_PLAN_BYTES = 8 * 1024 * 1024
@@ -350,7 +350,11 @@ def build_export_snapshot(conn, body: ExportPreviewRequest, user_id, *, stop_req
         photo_sources[path] = {'path': disk, 'identity': source_identity}
         if body.mode == 'sidecars':
             rating = _rating_from(rows[path], regions)
-            validated = preview_metadata_write(disk, rating, overwrite=body.overwrite)
+            try:
+                validated = preview_metadata_write(disk, rating, overwrite=body.overwrite)
+            except MetadataPreconditionError as ex:
+                ex.photo = disk
+                raise
             metadata = export_metadata(conn, rows[path], rating, user_id, planned=validated)
             target = validated['sidecar']
             _packet_ownership(disk, [target], directories, budget)

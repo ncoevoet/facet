@@ -1636,7 +1636,7 @@ Correggi l'orologio sbagliato di una fotocamera. In modalità di modifica, scegl
 - Le date corrette sopravvivono a nuove scansioni ed esportazioni incrementali del database della galleria.
 - **Usa data del file** rimuove la correzione e rilegge il file. Nessuna data nel file significa data di scatto sconosciuta. Quando il file contiene una delle correzioni della foto, perché **Scrivi i metadati nel file** l'ha inserita, la foto riceve invece l'ora della fotocamera registrata. Se non ne è registrata nessuna, mantiene quella correzione come data e l'ora della fotocamera resta sconosciuta. Una foto che non aveva data prima della prima correzione torna senza data.
 - Uno spostamento si aggiunge all'ora che la foto ha adesso. Quando alcune foto selezionate hanno già una correzione, l'anteprima dice quante, perché lo spostamento si aggiunge alla correzione precedente. Un'ora esatta inserita per una sola foto ne sostituisce l'ora, quindi non mostra questa nota.
-- Applicare una correzione non scrive mai l'originale né cambia l'ora del file. L'esportazione XMP scrive `exif:DateTimeOriginal`; **Scrivi i metadati nel file** aggiorna anche l'EXIF `DateTimeOriginal` nei formati supportati.
+- Applicare una correzione non scrive mai l'originale né cambia l'ora del file. L'esportazione XMP scrive `exif:DateTimeOriginal`; **Scrivi i metadati nel file** la scrive nell'XMP del file e non tocca il suo EXIF `DateTimeOriginal`, l'ora della fotocamera.
 - Tutte le ore di scatto sono ore locali, con fuso orario sconosciuto.
 - I gruppi di raffica e di serie non vengono ricalcolati; ripeti il rilevamento se ti serve raggrupparli di nuovo.
 

@@ -1634,7 +1634,7 @@ Corrija um relógio de câmera errado. No modo de edição, escolha **Corrigir d
 - As datas corrigidas sobrevivem a novas varreduras e a exportações incrementais do banco de dados do visualizador.
 - **Usar data do ficheiro** remove a correção e relê o arquivo. Sem data no arquivo, a data de captura fica desconhecida. Quando o arquivo contém uma das correções da foto, porque **Gravar metadados no arquivo** a colocou lá, a foto recebe em vez disso a hora da câmera registrada. Se nenhuma estiver registrada, ela mantém essa correção como data e a hora da câmera continua desconhecida. Uma foto que não tinha data antes da primeira correção volta a ficar sem data.
 - Um deslocamento soma-se à hora que a foto tem agora. Quando algumas fotos selecionadas já têm uma correção, a prévia informa quantas, porque o deslocamento se soma à correção anterior. Uma hora exata informada para uma única foto substitui a hora dela, por isso não mostra esse aviso.
-- Aplicar uma correção nunca grava o original nem altera o horário do arquivo. A exportação XMP grava `exif:DateTimeOriginal`; **Gravar metadados no arquivo** também atualiza o EXIF `DateTimeOriginal` nos formatos suportados.
+- Aplicar uma correção nunca grava o original nem altera o horário do arquivo. A exportação XMP grava `exif:DateTimeOriginal`; **Gravar metadados no arquivo** grava-a no XMP do arquivo e não altera o EXIF `DateTimeOriginal`, a hora da câmera.
 - Todas as horas de captura são horas locais, com fuso horário desconhecido.
 - Os grupos de rajada e de sequência não são recalculados; execute a detecção de novo se precisar reagrupar.
 

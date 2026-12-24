@@ -2901,12 +2901,16 @@ class Facet:
         # 2. Fallback to subprocess ExifTool (Best for CR3/RAW)
         import subprocess
         try:
-            result = subprocess.run(
-                ['exiftool', '-j', '-n', str(image_path)],
-                capture_output=True, text=True, check=True, timeout=30
-            )
-            from exiftool import parse_exif_data
-            exif_data.update(parse_exif_data(json.loads(result.stdout)[0]))
+            from exiftool import WITHOUT_XMP_DATE_ARGS, parse_exif_data, without_facet_date
+
+            def read(*extra_args):
+                result = subprocess.run(
+                    ['exiftool', '-j', '-n', *extra_args, str(image_path)],
+                    capture_output=True, text=True, check=True, timeout=30
+                )
+                return json.loads(result.stdout)[0]
+            raw_data = without_facet_date(read(), lambda: read(*WITHOUT_XMP_DATE_ARGS))
+            exif_data.update(parse_exif_data(raw_data or {}))
 
             if exif_data['camera_model']:
                 return _sanitize_exif_numeric(exif_data)

@@ -439,6 +439,11 @@ only what reading those two will NOT tell you.
   uncorrected photo's file date may be one it had before: **any writer that stores a file's date in
   `date_taken` must pass it through `dates_after_reset` first**, and any reader showing the camera
   time goes through `capture_records` / `row_capture_times`, never `date_manually_set` alone.
+  An export never writes an original's EXIF `DateTimeOriginal`. It changes or removes
+  `photoshop:DateCreated` only while it equals `facet:DateCreatedWritten`, and keeps an
+  `exif:DateTimeOriginal` it replaces in `facet:DateTimeOriginalReplaced` until the reset; a value
+  ExifTool could not write back exactly (`_EXACT_DATE`) refuses the export. An uncorrected photo's export
+  touches these fields only when `photo_date_corrections` has the correction in the file.
   `photos.date_added` is kept across rescans too, though nobody sets it by hand: the scanner
   stamps it on insert and both upserts only ever fill it (`DATE_ADDED_KEEP_SET`).
   `photos.qrealign_score` is kept by `_photos_upsert` alone, and only when Q-ReAlign was not planned for the

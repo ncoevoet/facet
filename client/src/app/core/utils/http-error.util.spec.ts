@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { extractErrorDetail, isLibraryBusyError } from './http-error.util';
+import { extractErrorDetail, isLibraryBusyError, metadataRepair, unrestorableDate } from './http-error.util';
 
 describe('extractErrorDetail', () => {
   it('returns a string detail field', () => {
@@ -46,6 +46,32 @@ describe('extractErrorDetail', () => {
     const result = extractErrorDetail(error);
     expect(result!.length).toBeLessThan(400);
     expect(result!.endsWith('…')).toBe(true);
+  });
+});
+
+describe('unrestorableDate', () => {
+  it('returns the refusal with its date and photo', () => {
+    const refusal = { detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950', source_name: 'scan.jpg' };
+    expect(unrestorableDate(new HttpErrorResponse({ status: 409, error: refusal }))).toEqual(refusal);
+  });
+
+  it('returns undefined for any other failure', () => {
+    expect(unrestorableDate(new HttpErrorResponse({ status: 409, error: { detail: 'Preview again' } }))).toBeUndefined();
+    expect(unrestorableDate(new HttpErrorResponse({ status: 502, error: '<html>Bad gateway</html>' }))).toBeUndefined();
+    expect(unrestorableDate(new HttpErrorResponse({}))).toBeUndefined();
+    expect(unrestorableDate(new Error('boom'))).toBeUndefined();
+    expect(unrestorableDate(null)).toBeUndefined();
+  });
+});
+
+describe('metadataRepair', () => {
+  it('returns the refusal with its photo, and no other refusal', () => {
+    const repair = { detail: 'English server message', code: 'metadata_repair', source_name: 'scan.jpg' };
+    const date = { ...repair, code: 'unrestorable_date', value: 'circa 1950' };
+    expect(metadataRepair(new HttpErrorResponse({ status: 409, error: repair }))).toEqual(repair);
+    expect(unrestorableDate(new HttpErrorResponse({ status: 409, error: repair }))).toBeUndefined();
+    expect(metadataRepair(new HttpErrorResponse({ status: 409, error: date }))).toBeUndefined();
+    expect(metadataRepair(null)).toBeUndefined();
   });
 });
 

@@ -3763,10 +3763,12 @@
       "read_failed": "Could not read export progress. Refresh to check again.",
       "errors": {
         "metadata_repair": "Existing metadata needs repair before exporting.",
+        "metadata_repair_photo": "The metadata of {name} needs repair before exporting.",
         "write_failed": "Could not write metadata. Check the server logs.",
         "exiftool_upgrade": "ExifTool 13.23 to 13.27 corrupts XMP sidecars. Upgrade ExifTool to 13.28 or newer.",
         "stopped": "Export stopped unexpectedly. Check the server logs and retry the remaining photos.",
-        "preview_changed": "Export conditions changed. Inspect a fresh preview before continuing."
+        "preview_changed": "Export conditions changed. Inspect a fresh preview before continuing.",
+        "unrestorable_date": "Another program wrote the capture date \"{value}\" to {name}. Facet could not put it back later, so the file was not changed. Change or remove the date in that program, then export again."
       },
       "partial": "Completed with unfinished items",
       "workspace_title": "Processing and export receipts",

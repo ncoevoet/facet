@@ -13,12 +13,16 @@ import subprocess
 import threading
 
 from int_affinity import storable_int
+from utils.capture_dates import format_capture_date, is_same_walltime, parse_capture_date
 from utils.path_cache import cached_resolve
 from utils.prepare_ahead import note_error
 
 logger = logging.getLogger("facet.exiftool")
 
 STAY_OPEN_TIMEOUT_SECONDS = 30
+
+# Reads every tag but the XMP DateTimeOriginal, which is where an embed puts a corrected time.
+WITHOUT_XMP_DATE_ARGS = ('--XMP-exif:DateTimeOriginal',)
 
 
 class ExifToolBatch:
@@ -77,7 +81,7 @@ class ExifToolBatch:
         self.process = None
         self._start_process()
 
-    def get_metadata(self, image_path):
+    def get_metadata(self, image_path, extra_args=()):
         """
         Get EXIF metadata for a single image.
 
@@ -90,6 +94,7 @@ class ExifToolBatch:
 
         Args:
             image_path: Path to the image file
+            extra_args: Further exiftool arguments for this read
 
         Returns:
             Dict with EXIF fields, or empty dict on failure
@@ -100,7 +105,7 @@ class ExifToolBatch:
         with self._lock:
             timer = threading.Timer(STAY_OPEN_TIMEOUT_SECONDS, self._kill_process)
             try:
-                self.process.stdin.write(f'-j\n-n\n{image_path}\n-execute\n')
+                self.process.stdin.write('\n'.join(('-j', '-n', *extra_args, str(image_path), '-execute')) + '\n')
                 self.process.stdin.flush()
                 timer.start()
 
@@ -133,7 +138,7 @@ class ExifToolBatch:
                 self._restart()
                 return {}
 
-    def get_metadata_batch(self, image_paths, chunk_size=50, timeout_per_chunk=30, stop_event=None):
+    def get_metadata_batch(self, image_paths, chunk_size=50, timeout_per_chunk=30, stop_event=None, extra_args=()):
         """
         Get EXIF metadata for multiple images, processing in chunks.
 
@@ -149,6 +154,7 @@ class ExifToolBatch:
                 process is started (a killed child exits nonzero without raising,
                 which would otherwise be retried); what was gathered so far is
                 returned. At most one already-running ``subprocess.run`` outlives it.
+            extra_args: Further exiftool arguments for these reads
 
         Returns:
             Dict mapping path -> EXIF dict
@@ -181,7 +187,7 @@ class ExifToolBatch:
                 try:
                     # Run exiftool as a subprocess for this chunk
                     result = subprocess.run(
-                        ['exiftool', '-j', '-n'] + chunk,
+                        ['exiftool', '-j', '-n', *extra_args] + chunk,
                         capture_output=True,
                         text=True,
                         encoding='utf-8',
@@ -350,12 +356,53 @@ def clamp_exif_domains(exif_data):
     return exif_data
 
 
+def _carries_facet_date(raw_data):
+    """Whether the file's XMP holds a hand-corrected time Facet embedded (``facet:DateState``)."""
+    return raw_data.get('DateState') == 'set'
+
+
+def _date_may_be_facets(raw_data):
+    """``facet:DateTimeOriginalWritten`` repeats the date Facet embedded: another value is the camera's own
+    EXIF date, or one an editor set afterwards. Without that record any date can be Facet's."""
+    date, written = raw_data.get('DateTimeOriginal'), raw_data.get('DateTimeOriginalWritten')
+    return (_carries_facet_date(raw_data) and bool(date)
+            and (not written or is_same_walltime(date, written)))
+
+
+def without_facet_date(raw_data, reread):
+    """``raw_data`` with a ``DateTimeOriginal`` that is the file's own, never Facet's embedded correction.
+
+    An embed ("Write metadata to file") puts the corrected time in the XMP ``DateTimeOriginal``.
+    Ungrouped output shows it for a file without an EXIF one, and cannot say which of the two it
+    is. ``reread()`` reads such a file again with ``WITHOUT_XMP_DATE_ARGS``; ``None`` when that
+    read fails, so a correction is never taken for the file's date.
+    """
+    return (reread() or None) if _date_may_be_facets(raw_data) else raw_data
+
+
+def _file_date(raw_data):
+    """The file's own capture time from ``without_facet_date`` output.
+
+    Behind an embedded correction ``facet:DateTimeOriginalReplaced`` is the XMP ``DateTimeOriginal``
+    the embed replaced, and ``facet:CameraDateTimeOriginal`` the camera time Facet recorded; both
+    come before ``CreateDate``.
+    """
+    date = raw_data.get('DateTimeOriginal')
+    if not date and _carries_facet_date(raw_data):
+        date = raw_data.get('DateTimeOriginalReplaced')
+        if not date:
+            date = raw_data.get('CameraDateTimeOriginal')
+            walltime = parse_capture_date(date)
+            date = format_capture_date(walltime) if walltime else date
+    return date or raw_data.get('CreateDate')
+
+
 def parse_exif_data(raw_data):
     """
     Parse raw ExifTool output into standardized format.
 
     Args:
-        raw_data: Dict from ExifTool JSON output
+        raw_data: Dict from ExifTool JSON output, passed through ``without_facet_date``
 
     Returns:
         Dict with standardized EXIF fields
@@ -364,7 +411,7 @@ def parse_exif_data(raw_data):
         number = _safe_numeric(val)
         return storable_int(number) if number is not None and number > 0 else None
 
-    date_taken = raw_data.get('DateTimeOriginal') or raw_data.get('CreateDate')
+    date_taken = _file_date(raw_data)
     return {
         # ExifTool's JSON gives a year alone as a number; the date is compared with stored text.
         'date_taken': str(date_taken) if date_taken else None,
@@ -409,10 +456,19 @@ def get_exif_batch(image_paths, chunk_size=50, timeout_per_chunk=30, stop_event=
     raw_results = exiftool.get_metadata_batch(image_paths, chunk_size=chunk_size, timeout_per_chunk=timeout_per_chunk,
                                               stop_event=stop_event)
 
+    # One more read for the files that carry a time Facet embedded (few or none).
+    dated = [path for path, raw_data in raw_results.items() if _date_may_be_facets(raw_data)]
+    own = exiftool.get_metadata_batch(dated, chunk_size=chunk_size, timeout_per_chunk=timeout_per_chunk,
+                                      stop_event=stop_event, extra_args=WITHOUT_XMP_DATE_ARGS) if dated else {}
+
     # Parse into standardized format
     results = {}
     for path, raw_data in raw_results.items():
-        results[path] = parse_exif_data(raw_data)
+        file_data = without_facet_date(raw_data, lambda path=path: own.get(path))
+        if file_data is None:
+            logger.warning("Could not read the file's own date of %s; treating it as unread", path)
+            continue
+        results[path] = parse_exif_data(file_data)
 
     return results
 
@@ -438,4 +494,5 @@ def get_exif_single(image_path):
         }
 
     raw_data = exiftool.get_metadata(str(image_path))
-    return parse_exif_data(raw_data)
+    return parse_exif_data(without_facet_date(
+        raw_data, lambda: exiftool.get_metadata(str(image_path), extra_args=WITHOUT_XMP_DATE_ARGS)) or {})
