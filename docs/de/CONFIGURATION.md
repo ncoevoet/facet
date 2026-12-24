@@ -2889,6 +2889,8 @@ Wählt, wo das Vision-Language-Modell für Bildunterschriften/Tags läuft. `loca
 
 Das Backend steuert die Bildbeschreibung (`--generate-captions` und `/api/caption`), die VLM-Kritik (`/api/critique?mode=vlm`), das VLM-Re-Tagging (`--recompute-tags-vlm`) und den Tie-Break für narrative Momente. Eine fehlgeschlagene entfernte Anfrage lässt nur dieses Foto scheitern (protokolliert, keine Tags oder Bildunterschrift). Das In-Scan-Tagging verwendet weiterhin den Tagger des Profils; führen Sie `--recompute-tags-vlm` aus, um ein entferntes Backend auf eine bestehende Bibliothek anzuwenden.
 
+Fotos werden vor dem Senden auf etwa 0,4 Megapixel verkleinert, dieselbe Grenze wie bei den eingebauten Modellen Qwen3 und Qwen3.5. Bei Ollama schaltet Facet außerdem das Nachdenken (Thinking) des Modells aus, das die kurze Antwort aufbrauchen würde. Für die `openai_compatible`-Server gibt es dafür kein gemeinsames Feld: Schalten Sie das Nachdenken auf dem Server aus, wenn es beim Modell standardmäßig an ist (vLLM: `--default-chat-template-kwargs '{"enable_thinking": false}'`).
+
 ## Distortion Attributes
 
 Beratende Verzerrungs-Labels. `--recompute-distortions` vergleicht das gespeicherte CLIP/SigLIP-Embedding jedes Fotos mit Prompts für häufige Defekte (Bewegungsunschärfe, Farbstich, Überschärfung, …) und speichert die wahrscheinlichen. Sie beeinflussen nie den Score; sie erscheinen als Warnungs-Chips im Kritik-Dialog.

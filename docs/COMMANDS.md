@@ -28,7 +28,7 @@ Supervisors should interpret the status together with the command that ran.
 | Command | Description |
 |---------|-------------|
 | `python facet.py /path` | Scan a directory (multi-pass, auto VRAM detection) |
-| `python facet.py /path --force` | Score every file again, also unchanged ones |
+| `python facet.py /path --force` | Score every file again, also unchanged ones and a RAW scanned before a JPEG or HEIF of the same name lay beside it |
 | `python facet.py <file> --ai-edit` | Score only these imported AI edits, put each in its original's burst and caption it; skips the library-wide passes (the AI-edit import runs this) |
 | `python facet.py /path --single-pass` | Load all models at once; `legacy`/`8gb` only (see [Processing Modes](#processing-modes)) |
 | `python facet.py /path --pass quality` | Run TOPIQ quality scoring only |
@@ -582,7 +582,7 @@ Backups treat `--db` as a literal filesystem path, including spaces, Unicode and
 
 **`python database.py`** also builds missing gallery indexes (see [VIEWER.md](VIEWER.md#gallery-indexes-and-the-count-cache)). On a large library, run it once before starting the viewer; it can take about a minute. Otherwise the viewer builds them in the background and refuses saves meanwhile.
 
-**`--backup`** publishes a completed snapshot under a unique timestamped name before rotating old snapshots. Runs in the same second keep separate snapshots; a failed copy leaves earlier backups intact. The destination filesystem must support hard links. The new snapshot always counts as one of the retained copies; overlapping writes can temporarily leave extra copies until the next backup. The `-wal` and `-shm` files of a backup that no longer exists are removed.
+**`--backup`** publishes a completed snapshot under a unique timestamped name before rotating old snapshots. Runs in the same second keep separate snapshots; a failed copy leaves earlier backups intact. The destination filesystem must support hard links. The new snapshot always counts as one of the retained copies; overlapping writes can temporarily leave extra copies until the next backup. The `-wal` and `-shm` files of a backup that no longer exists are removed. A copy you named yourself is never removed.
 
 **`--export-viewer-db`** keeps these edits made in the viewer during incremental sync: ratings, favorites, keep/reject decisions, albums, stacks, manual tags, hand-drawn face and object marks, locations and dates set by hand, and private places. It overwrites these with the scoring database, so change them there: people (names, hidden people, merges, who a detected face is), captions the scoring database has too, categories set by hand, photos kept in Junk Sweep, and which culling groups are reviewed. An incremental export usually forgets the merges refused in the viewer, and it does not copy those refused in the scoring database. A photo marked as trashed, moved or gone on either side stays hidden on the viewer. Full exports omit source saved/recent places. See [export completion and retry](DEPLOYMENT.md#export-lightweight-database) for publication, schema upgrades and recovery after an error. An export copies the file state and its timestamp. The source's move destination and operator stay on the source, and incremental exports preserve the viewer's own marks. A source mark follows the scan database: when a scan or relink brings the file back there, the next incremental export clears its mark on the viewer. Marks made on the viewer stay in place.
 

@@ -19,6 +19,8 @@ import urllib.request
 from pathlib import Path
 from typing import Optional
 
+from utils.held_files import replace_file
+
 logger = logging.getLogger("facet.models")
 
 # Seconds a socket operation (connect, or waiting for the next chunk) may block.
@@ -131,7 +133,7 @@ def download_weights(url: str, destination: Path, sha256: Optional[str] = None):
                 logger.warning("Download of %s failed (%s); retrying in %ss (attempt %d of %d)",
                                url, ex, delay, attempt + 1, DOWNLOAD_ATTEMPTS)
                 time.sleep(delay)
-        os.replace(temp_path, destination)
+        replace_file(temp_path, destination)
     finally:
         if os.path.exists(temp_path):
             os.remove(temp_path)

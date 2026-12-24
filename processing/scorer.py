@@ -1078,7 +1078,10 @@ def build_scoring_metrics(
         'face_sharpness': face_sharpness,
         'tech_sharpness': sharpness_data.get('normalized', 5.0),
         'color_score': color_data.get('normalized', 5.0),
-        'exposure_score': histogram_data.get('exposure_score', 5.0),
+        # Its dark parts are the point of a silhouette, so none is penalized for clipping,
+        # as in prepare_scoring_row.
+        'exposure_score': histogram_data.get(
+            'silhouette_exposure_score' if is_silhouette else 'exposure_score', 5.0),
         'face_ratio': face_ratio,
         'tags': tags,
         'tag_model': tag_model,
@@ -1966,7 +1969,7 @@ class Facet:
                 'face_ratio': face_ratio,
                 'tech_sharpness': round(sharpness_data['normalized'], 2),
                 'color_score': round(color_data['normalized'], 2),
-                'exposure_score': round(histogram_data['exposure_score'], 2),
+                'exposure_score': round(metrics['exposure_score'], 2),
                 'comp_score': round(final_comp, 2),
                 'isolation_bonus': round(isolation_bonus, 2),
                 'is_blink': is_blink,
@@ -2687,7 +2690,9 @@ class Facet:
             return
 
         # Auto-detect VRAM and group models into passes
-        vram_gb = ModelManager.detect_vram()
+        accelerator = ModelManager.detect_accelerator()
+        # detect_vram() reports the card also when FACET_DEVICE=cpu keeps the models off it.
+        vram_gb = ModelManager.detect_vram() if accelerator == 'cuda' else 0.0
         model_names = [m for m, _ in self._IQA_MODELS]
         total_model_vram = sum(self._iqa_model_vram_gb(m) for m in model_names)
 
@@ -2697,7 +2702,7 @@ class Facet:
             passes = [[m] for m in model_names]  # one at a time
 
         device = describe_scoring_device(
-            ModelManager.detect_accelerator(), vram_gb, ModelManager.detect_system_ram_gb()
+            accelerator, vram_gb, ModelManager.detect_system_ram_gb()
         )
         logger.info("%d photos to score | %s | %d pass(es): %s",
                     total, device, len(passes), ", ".join("+".join(p) for p in passes))

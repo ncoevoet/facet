@@ -13,4 +13,3 @@ from faces.clusterer import (
     refill_face_thumbnails,
     run_face_clustering,
 )
-from faces.merge_analyzer import suggest_person_merges, get_merge_groups

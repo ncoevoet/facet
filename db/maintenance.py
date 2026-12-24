@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -517,13 +518,25 @@ def _rotate_backups(previous, keep):
                 break  # A snapshot that stays may need its WAL.
 
 
+# What backup_database appends to the library's name. In earlier versions the random ending was not
+# hexadecimal; one without a digit looks like a word somebody added, so that copy stays.
+_BACKUP_STAMP = re.compile(r'\.backup(?:-[0-9]{8}-[0-9]{6}(?:-(?:[0-9a-f]{8}|(?=[a-z_]*[0-9])[0-9a-z_]{8}))?|\.[0-9]{8}_[0-9]{6})')
+
+
+def _named_by_backup(path, db_path):
+    """Whether ``backup_database`` gave ``path`` its name; somebody's own copy is theirs to delete."""
+    # Not removeprefix: Windows also finds the files when --db spells the name in another case.
+    return bool(_BACKUP_STAMP.fullmatch(os.path.basename(path)[len(os.path.basename(db_path)):]))
+
+
 def _remove_companions_without_backup(db_path, base_dir):
     """Remove the SQLite companions of snapshots that are gone. The library's own never match."""
     prefix = glob.escape(os.path.join(base_dir, os.path.basename(db_path)))
     for separator in '-.':
         for suffix in _SQLITE_COMPANION_SUFFIXES:
             for path in glob.glob(f'{prefix}.backup{separator}*{suffix}'):
-                if os.path.lexists(path.removesuffix(suffix)):
+                snapshot = path.removesuffix(suffix)
+                if not _named_by_backup(snapshot, db_path) or os.path.lexists(snapshot):
                     continue
                 try:
                     os.remove(path)
@@ -592,7 +605,7 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
             backup_path = backup_base + '-' + Path(staging_path).parent.name.rsplit('-', 1)[-1]
             # Capture candidates before publishing so this snapshot and
             # any backups not yet published stay out of this rotation.
-            previous = _backup_snapshots(db_path, base_dir)
+            previous = [path for path in _backup_snapshots(db_path, base_dir) if _named_by_backup(path, db_path)]
             backup_size = os.path.getsize(staging_path) if verbose else 0
             _publish_new_database(staging_path, backup_path)
     finally:
@@ -1475,6 +1488,23 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             "SELECT s.photo_path, s.corrected_date FROM src.photo_date_corrections s "
             "JOIN main.photos m ON m.path = s.photo_path"
         )
+
+    # Past manual locations, and the source's present one, for the same reason. NOT EXISTS because
+    # a cleared location is NULL, which the primary key never finds twice.
+    if 'photo_past_locations' in dest_tables:
+        past_locations = []
+        if 'gps_manually_set' in src_photo_cols:
+            past_locations.append("SELECT path, gps_latitude AS latitude, gps_longitude AS longitude "
+                                  "FROM src.photos WHERE gps_manually_set = 1")
+        if 'photo_past_locations' in src_tables:
+            past_locations.append("SELECT photo_path AS path, latitude, longitude FROM src.photo_past_locations")
+        for held in past_locations:
+            dest_conn.execute(
+                "INSERT INTO main.photo_past_locations (photo_path, latitude, longitude) "
+                f"SELECT s.path, s.latitude, s.longitude FROM ({held}) s JOIN main.photos m ON m.path = s.path "
+                "WHERE NOT EXISTS (SELECT 1 FROM main.photo_past_locations p WHERE p.photo_path = s.path "
+                "AND p.latitude IS s.latitude AND p.longitude IS s.longitude)"
+            )
 
     # --- Merge photo_objects (user-marked labelled boxes; additive only) ---
     # Same contract as photo_manual_tags. The table has an AUTOINCREMENT id that

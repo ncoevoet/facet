@@ -22,7 +22,7 @@ from db.schema import init_database
 from processing.rating_writer import upsert_rating_state
 from processing.xmp_export import (
     NS_FACET, NS_XMP, FileReview, MetadataPreconditionError, OnlyCopyLeftError, TargetDates, XmpRating,
-    _review_args, _sidecar_dates, build_xmp, export_sidecars, preview_metadata_write, write_metadata,
+    _review_args, _sidecar_held, build_xmp, export_sidecars, preview_metadata_write, write_metadata,
 )
 from processing.xmp_import import import_sidecars, parse_sidecar
 from tests._sidecar_helpers import needs_exiftool, read_tags, set_tags
@@ -872,7 +872,7 @@ class TestACorrectedCaptureTime:
     def test_a_photo_nobody_reviewed_gets_the_dates_and_no_review(self, library, writer):
         library.correct()
         assert export_sidecars(library.conn)['written'] == 1
-        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _sidecar_held(library.sidecar)[0] == CORRECTED_DATES
         assert _written(library.sidecar) == {}
 
     @needs_exiftool
@@ -881,14 +881,14 @@ class TestACorrectedCaptureTime:
         for change, dates in ((library.correct, CORRECTED_DATES), (library.use_file_date, TargetDates())):
             change()
             assert export_sidecars(library.conn)['written'] == 1
-            assert _sidecar_dates(library.sidecar) == dates
+            assert _sidecar_held(library.sidecar)[0] == dates
             assert _written(library.sidecar) == {'Rating': '4', 'Label': 'Green'}
 
     def test_stars_made_from_the_score_go_beside_the_dates(self, library, writer):
         library.correct()
         library.score(9.5)
         assert export_sidecars(library.conn, derive_stars=True)['written'] == 1
-        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _sidecar_held(library.sidecar)[0] == CORRECTED_DATES
         assert _written(library.sidecar) == {'Rating': '5', 'ScoreRating': '5'}
 
     @needs_exiftool
@@ -897,12 +897,12 @@ class TestACorrectedCaptureTime:
         library.score(9.5)
         export_sidecars(library.conn, derive_stars=True)
         export_sidecars(library.conn)
-        assert _written(library.sidecar) == {} and _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _written(library.sidecar) == {} and _sidecar_held(library.sidecar)[0] == CORRECTED_DATES
         export_sidecars(library.conn, derive_stars=True)
         library.use_file_date()
         export_sidecars(library.conn, derive_stars=True)
         assert _written(library.sidecar) == {'Rating': '5', 'ScoreRating': '5'}
-        assert _sidecar_dates(library.sidecar) == TargetDates()
+        assert _sidecar_held(library.sidecar)[0] == TargetDates()
 
     def test_a_lone_temporary_file_refuses_the_export_and_the_preview(self, library, writer, caplog):
         library.correct()
@@ -921,7 +921,7 @@ class TestACorrectedCaptureTime:
         export_sidecars(library.conn)
         os.rename(temp, library.sidecar)
         assert export_sidecars(library.conn)['written'] == 1
-        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _sidecar_held(library.sidecar)[0] == CORRECTED_DATES
         assert _written(library.sidecar) == {'Rating': '4'}
 
 

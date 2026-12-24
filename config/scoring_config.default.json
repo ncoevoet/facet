@@ -93,7 +93,9 @@
           "aurora",
           "astrophotography",
           "stars",
-          "milky way"
+          "milky way",
+          "galaxy",
+          "nebula"
         ],
         "tag_match_mode": "any",
         "luminance_max": 0.30

@@ -162,7 +162,8 @@ def test_parity_with_pyiqa():
             Image.new('RGB', (80, 60), (200, 30, 30)),
             Image.linear_gradient('L').resize((72, 72)).convert('RGB')]
     metric = pyiqa.create_metric('qrealign', device=torch.device('cpu'), as_loss=False)
-    native = qn.QReAlignNativeScorer('mini', device='cpu').load()
+    # pyiqa keeps the checkpoint's bf16 on the CPU, where Facet uses fp32: up to 0.016 between the two.
+    native = qn.QReAlignNativeScorer('mini', device='cpu', dtype='bfloat16').load()
     from torchvision.transforms.functional import to_tensor
     worst = 0.0
     for img in imgs:
@@ -170,7 +171,7 @@ def test_parity_with_pyiqa():
             ref = float(metric(to_tensor(img).unsqueeze(0), task_=task).item()) * 10
             worst = max(worst, abs(ref - native.score(img, task)))
     print('PARITY max abs diff (0-10 scale):', worst)
-    assert worst < 1e-2  # 1e-3 on the 0-1 scale
+    assert worst < 1e-3
 
 
 def test_scorer_does_not_import_the_eval_harness_or_pyiqa_wrapper():

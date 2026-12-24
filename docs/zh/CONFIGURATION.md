@@ -2868,6 +2868,8 @@ VLM 点评（12gb/16gb/24gb 配置档）的提示词设置。点评会把评分�
 
 该后端驱动照片描述生成（`--generate-captions` 和 `/api/caption`）、VLM 点评（`/api/critique?mode=vlm`）、VLM 重新打标签（`--recompute-tags-vlm`），以及叙事时刻的平局裁决。远程请求失败只会让那一张照片失败（记入日志，没有标签或描述）。扫描过程中的打标签仍使用配置档自带的标签模型；要把远程后端应用到已有图库，请运行 `--recompute-tags-vlm`。
 
+照片在发送前会缩小到约 40 万像素，与内置的 Qwen3 和 Qwen3.5 模型的上限相同。使用 Ollama 时，Facet 还会关闭模型的思考（thinking），否则思考会耗尽简短的回答长度。`openai_compatible` 服务器没有统一的字段来关闭思考：如果模型默认开启思考，请在服务器上将其关闭（vLLM：`--default-chat-template-kwargs '{"enable_thinking": false}'`）。
+
 ## 成像缺陷属性
 
 仅供参考的成像缺陷标签。`--recompute-distortions` 会把每张照片存储的 CLIP/SigLIP 嵌入与常见缺陷（运动模糊、偏色、过度锐化……）的提示词比较，并存储可能存在的缺陷。它们绝不影响评分；这些标签会在点评对话框中以警告标签的形式呈现。

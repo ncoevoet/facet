@@ -534,7 +534,7 @@ class BatchProcessor:
                     'face_ratio': face_ratio,
                     'tech_sharpness': round(sharpness_data['normalized'], 2),
                     'color_score': round(color_data['normalized'], 2),
-                    'exposure_score': round(histogram_data['exposure_score'], 2),
+                    'exposure_score': round(metrics['exposure_score'], 2),
                     'comp_score': round(comp_data['score'], 2),
                     'isolation_bonus': round(isolation_bonus, 2),
                     'is_blink': is_blink,

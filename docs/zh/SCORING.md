@@ -21,7 +21,7 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 | 优先级 | 类别 | 判定方式 |
 |----------|----------|------------------|
 | 8 | `art` | 标签：painting, statue, drawing, cartoon, anime |
-| 10 | `astro` | 标签：aurora、astrophotography、stars、milky way，并且平均亮度 ≤ 0.30 |
+| 10 | `astro` | 标签：aurora、astrophotography、stars、milky way、galaxy、nebula，并且平均亮度 ≤ 0.30 |
 | 15 | `concert` | 标签：concert |
 | 35 | `group_portrait` | 人脸占比 ≥ 5% 且 is_group_portrait |
 | 42 | `silhouette` | 含有人脸 且 `is_silhouette`（最大的人脸偏暗，而周围环境更亮） |
@@ -44,7 +44,7 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 **剪影。** `is_silhouette` 来自一条基于人脸的像素规则（参见[布尔筛选条件](#布尔筛选条件)），不是来自标签。
 
 - 当 `exposure.silhouette_detection` 为 `true`（默认）时，剪影的综合评分会跳过溢出裁切扣分。
-- 扫描存储的 `exposure_score` 带有溢出裁切扣分。`--recompute-average` 会对每张标记为 `is_silhouette` 的照片去掉该扣分重新计算，无论 `exposure.silhouette_detection` 取何值。
+- 每张标记为 `is_silhouette` 的照片，其 `exposure_score` 存储时不含溢出裁切扣分，无论 `exposure.silhouette_detection` 取何值。用 1.34.0 或更早版本扫描的照片，由 `--recompute-average` 去掉该扣分。
 - 要重新推导已有照片库的标志，请运行 `python facet.py --recompute-silhouette`，然后运行两次 `--recompute-average`（参见 [COMMANDS.md](COMMANDS.md)）。
 
 **星空。** 照片需要有星空标签，*并且*平均亮度不超过 0.30（`luminance_max`）。被标为 `aurora` 或 `stars` 的明亮场景不属于星空，而没有存储亮度的照片永远不匹配。如果你的 `scoring_config.json` 有自己的 `categories` 数组，请自行把 `"luminance_max": 0.30` 加入 `astro.filters`；缺少它时，`python facet.py --doctor` 会告诉你。

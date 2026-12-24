@@ -7,6 +7,7 @@ never creates/migrates the database, loads models or starts processing.
 
 import hashlib
 from contextlib import closing
+import errno
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ from config_resolve import load_resolved
 MAX_RETRY_FILES = 4000
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 RETRY_PLAN_VERSION = 1
+_WINDOWS_LINK_LOOP = 1921  # ERROR_CANT_RESOLVE_FILENAME
 
 
 class RetryPlanError(ValueError):
@@ -49,6 +51,12 @@ def _database_identity(path):
     if not stat.S_ISREG(info.st_mode):
         raise RetryPlanError('Retry database is not a regular file')
     return [info.st_dev, info.st_ino]
+
+
+def _leads_nowhere(error):
+    """True for a file that is gone and for a link that leads back to itself."""
+    return (isinstance(error, (FileNotFoundError, RuntimeError)) or error.errno == errno.ELOOP
+            or getattr(error, 'winerror', None) == _WINDOWS_LINK_LOOP)
 
 
 def capture_retry_plan(db_path, config_path, run_id):
@@ -92,9 +100,10 @@ def capture_retry_plan(db_path, config_path, run_id):
         for recorded_path, *_ in failures:
             if not isinstance(recorded_path, str) or not os.path.isabs(recorded_path):
                 raise RetryPlanError('A failure record has an invalid path')
-            path = Path(recorded_path).resolve()
-            entry = {'recorded_path': recorded_path, 'path': str(path), 'identity': None, 'omission': None}
+            entry = {'recorded_path': recorded_path, 'path': recorded_path, 'identity': None, 'omission': None}
             try:
+                path = Path(recorded_path).resolve()
+                entry['path'] = str(path)
                 info = path.stat()
                 entry['identity'] = [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
                 if not stat.S_ISREG(info.st_mode):
@@ -105,7 +114,9 @@ def capture_retry_plan(db_path, config_path, run_id):
                     entry['omission'] = 'duplicate'
                 else:
                     seen.add(path)
-            except FileNotFoundError:
+            except (OSError, RuntimeError) as error:
+                if not _leads_nowhere(error):
+                    raise
                 entry['omission'] = 'missing'
             inventory.append(entry)
 

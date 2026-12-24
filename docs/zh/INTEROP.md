@@ -11,6 +11,8 @@
 手动位置和审阅决定只有在你于查看器中导出元数据或运行 `--export-sidecars` 时才会流转。
 
 - **GPS** 使用 `exif:GPSLatitude` / `exif:GPSLongitude`。只导出手动设置的位置，因此扫描得到的 GPS 不会取代文件中的 GPS。`--embed-originals` 还会将 EXIF GPS 写入支持的原始文件。清除位置会导出明确的清除标记；导入时缺失字段绝不会清除位置。
+  - **使用文件中的位置**会撤销手动设置的位置：下一次导出会移除 Facet 写入 sidecar 的坐标，并放回被它们替换的坐标。Facet 通过 `facet:GPSWritten` 识别自己写入的坐标：与该副本不再一致的坐标是由其他程序设置的，会保留；在 Facet 开始保存此副本之前写入的 sidecar，其坐标也会保留。已嵌入该位置的原始文件会保留它。
+  - **只有曾经拥有该位置的图库才会移除它。** Facet 为每张照片保存一份其曾有过的手动位置列表，查看器数据库会随导出获得该列表。从未有过该位置的重建图库或第二个图库会让 sidecar 保持原样；在 Facet 开始保存此列表之前就已放弃该位置的图库也是如此。
 - **拍摄日期。** 更正后的日期会导出为 `exif:DateTimeOriginal`，同时 `facet:DateState` 为 `set`；如果文件中没有 `photoshop:DateCreated`，也没有与之不同的 `IPTC:DateCreated`，还会以相同的日期和时间写入 `photoshop:DateCreated`。使用 `--embed-originals` 时只写入原图的 XMP：EXIF `DateTimeOriginal` 是相机时间，绝不会被覆盖。
   - **相机时间一并带上。** `facet:CameraDateTimeOriginal` 保存相机时间，`facet:TimeCorrection` 保存校正量。未经更正的照片两者都不会写入，其 sidecar 保持原样。
   - **其他程序的日期会保留。** 不是由 Facet 写入的 `DateCreated` 绝不会被更改或移除：对扫描件来说，它可能是唯一真实的日期。被更正替换掉的 `exif:DateTimeOriginal` 会保存在 `facet:DateTimeOriginalReplaced` 中。Facet 通过 `facet:DateCreatedWritten` 和 `facet:DateTimeOriginalWritten` 识别自己写入的值；与它们不再一致的日期是由其他程序设置的，按该程序的日期对待。其他照片库写入的更正也以同样的方式保留，因为对没有日期的扫描件来说，它可能是唯一的日期；一旦它被放回，就算作其他程序的日期。被替换的值只保留一个：当另一个程序在更正之上设置了新日期时，这个新日期会取代原来保留的值；如果此前已经有日期被替换过，之后来自其他照片库的更正不会另外保留。
@@ -31,6 +33,8 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 | `facet:ScoreRating` | 星级数 | Facet 按分数换算出的星级 |
 | `facet:Favorite` | `0` | 你在 Facet 中取消的收藏，导入时也会随之取消 |
 | `facet:GPSState` | `set`、`cleared` | 位置是由 Facet 设置还是清除 |
+| `facet:GPSWritten` | 以度为单位的 `纬度,经度`，例如 `48.8583,2.35` | Facet 写入 sidecar 的坐标 |
+| `facet:GPSReplaced` | 相同格式 | 被手动位置取代的、其他程序的坐标 |
 | `facet:DateState` | `set` | sidecar 中的拍摄日期来自 Facet |
 | `facet:DateTimeOriginalWritten`、`facet:DateCreatedWritten` | ISO 本地时间，例如 `2024-12-20T21:03:10` | Facet 写入 `exif:DateTimeOriginal` 和 `photoshop:DateCreated` 的值 |
 | `facet:DateTimeOriginalReplaced` | 被替换的原值，保持原样 | 被更正日期取代的、其他程序的 `exif:DateTimeOriginal` |

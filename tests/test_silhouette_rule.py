@@ -208,6 +208,19 @@ class _OneFaceAnalyzer:
                 'face_details': [{'bbox': list(SITE_FACE)}]}
 
 
+def _assert_exposure_as_recomputed(row, measured, silhouette):
+    """The scan stores the exposure ``--recompute-average`` gives the row, so running it changes nothing."""
+    from config.scoring_config import ScoringConfig
+    from config_resolve import defaults_path
+    from processing.scorer import Facet
+    stored = {'histogram_data': measured['histogram_bytes'], 'is_silhouette': row['is_silhouette'],
+              'histogram_bimodality': measured['bimodality']}
+    again = Facet.prepare_scoring_row(stored, ScoringConfig(defaults_path(), validate=False), None)
+    assert row['is_silhouette'] == silhouette
+    assert row['exposure_score'] == pytest.approx(again['exposure_score'], abs=0.02)
+    assert (row['exposure_score'] > measured['exposure_score'] + 1) == bool(silhouette)
+
+
 @pytest.fixture()
 def _scan_stack():
     pytest.importorskip('torch')
@@ -226,6 +239,18 @@ class TestBatchProcessorSite:
         _make_processor(scorer).process_files([dark, light], show_metrics=False)
         flags = {r['filename']: r['is_silhouette'] for r in scorer.saved}
         assert flags == {'dark.png': 1, 'light.png': 0}
+
+    @pytest.mark.timeout(30)
+    @pytest.mark.parametrize('dark_face', [True, False])
+    def test_only_a_silhouette_escapes_the_clipping_penalty(self, tmp_path, dark_face):
+        from analyzers.technical import TechnicalAnalyzer
+        from tests.test_batch_processor_e2e import FakeScorer, _make_processor
+        scorer = FakeScorer(tmp_path)
+        scorer.face_analyzer, scorer.tech_analyzer = _OneFaceAnalyzer(), TechnicalAnalyzer()
+        path = _save_png(tmp_path, 'a.png', _site_image(dark_face))
+        _make_processor(scorer).process_files([path], show_metrics=False)
+        measured = TechnicalAnalyzer.get_histogram_data(_site_image(dark_face))
+        _assert_exposure_as_recomputed(scorer.saved[0], measured, dark_face)
 
     @pytest.mark.timeout(30)
     def test_a_photo_without_faces_is_never_a_silhouette_whatever_its_histogram(self, tmp_path):
@@ -271,6 +296,12 @@ class TestSingleImageSite:
 
     def test_the_single_image_path_leaves_a_bright_face_alone(self, tmp_path):
         assert self._score(tmp_path, dark_face=False)['is_silhouette'] == 0
+
+    @pytest.mark.parametrize('dark_face', [True, False])
+    def test_only_a_silhouette_escapes_the_clipping_penalty(self, tmp_path, dark_face):
+        from analyzers.technical import TechnicalAnalyzer
+        measured = TechnicalAnalyzer.get_histogram_data(_site_image(dark_face))
+        _assert_exposure_as_recomputed(self._score(tmp_path, dark_face), measured, dark_face)
 
 
 class _SpyScorer:
@@ -346,6 +377,18 @@ class TestMultiPassSite:
                           'face_details': [{'bbox': list(SITE_FACE)}]}}
         processor._compute_aggregates(results, self._images(path, dark_face=False))
         assert results[path]['is_silhouette'] == 0
+
+    @pytest.mark.parametrize('dark_face', [True, False])
+    def test_only_a_silhouette_escapes_the_clipping_penalty(self, processor, tmp_path, dark_face):
+        from analyzers.technical import TechnicalAnalyzer
+        path = str((tmp_path / 'a.jpg').resolve())
+        results = {path: {'aesthetic': 5.0, 'face_count': 1,
+                          'face_details': [{'bbox': list(SITE_FACE)}]}}
+        images = self._images(path, dark_face)
+        measured = images[path]['histogram'] = TechnicalAnalyzer.get_histogram_data(_site_image(dark_face))
+        processor._compute_aggregates(results, images)
+        _assert_exposure_as_recomputed(results[path], measured, dark_face)
+        assert processor.scorer.calls[0]['exposure_score'] == results[path]['exposure_score']
 
     def test_multi_pass_ignores_the_clip_silhouette_tag(self, processor, tmp_path):
         path = str((tmp_path / 'a.jpg').resolve())

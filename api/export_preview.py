@@ -215,7 +215,7 @@ def export_metadata(conn, row, rating, user_id, *, planned):
     """
     metadata = asdict(rating)
     personal = bool(user_id and config.is_multi_user_enabled())
-    for name in ('reviewed_fields', 'stars_from_score', 'score_replaces_rating'):
+    for name in ('past_locations', 'reviewed_fields', 'stars_from_score', 'score_replaces_rating'):
         del metadata[name]
     # A removed rating or decision reads as what the file then says: no stars, undecided.
     review = planned['review']

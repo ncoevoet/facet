@@ -166,7 +166,7 @@ def test_the_preview_of_a_corrected_photo_plans_dates_and_review_from_one_read(e
     apply, review = _previewed(edition_client, path)
     assert (len(reads), review) == (1, (None, None, None))
     assert _exported(edition_client, path, apply) == {'Rating': '4'}
-    dates = xmp_export._sidecar_dates(str(path) + '.xmp')
+    dates, _ = xmp_export._sidecar_held(str(path) + '.xmp')
     assert (dates.state, dates.taken, dates.taken_replaced) == ('set', '2024-12-20T21:03:10', '2024:01:02 03:04:05')
 
 

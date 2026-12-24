@@ -15,6 +15,7 @@ import os
 import shutil
 import sqlite3
 import sys
+import unicodedata
 from pathlib import Path
 
 import numpy as np
@@ -522,6 +523,17 @@ class TestListings:
 # Step 4: the copy helper
 # ---------------------------------------------------------------------------
 
+def _fails_for(broken):
+    """``_copy_file`` on a drive that cannot read the file ``broken``."""
+    copy = export_module._copy_file
+
+    def attempt(src, dest):
+        if src == broken:
+            raise OSError(errno.EIO, 'cannot read')
+        copy(src, dest)
+    return attempt
+
+
 class TestCopyFilesInto:
     def test_same_named_files_both_arrive_and_a_rerun_copies_nothing(self, tmp_path):
         one, two, target = tmp_path / 'one', tmp_path / 'two', tmp_path / 'out'
@@ -551,6 +563,118 @@ class TestCopyFilesInto:
         assert (target / 'x_2.jpg').read_bytes() == b'second x.jpg'
         assert (target / 'x_2.jpg.xmp').read_bytes() == b'a new rating'
         assert _copy_files_into(files, str(target), skip_identical=True) == (0, 0, 4)
+
+    def test_identical_photos_from_two_folders_each_keep_their_own_sidecar(self, tmp_path):
+        files, target = [], tmp_path / 'out'
+        for folder, sidecar in (('one', 'shot.xmp'), ('two', 'shot.jpg.xmp')):
+            (tmp_path / folder).mkdir()
+            for name, content in (('shot.jpg', 'the same photo'), (sidecar, f'edits of {folder}')):
+                (tmp_path / folder / name).write_text(content)
+                files.append(str(tmp_path / folder / name))
+        for outcome in ((4, 0, 0), (0, 0, 4)):
+            assert _copy_files_into(files, str(target), skip_identical=True) == outcome
+            assert sorted(os.listdir(target)) == ['shot.jpg', 'shot.xmp', 'shot_1.jpg', 'shot_1.jpg.xmp']
+
+    @pytest.mark.parametrize('first_fails', [False, True])
+    def test_so_they_do_when_their_names_differ_only_in_case(self, tmp_path, monkeypatch, first_fails):
+        """A Mac's drive takes both names for one file, and neither function tells there."""
+        monkeypatch.setattr(os.path, 'normcase', os.fspath)
+        monkeypatch.setattr(os.path, 'realpath', os.path.abspath)
+        files, target = [], tmp_path / 'out'
+        for folder, names in (('one', ('SHOT.JPG', 'SHOT.xmp')), ('two', ('shot.jpg', 'shot.jpg.xmp'))):
+            (tmp_path / folder).mkdir()
+            for name in names:
+                (tmp_path / folder / name).write_text('the same photo' if name.lower() == 'shot.jpg' else folder)
+                files.append(str(tmp_path / folder / name))
+        ignores_case = (tmp_path / 'ONE').exists()
+        if first_fails:
+            with monkeypatch.context() as broken:
+                broken.setattr(export_module, '_copy_file', _fails_for(files[0]))
+                assert _copy_files_into(files, str(target), skip_identical=True) == (2, 1, 0)
+            assert set(os.listdir(target)) == {'shot.jpg', 'shot.jpg.xmp'}
+        first = 'SHOT_1' if ignores_case and first_fails else 'SHOT'
+        second = 'shot_1.jpg' if ignores_case and not first_fails else 'shot.jpg'
+        for outcome in ((2, 0, 2) if first_fails else (4, 0, 0), (0, 0, 4)):
+            assert _copy_files_into(files, str(target), skip_identical=True) == outcome
+            assert set(os.listdir(target)) == {first + '.JPG', first + '.xmp', second, second + '.xmp'}
+
+    def test_an_edit_of_one_of_them_does_not_join_the_other(self, tmp_path):
+        files, target = [], tmp_path / 'out'
+        for folder, sidecar in (('one', 'shot.xmp'), ('two', 'shot.jpg.xmp')):
+            (tmp_path / folder).mkdir()
+            for name, content in (('shot.jpg', 'the same photo'), (sidecar, f'edits of {folder}')):
+                (tmp_path / folder / name).write_text(content)
+                files.append(str(tmp_path / folder / name))
+        _copy_files_into(files, str(target), skip_identical=True)
+        (tmp_path / 'one' / 'shot.xmp').write_text('a later edit')
+        for outcome in ((2, 0, 2), (0, 0, 4)):
+            assert _copy_files_into(files, str(target), skip_identical=True) == outcome
+            assert sorted(os.listdir(target)) == [
+                'shot.jpg', 'shot.xmp', 'shot_1.jpg', 'shot_1.jpg.xmp', 'shot_2.jpg', 'shot_2.xmp']
+
+    @pytest.mark.parametrize('shots, outcome, copies', [
+        (['shot.jpg shot.raf shot.jpg.xmp', 'shot.raf shot.xmp'], (5, 0, 0), ['shot_1.raf', 'shot_1.xmp']),
+        (['shot.heic shot.heic.xmp shot.jpg', 'shot.jpg shot.xmp'], (5, 0, 0), ['shot_1.jpg', 'shot_1.xmp']),
+        (['shot.jpg', 'shot.jpg shot.raf shot.raf.xmp', 'shot.jpg shot.xmp'], (5, 0, 1), ['shot_1.jpg', 'shot_1.xmp']),
+        (['shot.1.jpg shot.1.xmp', 'shot.1.jpg shot.1.jpg.xmp'], (4, 0, 0), ['shot.1_1.jpg', 'shot.1_1.jpg.xmp']),
+        (['IMG.CR2.jpg IMG.CR2.xmp', 'IMG.CR2.jpg IMG.CR2.jpg.xmp'], (4, 0, 0), ['IMG.CR2_1.jpg', 'IMG.CR2_1.jpg.xmp']),
+        (['e\u0301.jpg e\u0301.xmp', 'e\u0301.jpg e\u0301.jpg.xmp'], (4, 0, 0), ['e\u0301_1.jpg', 'e\u0301_1.jpg.xmp']),
+        (['shot.jpg', 'shot.jpg shot.xmp'], (2, 0, 1), []),
+    ])
+    def test_a_photo_only_gets_the_sidecars_of_one_shot(self, tmp_path, shots, outcome, copies):
+        """The same photo from another folder counts as the copy that is there, unless each has its own edits."""
+        files, target = [], tmp_path / 'out'
+        for number, names in enumerate(shots):
+            (tmp_path / str(number)).mkdir()
+            for name in names.split():
+                files.append(str(tmp_path / str(number) / name))
+                Path(files[-1]).write_text(f'edits {number}' if name.endswith('.xmp') else name, encoding='utf-8')
+        assert _copy_files_into(files, str(target), skip_identical=True) == outcome
+        assert sorted(name for name in os.listdir(target) if '_1' in name) == copies
+        assert _copy_files_into(files, str(target), skip_identical=True) == (0, 0, len(files))
+
+    def test_the_sidecar_of_a_longer_name_does_not_count(self, tmp_path):
+        """``shot.edit.xmp`` belongs to ``shot.edit.jpg``: ``shot.jpg`` keeps its number when it is rated later."""
+        files, target = [str(tmp_path / name) for name in ('shot.jpg', 'shot.edit.jpg', 'shot.edit.xmp')], tmp_path / 'out'
+        for file in files:
+            Path(file).write_text(file)
+        assert _copy_files_into(files, str(target), skip_identical=True) == (3, 0, 0)
+        files.append(f'{files[0]}.xmp')
+        Path(files[-1]).write_text('rated')
+        assert _copy_files_into(files, str(target), skip_identical=True) == (1, 0, 3)
+
+    def test_accents_that_the_drive_lists_in_another_form(self, tmp_path, monkeypatch):
+        """Mac OS Extended lists ``é`` as ``e`` and an accent."""
+        files, target = [tmp_path / name for name in ('one/été.jpg', 'one/été.xmp', 'two/été.jpg', 'two/été.jpg.xmp')], tmp_path / 'out'
+        for file in files:
+            file.parent.mkdir(exist_ok=True)
+            file.write_text(str(file.parent) if file.suffix == '.xmp' else 'the same photo')
+        listed = os.listdir
+        monkeypatch.setattr(export_module.os, 'listdir', lambda path: [unicodedata.normalize('NFD', name) for name in listed(path)])
+        for outcome in ((2, 0, 0), (0, 0, 2)):
+            assert _copy_files_into([str(file) for file in files[:2]], str(target), skip_identical=True) == outcome
+        assert _copy_files_into([str(file) for file in files], str(target), skip_identical=True) == (2, 0, 2)
+        assert (target / 'été_1.jpg.xmp').read_text() == str(tmp_path / 'two')
+
+    @pytest.mark.parametrize('skip_identical', [False, True])
+    def test_a_copy_that_failed_leaves_its_name_to_the_next_photo(self, tmp_path, monkeypatch, skip_identical):
+        files, target = [tmp_path / folder / 'shot.jpg' for folder in ('one', 'two')], tmp_path / 'out'
+        for path in files:
+            path.parent.mkdir()
+            path.write_text(path.parent.name)
+        monkeypatch.setattr(export_module, '_copy_file', _fails_for(str(files[0])))
+        assert _copy_files_into(list(map(str, files)), str(target), skip_identical=skip_identical) == (1, 1, 0)
+        assert os.listdir(target) == ['shot.jpg']
+
+    def test_a_shot_whose_sidecar_was_not_copied_is_completed(self, tmp_path, monkeypatch):
+        files, target = [tmp_path / name for name in ('shot.jpg', 'shot.xmp', 'shot.jpg.xmp')], tmp_path / 'out'
+        for path in files:
+            path.write_text(path.name)
+        with monkeypatch.context() as broken:
+            broken.setattr(export_module, '_copy_file', _fails_for(str(files[1])))
+            assert _copy_files_into(list(map(str, files)), str(target), skip_identical=True) == (2, 1, 0)
+        assert _copy_files_into(list(map(str, files)), str(target), skip_identical=True) == (1, 0, 2)
+        assert sorted(os.listdir(target)) == ['shot.jpg', 'shot.jpg.xmp', 'shot.xmp']
 
     def test_a_sidecar_changed_without_a_new_size_or_time_is_copied_again(self, tmp_path):
         """An export keeps the time of a sidecar whose review stays as it is, also with another caption."""

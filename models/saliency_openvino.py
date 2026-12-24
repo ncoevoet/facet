@@ -29,6 +29,7 @@ from torch import nn
 
 from models.weights import pretrained_model_path, sha256_file
 from utils.cpu_limit import library_threads
+from utils.held_files import HELD_SECONDS, retry_while_held
 from utils.system_memory import release_freed_heap
 
 logger = logging.getLogger("facet.saliency")
@@ -41,8 +42,6 @@ CONVERSION = 2
 MODEL_FILE = "model.xml"
 UNFINISHED_PREFIX = "converting-"
 UNFINISHED_KEPT_SECONDS = 24 * 3600
-# How long a virus scanner may hold a new file before its folder gets its name.
-HELD_SECONDS = 10 if os.name == "nt" else 0
 SETTINGS = {
     # OpenVINO picks bf16 on processors that have it, which moves the scores.
     "INFERENCE_PRECISION_HINT": "f32",
@@ -178,19 +177,14 @@ def _rename(unfinished, folder, needed):
     """Give ``unfinished`` its final name, unless another process finished ``folder`` meanwhile.
 
     ``needed`` is a file of every finished one; what Windows could not delete of a damaged one lacks it.
-    Windows refuses a new name while a virus scanner still reads a new file in the folder.
     """
-    give_up = time.monotonic() + HELD_SECONDS
-    while True:
+    def rename():
         try:
             unfinished.rename(folder)
-            return
-        except OSError as ex:
-            if (folder / needed).is_file():
-                return
-            if not isinstance(ex, PermissionError) or time.monotonic() >= give_up:
+        except OSError:
+            if not (folder / needed).is_file():
                 raise
-            time.sleep(0.1)
+    retry_while_held(rename, HELD_SECONDS)
 
 
 @contextlib.contextmanager

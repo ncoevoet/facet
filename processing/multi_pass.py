@@ -2625,7 +2625,6 @@ class ChunkedMultiPassProcessor:
             # Extract normalized scores
             tech_sharpness = sharpness.get('normalized', 5.0)
             color_score = color.get('normalized', 5.0)
-            exposure_score = histogram.get('exposure_score', 5.0)
 
             # Composition was computed in _load_images (pure function of pixels + config).
             # Read it only where a value is missing, so a value a pass already supplied
@@ -2708,7 +2707,7 @@ class ChunkedMultiPassProcessor:
             # Store technical scores back in data for _save_results
             data['tech_sharpness'] = tech_sharpness
             data['color_score'] = color_score
-            data['exposure_score'] = exposure_score
+            data['exposure_score'] = metrics['exposure_score']
 
     def _iter_saveable(self, results: Dict, images: Dict):
         """Yield (path, data) for result rows that pass the shared save guards."""
