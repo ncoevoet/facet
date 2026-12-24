@@ -8,8 +8,8 @@ describe('historyStepInterceptor', () => {
   let client: HttpClient;
   let http: HttpTestingController;
   const answers: string[] = [];
-  const send = (method: string, url: string) =>
-    client.request(method, url, { body: {} }).subscribe({ next: () => answers.push(url), error: () => answers.push(`${url} failed`) });
+  const send = (method: string, url: string, body = {}) =>
+    client.request(method, url, { body }).subscribe({ next: () => answers.push(url), error: () => answers.push(`${url} failed`) });
 
   beforeEach(() => {
     answers.length = 0;
@@ -53,7 +53,8 @@ describe('historyStepInterceptor', () => {
   it.each([
     '/api/auth/logout', '/api/auth/edition/login', '/api/photos/by_paths', '/api/photos/keeper_hints', '/api/photos/key_subjects',
     '/api/culling-group/faces', '/api/culling-group/subjects', '/api/culling/plan', '/api/stacks/suggestions',
-    '/api/person/7/face_boxes', '/api/caption', '/api/stacks/regroup/preview',
+    '/api/person/7/face_boxes', '/api/caption', '/api/stacks/regroup/preview', '/api/geo/resolve_maps_link',
+    '/api/comparison/suggest_filters', '/api/lightroom/manifest', '/api/critique/vlm',
   ])('never holds %s, which is no change', url => {
     const undo = TestBed.inject(UndoService);
     send('POST', '/api/organization_history/undo');
@@ -62,6 +63,24 @@ describe('historyStepInterceptor', () => {
     http.expectOne(url).flush({});
     expect(undo.changeCount()).toBe(0);
     running.flush({});
+  });
+
+  it.each([
+    ['/api/photos/batch_gps', { preview: true }, { preview: false }],
+    ['/api/culling/auto', { dry_run: true }, { dry_run: false }],
+    ['/api/cull/apply', { dry_run: true }, { dry_run: false }],
+  ])('never holds the preview %s asks for in its body, only the write', (url, preview, write) => {
+    const undo = TestBed.inject(UndoService);
+    send('POST', '/api/organization_history/undo');
+    const running = http.expectOne('/api/organization_history/undo');
+    send('POST', url, preview);
+    http.expectOne(url).flush({});
+    expect(undo.changeCount()).toBe(0);
+    send('POST', url, write);
+    http.expectNone(url);
+    expect(undo.changeCount()).toBe(1);
+    running.flush({});
+    http.expectOne(url).flush({});
   });
 
   it.each([

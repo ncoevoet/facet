@@ -66,7 +66,7 @@ Estes mantêm sua associação com a foto:
 - substituições, participação fixa em álbuns, capas e escolhas de clientes
 - instantâneos de extração e vetores de embeddings
 - valores de grupos de rajada, duplicata e sequência
-- o histórico de desfazer
+- o histórico de desfazer. Uma entrada que, com caminhos mais longos, passaria de 1 MiB mantém os caminhos antigos e já não pode ser desfeita para as fotos movidas
 
 As estatísticas derivadas são invalidadas; o estado de treinamento permanece.
 

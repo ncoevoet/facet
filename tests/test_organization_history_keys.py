@@ -206,6 +206,39 @@ def test_hidden_photos_are_counted_and_never_named(edition_client, photos, seed_
     assert _press(edition_client)['paths'] == [OLDER]
 
 
+def test_a_stack_never_names_a_cover_that_is_hidden(edition_client, photos, seed_photos_prefix, monkeypatch):
+    from api import config
+    folder = '/history-keys-hidden/'
+    seed_photos_prefix(folder, [dict(path=folder + name, filename=name) for name in ('a.jpg', 'b.jpg')])
+
+    def see(*directories):
+        monkeypatch.setitem(config._FULL_CONFIG, 'users', {'test': {'directories': directories}})
+    see(PREFIX, folder)
+    stacked = [OLDER, folder + 'a.jpg', folder + 'b.jpg']
+    created = edition_client.post('/api/stacks', json=dict(paths=stacked, cover_path=folder + 'a.jpg')).json()['stack']
+    revision = created['revision']
+    for cover in (folder + 'b.jpg', OLDER):
+        response = edition_client.put(f"/api/stacks/{created['id']}", json=dict(paths=stacked, cover_path=cover, expected_revision=revision))
+        assert response.status_code == 200, response.text
+        revision = response.json()['stack']['revision']
+    whole = _entries(edition_client)
+    assert [change['before'][1] for change in whole[0]['changes']] == [folder + 'b.jpg'] * 3
+    see(PREFIX)
+    listed = edition_client.get('/api/organization_history')
+    assert folder not in listed.text
+    to_visible, to_hidden, new = listed.json()['entries']
+    stack_id = created['id']
+    assert [(change['path'], change['before'], change['after']) for entry in (to_visible, to_hidden, new) for change in entry['changes']] == [
+        (OLDER, [stack_id, None, 0], [stack_id, OLDER, 0]), (OLDER, [stack_id, None, 0], [stack_id, None, 0]), (OLDER, [], [stack_id, None, 0])]
+    assert {(entry['photos'], entry['unavailable'], entry['restorable']) for entry in (to_visible, to_hidden, new)} == {(3, 2, False)}
+    for url in (UNDO, f"/api/organization_history/{to_visible['id']}/revert"):
+        refused = edition_client.post(url)
+        assert refused.status_code == 409 and folder not in refused.text
+    # Nothing was lost: with the folder back, the entries read as before.
+    see(PREFIX, folder)
+    assert _entries(edition_client) == whole
+
+
 def test_stops_at_a_stack_that_lost_a_photo_and_goes_past_one_that_is_gone(edition_client, photos):
     _rate(edition_client, 1, OLDER)
     response = edition_client.post('/api/stacks', json=dict(paths=[NEWER, OTHER], cover_path=NEWER))

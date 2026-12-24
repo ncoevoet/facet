@@ -1,7 +1,8 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { firstValueFrom, Observable, Subject, TimeoutError } from 'rxjs';
+import { firstValueFrom, from, Observable, of, Subject, timeout, TimeoutError } from 'rxjs';
 import { I18N } from '../i18n/keys';
+import { HISTORY_STEP_TIMEOUT_MS } from '../interceptors/history-step.interceptor';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
 import { I18nService } from './i18n.service';
@@ -20,6 +21,10 @@ const TOO_OLD = 412;
 
 /** A key press waiting for its turn, with UndoService's count of changes when it was made. */
 interface Press { direction: HistoryDirection; owner: string; changes: number }
+
+/** The result of `writes`, or null when they are not all answered in time. */
+const inTime = (writes: Promise<boolean>): Promise<boolean | null> =>
+  firstValueFrom(from(writes).pipe(timeout({ first: HISTORY_STEP_TIMEOUT_MS, with: () => of(null) })));
 
 /**
  * The history half of Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (#476). UndoService owns
@@ -92,23 +97,34 @@ export class HistoryUndoService {
     try {
       // A write still on its way must reach the history first. One that failed has told the
       // user so: there is nothing of it to undo, and an older change is not what was asked.
-      if (!await this.undo.settle() || !current()) return false;
+      const settled = await inTime(this.undo.settle());
+      if (!current()) return false;
+      if (settled === null) this.say(this.i18n.t(I18N.organization_history.error));
+      if (!settled) return false;
       if (outdated()) return true;
       const step = await firstValueFrom(this.api.post<OrganizationStep>(`/organization_history/${direction}`, {}));
       if (!current()) return false;
       if (step.kind === 'stack') this.stacks.changed();
       if (direction === 'undo') this.undo.passEntry(step.id);
       // A change made meanwhile was held back until now: a view read again before it is saved would show the old value.
-      await this.undo.saved();
+      // One that is not answered in time must not keep the outcome of this undo from the user.
+      const saved = this.undo.saved();
+      const answered = await inTime(saved) !== null;
       if (!current()) return false;
-      void this.store.refreshPaths(null);
-      this.announce(step.paths);
+      this.refreshViews(step.paths);
+      // The views just read the values from before that change, so they read again once it is answered.
+      if (!answered) void saved.then(() => { if (current() && !this.destroyRef.destroyed) this.refreshViews(step.paths); });
       this.say(this.restoredText(direction, step), step.unavailable || step.stays_reviewed ? 7000 : 3000);
       return true;
     } catch (failure) {
       if (current()) this.explain(direction, failure, current);
       return false;
     }
+  }
+
+  private refreshViews(paths: string[]): void {
+    void this.store.refreshPaths(null);
+    this.announce(paths);
   }
 
   /** Tells the open views which photos a restore from the history changed. */

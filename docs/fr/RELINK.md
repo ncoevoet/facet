@@ -66,7 +66,7 @@ Ces éléments conservent leur association avec la photo :
 - remplacements, appartenances fixes aux albums, couvertures et choix clients
 - instantanés d’extraction et vecteurs d’embedding
 - valeurs de groupes de rafales, de doublons et de séquences
-- historique d’annulation
+- historique d’annulation. Une entrée que des chemins plus longs feraient dépasser 1 Mio garde les anciens chemins : elle ne peut plus être annulée pour les photos déplacées
 
 Les statistiques dérivées sont invalidées ; l’état d’entraînement est conservé.
 

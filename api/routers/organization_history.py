@@ -15,7 +15,7 @@ from api.db_helpers import (
 )
 from api.models.organization_history import OrganizationHistory, OrganizationRevert, OrganizationStep
 from db.logical_assets import AssetConflict
-from db.organization_history import FIELDS, MAX_ENTRIES, RestorableWalk, can_restore, record, revert_origin, snapshot
+from db.organization_history import FIELDS, MAX_ENTRIES, STACK_FIELDS, RestorableWalk, can_restore, record, revert_origin, snapshot
 from db import logical_history, stacks
 from db.maintenance import evict_derived_stats_cache
 from api.routers.stacks import stack_owner
@@ -29,6 +29,8 @@ CONFLICT_DETAIL = 'Photos changed since this action; nothing was restored'
 TOO_LARGE_DETAIL = 'too_large'
 TOO_OLD_DETAIL = 'too_old'
 _NO_STORE = {'Cache-Control': 'no-store'}
+# The only recorded value that names a photo, and not always the one the change is about.
+_COVER = STACK_FIELDS.index('cover_path')
 
 
 @dataclass
@@ -64,7 +66,11 @@ def _reach(conn: sqlite3.Connection, user: CurrentUser, entry: sqlite3.Row) -> _
     # On purpose not get_on_disk_visibility_clause: a photo whose file was trashed or moved keeps its row,
     # which still trains My Taste, so its values go back with the others.
     clause, params = get_visibility_clause(user.user_id)
-    visible = stacks.visible_paths(conn, [change['path'] for change in reach.recorded], clause, params)
+    is_stack = entry['kind'] == 'stack'
+    named = {change['path'] for change in reach.recorded}
+    if is_stack:
+        named.update(values[_COVER] for change in reach.recorded for values in (change['before'], change['after']) if values)
+    visible = stacks.visible_paths(conn, list(named), clause, params)
     for change in reach.recorded:
         path, reachable = change['path'], change['path'] in visible
         if 'asset_id' in change:
@@ -80,12 +86,18 @@ def _reach(conn: sqlite3.Connection, user: CurrentUser, entry: sqlite3.Row) -> _
                 path, reachable = members[0], True
         if reachable:
             reach.changes.append(change)
-            reach.shown.append(dict(path=path, before=change['before'], after=change['after'], revision=change['revision']))
+            before, after = (_without_hidden_cover(change[side], visible) if is_stack else change[side] for side in ('before', 'after'))
+            reach.shown.append(dict(path=path, before=before, after=after, revision=change['revision']))
         else:
             reach.left_out.add(change['path'])
-    if entry['kind'] == 'stack' and reach.changes and reach.left_out:
+    if is_stack and reach.changes and reach.left_out:
         reach.broken = True
     return reach
+
+
+def _without_hidden_cover(values: list[Any], visible: set[str]) -> list[Any]:
+    """The values of a stack change, without the path of a cover that is gone or hidden from the account."""
+    return [None if index == _COVER and value not in visible else value for index, value in enumerate(values)]
 
 
 def _group_labels(conn: sqlite3.Connection, user: CurrentUser, asset_id: str) -> Optional[dict[str, dict[str, Any]]]:

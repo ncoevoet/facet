@@ -66,7 +66,7 @@ Queste voci mantengono la propria associazione con la foto:
 - override, appartenenze fisse agli album, copertine e scelte dei clienti
 - snapshot di estrazione ed embedding vettoriali
 - valori dei gruppi di raffiche, duplicati e sequenze
-- cronologia di annullamento
+- cronologia di annullamento. Una voce che con percorsi più lunghi supererebbe 1 MiB mantiene i vecchi percorsi, quindi non si può più annullare per le foto spostate
 
 Le statistiche derivate vengono invalidate; lo stato di addestramento resta.
 

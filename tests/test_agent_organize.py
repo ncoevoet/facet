@@ -327,6 +327,13 @@ class TestUndo:
         assert stack["before"] == {}, "the photo was in no stack"
         assert (stack["after"]["cover_path"], stack["after"]["position"]) == (P[0], 0) and stack["after"]["stack_id"]
 
+    def test_the_deleted_cover_of_a_stack_is_not_named(self, edition):
+        assert edition.call("create_photo_stack", paths=P[:2], cover_path=P[1])["ok"]
+        agent_db("DELETE FROM photos WHERE path = ?", P[1])
+        stack, = self.changes(edition)
+        assert (stack["sample_paths"], stack["unavailable"], stack["undoable"]) == (P[:1], 1, False)
+        assert (stack["after"]["cover_path"], stack["after"]["position"]) == (None, 0)
+
     def test_a_large_change_names_a_few_photos_and_counts_them_all(self, edition, monkeypatch):
         monkeypatch.setattr("api.agent.tools_organize.SAMPLE_PATHS", 3)
         confirmed(edition.call, "set_location", paths=P, only_missing=False, **TestSetLocation.POINT)
