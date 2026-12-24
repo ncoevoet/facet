@@ -4,14 +4,23 @@
 
 分步指南，帮助你把 Facet 的星级、标签和关键字与 Lightroom、Capture One、digiKam 和 darktable 双向流转。`--export-sidecars` / `--import-sidecars` 选项的完整说明和字段对应关系（`xmp:Rating`、`xmp:Label`、`dc:subject`）请见[命令 — 预览与导出](COMMANDS.md#预览与导出)。
 
-除非你要求嵌入，否则原始文件不会被修改：命令行用 `--embed-originals`，查看器中用**写入元数据到文件**。
+除非你要求嵌入，否则原始文件不会被修改：命令行用 `--embed-originals`，查看器中用**将元数据写入文件**。
 
 ## 哪些内容会流转
 
 手动位置和审阅决定只有在你于查看器中导出元数据或运行 `--export-sidecars` 时才会流转。
 
 - **GPS** 使用 `exif:GPSLatitude` / `exif:GPSLongitude`。只导出手动设置的位置，因此扫描得到的 GPS 不会取代文件中的 GPS。`--embed-originals` 还会将 EXIF GPS 写入支持的原始文件。清除位置会导出明确的清除标记；导入时缺失字段绝不会清除位置。
-- **拍摄日期。** 更正后的日期会导出为 `exif:DateTimeOriginal`（使用 `--embed-originals` 时只写入原图的 XMP；EXIF `DateTimeOriginal` 保留相机时间）。点击**使用文件日期**后，下一次导出会将其从 sidecar 中移除，但不会触碰其他编辑器写入的日期。
+- **拍摄日期。** 更正后的日期会导出为 `exif:DateTimeOriginal`，同时 `facet:DateState` 为 `set`；如果文件中没有 `photoshop:DateCreated`，也没有与之不同的 `IPTC:DateCreated`，还会以相同的日期和时间写入 `photoshop:DateCreated`。使用 `--embed-originals` 时只写入原图的 XMP：EXIF `DateTimeOriginal` 是相机时间，绝不会被覆盖。
+  - **相机时间一并带上。** `facet:CameraDateTimeOriginal` 保存相机时间，`facet:TimeCorrection` 保存校正量。未经更正的照片两者都不会写入，其 sidecar 保持原样。
+  - **其他程序的日期会保留。** 不是由 Facet 写入的 `DateCreated` 绝不会被更改或移除：对扫描件来说，它可能是唯一真实的日期。被更正替换掉的 `exif:DateTimeOriginal` 会保存在 `facet:DateTimeOriginalReplaced` 中。Facet 通过 `facet:DateCreatedWritten` 和 `facet:DateTimeOriginalWritten` 识别自己写入的值；与它们不再一致的日期是由其他程序设置的，按该程序的日期对待。其他照片库写入的更正也以同样的方式保留，因为对没有日期的扫描件来说，它可能是唯一的日期；一旦它被放回，就算作其他程序的日期。被替换的值只保留一个：当另一个程序在更正之上设置了新日期时，这个新日期会取代原来保留的值；如果此前已经有日期被替换过，之后来自其他照片库的更正不会另外保留。
+  - **Facet 无法原样放回的日期不会被替换。** ExifTool 会截断或拒绝 `circa 1950`、`15.06.1987` 或 `0000:00:00 00:00:00` 这样的值。使用 ExifTool 时，如果更正过的照片所在文件含有这样的值，导出会失败，并指出照片和该值；文件不会有任何改动。请在写入该日期的程序中修改或删除它，然后重新导出。没有 ExifTool 时，导出会成功，并原样保留该值。
+  - **使用文件日期**会撤销更正：下一次导出会移除更正后的日期，并放回被替换的日期。如果文件中的相机时间与重置后照片的日期不同，则保留该相机时间。对于没有 EXIF `DateTimeOriginal` 的文件，**使用文件日期**和重新扫描会跳过 Facet 嵌入的日期，依次采用被它替换的日期、记录的相机时间、`CreateDate`。
+  - **只有做过该更正的照片库才会移除它。** 重建的照片库、第二个照片库，或文件被移入的照片库，并不知道文件为何带有更正后的日期，而对没有日期的扫描件来说，它可能是唯一的日期。这些照片库的导出会让上述字段全部保持原样。在 Facet 开始保存更正记录列表之前就已重置的更正也是如此：要移除这样的日期，请把照片更正为完全相同的日期，选择**使用文件日期**，然后导出。
+  - **不可读的 sidecar 不会被替换。** 该照片的导出会失败，因为 sidecar 中可能保存着这样的日期。
+  - **所有这些时间都是时区未知的本地时间。** Facet 不保存时区，因此不写入 `exif:OffsetTimeOriginal`。
+  - **早期版本写入的文件。** `--embed-originals` 过去会覆盖 EXIF `DateTimeOriginal`。这类文件中的相机时间已经丢失，**使用文件日期**读到的是更正后的时间，除非照片库仍保存着相机时间。
+- **其他编辑器显示哪个时间。** 如果原图的 EXIF 仍保存着相机时间，让 EXIF 优先于 XMP 的程序会显示相机时间，而不是更正后的时间。需要更正后时间的程序应在 `facet:DateState` 为 `set` 时读取 `exif:DateTimeOriginal`。要把更正带到另一个编辑器中，请在那里应用相同的时间偏移。
 - **保留与淘汰。** 保留独立于星级和收藏。淘汰会清除保留、星级和收藏。
 
 Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增加了：
@@ -21,6 +30,10 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 | `facet:ReviewDecision` | `kept`、`rejected`、`undecided` | Facet 的审阅决定 |
 | `facet:GPSState` | `set`、`cleared` | 位置是由 Facet 设置还是清除 |
 | `facet:DateState` | `set` | sidecar 中的拍摄日期来自 Facet |
+| `facet:DateTimeOriginalWritten`、`facet:DateCreatedWritten` | ISO 本地时间，例如 `2024-12-20T21:03:10` | Facet 写入 `exif:DateTimeOriginal` 和 `photoshop:DateCreated` 的值 |
+| `facet:DateTimeOriginalReplaced` | 被替换的原值，保持原样 | 被更正日期取代的、其他程序的 `exif:DateTimeOriginal` |
+| `facet:CameraDateTimeOriginal` | ISO 本地时间，例如 `2024-12-20T21:00:10`；若存储的值不是完整的日期时间，则按存储内容写入 | 更正过的照片的相机原始拍摄时间 |
+| `facet:TimeCorrection` | `+3m`、`-9h41m`、`+1d2h5s` | 更正后时间减去相机时间，以天、小时、分钟和秒表示 |
 | `facet:KeywordState` | JSON（`version` 为 1；`owned`、`deleted`、`ai`、`manual` 列表） | Facet 写入了哪些关键字 |
 | `facet:RegionOwner` | `Facet` | Facet 写入的 MWG 人脸区域 |
 

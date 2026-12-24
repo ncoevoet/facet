@@ -97,9 +97,9 @@ describe('PhotoActionsService', () => {
       service.embedMetadata(mockPhoto);
     };
 
-    it('names a capture date the server refused to replace', () => {
-      fail({ detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950' });
-      expect(mockI18n.t).toHaveBeenCalledWith('export.jobs.errors.unrestorable_date', { value: 'circa 1950' });
+    it('names a capture date the server refused to replace, and its photo', () => {
+      fail({ detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950', source_name: 'scan.jpg' });
+      expect(mockI18n.t).toHaveBeenCalledWith('export.jobs.errors.unrestorable_date', { value: 'circa 1950', name: 'scan.jpg' });
       expect(mockSnackBar.open).toHaveBeenCalledExactlyOnceWith('export.jobs.errors.unrestorable_date', '', { duration: 8000 });
     });
 

@@ -700,7 +700,7 @@ def test_numeric_keyword_survives_real_exiftool_api_exports(client, tmp_path, mo
         assert response.json()['errors'] == 0
     targets = (path, str(sidecar)) if 'embed_metadata' in endpoint else (str(sidecar),)
     for target in targets:
-        flat, _, _ = xe._read_existing_metadata(target, xe._resolve_exiftool(), timeout=30, strict=True)
+        flat, _ = xe._read_existing_metadata(target, xe._resolve_exiftool(), timeout=30, strict=True)
         assert set(flat) == {*names, 'facet-tag'}
 @pytest.mark.parametrize("endpoint", ["export_xmp", "embed_metadata"])
 @pytest.mark.parametrize("error_type,status", [("precondition", 412), ("operational", 500)])

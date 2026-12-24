@@ -151,9 +151,9 @@ export class PhotoActionsService {
     this.exportService.embedMetadata(photo.path).subscribe({
       next: () => this.snackBar.open(this.i18n.t(I18N.notifications.metadata_embedded), '', { duration: 2000 }),
       error: (error: unknown) => {
-        const value = unrestorableDate(error);
-        if (value === undefined) this.snackBar.open(this.i18n.t(I18N.notifications.metadata_embed_failed), '', { duration: 3000 });
-        else this.snackBar.open(this.i18n.t(I18N.export.jobs.errors.unrestorable_date, { value }), '', { duration: 8000 });
+        const refusal = unrestorableDate(error);
+        if (!refusal) this.snackBar.open(this.i18n.t(I18N.notifications.metadata_embed_failed), '', { duration: 3000 });
+        else this.snackBar.open(this.i18n.t(I18N.export.jobs.errors.unrestorable_date, { value: refusal.value, name: refusal.source_name }), '', { duration: 8000 });
       },
     });
   }

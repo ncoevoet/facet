@@ -303,10 +303,6 @@ class XmpRating:
         date = parse_capture_date(self.date_taken_camera)
         return date.isoformat(timespec='seconds') if date is not None else self.date_taken_camera.strip() or None
 
-    def time_correction(self) -> str | None:
-        """The hand correction as text (``+3m``), or ``None`` when not corrected or the camera time is unknown."""
-        return time_correction(self.date_taken_camera, self.date_taken) if self.date_manually_set else None
-
     def gps_state(self) -> str | None:
         if not self.gps_manually_set:
             return None
@@ -515,10 +511,10 @@ def _date_changes(rating: XmpRating, dates: TargetDates) -> dict[str, str | None
     # it out -- never a capture time another tool wrote. One that Facet's date replaces is kept
     # in facet:DateTimeOriginalReplaced and put back by that reset: in a file without an EXIF
     # date it can be the only one there is.
-    facets = dates.state == "set"
-    if facets and _is_edited_date(dates.taken, dates.taken_written):
+    owns_taken = dates.state == "set"
+    if owns_taken and _is_edited_date(dates.taken, dates.taken_written):
         # Another editor's date by now: a new correction replaces and keeps it, a reset leaves it.
-        facets = False
+        owns_taken = False
         if date is None and dates.taken_replaced:
             changes["taken_replaced"] = None
     if date is not None:
@@ -526,9 +522,9 @@ def _date_changes(rating: XmpRating, dates: TargetDates) -> dict[str, str | None
         # A correction another library wrote is kept like another tool's date: for an undated
         # scan it can be the only one. A date replaced before it is the older one and stays.
         known = any(is_same_walltime(own, dates.taken) for own in (date, *rating.past_corrections))
-        if dates.taken and (not facets or not (known or dates.taken_replaced)):
+        if dates.taken and (not owns_taken or not (known or dates.taken_replaced)):
             changes["taken_replaced"] = dates.taken
-    elif facets:
+    elif owns_taken:
         changes["taken"] = dates.taken_replaced
         if dates.taken_replaced:
             changes["taken_replaced"] = None
@@ -564,10 +560,10 @@ def _date_changes(rating: XmpRating, dates: TargetDates) -> dict[str, str | None
 
 
 # The dates ExifTool writes back exactly as it read them: a year, a month, a day or a walltime
-# to the minute or second, the latter with an optional fraction and zone.
+# to the minute or second, with an optional zone; the seconds with an optional fraction.
 _EXACT_DATE = re.compile(
     r"[0-9]{4}(?:([:-])(?:0[1-9]|1[0-2])(?:\1(?:0[1-9]|[12][0-9]|3[01])"
-    r"(?:[ T](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?)?)?)?")
+    r"(?:[ T](?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9](?:\.[0-9]+)?)?(?:Z|[+-][0-9]{2}:[0-9]{2})?)?)?)?")
 
 
 def _date_args(rating: XmpRating, dates: TargetDates) -> list[str]:
@@ -588,26 +584,25 @@ def _date_args(rating: XmpRating, dates: TargetDates) -> list[str]:
 def _sidecar_dates(sidecar: str) -> TargetDates:
     """The capture-time fields of a sidecar about to be rebuilt.
 
-    For the plain-XML writer, which replaces the whole file and must carry them over. A sidecar
-    that cannot be opened is refused, because it may hold another tool's date. One that is no XML
-    holds none any reader could find, and is replaced like any other the caller chose to overwrite.
+    For the plain-XML writer, which replaces the whole file and must carry them over. Only a
+    missing sidecar has none: one that cannot be opened or parsed may hold another tool's date
+    (a single bare ``&`` in a hand-edited file is enough), so it is refused.
     """
     try:
-        root = _parse_xmp(sidecar)
-    except (FileNotFoundError, ET.ParseError):
+        root = _read_xmp(sidecar)
+    except FileNotFoundError:
         return TargetDates()
-    except (OSError, LookupError, ValueError) as ex:  # the last two: an encoding the parser cannot decode
+    except (OSError, ET.ParseError, LookupError, ValueError) as ex:  # the last two: an encoding the parser cannot decode
         raise MetadataPreconditionError(f"Cannot read {sidecar}; make it readable before exporting") from ex
+    # Only the photo's own fields: a composite also lists its ingredients, each with a date, further down.
+    packet = next(root.iter(f"{{{NS_RDF}}}RDF"), None)
+    own = [] if packet is None else packet.findall(f"{{{NS_RDF}}}Description")
 
-    def value(name: str | None) -> str | None:
-        if name is None:
-            return None
-        for desc in root.iter(f"{{{NS_RDF}}}Description"):
-            text = (desc.get(name) or desc.findtext(name) or "").strip()
-            if text:
-                return text
-        return None
-    return TargetDates(*(value(_xml_name(tag)) for tag in _TARGET_DATE_TAGS))
+    def value(name: str) -> str | None:
+        """Written as an attribute (darktable) or as a child element (exiftool), as the import reads it."""
+        found = [node.get(name) for node in own] + [child.text for node in own for child in node.findall(name)]
+        return next((text.strip() for text in found if text and text.strip()), None)
+    return TargetDates(*(value(name) if name else None for name in map(_xml_name, _TARGET_DATE_TAGS)))
 
 
 def _apply_facet_nodes(desc, rating: XmpRating, held: TargetDates = TargetDates()) -> None:
@@ -814,22 +809,33 @@ def _refuse_defective_exiftool_version(version: tuple[int, int] | None) -> None:
         )
 
 
-def _parse_xmp(path: str) -> ET.Element:
-    """The root element of ``path``, or ``ET.ParseError`` (same DOCTYPE rule as xmp_import)."""
-    with open(path, "rb") as handle:
-        data = handle.read()
+def _parse_xmp(data: bytes) -> ET.Element:
+    """Parse XMP bytes, rejecting any ``DOCTYPE`` declaration.
+
+    A standard XMP packet never declares a DTD, so refusing one closes the
+    entity-expansion ("billion laughs") DoS class without adding a third-party
+    parser. Returns the root element.
+    """
     if b"<!DOCTYPE" in data.upper():
         raise ET.ParseError("DOCTYPE declarations are not allowed in XMP sidecars")
     return ET.fromstring(data)
 
 
+def _read_xmp(path: str) -> ET.Element:
+    """The root element of the sidecar ``path``."""
+    with open(path, "rb") as handle:
+        return _parse_xmp(handle.read())
+
+
 def _assert_well_formed_xmp(path: str) -> None:
     """Raise ``ET.ParseError`` unless ``path`` parses."""
-    _parse_xmp(path)
+    _read_xmp(path)
 
 
 class MetadataPreconditionError(RuntimeError):
     """Existing metadata cannot safely be inspected or modified."""
+    # The photo's file, set by a caller that checks many of them.
+    photo = ""
 
 
 class UnrestorableDateError(MetadataPreconditionError):
@@ -837,17 +843,14 @@ class UnrestorableDateError(MetadataPreconditionError):
 
     Unlike its parent's, this message is safe to show: a fixed sentence and the value, no path.
     """
+    MESSAGE = ('Another program wrote the capture date "{value}", which Facet could not put back later; '
+               "change or remove it in that program, then export again")
     MAX_VALUE = 60
 
     def __init__(self, value: str):
         shown = "".join(char if char.isprintable() else " " for char in value)
         self.value = shown if len(shown) <= self.MAX_VALUE else shown[:self.MAX_VALUE - 1] + "…"
-        super().__init__(self.message(self.value))
-
-    @staticmethod
-    def message(value: str) -> str:
-        return (f'Another program wrote the capture date "{value}", which Facet could not put back later; '
-                "change or remove it in that program, then export again")
+        super().__init__(self.MESSAGE.format(value=self.value))
 
 
 def _region_list(info: dict) -> list[dict]:
@@ -1159,7 +1162,7 @@ def _read_exact_boolean_names(target: str, exe: str, fields: list[str], *, timeo
         raise RuntimeError('Cannot read exact keyword names; export refused') from ex
 
 
-def _keywords_from_record(record: dict, target: str, exe: str, *, timeout: int) -> tuple[list[str], list[str], bool]:
+def _keywords_from_record(record: dict, target: str, exe: str, *, timeout: int) -> tuple[list[str], list[str]]:
     """Validate the keyword-family fields of a parsed record and normalise them."""
     for key in ('Subject', 'Keywords', 'HierarchicalSubject'):
         value = record.get(key)
@@ -1175,26 +1178,25 @@ def _keywords_from_record(record: dict, target: str, exe: str, *, timeout: int) 
     if boolean_fields:
         record.update(_read_exact_boolean_names(target, exe, boolean_fields, timeout=timeout))
     flat = _union(_listify(record.get('Subject')), _listify(record.get('Keywords')))
-    return flat, _listify(record.get('HierarchicalSubject')), record.get('DateState') == 'set'
+    return flat, _listify(record.get('HierarchicalSubject'))
 
 
-def _read_existing_metadata(target: str, exe: str, *, timeout: int, strict=False) -> tuple[list[str], list[str], bool]:
+def _read_existing_metadata(target: str, exe: str, *, timeout: int, strict=False) -> tuple[list[str], list[str]]:
     """Read flat/hierarchical names; existing-file failures must not clear them."""
     try:
         result = run_exiftool_process(
             [exe, "-config", _exiftool_config(),
              "-q", "-m", "-json", "-XMP-dc:Subject", "-IPTC:Keywords",
-             "-XMP-lr:HierarchicalSubject", "-XMP-facet:DateState", target],
+             "-XMP-lr:HierarchicalSubject", target],
             timeout=timeout,
         )
         if result.returncode != 0:
             raise RuntimeError('Cannot read existing keywords; export refused')
-        flat, hier, dated = _keywords_from_record(_exiftool_record(result.stdout), target, exe, timeout=timeout)
-        return flat, hier, dated
+        return _keywords_from_record(_exiftool_record(result.stdout), target, exe, timeout=timeout)
     except (subprocess.TimeoutExpired, OSError, RuntimeError) as ex:
         if strict:
             raise RuntimeError('Cannot read existing keywords; export refused before clearing metadata') from ex
-        return [], [], False
+        return [], []
 
 
 def _keyword_state_from_record(record: dict, marker_name: str = 'KeywordState') -> dict | None:
@@ -1278,7 +1280,7 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
         except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, AttributeError, ET.ParseError) as ex:
             raise MetadataPreconditionError(f"Cannot read face metadata for {target}; repair it before exporting") from ex
         try:
-            flat, hier, _ = _keywords_from_record(record, target, exe, timeout=timeout)
+            flat, hier = _keywords_from_record(record, target, exe, timeout=timeout)
         except (subprocess.TimeoutExpired, OSError, RuntimeError) as ex:
             if strict_keywords:
                 raise RuntimeError('Cannot read existing keywords; export refused before clearing metadata') from ex
@@ -1286,7 +1288,8 @@ def _read_export_state(target: str, exe: str, *, timeout: int,
         state = _keyword_state_from_record(record)
         hierarchy_state = _keyword_state_from_record(record, 'HierarchyState')
         return ExportState(regions, flat, hier, state, hierarchy_state, _target_dates(record))
-    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, AttributeError, ET.ParseError) as ex:
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError, AttributeError, ET.ParseError,
+            LookupError) as ex:  # LookupError: an encoding the parser does not know
         raise MetadataPreconditionError(f"Cannot read face metadata for {target}; repair it before exporting") from ex
 
 
@@ -1419,6 +1422,7 @@ def preview_metadata_write(image_path: str, rating: XmpRating, *, overwrite: boo
     if os.path.islink(target) or os.path.lexists(target + '.tmp'):
         raise MetadataPreconditionError('Metadata target needs inspection before writing')
     _preview_packet_identity(target)  # Refuses a non-regular or oversized target.
+    _sidecar_dates(target)  # Refuses one the write could not read.
     return {'sidecar': target, 'writer': 'xml', 'face_regions': False}
 
 

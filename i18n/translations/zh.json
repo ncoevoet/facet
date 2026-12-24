@@ -3706,11 +3706,12 @@
       "read_failed": "无法读取导出进度。请刷新状态后重试。",
       "errors": {
         "metadata_repair": "导出前需要先修复现有元数据。",
+        "metadata_repair_photo": "导出前需要先修复 {name} 的元数据。",
         "write_failed": "无法写入元数据。请查看服务器日志。",
         "exiftool_upgrade": "ExifTool 13.23 至 13.27 会损坏 XMP 附属文件。请将 ExifTool 升级到 13.28 或更高版本。",
         "stopped": "导出意外停止。请查看服务器日志并重试剩余照片。",
         "preview_changed": "导出条件已变化。请检查新预览后再继续。",
-        "unrestorable_date": "其他程序向文件写入了拍摄日期\"{value}\"。Facet 之后无法还原该日期，因此未更改文件。请在该程序中修改或删除该日期，然后重新导出。"
+        "unrestorable_date": "其他程序向 {name} 写入了拍摄日期\"{value}\"。Facet 之后无法还原该日期，因此未更改文件。请在该程序中修改或删除该日期，然后重新导出。"
       },
       "partial": "已完成，但有未完成项目",
       "workspace_title": "处理与导出回执",

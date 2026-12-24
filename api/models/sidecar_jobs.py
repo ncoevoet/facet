@@ -21,8 +21,9 @@ class SidecarJobStatus(BaseModel):
     first_error: str | None = None
     first_error_code: Literal['metadata_repair', 'write_failed', 'exiftool_upgrade', 'stopped', 'preview_changed',
                               'unrestorable_date'] | None = None
-    # The date in the file that an ``unrestorable_date`` refusal names.
+    # The date in the file that an ``unrestorable_date`` refusal names, and the photo's file name.
     first_error_value: str | None = None
+    first_error_source_name: str | None = None
     cancel_requested: bool = False
 
 

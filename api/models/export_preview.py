@@ -99,6 +99,23 @@ class ExportPreviewResponse(BaseModel):
     request: ExportPreviewRequest
 
 
+class UnrestorableDateRefusal(BaseModel):
+    """An export refused for a capture date Facet could not put back later; nothing was written."""
+    detail: str
+    code: Literal['unrestorable_date']
+    # The date another program wrote, and the photo's file name.
+    value: str
+    source_name: str
+
+
+class MetadataRepairRefusal(BaseModel):
+    """An export refused for a photo whose existing metadata cannot be used; nothing was written."""
+    detail: str
+    code: Literal['metadata_repair']
+    # The photo's file name.
+    source_name: str
+
+
 class ExportApplyRequest(ExportPreviewRequest):
     preview_token: str = Field(min_length=1, max_length=4096)
     selected_paths: list[str] = Field(min_length=1, max_length=10000)

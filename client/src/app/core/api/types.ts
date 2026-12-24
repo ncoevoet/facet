@@ -22,6 +22,10 @@ export type ComparisonStats = components['schemas']['ComparisonStatsResponse'];
 
 export type DownloadOption = components['schemas']['DownloadOption'];
 
+export type UnrestorableDateRefusal = components['schemas']['UnrestorableDateRefusal'];
+
+export type MetadataRepairRefusal = components['schemas']['MetadataRepairRefusal'];
+
 export type PhotoProvenance = components['schemas']['PhotoProvenance'];
 
 export type RelatedFilesResponse = components['schemas']['RelatedFilesResponse'];

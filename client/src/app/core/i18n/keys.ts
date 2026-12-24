@@ -3746,6 +3746,7 @@ export interface I18nKeys {
       readonly read_failed: "export.jobs.read_failed";
       readonly errors: {
         readonly metadata_repair: "export.jobs.errors.metadata_repair";
+        readonly metadata_repair_photo: "export.jobs.errors.metadata_repair_photo";
         readonly write_failed: "export.jobs.errors.write_failed";
         readonly exiftool_upgrade: "export.jobs.errors.exiftool_upgrade";
         readonly stopped: "export.jobs.errors.stopped";
@@ -7864,6 +7865,7 @@ workspace_hint
 receipt_id
 validating
 errors{metadata_repair
+metadata_repair_photo
 write_failed
 exiftool_upgrade
 stopped

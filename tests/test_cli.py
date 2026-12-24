@@ -189,7 +189,7 @@ def test_cli_export_preserves_numeric_keyword(tmp_path, embed, seed_keywords):
     assert result.returncode == 0, result.stderr
     assert '1 written' in result.stdout + result.stderr
     for target in (image, sidecar) if embed else (sidecar,):
-        flat, _, _ = _read_existing_metadata(str(target), _resolve_exiftool(), timeout=30, strict=True)
+        flat, _ = _read_existing_metadata(str(target), _resolve_exiftool(), timeout=30, strict=True)
         assert set(flat) == {*names, 'facet-tag'}
 
 

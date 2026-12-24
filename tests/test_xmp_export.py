@@ -305,7 +305,7 @@ class TestWriteSidecar:
         img = tmp_path / "photo.jpg"
         img.write_bytes(b"x")
         darktable = tmp_path / "photo.jpg.xmp"
-        darktable.write_text("<darktable original/>", encoding="utf-8")
+        darktable.write_text('<darktable original="1"/>', encoding="utf-8")
 
         result = write_sidecar(str(img), XmpRating(star_rating=1), overwrite=True)
         assert result["sidecar"] == str(img) + ".xmp"
@@ -737,7 +737,7 @@ class TestKeywordMergeIntegration:
             check=True,
         )
         write_metadata(str(img), XmpRating(star_rating=4, tags=["beach"]), embed_original=True)
-        flat, _, _ = xe._read_existing_metadata(str(img), _EXIFTOOL, timeout=30)
+        flat, _ = xe._read_existing_metadata(str(img), _EXIFTOOL, timeout=30)
         assert "Vacation" in flat  # foreign keyword preserved, not wiped
         assert "beach" in flat     # Facet keyword added
 

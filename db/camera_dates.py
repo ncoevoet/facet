@@ -33,7 +33,7 @@ undo or redo of ``date_taken`` can never leave a stale one behind.
 import sqlite3
 from typing import Any, Iterable, Mapping, NamedTuple
 
-from utils.capture_dates import format_time_correction, time_correction_seconds
+from utils.capture_dates import time_correction, time_correction_seconds
 
 _IN_CHUNK = 500
 
@@ -110,10 +110,9 @@ def capture_times(date_taken: str | None, corrected: Any, recorded: str | None) 
     """``{date_taken_camera, time_correction, time_correction_seconds}`` for one photo (module docstring)."""
     if not corrected:
         return {'date_taken_camera': date_taken, 'time_correction': None, 'time_correction_seconds': None}
-    seconds = time_correction_seconds(recorded, date_taken)
     return {'date_taken_camera': recorded,
-            'time_correction': None if seconds is None else format_time_correction(seconds),
-            'time_correction_seconds': seconds}
+            'time_correction': time_correction(recorded, date_taken),
+            'time_correction_seconds': time_correction_seconds(recorded, date_taken)}
 
 
 class CaptureRecords(NamedTuple):

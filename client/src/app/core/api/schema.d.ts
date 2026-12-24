@@ -9334,6 +9334,21 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /**
+         * MetadataRepairRefusal
+         * @description An export refused for a photo whose existing metadata cannot be used; nothing was written.
+         */
+        MetadataRepairRefusal: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "metadata_repair";
+            /** Detail */
+            detail: string;
+            /** Source Name */
+            source_name: string;
+        };
         /** MetricDistribution */
         MetricDistribution: {
             /** Buckets */
@@ -11413,6 +11428,8 @@ export interface components {
             first_error?: string | null;
             /** First Error Code */
             first_error_code?: ("metadata_repair" | "write_failed" | "exiftool_upgrade" | "stopped" | "preview_changed" | "unrestorable_date") | null;
+            /** First Error Source Name */
+            first_error_source_name?: string | null;
             /** First Error Value */
             first_error_value?: string | null;
             /** Id */
@@ -12146,6 +12163,23 @@ export interface components {
              * @description That person's name; null when it had none.
              */
             person_name?: string | null;
+        };
+        /**
+         * UnrestorableDateRefusal
+         * @description An export refused for a capture date Facet could not put back later; nothing was written.
+         */
+        UnrestorableDateRefusal: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "unrestorable_date";
+            /** Detail */
+            detail: string;
+            /** Source Name */
+            source_name: string;
+            /** Value */
+            value: string;
         };
         /** UpdateAlbumRequest */
         UpdateAlbumRequest: {
@@ -14790,6 +14824,15 @@ export interface operations {
                     "application/json": components["schemas"]["ExportPreviewResponse"];
                 };
             };
+            /** @description A capture date could not be put back later, or the metadata of a photo needs repair. Any other conflict carries only `detail`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnrestorableDateRefusal"] | components["schemas"]["MetadataRepairRefusal"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -14934,6 +14977,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportPreviewResponse"];
+                };
+            };
+            /** @description A capture date could not be put back later, or the metadata of a photo needs repair. Any other conflict carries only `detail`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnrestorableDateRefusal"] | components["schemas"]["MetadataRepairRefusal"];
                 };
             };
             /** @description Validation Error */
@@ -17717,6 +17769,15 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description A capture date could not be put back later. Metadata that needs repair or an ExifTool that needs an upgrade carries only `detail`. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnrestorableDateRefusal"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -17748,6 +17809,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description A capture date could not be put back later. Metadata that needs repair or an ExifTool that needs an upgrade carries only `detail`. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnrestorableDateRefusal"];
                 };
             };
             /** @description Validation Error */

@@ -299,6 +299,50 @@ def test_xml_writer_puts_back_another_tools_date_time_original(tmp_path):
             assert _attrs(handle.read())['DateTimeOriginal'] == expected
 
 
+_TAKEN_ELEMENT = '<exif:DateTimeOriginal>{}</exif:DateTimeOriginal>'
+# Files that went into a composite, as Photoshop lists them: each with its own date, attribute or element.
+_INGREDIENTS = ('<xmpMM:Ingredients><rdf:Bag><rdf:li exif:DateTimeOriginal="2001-02-03T04:05:06"/></rdf:Bag></xmpMM:Ingredients>',
+                '<xmpMM:Pantry><rdf:Bag><rdf:li><rdf:Description>' + _TAKEN_ELEMENT.format('2001-02-03T04:05:06') +
+                '</rdf:Description></rdf:li></rdf:Bag></xmpMM:Pantry>')
+
+
+def _composite(tmp_path, *descriptions):
+    """A photo with a sidecar of these ``rdf:Description`` elements, each an (attributes, children) pair."""
+    from processing.xmp_export import NS_EXIF, NS_RDF
+    image = _image(tmp_path, 'composite.jpg')
+    body = ''.join(f'<rdf:Description rdf:about="" {attributes}>{children}</rdf:Description>' for attributes, children in descriptions)
+    with open(image + '.xmp', 'w', encoding='utf-8') as handle:
+        handle.write(f'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="{NS_RDF}" xmlns:exif="{NS_EXIF}" '
+                     f'xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/">{body}</rdf:RDF></x:xmpmeta>')
+    return image
+
+
+def _xml_written_taken(image, row):
+    from processing.xmp_export import write_sidecar
+    with open(write_sidecar(image, _rating(row), overwrite=True)['sidecar'], 'rb') as handle:
+        return _attrs(handle.read())['DateTimeOriginal']
+
+
+@pytest.mark.parametrize('ingredient', _INGREDIENTS, ids=['ingredients', 'pantry'])
+def test_xml_writer_never_takes_the_date_of_an_ingredient(tmp_path, ingredient):
+    assert _xml_written_taken(_composite(tmp_path, ('', ingredient)), UNCORRECTED) is None
+
+
+@pytest.mark.parametrize('ingredient', _INGREDIENTS, ids=['ingredients', 'pantry'])
+@pytest.mark.parametrize('own', [
+    [('', '{ingredient}' + _TAKEN_ELEMENT.format('1987-06-01T10:00:00'))],
+    [('exif:DateTimeOriginal="1987-06-01T10:00:00"', '{ingredient}')],
+    [('', '{ingredient}'), ('exif:DateTimeOriginal="1987-06-01T10:00:00"', '')],
+    # An empty attribute or element is no date.
+    [('exif:DateTimeOriginal=" "', '{ingredient}' + _TAKEN_ELEMENT.format('') + _TAKEN_ELEMENT.format('1987-06-01T10:00:00'))],
+    [('exif:DateTimeOriginal=""', '{ingredient}'), ('exif:DateTimeOriginal="1987-06-01T10:00:00"', '')],
+], ids=['element', 'attribute', 'second description', 'beside empty ones', 'after an empty attribute'])
+def test_xml_writer_puts_back_the_photos_own_date_beside_an_ingredient(tmp_path, own, ingredient):
+    image = _composite(tmp_path, *((attributes, children.format(ingredient=ingredient)) for attributes, children in own))
+    assert _xml_written_taken(image, CORRECTED) == '2024-12-20T21:03:10'
+    assert _xml_written_taken(image, RESET) == '1987-06-01T10:00:00'
+
+
 @pytest.mark.parametrize('confirmed', [False, True])
 def test_xml_writer_refuses_a_sidecar_it_cannot_read(tmp_path, monkeypatch, confirmed):
     """A sidecar that exists but cannot be read may hold another tool's dates: no write."""
@@ -311,7 +355,7 @@ def test_xml_writer_refuses_a_sidecar_it_cannot_read(tmp_path, monkeypatch, conf
 
     def unreadable(path):
         raise PermissionError(13, 'Permission denied', path)
-    monkeypatch.setattr(xmp_export, '_parse_xmp', unreadable)
+    monkeypatch.setattr(xmp_export, '_read_xmp', unreadable)
     with pytest.raises(xmp_export.MetadataPreconditionError):
         if confirmed:
             xmp_export.write_confirmed_metadata(image, _rating(CORRECTED), target=sidecar, writer='xml',
@@ -349,13 +393,13 @@ def test_exiftool_embed_never_overwrites_the_original_camera_time(tmp_path, exif
 
 def test_api_export_rows_carry_camera_time(edition_client, seed_photos_prefix):
     from api.routers.export import _fetch_file_rating_rows
-    from processing.xmp_export import XmpRating
+    from processing.xmp_export import XmpRating, build_xmp
     paths = seed(seed_photos_prefix, ['2024:12:20 21:00:10'])
     apply(edition_client, photo_paths=paths, offset_seconds=180)
     with get_db() as conn:
         row = _fetch_file_rating_rows(conn, paths, None)[paths[0]]
-    rating = XmpRating.from_row(row)
-    assert (rating.camera_date(), rating.time_correction()) == ('2024-12-20T21:00:10', '+3m')
+    written = _attrs(build_xmp(XmpRating.from_row(row)))
+    assert (written['CameraDateTimeOriginal'], written['TimeCorrection']) == ('2024-12-20T21:00:10', '+3m')
 
 
 # --- The file's own date after an embed ------------------------------------------------
@@ -557,17 +601,38 @@ def test_xml_writer_keeps_a_date_time_original_edited_after_facet_wrote_it(tmp_p
     assert 'DateTimeOriginalWritten' not in after
 
 
-@pytest.mark.parametrize('content', [b'<?xml version="1.0" encoding="no-such-codec"?><x/>',
-                                     b'<?xml version="1.0" encoding="shift_jis"?><x/>'])
-def test_xml_writer_refuses_a_sidecar_in_an_encoding_it_cannot_decode(tmp_path, content):
-    """Refused like any other sidecar it cannot read, and left as it was."""
-    from processing.xmp_export import MetadataPreconditionError, write_sidecar
+_HAND_WRITTEN = (b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                 b'<rdf:Description xmlns:exif="http://ns.adobe.com/exif/1.0/" exif:DateTimeOriginal="1987-06-01T10:00:00"%b/>'
+                 b'</rdf:RDF></x:xmpmeta>')
+
+
+@pytest.mark.parametrize('content', [
+    b'<?xml version="1.0" encoding="no-such-codec"?><x/>',
+    b'<?xml version="1.0" encoding="shift_jis"?><x/>',
+    _HAND_WRITTEN % b' note="Mum & Dad"',
+    _HAND_WRITTEN % b' other:note="no such prefix"',
+    b'<!DOCTYPE x:xmpmeta>' + _HAND_WRITTEN % b'',
+    b'',
+], ids=['unknown encoding', 'multi-byte encoding', 'bare ampersand', 'undeclared prefix', 'doctype', 'empty'])
+@pytest.mark.parametrize('row', [CORRECTED, {}], ids=['corrected', 'uncorrected'])
+@pytest.mark.parametrize('action', ['write', 'confirmed write', 'preview'])
+def test_xml_writer_refuses_a_sidecar_it_cannot_parse(tmp_path, monkeypatch, content, row, action):
+    """It may hold the only date of a scan: refused, already by the preview, and left as it was."""
+    from processing import xmp_export
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: False)
     image = _image(tmp_path, 'odd.jpg')
     sidecar = tmp_path / 'odd.jpg.xmp'
     sidecar.write_bytes(content)
-    with pytest.raises(MetadataPreconditionError):
-        write_sidecar(image, _rating(CORRECTED), overwrite=True)
+    with pytest.raises(xmp_export.MetadataPreconditionError):
+        if action == 'write':
+            xmp_export.write_sidecar(image, _rating(row), overwrite=True)
+        elif action == 'confirmed write':
+            xmp_export.write_confirmed_metadata(image, _rating(row), target=str(sidecar), writer='xml',
+                                                expected_identity=xmp_export._preview_packet_identity(str(sidecar)))
+        else:
+            xmp_export.preview_metadata_write(image, _rating(row), overwrite=True)
     assert sidecar.read_bytes() == content
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == ['odd.jpg', 'odd.jpg.xmp']
 
 
 @pytest.mark.parametrize('suffix', ['-08:00', '.00', '.25-08:00'])
@@ -628,7 +693,8 @@ def test_a_sidecar_written_before_the_records_existed_is_reset_like_facets(tmp_p
 
 UNKNOWN_FORMS = ['circa 1950', '15.06.1987', '06/15/1987', '0000:00:00 00:00:00', '1987:06:01 10', '1987:13:01']
 EXACT_FORMS = ['1950', '1950:06', '1950:06:01', '1950:06:01 10:00', '1950:06:01 10:00:00', '1950:06:01 10:00:00.25',
-               '1950:06:01 10:00:00Z', '1950:06:01 10:00:00.5+05:30']
+               '1950:06:01 10:00:00Z', '1950:06:01 10:00:00.5+05:30', '1950:06:01 10:00Z',
+               '2024-12-20T21:03-08:00']  # ISO, as XMP stores it: ExifTool shows 2024:12:20 21:03-08:00
 
 
 def _put_taken(exe, target, value):
@@ -681,6 +747,20 @@ def test_a_date_exiftool_cannot_write_back_is_never_replaced(tmp_path, exiftool,
         assert _read(exiftool, target)['XMP-exif:DateTimeOriginal'] == value
 
 
+def test_a_reset_that_would_cut_the_kept_date_is_refused(tmp_path, exiftool):
+    """The plain-XML writer keeps a date in any form; ExifTool could not put this one back, so the reset waits."""
+    from processing.xmp_export import UnrestorableDateError, write_metadata, write_sidecar
+    image = _image(tmp_path, 'scan.jpg')
+    sidecar = write_sidecar(image, _rating(UNCORRECTED), overwrite=True)['sidecar']
+    _put_taken(exiftool, sidecar, 'circa 1950')
+    write_sidecar(image, _rating(CORRECTED), overwrite=True)
+    assert _read(exiftool, sidecar)['XMP-facet:DateTimeOriginalReplaced'] == 'circa 1950'
+    before = _bytes(image), _bytes(sidecar)
+    with pytest.raises(UnrestorableDateError, match='"circa 1950"'):
+        write_metadata(image, _rating(RESET))
+    assert (_bytes(image), _bytes(sidecar)) == before
+
+
 @pytest.mark.parametrize('embed', [False, True], ids=['sidecar', 'embedded'])
 def test_every_accepted_date_form_comes_back_exactly(tmp_path, exiftool, embed):
     from processing.xmp_export import XmpRating, write_metadata
@@ -691,7 +771,7 @@ def test_every_accepted_date_form_comes_back_exactly(tmp_path, exiftool, embed):
         _put_taken(exiftool, target, value)
         for row in (CORRECTED, RESET):
             write_metadata(image, _rating(row), embed_original=embed)
-        assert str(_read(exiftool, target)['XMP-exif:DateTimeOriginal']) == value
+        assert str(_read(exiftool, target)['XMP-exif:DateTimeOriginal']) == _shown(value)
 
 
 @pytest.mark.parametrize('embed', [False, True], ids=['sidecar', 'embedded'])
@@ -745,53 +825,102 @@ def test_removing_a_correction_that_was_reset_before_the_list_existed(tmp_path, 
     image = _image(tmp_path, 'old.jpg')
     _exiftool_set(exiftool, image, '-EXIF:DateTimeOriginal=2024:12:20 21:00:10')
     library = _Library(str(tmp_path / 'one.db'), image)
-    assert library.export(False)
+    assert library.export(False) is None
     sidecar = image + '.xmp'
     _exiftool_set(exiftool, sidecar, '-XMP-facet:DateState=set', '-XMP-exif:DateTimeOriginal=2024:12:20 21:01:00')
-    assert library.export(False)
+    assert library.export(False) is None
     assert _read(exiftool, sidecar)['XMP-exif:DateTimeOriginal'] == '2024:12:20 21:01:00'
     library.correct(again)
-    assert library.export(False)
+    assert library.export(False) is None
     library.reset()
-    assert library.export(False)
+    assert library.export(False) is None
     assert _read(exiftool, sidecar).get('XMP-exif:DateTimeOriginal') == left
     library.conn.close()
 
 
-@pytest.mark.parametrize('route,status', [('/api/photo/export_xmp', 412), ('/api/photo/embed_metadata', 412),
-                                          ('/api/export/preview', 409)])
-def test_a_refused_date_is_named_to_the_user(edition_client, seed_photos_prefix, tmp_path, exiftool, monkeypatch, route, status):
+@pytest.fixture
+def scan_beside_a_good_photo(edition_client, seed_photos_prefix, tmp_path, exiftool, monkeypatch):
+    """``(good, scan)``: two corrected photos; another program dated the scan "circa 1950"."""
     from api import config
     from processing.xmp_export import XmpRating, write_metadata
     monkeypatch.setitem(config.VIEWER_CONFIG, 'scan_directories', [str(tmp_path)])
-    image = _image(tmp_path, 'scan.jpg')
-    for target in (image, write_metadata(image, XmpRating())['sidecar']):
+    good, scan = _image(tmp_path, 'good.jpg'), _image(tmp_path, 'scan.jpg')
+    for target in (scan, write_metadata(scan, XmpRating())['sidecar']):
         _put_taken(exiftool, target, 'circa 1950')
-    seed_photos_prefix(str(tmp_path), [dict(path=image, filename='scan.jpg')])
-    apply(edition_client, photo_paths=[image], set_date='1950:06:01 10:00:00')
-    body = {'paths': [image], 'mode': 'sidecars'} if status == 409 else {'path': image}
+    seed_photos_prefix(str(tmp_path), [dict(path=path, filename=os.path.basename(path)) for path in (good, scan)])
+    apply(edition_client, photo_paths=[good, scan], set_date='1950:06:01 10:00:00')
+    return good, scan
+
+
+@pytest.mark.parametrize('route,status', [('/api/photo/export_xmp', 412), ('/api/photo/embed_metadata', 412),
+                                          ('/api/export/preview', 409)])
+def test_a_refused_date_is_named_to_the_user(edition_client, scan_beside_a_good_photo, caplog, route, status):
+    """The answer names the date and the photo, never its folder; the server log has the full path."""
+    good, scan = scan_beside_a_good_photo
+    body = {'paths': [good, scan], 'mode': 'sidecars'} if status == 409 else {'path': scan}
     response = edition_client.post(route, json=body)
     assert response.status_code == status, response.text
     answer = response.json()
-    assert '"circa 1950"' in answer['detail'] and 'scan.jpg' not in response.text
-    assert (answer['code'], answer['value']) == ('unrestorable_date', 'circa 1950')
+    assert answer['detail'].startswith('scan.jpg: ') and '"circa 1950"' in answer['detail']
+    assert (answer['code'], answer['value'], answer['source_name']) == ('unrestorable_date', 'circa 1950', 'scan.jpg')
+    assert os.path.dirname(scan) not in response.text
+    assert [record for record in caplog.records if scan in record.getMessage() and 'circa 1950' in record.getMessage()]
     if status == 409:
         assert response.headers['cache-control'] == 'no-store'
-        batch = edition_client.post('/api/export/sidecars', json={'paths': [image]}).json()
-        assert (batch['errors'], batch['first_error']) == (1, answer['detail'])
+        batch = edition_client.post('/api/export/sidecars', json={'paths': [good, scan]}).json()
+        assert (batch['written'], batch['errors'], batch['first_error']) == (1, 1, answer['detail'])
+
+
+@pytest.mark.parametrize('writer', ['exiftool', 'xml'])
+@pytest.mark.parametrize('content', [_HAND_WRITTEN % b' note="Mum & Dad"', b'<?xml version="1.0" encoding="no-such-codec"?><x/>'],
+                         ids=['bare ampersand', 'unknown encoding'])
+def test_a_preview_names_the_photo_whose_sidecar_cannot_be_parsed(edition_client, seed_photos_prefix, tmp_path, exiftool,
+                                                                   monkeypatch, caplog, writer, content):
+    from api import config
+    from processing import xmp_export
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: writer == 'exiftool')
+    monkeypatch.setitem(config.VIEWER_CONFIG, 'scan_directories', [str(tmp_path)])
+    good, scan = _image(tmp_path, 'good.jpg'), _image(tmp_path, 'scan.jpg')
+    (tmp_path / 'scan.jpg.xmp').write_bytes(content)
+    seed_photos_prefix(str(tmp_path), [dict(path=path, filename=os.path.basename(path)) for path in (good, scan)])
+    response = edition_client.post('/api/export/preview', json={'paths': [good, scan], 'mode': 'sidecars', 'overwrite': True})
+    assert response.status_code == 409, response.text
+    assert response.json() == {'detail': 'scan.jpg: Existing metadata needs repair before exporting',
+                               'code': 'metadata_repair', 'source_name': 'scan.jpg'}
+    assert response.headers['cache-control'] == 'no-store'
+    assert [record for record in caplog.records if scan in record.getMessage()]
+    assert (tmp_path / 'scan.jpg.xmp').read_bytes() == content
+
+
+def test_the_job_receipt_names_the_refused_photo(edition_client, scan_beside_a_good_photo):
+    from db import DEFAULT_DB_PATH
+    from tests._sidecar_helpers import settle_sidecar_job
+    good, scan = scan_beside_a_good_photo
+    started = edition_client.post('/api/export/sidecar_jobs', json={'paths': [good, scan]})
+    assert started.status_code == 202, started.text
+    settle_sidecar_job(DEFAULT_DB_PATH, started.json()['id'], 'test')
+    receipt = edition_client.get(f"/api/export/sidecar_jobs/{started.json()['id']}")
+    result = receipt.json()
+    assert (result['written'], result['errors'], result['first_error_code']) == (1, 1, 'unrestorable_date')
+    assert (result['first_error_value'], result['first_error_source_name']) == ('circa 1950', 'scan.jpg')
+    assert os.path.dirname(scan) not in receipt.text
 
 
 @pytest.mark.parametrize('value,shown', [('circa 1950', 'circa 1950'), ('a "quoted"\ndate', 'a "quoted" date'),
-                                         ('x' * 5000, 'x' * 59 + '…')])
-def test_the_job_receipt_names_the_refused_date(value, shown):
+                                         ('x' * 5000, 'x' * 59 + '…')], ids=['short', 'quoted', 'long'])
+@pytest.mark.parametrize('name', ['scan.jpg', 'a: "b"\n{value}.jpg', 'n' * 251 + '.jpg'], ids=['plain', 'odd', 'longest'])
+def test_the_job_receipt_reads_the_refusal_back(tmp_path, value, shown, name):
     from api import sidecar_jobs
     from processing.xmp_export import UnrestorableDateError
-    message = str(UnrestorableDateError(value))
-    assert len(message) < 300  # the receipt keeps no more
-    public = sidecar_jobs._public({'first_error': message, 'owner': None, 'retry': []}, cancel_requested=False)
-    assert (public['first_error'], public['first_error_code'], public['first_error_value']) == (message, 'unrestorable_date', shown)
+    from tests._sidecar_helpers import settle_sidecar_job
+    message = sidecar_jobs.unrestorable_date_message(UnrestorableDateError(value), name)
+    db = str(tmp_path / 'library.db')
+    started = sidecar_jobs.start(db, None, ['photo'], lambda photo: {'written': 0, 'skipped': 0, 'errors': 1, 'first_error': message})
+    public = settle_sidecar_job(db, started['id'], None)
+    assert (public['first_error'], public['first_error_code']) == (message, 'unrestorable_date')
+    assert (public['first_error_value'], public['first_error_source_name']) == (shown, name)
     other = sidecar_jobs._public({'first_error': 'Private failure at /private/x.jpg'}, cancel_requested=False)
-    assert (other['first_error_code'], other['first_error_value']) == ('write_failed', None)
+    assert (other['first_error_code'], other['first_error_value'], other['first_error_source_name']) == ('write_failed', None, None)
 
 
 def test_xml_writer_of_a_library_without_the_correction_carries_it_over(tmp_path):
@@ -863,12 +992,24 @@ class _Library:
         self.conn.commit()
 
     def export(self, embed, *, plain_xml=False):
+        """The date the export was refused for, or ``None`` when it was written; no other failure is accepted."""
         from processing import xmp_export
         with pytest.MonkeyPatch.context() as patch:
             if plain_xml:  # as on a computer without ExifTool
                 patch.setattr(xmp_export, 'exiftool_available', lambda: False)
                 patch.setattr(xmp_export, 'sidecar_path', lambda image, overwrite: image + '.xmp')
-            return xmp_export.export_sidecars(self.conn, embed_original=embed)['errors'] == 0
+            write, refused = xmp_export.write_metadata, []
+
+            def recorded(*args, **kwargs):
+                try:
+                    return write(*args, **kwargs)
+                except xmp_export.UnrestorableDateError as ex:
+                    refused.append(ex.value)
+                    raise
+            patch.setattr(xmp_export, 'write_metadata', recorded)
+            result = xmp_export.export_sidecars(self.conn, embed_original=embed)
+            assert (result['written'], result['errors']) == (1 - len(refused), len(refused)), result
+            return refused[0] if refused else None
 
 
 def _shown(date):
@@ -898,7 +1039,7 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
         _exiftool_set(exiftool, image, f'-EXIF:DateTimeOriginal={exif}')
     created = '1949:05:05' if seed_number % 4 < 2 else None
     libraries = [_Library(str(tmp_path / 'a0.db'), image), _Library(str(tmp_path / 'b0.db'), image)]
-    libraries[0].export(embed)
+    assert libraries[0].export(embed) is None
     targets = [image + '.xmp'] + ([image] if embed else [])
     foreign: dict[str, str] = {}
     if created:
@@ -937,8 +1078,10 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
             before = [_bytes(target) for target in targets]
             packets = [_read(exiftool, target) for target in targets]
             corrected = library.conn.execute('SELECT date_manually_set FROM photos').fetchone()[0]
-            if not library.export(embed, plain_xml=not embed and rng.random() < 0.4):
+            refused = library.export(embed, plain_xml=not embed and rng.random() < 0.4)
+            if refused is not None:
                 trail[-1] += ' refused'
+                assert refused in UNKNOWN_FORMS and refused in foreign.values(), (trail, refused)
                 assert [_bytes(target) for target in targets] == before, trail
             for target, packet in zip(targets, packets):
                 taken, written = (packet.get(f'XMP-{name}') for name in ('exif:DateTimeOriginal', 'facet:DateTimeOriginalWritten'))
@@ -955,16 +1098,17 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
     found = {target: _read(exiftool, target) for target in targets}
     final = _Library(str(tmp_path / 'final.db'), image)
     final.correct('2024:12:29 09:00:00')
-    if final.export(embed):
+    refused = final.export(embed)
+    if refused is None:
         final.reset()
         # Refused only for a value the plain-XML writer replaced and ExifTool could not write back.
-        if final.export(embed):
+        refused = final.export(embed)
+        if refused is None:
             for target in targets:
                 packet = found[target]
                 older = foreign.get(target) or packet.get('XMP-facet:DateTimeOriginalReplaced') or packet.get('XMP-exif:DateTimeOriginal')
                 assert _read(exiftool, target).get('XMP-exif:DateTimeOriginal') == _shown(older), (trail, target)
-        else:
-            assert set(foreign.values()) & {'circa 1950', '15.06.1987'}, trail
+    assert refused is None or refused in UNKNOWN_FORMS and refused in foreign.values(), (trail, refused)
     check(trail)
     for library in (*libraries, final):
         library.conn.close()

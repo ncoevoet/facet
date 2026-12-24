@@ -311,6 +311,17 @@ describe('Export editor background jobs with HttpClient', () => {
     expect(component.job()?.id).toBe('retry-job');
   });
 
+  it('names the refused capture date and its photo when a retry preview is refused', async () => {
+    build(); await start(job({ state: 'completed', processed: 1, errors: 1, first_error_code: 'write_failed' }));
+    const retrying = component.retryJob();
+    http.expectOne('/api/export/sidecar_jobs/job/preview').flush(
+      { detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950', source_name: 'scan.jpg' },
+      { status: 409, statusText: 'Conflict' });
+    await retrying;
+    expect(component.preview()).toBeNull();
+    expect(component.errorDetail()).toBe('export.jobs.errors.unrestorable_date {"value":"circa 1950","name":"scan.jpg"}');
+  });
+
   it.each([
     ['metadata_repair', 'export.jobs.errors.metadata_repair'],
     ['write_failed', 'export.jobs.errors.write_failed'],
@@ -325,11 +336,11 @@ describe('Export editor background jobs with HttpClient', () => {
     expect(text).not.toContain('English server message');
   });
 
-  it('names the refused capture date of a receipt', async () => {
+  it('names the refused capture date of a receipt and its photo', async () => {
     build(); await start(job({ state: 'completed', processed: 1, errors: 1, first_error: 'English server message',
-      first_error_code: 'unrestorable_date', first_error_value: 'circa 1950' }));
+      first_error_code: 'unrestorable_date', first_error_value: 'circa 1950', first_error_source_name: 'scan.jpg' }));
     fixture!.detectChanges();
-    expect(fixture!.nativeElement.textContent as string).toContain('export.jobs.errors.unrestorable_date {"value":"circa 1950"}');
+    expect(fixture!.nativeElement.textContent as string).toContain('export.jobs.errors.unrestorable_date {"value":"circa 1950","name":"scan.jpg"}');
   });
 
   it('falls back to the server message when a receipt carries no error code', async () => {
