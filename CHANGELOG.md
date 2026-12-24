@@ -141,6 +141,7 @@ All notable changes to Facet are documented in this file.
 - **Watch mode finds photos that another machine writes to a network drive.** The system accepts a watch on an SMB or NFS folder, or on a Windows drive in WSL, but reports nothing written elsewhere, so those photos stayed unscanned without any message. `--watch` now also lists the folders every 10 minutes (`--watch-poll SECONDS`, `0` = off) and scans a new photo once its size and date stop changing. It also works without the `watchdog` package, by listing alone: in the Docker image, which does not have it, `--watch` stopped at once. A folder that cannot be watched, or that goes away and comes back, is covered by the listing too. A long copy to a local drive is no longer scanned halfway either: Windows reports it only when it begins and when it ends.
 - **Tag chips on gallery cards are easier to tap.** Their clickable height grew from 19 to 24 px (WCAG 2.2, 2.5.8) without making cards taller. Where the chips wrap, the upper rows reach 21 px.
 - **The Windows installer downloads ExifTool again when a mirror sends a wrong file**, up to three times, instead of stopping at the first one.
+- **RAW photos fail at once when the RAW library cannot be loaded.** Each one waited the whole `raw_decode_timeout_seconds` first (120 seconds by default) before the scan reported it. A test with a 20-second limit now ends in under a second (Ryzen 5 7600X). This was already so in 1.33.1.
 
 ### Security
 
