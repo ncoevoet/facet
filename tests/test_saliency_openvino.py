@@ -207,6 +207,13 @@ def test_it_runs_in_float32(pc):
     assert pc.openvino.configs[0]["INFERENCE_PRECISION_HINT"] == "f32"
 
 
+@pytest.mark.parametrize("threads", [None, 2])
+def test_it_starts_no_more_threads_than_a_container_allows(pc, monkeypatch, threads):
+    monkeypatch.setattr(saliency_openvino, "library_threads", lambda: threads)
+    _scorer()
+    assert pc.openvino.configs[0].get("INFERENCE_NUM_THREADS") == threads
+
+
 def test_the_memory_is_given_back_before_the_converted_model_is_loaded(pc, monkeypatch):
     events = []
 
@@ -546,7 +553,8 @@ def test_a_damaged_prepared_model_is_never_run_but_prepared_again(pc, caplog, da
     lambda pc, _m: pc.openvino.processor.update(OPTIMIZATION_CAPABILITIES=["FP32", "BF16"]),
     lambda pc, _m: pc.openvino.processor.update(RANGE_FOR_STREAMS=(1, 4)),
     lambda _pc, m: m.setitem(saliency_openvino.SETTINGS, "PERFORMANCE_HINT", "THROUGHPUT"),
-], ids=["processor", "capabilities", "threads", "settings"])
+    lambda _pc, m: m.setattr(saliency_openvino, "library_threads", lambda: 2),
+], ids=["processor", "capabilities", "threads", "settings", "container limit"])
 def test_a_model_prepared_for_something_else_is_replaced(pc, monkeypatch, change):
     _scorer()
     outdated = _only_prepared(pc)

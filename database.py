@@ -28,6 +28,7 @@ from datetime import datetime
 
 logger = logging.getLogger("facet.database")
 
+import utils.cpu_limit  # noqa: F401  (before db, which loads NumPy; db cannot import it itself, utils imports db)
 from db import (
     DEFAULT_DB_PATH,
     init_database,

@@ -24,6 +24,8 @@ from importlib import import_module
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from utils.cpu_limit import library_threads
+
 logger = logging.getLogger("facet.fast_load")
 
 _RANDOM_INITS = (
@@ -226,6 +228,25 @@ _FACE_PACK = {
 }
 
 
+@contextlib.contextmanager
+def _sessions_within_cpu_limit(model_zoo):
+    """Have InsightFace open its files with no more threads than a CPU limit allows, if there is one."""
+    threads = library_threads()
+    if threads is None or not hasattr(model_zoo, 'PickableInferenceSession'):
+        yield
+        return
+    import onnxruntime
+
+    options = onnxruntime.SessionOptions()
+    options.intra_op_num_threads = threads
+
+    def open_session(session, path, **kwargs):
+        return session(path, sess_options=options, **kwargs)
+
+    with replaced_on_this_thread(model_zoo, {'PickableInferenceSession': open_session}):
+        yield
+
+
 def open_face_pack(tasks, providers):
     """InsightFace's ``FaceAnalysis`` over buffalo_l, opening only the files that serve ``tasks``.
 
@@ -256,7 +277,8 @@ def open_face_pack(tasks, providers):
             raise _LibraryChanged('the pack no longer has one file per task')
         return app
 
-    return _or_the_ordinary_way('InsightFace', only_needed, ordinary)
+    with _sessions_within_cpu_limit(getattr(sys.modules[FaceAnalysis.__module__], 'model_zoo', None)):
+        return _or_the_ordinary_way('InsightFace', only_needed, ordinary)
 
 
 @contextlib.contextmanager

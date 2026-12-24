@@ -5,6 +5,7 @@ Re-exports all public functions and classes for backwards-compatible imports.
 """
 
 import library_telemetry  # noqa: F401  (before any library that reads these variables)
+import utils.cpu_limit  # noqa: F401  (before NumPy: it limits the threads of what is loaded after it)
 
 from utils.image_loading import (
     load_image_from_path, load_image_and_thumbnail, load_image_for_face_crop, load_display_image,

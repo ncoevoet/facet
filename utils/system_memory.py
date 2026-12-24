@@ -39,6 +39,7 @@ CGROUP_LINE_SEPARATOR = ':'
 CGROUP_CONTROLLER_SEPARATOR = ','
 CGROUP_PATH_SEPARATOR = '/'
 CGROUP_V1_MEMORY_CONTROLLER = 'memory'
+CGROUP_V1_CPU_CONTROLLER = 'cpu'
 BYTES_PER_GB = 1024 ** 3
 PERCENT_SCALE = 100.0
 FULLY_USED_PERCENT = 100.0
@@ -60,15 +61,16 @@ class EffectiveMemory(NamedTuple):
 UNKNOWN_MEMORY = EffectiveMemory(0, 0, 0, FULLY_USED_PERCENT)
 
 
-class _SelfCgroups(NamedTuple):
+class SelfCgroups(NamedTuple):
     """The cgroup this process sits on in each hierarchy, or None where unnamed.
 
-    Both are paths relative to their hierarchy's own mount point, so ``/``
+    All are paths relative to their hierarchy's own mount point, so ``/``
     means the mount point itself.
     """
 
     v2: str | None
     v1_memory: str | None
+    v1_cpu: str | None
 
 
 class _HierarchyReading(NamedTuple):
@@ -98,7 +100,7 @@ class _CgroupReading(NamedTuple):
     v1_directory: str
 
 
-def _read_first_line(path: str) -> str | None:
+def read_first_line(path: str) -> str | None:
     """The first line of ``path``, stripped, or None where it cannot be read.
 
     An absent file, a permission denial, or a platform carrying no cgroup
@@ -136,20 +138,20 @@ def _first_byte_count(*paths: str) -> int | None:
     happens to exist too must not overrule it.
     """
     for path in paths:
-        line = _read_first_line(path)
+        line = read_first_line(path)
         if line is not None:
             return _byte_count(line)
     return None
 
 
-def _self_cgroups() -> _SelfCgroups:
+def self_cgroups() -> SelfCgroups:
     """The cgroups this process belongs to, as ``/proc/self/cgroup`` names them.
 
     A unified (cgroup v2) line carries an empty controller field --
     ``0::/system.slice/facet.service`` -- while cgroup v1 writes one line per
-    mounted hierarchy, of which only the one listing the ``memory`` controller
-    says where a memory limit would live. The other controllers routinely sit
-    on entirely different paths, so the first line is not an answer.
+    mounted hierarchy, of which only the one listing a controller says where
+    that controller's limit would live. The controllers routinely sit on
+    entirely different paths, so the first line is not an answer.
 
     An unreadable file -- a platform with no ``/proc``, a kernel without
     cgroups -- names nothing, which leaves every reader looking at the
@@ -159,9 +161,9 @@ def _self_cgroups() -> _SelfCgroups:
         with open(PROC_SELF_CGROUP_PATH) as source:
             lines = source.readlines()
     except OSError:
-        return _SelfCgroups(None, None)
+        return SelfCgroups(None, None, None)
     unified = None
-    memory = None
+    v1: dict[str, str] = {}
     for line in lines:
         fields = line.strip().split(CGROUP_LINE_SEPARATOR, CGROUP_LINE_FIELD_COUNT - 1)
         if len(fields) != CGROUP_LINE_FIELD_COUNT:
@@ -169,13 +171,12 @@ def _self_cgroups() -> _SelfCgroups:
         controllers, path = fields[1], fields[2]
         if not controllers and unified is None:
             unified = path
-        elif memory is None and CGROUP_V1_MEMORY_CONTROLLER in controllers.split(
-                CGROUP_CONTROLLER_SEPARATOR):
-            memory = path
-    return _SelfCgroups(unified, memory)
+        for controller in controllers.split(CGROUP_CONTROLLER_SEPARATOR):
+            v1.setdefault(controller, path)
+    return SelfCgroups(unified, v1.get(CGROUP_V1_MEMORY_CONTROLLER), v1.get(CGROUP_V1_CPU_CONTROLLER))
 
 
-def _cgroup_files(root_file: str, relative: str | None) -> tuple[str, ...]:
+def cgroup_files(root_file: str, relative: str | None) -> tuple[str, ...]:
     """``root_file``'s counterpart in every cgroup from this process's own up to the root.
 
     The hierarchy's mount point is ``root_file``'s own directory, so the walk
@@ -216,12 +217,12 @@ def _hierarchy_reading(root_file: str, relative: str | None) -> _HierarchyReadin
     smallest of them wherever it sits: a slice can cap a whole subtree while
     each unit's own file still reads ``max``.
     """
-    files = _cgroup_files(root_file, relative)
+    files = cgroup_files(root_file, relative)
     readable = False
     limit = None
     directory = os.path.dirname(files[0])
     for path in files:
-        line = _read_first_line(path)
+        line = read_first_line(path)
         if line is None:
             continue
         readable = True
@@ -242,9 +243,9 @@ def _read_cgroups() -> _CgroupReading:
     files -- a unified hierarchy saying ``max`` all the way up must not be
     overruled by a v1 leftover that happens to be mounted too.
     """
-    self_cgroups = _self_cgroups()
-    v2 = _hierarchy_reading(CGROUP_V2_LIMIT_PATH, self_cgroups.v2)
-    v1 = _hierarchy_reading(CGROUP_V1_LIMIT_PATH, self_cgroups.v1_memory)
+    own = self_cgroups()
+    v2 = _hierarchy_reading(CGROUP_V2_LIMIT_PATH, own.v2)
+    v1 = _hierarchy_reading(CGROUP_V1_LIMIT_PATH, own.v1_memory)
     enforcing = v2 if v2.readable else v1
     return _CgroupReading(enforcing.limit, v2.directory, v1.directory)
 

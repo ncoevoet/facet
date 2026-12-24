@@ -490,6 +490,25 @@ services:
 
 > **警告：** 永远不要把容器配到比你所用配置档中最大的单个模型还小。
 
+## 容器 CPU 限制
+
+Facet 会读取容器的 CPU 限制（cgroup v2 的 `cpu.max`、v1 的 `cpu.cfs_quota_us`，以及 `cpuset` 指定的
+核心）。此时 NumPy、PyTorch、OpenVINO 和人脸检测启动的线程数都不会超过该限制，自动确定的 RAW 解码数量
+也会遵循它；半个核心按一个核心计算。没有限制时，各个库按计算机的核心数使用自己的默认值。
+
+`scoring_config.json` 中设置的线程数保持不变：图片加载器启动 `processing.num_workers` 个线程（默认 4 个），
+如果设置了 `processing.load_workers`，则使用该值。
+
+在 `docker-compose.yml`（或覆盖文件）中设置限制：
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+如果想自己决定 NumPy 和 PyTorch 的线程数，请在 `environment:` 下设置 `OMP_NUM_THREADS`。
+
 ## Windows（WSL2）搭配 NVIDIA GPU
 
 通过 WSL2 在 Windows 上用 Docker 跑完整的 GPU 评分 + 查看器技术栈，不需要

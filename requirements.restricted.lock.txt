@@ -1,16 +1,14 @@
 # RESTRICTED (non-commercial licence) packages, split from requirements.lock.txt.
-# insightface (pretrained models non-commercial) and pyiqa (+ openai-clip, facexlib
-# and the packages only they need) are excluded when licensing.mode = commercial.
+# insightface (pretrained models non-commercial) and pyiqa (+ facexlib and the
+# packages only they need) are excluded when licensing.mode = commercial.
 # Default installs / images install this file AFTER the base lock. See docs/INSTALLATION.md.
 addict==2.4.0
 facexlib==0.3.0
 insightface==1.0.1
 onnx==1.23.2
 onnxruntime==1.27.0
-openai-clip==1.0.1
 pyiqa==0.1.17
 # Held below 82: the CUDA image's base torch 2.11.0 requires setuptools<82, and a newer
 # pin makes pip replace that torch with a cu130 build the image's torch guard refuses.
 # Move it together with BASE_IMAGE in .github/workflows/docker-publish.yml.
 setuptools==81.0.0
-yapf==0.43.0

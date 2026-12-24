@@ -28,6 +28,7 @@ from packaging.version import Version
 from torch import nn
 
 from models.weights import pretrained_model_path, sha256_file
+from utils.cpu_limit import library_threads
 from utils.system_memory import release_freed_heap
 
 logger = logging.getLogger("facet.saliency")
@@ -257,6 +258,12 @@ class _SubjectMap(nn.Module):
         return self.model(images)[-1].sigmoid()
 
 
+def _settings() -> dict:
+    """``SETTINGS``, and the number of threads where the process may not use every core."""
+    threads = library_threads()
+    return SETTINGS if threads is None else {**SETTINGS, "INFERENCE_NUM_THREADS": threads}
+
+
 def _prepare(folder):
     """The model in ``folder``, ready to run on this processor."""
     import openvino
@@ -264,7 +271,7 @@ def _prepare(folder):
     core = openvino.Core()
 
     def compile_model(**cache):
-        return core.compile_model(str(folder / MODEL_FILE), "CPU", {**SETTINGS, **cache})
+        return core.compile_model(str(folder / MODEL_FILE), "CPU", {**_settings(), **cache})
 
     try:
         return _prepare_once(core, folder, compile_model)
@@ -320,7 +327,7 @@ def _processor_and_settings(core) -> str:
     """
     processor = [core.get_property("CPU", name)
                  for name in ("FULL_DEVICE_NAME", "OPTIMIZATION_CAPABILITIES", "RANGE_FOR_STREAMS")]
-    return hashlib.sha256(repr((processor, SETTINGS)).encode()).hexdigest()[:12]
+    return hashlib.sha256(repr((processor, _settings())).encode()).hexdigest()[:12]
 
 
 def _is_undamaged(prepared) -> bool:

@@ -46,6 +46,7 @@ from exiftool.exiftool_batch import EXIF_META_COLUMNS, clamp_exif_domains, clean
 from processing.progress import emit_progress
 from processing.edited_photos import shows_another_picture
 from processing.scan_state import filter_unscanned_paths
+from utils.cpu_limit import usable_cores
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
 from utils.pil_preprocessing import keep_channels_last
@@ -1133,7 +1134,7 @@ CPU_DEVICE_LABEL = "CPU"
 _IQA_DECLINING_MODELS = {'face_quality_iqa': 'topiq_nr_face'}
 
 # Decode threads per IQA pass, and rowids per fetch query (SQLite < 3.32 caps IN (...) at 999 variables).
-_IQA_DECODE_WORKERS = min(4, os.cpu_count() or 1)
+_IQA_DECODE_WORKERS = min(4, usable_cores())
 _IQA_FETCH_CHUNK = 500
 
 

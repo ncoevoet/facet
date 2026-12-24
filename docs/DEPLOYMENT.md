@@ -500,6 +500,26 @@ services:
 
 > **Warning:** never size a container below the largest single model in your profile.
 
+## Container CPU Limits
+
+Facet reads the container's CPU limit (`cpu.max` on cgroup v2, `cpu.cfs_quota_us` on v1, and the
+cores of `cpuset`). NumPy, PyTorch, OpenVINO and face detection then start no more threads than the
+limit allows, and the automatic number of RAW decodes follows it too; half a core counts as a whole
+one. Without a limit, each keeps its own default for the cores of the computer.
+
+Thread counts from `scoring_config.json` stay as they are set: the image loader starts
+`processing.num_workers` threads (4 by default), or `processing.load_workers` if you set it.
+
+Set the limit in `docker-compose.yml` (or an override file):
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+To choose the number for NumPy and PyTorch yourself, set `OMP_NUM_THREADS` under `environment:`.
+
 ## Windows (WSL2) with an NVIDIA GPU
 
 Run the GPU scoring and viewer stack in Docker on Windows via WSL2, without Docker

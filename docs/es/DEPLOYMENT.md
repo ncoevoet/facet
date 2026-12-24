@@ -500,6 +500,27 @@ services:
 
 > **Advertencia:** nunca dimensiones un contenedor por debajo del modelo individual más grande de tu perfil.
 
+## Límites de CPU del contenedor
+
+Facet lee el límite de CPU del contenedor (`cpu.max` en cgroup v2, `cpu.cfs_quota_us` en v1 y los
+núcleos de `cpuset`). NumPy, PyTorch, OpenVINO y la detección de rostros no inician entonces más hilos
+de los que permite el límite, y el número automático de decodificaciones RAW también lo sigue; medio
+núcleo cuenta como uno entero. Sin límite, cada biblioteca conserva su propio valor por defecto para
+los núcleos del ordenador.
+
+Los números de hilos de `scoring_config.json` quedan como están configurados: el cargador de imágenes
+inicia `processing.num_workers` hilos (4 por defecto), o `processing.load_workers` si lo defines.
+
+Define el límite en `docker-compose.yml` (o en un archivo de override):
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+Si quieres elegir tú el número para NumPy y PyTorch, define `OMP_NUM_THREADS` en `environment:`.
+
 ## Windows (WSL2) con una GPU NVIDIA
 
 Ejecuta la pila de puntuación en GPU y galería web en Docker en Windows a través de WSL2, sin Docker
