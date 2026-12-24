@@ -687,6 +687,17 @@ def test_a_correction_of_an_undated_photo_keeps_the_recorded_camera_time(tmp_pat
         assert camera_dates(conn, ['/known.jpg', '/never.jpg']) == {'/known.jpg': '2024:01:01 21:00:00', '/never.jpg': None}
 
 
+def test_the_preview_of_an_undated_photo_uses_the_kept_camera_time(edition_client, files):
+    """Preview, answer of Apply and photo page agree on the camera time after the file lost its date."""
+    paths, _ = files(['2024:12:20 21:00:00'])
+    with get_db() as conn, conn:
+        conn.execute('UPDATE photos SET date_taken=NULL WHERE path=?', (paths[0],))
+        conn.execute("INSERT INTO photo_camera_dates(photo_path, camera_date) VALUES (?, '2024:12:20 21:00:00')", (paths[0],))
+    sample = apply(edition_client, photo_paths=paths, set_date='2024:12:20 23:00:00')['samples'][0]
+    assert (sample['camera_date'], sample['time_correction']) == ('2024:12:20 21:00:00', '+2h')
+    assert _times(edition_client, paths[0]) == ('2024:12:20 23:00:00', '2024:12:20 21:00:00', '+2h')
+
+
 def _export_beside_a_viewer_correction(tmp_path, *source_updates):
     """Export a photo with camera time 10:00, correct it to 11:00 in the viewer, change the source, export again."""
     from db.camera_dates import record_camera_dates
