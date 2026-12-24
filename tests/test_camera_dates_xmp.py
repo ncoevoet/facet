@@ -1112,3 +1112,27 @@ def test_no_sequence_of_actions_loses_a_date_facet_found_in_the_file(tmp_path, e
     check(trail)
     for library in (*libraries, final):
         library.conn.close()
+
+
+@pytest.mark.parametrize('embed', [False, True], ids=['sidecar', 'embedded'])
+def test_a_refused_date_touches_neither_the_file_nor_a_leftover_temporary_file(tmp_path, exiftool, embed):
+    """The refusal comes before the clean-up of what a killed ExifTool left; score stars are planned with it."""
+    from processing.xmp_export import UnrestorableDateError, XmpRating, write_metadata
+    image = _image(tmp_path, 'scan.jpg')
+    sidecar = write_metadata(image, XmpRating())['sidecar']
+    target = image if embed else sidecar
+    _put_taken(exiftool, target, 'circa 1950')
+    files = [image, sidecar, image + '_exiftool_tmp', sidecar + '_exiftool_tmp']
+    for leftover in files[2:]:
+        with open(leftover, 'wb') as handle:
+            handle.write(b'half written')
+        os.utime(leftover, (1, 1))
+    before = [_bytes(path) for path in files]
+    for stars in (False, True):
+        rating = _rating(dict(CORRECTED, aggregate=9.9, reviewed_fields=()))
+        rating.apply_score_mapping({'score_to_rating': {'enabled': stars}})
+        assert rating.stars_from_score is stars
+        with pytest.raises(UnrestorableDateError):
+            write_metadata(image, rating, embed_original=embed)
+        assert [_bytes(path) for path in files] == before
+    assert sorted(os.path.basename(path) for path in files) == sorted(os.listdir(tmp_path))
