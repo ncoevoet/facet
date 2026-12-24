@@ -420,6 +420,39 @@ describe('HistoryUndoService', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('says what was undone and goes on when a write held meanwhile is never answered', async () => {
+    vi.useFakeTimers();
+    try {
+      const paths: string[][] = [];
+      service.reverted$.subscribe(p => paths.push(p));
+      press({ ctrlKey: true });
+      press({ ctrlKey: true });
+      await vi.advanceTimersByTimeAsync(0);
+      const first = expectStep('undo');
+      // The Undo of a bar is a restore, not a change, so the second press still waits.
+      void undo.waitFor(firstValueFrom(TestBed.inject(HttpClient).post('/api/organization_history/5/revert', {})));
+      first.flush(restored(2));
+      await vi.advanceTimersByTimeAsync(HISTORY_STEP_TIMEOUT_MS - 1);
+      const stuck = http.expectOne('/api/organization_history/5/revert');
+      expect(messages).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(messages).toEqual(['undo.history_undone {"kind":"organization_history.review","count":"1"}']);
+      expect(store.refreshPaths).toHaveBeenCalledExactlyOnceWith(null);
+      expect(paths).toEqual([['/p/2.jpg']]);
+      // The second press waits for that write as long, then undoes nothing and says so.
+      await vi.advanceTimersByTimeAsync(HISTORY_STEP_TIMEOUT_MS);
+      http.expectNone('/api/organization_history/undo');
+      expect(messages.slice(1)).toEqual(['organization_history.error']);
+      // Once the write is answered, the keys work again.
+      stuck.flush({});
+      press({ ctrlKey: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expectStep('undo').flush(restored(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(messages).toHaveLength(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each([
     ['a culling countdown', (takeBack: () => void) => { undo.offer(takeBack); }],
     ['an Undo bar', (takeBack: () => void) => { undo.register({ labelKey: 'hidden', undo: () => Promise.resolve(takeBack()) }); }],

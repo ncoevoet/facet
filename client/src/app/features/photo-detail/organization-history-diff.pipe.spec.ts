@@ -83,4 +83,11 @@ describe('HistoryDiffPipe', () => {
     ]);
     expect(diff.summary).toEqual([{ label: I18N.stacks.stack_id, before: key(H.unknown), after: text('2') }]);
   });
+
+  it('names no hidden stack cover, and no cover change between two hidden ones', () => {
+    const diff = pipe.transform(entry('stack', [[[1, null, 0], [1, '/a/new.jpg', 0]]]), 'en');
+    expect(diff.summary).toEqual([{ label: I18N.stacks.cover, before: key(H.unknown), after: text('new.jpg') }]);
+    const hidden = pipe.transform(entry('stack', [[[1, null, 0], [1, null, 0]]]), 'en');
+    expect(hidden).toEqual({ summary: [], photos: [{ path: '/p/0.jpg', changes: [] }] });
+  });
 });
