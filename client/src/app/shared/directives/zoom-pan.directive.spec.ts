@@ -7,13 +7,14 @@ import { ZoomPanDirective } from './zoom-pan.directive';
   imports: [ZoomPanDirective],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
-    <div [appZoomPan]="key()" #zoom="zoomPan">
+    <div [appZoomPan]="key()" [imageSize]="size()" #zoom="zoomPan">
       <img alt="" [style.transform]="zoom.transform()" />
     </div>
   `,
 })
 class ZoomHostComponent {
   readonly key = signal('a');
+  readonly size = signal<{ width: number; height: number } | null>(null);
 }
 
 describe('ZoomPanDirective', () => {
@@ -172,6 +173,20 @@ describe('ZoomPanDirective', () => {
     pointer('pointermove', 200, 100);
     expect(panel.classList).not.toContain('cursor-grabbing');
     expect(img.style.transform).toBe('');
+  });
+
+  it('takes the pan limits from the given image size, and pulls the view back when it changes', () => {
+    const zoom = fixture.debugElement.children[0].injector.get(ZoomPanDirective);
+    Object.defineProperty(panel, 'clientWidth', { value: 400 });
+    Object.defineProperty(panel, 'clientHeight', { value: 300 });
+    for (let i = 0; i < 4; i++) zoom.zoomStep(1);
+    fixture.detectChanges();
+    expect(zoom.scale()).toBe(2);
+    pointer('pointerdown', 0, 0); pointer('pointermove', 1000, 1000); pointer('pointerup', 1000, 1000);
+    expect([zoom.panX(), zoom.panY()]).toEqual([100, 75]);
+    // A square image is 300 wide in this panel, 600 at 2x: 100 px past each side, 50 before the scale.
+    fixture.componentInstance.size.set({ width: 6000, height: 6000 }); fixture.detectChanges();
+    expect([zoom.panX(), zoom.panY()]).toEqual([50, 75]);
   });
 
   it('resets on double-click and when the bound value changes', () => {

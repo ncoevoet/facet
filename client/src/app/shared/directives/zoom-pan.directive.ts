@@ -32,6 +32,9 @@ export class ZoomPanDirective {
 
   readonly resetKey = input<unknown>(undefined, { alias: 'appZoomPan' });
 
+  /** Pixel size of the image shown, for a panel that stacks images of different shapes; the first image's by default. */
+  readonly imageSize = input<{ width: number; height: number } | null>(null);
+
   readonly maximumScale = MAX_SCALE;
   readonly scale = signal(1);
   readonly panX = signal(0);
@@ -66,6 +69,11 @@ export class ZoomPanDirective {
     effect(() => {
       this.resetKey();
       untracked(() => this.reset());
+    });
+    // Another shape has other edges: bring the view back inside them.
+    effect(() => {
+      this.imageSize();
+      untracked(() => { if (this.scale() > 1) this.applyPan(this.panX(), this.panY()); });
     });
   }
 
@@ -123,7 +131,8 @@ export class ZoomPanDirective {
     const width = el.clientWidth, height = el.clientHeight;
     if (!width || !height) { this.panX.set(0); this.panY.set(0); return; }
     const image = el.querySelector('img');
-    const ratio = image?.naturalWidth && image.naturalHeight ? image.naturalWidth / image.naturalHeight : width / height;
+    const shown = this.imageSize() ?? { width: image?.naturalWidth ?? 0, height: image?.naturalHeight ?? 0 };
+    const ratio = shown.width && shown.height ? shown.width / shown.height : width / height;
     // The image is object-contain, so letterboxing contributes no pannable pixels.
     const fittedWidth = Math.min(width, height * ratio);
     const fittedHeight = Math.min(height, width / ratio);

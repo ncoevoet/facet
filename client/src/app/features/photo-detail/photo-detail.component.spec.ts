@@ -14,6 +14,7 @@ import { BehaviorSubject, finalize, Observable, of, Subject, throwError } from '
 import { UserActivityJournal } from '../../core/agent/user-activity-journal.service';
 import { ApplicationRef, Component, computed, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
+import { ZoomPanDirective } from '../../shared/directives/zoom-pan.directive';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 import { MatSelect, MatSelectModule } from '@angular/material/select';
@@ -54,7 +55,7 @@ describe('PhotoDetailComponent', () => {
    
   let component: any;
   let changes$: Subject<AssistantChangeBatch>;
-  let mockApi: { get: Mock; post: Mock; put: Mock; delete: Mock; imageUrl: Mock; downloadUrl: Mock; getRaw: Mock };
+  let mockApi: { get: Mock; post: Mock; put: Mock; delete: Mock; imageUrl: Mock; downloadUrl: Mock; getRaw: Mock; getFile: Mock };
   let mockRouter: { url: string; navigate: Mock; currentNavigation: () => Navigation | null; events: Observable<unknown> };
   let mockLocation: { back: Mock; path: Mock; getState: Mock; replaceState: Mock };
   let mockRoute: { snapshot: { queryParamMap: { get: Mock } }; queryParamMap: BehaviorSubject<ParamMap> };
@@ -158,9 +159,10 @@ describe('PhotoDetailComponent', () => {
       post: vi.fn(() => of({})),
       put: vi.fn(() => of({})),
       delete: vi.fn(() => of({})),
-      imageUrl: vi.fn((path: string) => `/image?path=${encodeURIComponent(path)}`),
+      imageUrl: vi.fn((path: string, _revision?: string | null, raw = false) => `/image?path=${encodeURIComponent(path)}${raw ? '&variant=raw' : ''}`),
       downloadUrl: vi.fn((path: string, type = 'original', profile?: string) => `/api/download?path=${encodeURIComponent(path)}&type=${type}${profile ? '&profile=' + profile : ''}`),
       getRaw: vi.fn(() => of(new Blob(['test'], { type: 'image/jpeg' }))),
+      getFile: vi.fn(() => of({ blob: new Blob(['test'], { type: 'image/jpeg' }), name: null })),
     };
     mockRouter = { url: '/photo', navigate: vi.fn(), currentNavigation: () => null, events: new Subject() };
     mockLocation = { back: vi.fn(), path: vi.fn(() => '/photo'), getState: vi.fn(() => history.state ?? {}), replaceState: vi.fn() };
@@ -1591,6 +1593,143 @@ describe('PhotoDetailComponent', () => {
       expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
     });
 
+    describe('with a RAW beside the photo', () => {
+      const raw = (path: string) => `${original(path)}&variant=raw`;
+      const switchTo = (page: ReturnType<typeof open>, label: string) => {
+        [...page.fixture.nativeElement.querySelectorAll('[data-raw-switch] button') as NodeListOf<HTMLButtonElement>]
+          .find(button => button.textContent === label)!.click();
+        page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+      };
+      const offerRaw = (extension = 'cr2') => mockApi.get.mockImplementation((url: string, params?: { path: string }) =>
+        url === '/download/options'
+          ? of({ options: [{ type: 'original', label: 'original' }, ...(params?.path === '/a.jpg' ? [{ type: 'raw', label: 'raw', extension }] : [])] })
+          : of({}));
+      const openSettled = async () => {
+        const page = open();
+        await Promise.resolve(); await Promise.resolve();
+        page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+        return page;
+      };
+      const pressed = (page: ReturnType<typeof open>) =>
+        page.fixture.nativeElement.querySelector('[data-raw-switch] [aria-pressed="true"]')?.textContent;
+
+      it('switches between the photo and its RAW, without a darktable profile configured', async () => {
+        offerRaw();
+        const page = await openSettled();
+        expect(pressed(page)).toBe('JPG');
+        expect(page.component.downloadOptions().map((option: { type: string }) => option.type)).toEqual(['original', 'raw']);
+        switchTo(page, 'RAW');
+        expect(pressed(page)).toBe('RAW');
+        expect(page.requested()[1]).toBe(raw('/a.jpg'));
+        switchTo(page, 'JPG');
+        expect(page.requested()[1]).toBe(original('/a.jpg'));
+      });
+
+      it('opens the next photo on its own file, and offers no switch where there is no RAW', async () => {
+        offerRaw();
+        const page = await openSettled();
+        switchTo(page, 'RAW');
+        page.show({ ...wide, path: '/b.jpg' });
+        expect(page.component.showingRaw()).toBe(false);
+        expect(page.fixture.nativeElement.querySelector('[data-raw-switch]')).toBeNull();
+      });
+
+      it('offers no switch for a photo that is itself a RAW', async () => {
+        offerRaw('cr2');
+        const page = await openSettled();
+        page.show({ ...wide, path: '/a.CR2' });
+        page.component.downloadOptions.set([{ type: 'raw', label: 'raw', extension: 'cr2' }]);
+        page.fixture.detectChanges();
+        expect(page.fixture.nativeElement.querySelector('[data-raw-switch]')).toBeNull();
+      });
+
+      it('hides the photo itself while a loaded RAW is shown, and pans within the RAW', async () => {
+        offerRaw();
+        const page = await openSettled();
+        const thumbnail = page.fixture.nativeElement.querySelector('[data-photo-canvas] > img') as HTMLImageElement;
+        const zoom = page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective);
+        switchTo(page, 'RAW');
+        expect(thumbnail.classList).not.toContain('opacity-0');
+        page.settle(3, 'load', 6000, 6000);
+        expect(thumbnail.classList).toContain('opacity-0');
+        expect(zoom.imageSize()).toEqual({ width: 6000, height: 6000 });
+        switchTo(page, 'JPG');
+        expect(thumbnail.classList).not.toContain('opacity-0');
+        expect(zoom.imageSize()).toBeNull();
+      });
+
+      const hiddenLayers = (page: ReturnType<typeof open>) => ['app-photo-face-layer', 'app-photo-object-layer']
+        .map(layer => page.fixture.nativeElement.querySelector(layer).classList.contains('invisible'));
+
+      it('hides the face and object boxes over a RAW framed differently from the photo', async () => {
+        offerRaw();
+        const page = await openSettled();
+        switchTo(page, 'RAW');
+        expect(hiddenLayers(page)).toEqual([false, false]);
+        page.settle(3, 'load', 6000, 6000);
+        expect(hiddenLayers(page)).toEqual([true, true]);
+        switchTo(page, 'JPG');
+        expect(hiddenLayers(page)).toEqual([false, false]);
+      });
+
+      it('keeps the face and object boxes over a RAW framed like the photo', async () => {
+        offerRaw();
+        const page = await openSettled();
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 6000, 4000);
+        expect(hiddenLayers(page)).toEqual([false, false]);
+      });
+
+      it('hides a plugin overlay over a RAW framed differently from the photo, and only there', async () => {
+        const payload = {
+          version: 1, image: { width: 6000, height: 4000 },
+          items: [{ id: 'vega', label: 'Vega', group: 'star', shape: 'point', x: 100, y: 100 }],
+        };
+        offerRaw();
+        const answer = mockApi.get.getMockImplementation()!;
+        mockApi.get.mockImplementation((url: string, params?: { path: string }) =>
+          url === '/photo/annotations' ? of({ annotations: [{ source: 'sky-labels', payload }] }) : answer(url, params));
+        localStorage.setItem(ANNOTATIONS_ENABLED_KEY, '1');
+        try {
+          const page = await openSettled();
+          const overlayHidden = () => {
+            const marker = page.fixture.nativeElement.querySelector('[data-annotation]') as Element;
+            expect(marker.textContent).toContain('Vega');
+            return marker.closest('.invisible') !== null;
+          };
+          switchTo(page, 'RAW');
+          expect(overlayHidden()).toBe(false);
+          page.settle(3, 'load', 6000, 6000);
+          expect(overlayHidden()).toBe(true);
+          switchTo(page, 'JPG');
+          expect(overlayHidden()).toBe(false);
+          switchTo(page, 'RAW');
+          page.settle(3, 'load', 6000, 4000);
+          expect(overlayHidden()).toBe(false);
+        } finally {
+          localStorage.removeItem(ANNOTATIONS_ENABLED_KEY);
+        }
+      });
+
+      it('copies the RAW while it is on screen, else the photo', async () => {
+        vi.stubGlobal('ClipboardItem', class { constructor(readonly items: unknown) {} });
+        const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write: vi.fn(async () => undefined) } });
+        vi.stubGlobal('createImageBitmap', vi.fn(async () => { throw new Error('not decoded here'); }));
+        offerRaw();
+        const page = await openSettled();
+        const copy = () => (page.component as unknown as { copyPhoto(path: string): Promise<void> }).copyPhoto('/a.jpg');
+        switchTo(page, 'RAW');
+        await copy();
+        expect(mockApi.getRaw).toHaveBeenLastCalledWith(original('/a.jpg'));
+        page.settle(3, 'load', 6000, 4000);
+        await copy();
+        expect(mockApi.getRaw).toHaveBeenLastCalledWith(raw('/a.jpg'));
+        if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+      });
+    });
+
     it.each([
       ['a wide picture area', { width: 2400, height: 1600 }, 1],
       ['a dense screen', { width: 1200, height: 800 }, 2],
@@ -2192,13 +2331,41 @@ describe('PhotoDetailComponent', () => {
 
       await promise;
       expect(component.downloading()).toBe(false);
-      expect(mockApi.getRaw).toHaveBeenCalled();
+      expect(mockApi.getFile).toHaveBeenCalled();
       expect((clickSpy.mock.contexts[0] as HTMLAnchorElement).download).toBe('test.jpg');
+
+      mockApi.getFile.mockReturnValueOnce(of({ blob: new Blob(['raw']), name: 'Test.ARW' }));
+      await component.download('/photos/test.jpg', 'raw');
+      expect((clickSpy.mock.contexts[1] as HTMLAnchorElement).download).toBe('Test.ARW');
 
       appendSpy.mockRestore();
       removeSpy.mockRestore();
       clickSpy.mockRestore();
     });
+  });
+
+  it('asks once per photo what it can be downloaded as, and drops the request with the photo or the page', () => {
+    const asked: { path: string; answer: Subject<unknown> }[] = [];
+    const get = mockApi.get.getMockImplementation()!;
+    mockApi.get.mockImplementation((url: string, params?: { path: string }) => {
+      if (url !== '/download/options') return get(url, params);
+      const answer = new Subject<unknown>();
+      asked.push({ path: params!.path, answer });
+      return answer;
+    });
+    createComponent();
+    TestBed.flushEffects();
+    asked.length = 0;
+    component.photo.set({ ...samplePhoto, path: '/photos/a.jpg' });
+    TestBed.flushEffects();
+    component.photo.set({ ...samplePhoto, path: '/photos/a.jpg', star_rating: 3 });
+    TestBed.flushEffects();
+    expect(asked.map(request => request.path)).toEqual(['/photos/a.jpg']);
+    component.photo.set({ ...samplePhoto, path: '/photos/b.jpg' });
+    TestBed.flushEffects();
+    expect(asked.map(request => request.answer.observed)).toEqual([false, true]);
+    TestBed.resetTestingModule();
+    expect(asked[1].answer.observed).toBe(false);
   });
 
   describe('downloadSocialCrop', () => {
@@ -2218,7 +2385,7 @@ describe('PhotoDetailComponent', () => {
 
       await promise;
       expect(component.downloading()).toBe(false);
-      expect(mockApi.getRaw).toHaveBeenCalledWith(
+      expect(mockApi.getFile).toHaveBeenCalledWith(
         `/api/photo/social_crop?path=${encodeURIComponent('/photos/test.jpg')}&preset=square`,
       );
       expect((clickSpy.mock.contexts[0] as HTMLAnchorElement).download).toBe('test.jpg');

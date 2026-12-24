@@ -84,6 +84,24 @@ def test_shared_download_refuses_ungranted_raw_companion(shared_media, anonymous
     assert response.headers['cache-control'] == 'private, no-store'
 
 
+def test_a_shared_download_from_a_windows_library_names_no_folder(tmp_path, seed_photos_prefix, album_factory,
+                                                                  anonymous_client, monkeypatch):
+    from api import config, raw_processing
+
+    (tmp_path / 'w.CR2').write_bytes(b'RAW fixture')
+    monkeypatch.setattr(raw_processing, 'convert_raw_to_jpeg', lambda *args: b'render')
+    folder = 'C:\\Users\\x\\Photos'
+    prefix = folder + '\\'
+    monkeypatch.setitem(config.VIEWER_CONFIG, 'path_mapping', {folder: str(tmp_path)})
+    monkeypatch.setitem(config.VIEWER_CONFIG, 'scan_directories', [str(tmp_path)])
+    seed_photos_prefix(prefix, [{'path': prefix + 'w.CR2', 'filename': 'w.CR2'}])
+    album = album_factory(prefix, 'fixture-windows', 'Windows')(member_names=('w.CR2',))
+    response = anonymous_client.get(f'/api/shared/album/{album}/media/download', params={
+        'asset_id': _asset(album, prefix + 'w.CR2', 'fixture-windows'), 'token': 'fixture-windows'})
+    assert response.status_code == 200, response.text
+    assert response.headers['content-disposition'] == 'attachment; filename="w.jpg"'
+
+
 def test_offline_original_download_error_is_not_cacheable(shared_media, anonymous_client):
     album, path, _, _ = shared_media
     Path(path).unlink()

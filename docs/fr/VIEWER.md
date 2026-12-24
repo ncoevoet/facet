@@ -399,6 +399,8 @@ Sur téléphone, le nom du fichier occupe sa propre ligne pleine largeur, sur de
 
 Focalisez l’image : +/− zoome, les flèches déplacent l’image agrandie et Début l’ajuste. À la taille ajustée, la page montre un rendu jusqu’à 1920 px ; l’image en taille réelle se charge au zoom, ou tout de suite sur un écran qui peut afficher plus de pixels et pour un GIF, WebP ou AVIF, qui peut être animé. Sur un écran HDR, l’image en taille réelle d’un JPEG remplace le rendu dès qu’elle est chargée. À la taille ajustée, les flèches reprennent la navigation ; Tab quitte l’image. Un seul nom d’image est annoncé lors des changements de rendu. Les miniatures de pile marquent le membre actif et utilisent le nom du fichier, sans chemin serveur. La collection n’a qu’un arrêt Tab ; `↑`/`↓`, Début et Fin ouvrent la photo atteinte. Sur téléphone, le début et la fin distinctive des noms longs restent visibles. Les commandes de révision viennent en premier ; la date de prise de vue et la catégorie les suivent, avec une mention explicite de date manquante. **Analyse** dans l’en-tête et **Pourquoi ce score ?** sur la ligne du score IA ouvrent tous deux l’explication du score. Les étiquettes longues passent à la ligne. Les petits indicateurs gardent le type d’image ; les dimensions masquées restent accessibles aux lecteurs d’écran.
 
+Quand un RAW du même nom se trouve à côté d’une photo d’un autre format (JPEG, HEIF, TIFF, PNG, etc.), un sélecteur dans le coin supérieur droit de l’image (**JPG | RAW**, le format propre de la photo en premier) affiche l’un ou l’autre fichier. Le RAW a l’apparence que Facet donne à tout RAW : l’aperçu pleine taille de l’appareil quand le fichier en contient un, sinon une conversion, selon les réglages de [Décodage RAW](CONFIGURATION.md#décodage-raw). Chaque photo s’ouvre sur son propre fichier. Les cadres des visages et des objets, ainsi que les annotations d’un plugin, se masquent sur un RAW cadré différemment de la photo, par exemple après un recadrage dans l’appareil. Le menu **Télécharger** de la page de la photo propose aussi le fichier RAW. Avec plusieurs comptes, le RAW n’est proposé que s’il est lui-même une photo de la bibliothèque que le compte peut voir.
+
 L’inspection agrandie réserve les gestes tactiles au déplacement de l’image ; Ajuster rétablit le défilement de la page. Les limites suivent l’image ajustée dans chaque direction pour atteindre tous les bords à fort grossissement et rester dans les limites au dézoom. Les légendes et noms longs passent à la ligne dans le panneau.
 
 ### Garder le top N%
@@ -982,7 +984,7 @@ Téléchargez des photos depuis le détail de la photo ou la barre de sélection
 - **darktable** (`darktable`) — le RAW compagnon converti avec un profil darktable nommé. Se rabat sur l'original s'il n'y a pas de RAW compagnon.
 - **RAW** (`raw`) — le fichier RAW compagnon tel quel. Non disponible dans les albums partagés.
 
-Un fichier RAW associé nouvellement ajouté peut mettre jusqu’à cinq minutes à apparaître dans ce menu.
+Un fichier RAW associé nouvellement ajouté peut mettre jusqu’à cinq minutes à apparaître dans ce menu, et dans le sélecteur JPG | RAW de la page de la photo.
 
 Le téléchargement de plusieurs photos sélectionnées — dans la galerie ou un album partagé — affiche une notification avec le compteur en cours, une barre de progression et **Annuler**, puis un message une fois le dernier fichier enregistré. Une photo en échec (erreur de rendu darktable, fichier disparu du disque) est ignorée et comptée, et les autres continuent de se télécharger. Une connexion ou une session perdue, ou trois échecs d’affilée (un lien de partage révoqué, un serveur hors service), arrêtent le lot. Le message final attend qu’une offre **Annuler** encore affichée disparaisse au lieu de la remplacer.
 
@@ -1313,7 +1315,7 @@ Les raccourcis à touche unique sont inactifs quand le focus est dans un champ d
 
 **Sur la page de photo**, `1`–`5`, la touche de favori et la touche de rejet (`F` et `X` par défaut ; `0` rejette aussi) agissent sur la photo ouverte, en mode édition avec `viewer.features.show_rating_controls` activé. Les notes et favoris restent sur la photo actuelle. Conserver/Rejeter dans une file de révision de la galerie actualise la file et ouvre la prochaine photo disponible, ou revient à la galerie s’il n’en reste aucune. Les photos de la chronologie n’avancent pas ainsi. Utilisez `←` `→` pour naviguer manuellement (hors chronologie, ils parcourent d’abord le groupe ou la pile de la photo ouverte), ou `↑` `↓` sur grand écran. La référence `?` les liste sous *Vue photo*.
 
-Utilisez **Copier l’image** pour copier un rendu PNG à coller dans une autre application. Les pixels sont copiés, pas le fichier original ni ses métadonnées ; utilisez Télécharger pour obtenir l’original. Le presse-papiers nécessite un navigateur compatible et une connexion sécurisée.
+Utilisez **Copier l’image** pour copier un rendu PNG à coller dans une autre application. Les pixels sont copiés, pas le fichier original ni ses métadonnées ; utilisez Télécharger pour obtenir l’original. Quand le RAW est affiché, c’est le rendu du RAW qui est copié. Le presse-papiers nécessite un navigateur compatible et une connexion sécurisée.
 
 ## Annuler
 

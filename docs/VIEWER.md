@@ -401,6 +401,8 @@ When a comparison image is zoomed in, a small overview shows the whole photo wit
 
 Focus the photo canvas to inspect it with the keyboard: +/− zoom, arrow keys pan while enlarged, and Home fits the image. At Fit the page shows a render of up to 1920 px; the full-size image loads when you zoom in, or at once on a screen that has room for more pixels and for a GIF, WebP or AVIF, which can be animated. On an HDR screen, the full-size image of a JPEG replaces the render as soon as it has loaded. At Fit, arrows resume photo navigation; Tab leaves the canvas. A single image name is announced while renditions change. Stack thumbnails show the active member and use filenames rather than server paths. The collection thumbnail list has one Tab stop; `↑`/`↓`, Home and End open the photo they reach. On phones the title preserves the start and distinguishing suffix of long filenames. The review controls come first; capture date and category follow them, with an explicit missing-date label. **Analysis** in the header and **Why this score?** on the AI score line both open the score explainer. Long tags wrap within the inspector. Small rendition readouts retain the source label and expose dimensions to screen readers when those dimensions cannot fit visibly.
 
+When a RAW of the same name sits beside a photo of another format (JPEG, HEIF, TIFF, PNG and so on), a switch in the image's top right corner (**JPG | RAW**, with the photo's own format first) shows either file. The RAW looks the way Facet shows any RAW: the camera's own full-size preview when the file holds one, else a conversion, as set under [RAW decode](CONFIGURATION.md#raw-decode). Each photo opens on its own file. Face and object boxes, and a plugin's overlay, hide over a RAW that is framed differently from the photo, for example after an in-camera crop. The photo page's **Download** menu offers the RAW file too. With several accounts the RAW is offered only when it is itself a photo of the library the account can see.
+
 Enlarged inspection reserves touch drags for panning; Fit restores normal page scrolling. Pan bounds follow the fitted image in each direction, so every edge is reachable at high magnification and zooming out keeps the image within bounds. Long captions and person names wrap within the inspector.
 
 ### Keep Top N%
@@ -984,7 +986,7 @@ Download photos from photo detail or the selection bar. The per-photo download m
 - **darktable** (`darktable`) — the companion RAW converted with a named darktable profile. Falls back to the original if there is no companion RAW.
 - **RAW** (`raw`) — the companion RAW file as-is. Not available in shared albums.
 
-A newly added RAW companion can take up to five minutes to appear in this menu.
+A newly added RAW companion can take up to five minutes to appear in this menu, and in the photo page's JPG | RAW switch.
 
 Downloading several selected photos — in the gallery or a shared album — shows a notification with the running count, a progress bar and **Cancel**, then a message once the last file is saved. A photo that fails (a darktable render error, a file gone from disk) is skipped and counted, and the rest still download. A lost connection or session, or three failures in a row (a revoked shared link, a server that is down), stops the batch instead. The final message waits for an **Undo** offer still on screen rather than replacing it.
 
@@ -1315,7 +1317,7 @@ Single-key shortcuts are inactive while focus is in a text field, menu or list.
 
 **On the photo page**, `1`–`5`, the favourite key and the reject key (`F` and `X` by default; `0` also rejects) act on the open photo, in edition mode with `viewer.features.show_rating_controls` on. Ratings and favorites stay on the current photo. Keep/Reject in a gallery review queue refreshes that queue and opens the next available photo, or returns to the gallery when none remain. Timeline photos do not advance this way. Use `←` `→` for manual navigation (outside Timeline they step through the open photo's group or stack first), or `↑` `↓` on wide screens. The `?` reference lists them under *Photo view*.
 
-Use **Copy image** to copy a PNG rendition of the photo for pasting into another app. This copies image pixels, not the original file or its metadata; use Download for the original. Clipboard access requires a supported browser and a secure connection.
+Use **Copy image** to copy a PNG rendition of the photo for pasting into another app. This copies image pixels, not the original file or its metadata; use Download for the original. While the RAW is shown, it copies the RAW rendering. Clipboard access requires a supported browser and a secure connection.
 
 ## Undo
 

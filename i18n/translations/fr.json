@@ -3424,6 +3424,7 @@
     "load_failed": "Impossible de charger les photos de la carte. Déplacez ou zoomez pour réessayer."
   },
   "photo_detail": {
+    "file_shown": "Fichier affiché",
     "retry_face_boxes": "Réessayer de charger les cadres de visages",
     "retry_object_boxes": "Réessayer de charger les cadres d’objets",
     "copy_image": "Copier l’image",

@@ -91,7 +91,7 @@ describe('GalleryComponent', () => {
 
    
   let mockStore: any;
-  let mockApi: { thumbnailUrl: Mock; post: Mock; downloadUrl: Mock; getRaw: Mock; get: Mock };
+  let mockApi: { thumbnailUrl: Mock; post: Mock; downloadUrl: Mock; getFile: Mock; get: Mock };
   let mockAuth: Record<string, unknown>;
   // `translations` and `lang` are only read once the real template renders:
   // the translate pipe subscribes to the bundle even when `t` is stubbed.
@@ -340,7 +340,7 @@ describe('GalleryComponent', () => {
       thumbnailUrl: vi.fn((path: string) => `/thumbnail?path=${path}`),
       post: vi.fn(() => of({ success: true, overridden: 0, skipped: 0, kind: null })),
       downloadUrl: vi.fn((path: string) => `/download?path=${path}`),
-      getRaw: vi.fn(() => of(new Blob(['x']))),
+      getFile: vi.fn(() => of({ blob: new Blob(['x']), name: null })),
       get: vi.fn(() => of({ tags: [] })),
     };
 
@@ -5790,7 +5790,7 @@ describe('GalleryComponent', () => {
       expect(dialog.open).toHaveBeenCalled();
       expect((dialog.open as Mock).mock.calls[0][1].data.message)
         .toBe('gallery.selection.download_confirm_message');
-      expect(mockApi.getRaw).not.toHaveBeenCalled();
+      expect(mockApi.getFile).not.toHaveBeenCalled();
     });
 
     it('downloads once an oversized selection is confirmed', async () => {
@@ -5800,7 +5800,7 @@ describe('GalleryComponent', () => {
 
       await download();
 
-      expect(mockApi.getRaw).toHaveBeenCalled();
+      expect(mockApi.getFile).toHaveBeenCalled();
     });
 
     it('passes the type and profile to each URL and names each file by its basename', async () => {
@@ -5815,7 +5815,7 @@ describe('GalleryComponent', () => {
 
       expect(mockApi.downloadUrl).toHaveBeenCalledWith('/a/b/x.jpg', 'darktable', 'web');
       expect(mockApi.downloadUrl).toHaveBeenCalledWith('/a/c/y.jpg', 'darktable', 'web');
-      expect(mockApi.getRaw.mock.calls.map(call => call[0])).toEqual(['/download?path=/a/b/x.jpg', '/download?path=/a/c/y.jpg']);
+      expect(mockApi.getFile.mock.calls.map(call => call[0])).toEqual(['/download?path=/a/b/x.jpg', '/download?path=/a/c/y.jpg']);
       expect(saved).toEqual(['x.jpg', 'y.jpg']);
       created.mockRestore(); revoked.mockRestore(); click.mockRestore();
     });
@@ -5827,7 +5827,7 @@ describe('GalleryComponent', () => {
       await download();
 
       expect(dialog.open).not.toHaveBeenCalled();
-      expect(mockApi.getRaw).toHaveBeenCalled();
+      expect(mockApi.getFile).toHaveBeenCalled();
     });
   });
 
@@ -5911,7 +5911,7 @@ describe('GalleryComponent', () => {
         await download();
 
         expect(mockStore.pathsInView).toHaveBeenCalled();
-        expect(mockApi.getRaw).toHaveBeenCalled();
+        expect(mockApi.getFile).toHaveBeenCalled();
       });
 
       it('downloads nothing when the view cannot be resolved to paths', async () => {
@@ -5919,7 +5919,7 @@ describe('GalleryComponent', () => {
 
         await download();
 
-        expect(mockApi.getRaw).not.toHaveBeenCalled();
+        expect(mockApi.getFile).not.toHaveBeenCalled();
       });
 
       // The download already confirms in its own words, against the count it
@@ -5940,7 +5940,7 @@ describe('GalleryComponent', () => {
 
         await download();
 
-        expect(mockApi.getRaw).not.toHaveBeenCalled();
+        expect(mockApi.getFile).not.toHaveBeenCalled();
       });
     });
 

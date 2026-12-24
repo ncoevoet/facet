@@ -1,5 +1,5 @@
 import { of, throwError } from 'rxjs';
-import { downloadFile } from './download';
+import { attachmentName, downloadFile } from './download';
 
 describe('downloadFile', () => {
   let revokeObjectURLSpy: ReturnType<typeof vi.spyOn>;
@@ -44,10 +44,15 @@ describe('downloadFile', () => {
     vi.restoreAllMocks();
   });
 
-  const blob = () => of(new Blob(['data'], { type: 'text/plain' }));
+  const file = (name: string | null = null) => of({ blob: new Blob(['data'], { type: 'text/plain' }), name });
+
+  it('prefers the name the server gives the file', async () => {
+    await downloadFile(file('IMG_1234.ARW'), 'IMG_1234.jpg');
+    expect(anchors[0].download).toBe('IMG_1234.ARW');
+  });
 
   it('fetches the blob and saves it under the given filename', async () => {
-    await downloadFile(blob(), 'IMG_1234.jpg');
+    await downloadFile(file(), 'IMG_1234.jpg');
 
     // Assert on the operation's own anchor, not the global URL.* call counts:
     // createObjectURL/revokeObjectURL are shared globals other specs also touch,
@@ -67,5 +72,17 @@ describe('downloadFile', () => {
     await expect(downloadFile(throwError(() => new Error('gone')), 'x.jpg')).rejects.toThrow('gone');
 
     expect(clickSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('attachmentName', () => {
+  it.each([
+    ['attachment; filename="IMG_1234.ARW"', 'IMG_1234.ARW'],
+    ["attachment; filename*=utf-8''Holiday%20%E5%A4%9C%E6%99%AF.ARW", 'Holiday 夜景.ARW'],
+    ["attachment; filename*=utf-8''broken%E5.ARW", null],
+    ['attachment', null],
+    [null, null],
+  ])('reads %s as %s', (header, name) => {
+    expect(attachmentName(header)).toBe(name);
   });
 });

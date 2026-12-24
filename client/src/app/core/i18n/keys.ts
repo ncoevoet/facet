@@ -3464,6 +3464,7 @@ export interface I18nKeys {
     readonly load_failed: "map.load_failed";
   };
   readonly photo_detail: {
+    readonly file_shown: "photo_detail.file_shown";
     readonly retry_face_boxes: "photo_detail.retry_face_boxes";
     readonly retry_object_boxes: "photo_detail.retry_object_boxes";
     readonly copy_image: "photo_detail.copy_image";
@@ -7641,7 +7642,8 @@ basemap
 basemap_osm
 basemap_custom
 load_failed}
-photo_detail{retry_face_boxes
+photo_detail{file_shown
+retry_face_boxes
 retry_object_boxes
 copy_image
 copy_image_done
