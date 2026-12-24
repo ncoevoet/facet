@@ -4585,6 +4585,7 @@
     "running": "Mise à jour des photos enregistrées. Rien n'est perdu si vous arrêtez Facet : il reprendra au prochain démarrage.",
     "waiting": "Une autre tâche de Facet utilise la bibliothèque. La mise à niveau commencera quand elle sera terminée.",
     "no_space": "Il n'y a pas assez d'espace disque libre à côté de la base de données. Libérez de l'espace : Facet réessaie toutes les 30 secondes. Le journal indique la quantité nécessaire.",
+    "lock_folder": "Facet ne peut pas écrire dans le dossier .facet_cache à côté de la base de données : la mise à niveau ne peut donc pas commencer. Donnez au compte qui exécute Facet le droit d'écrire dans ce dossier et dans ses fichiers. Facet réessaie toutes les 30 secondes.",
     "failed": "La mise à niveau a échoué. Facet réessaie toutes les 30 secondes. Le journal indique la cause."
   },
   "photo_annotations": {

@@ -43,6 +43,7 @@ from db.file_state import (
 )
 from db.schema import table_exists
 from db.person_centroids import recompute_person_centroid
+from db.problems import BUSY_MESSAGES
 from db.manual_tags import TAG_SEPARATOR, escape_like, normalize_manual_tag, ManualTagError
 from utils.detection import DEFAULT_PHOTO_THUMBNAIL_SIZE
 from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE
@@ -82,13 +83,6 @@ LIBRARY_BUSY_DETAIL = 'library_busy'
 LIBRARY_BUSY_RETRY_AFTER_SECONDS = 5
 
 
-# SQLITE_BUSY as Python's sqlite3 words it ("database is locked"), plus the
-# wording SQLite uses for the same code elsewhere. SQLITE_LOCKED ("database
-# table is locked", "database schema is locked") is a conflict inside one
-# connection, which waiting does not clear, so it is deliberately not matched.
-_BUSY_MESSAGES = ('database is locked', 'database is busy')
-
-
 def after_commit() -> None:
     """Drop the in-process caches a committed organization/tag write makes stale."""
     # Local import: api.routers.burst_culling imports this module (import cycle).
@@ -106,7 +100,7 @@ def is_locked_error(ex) -> bool:
     if not isinstance(ex, sqlite3.OperationalError):
         return False
     message = str(ex).lower()
-    return any(busy in message for busy in _BUSY_MESSAGES)
+    return any(busy in message for busy in BUSY_MESSAGES)
 
 
 def retry_on_locked(attempts=RETRY_ATTEMPTS, base_delay=RETRY_BASE_DELAY,
@@ -171,7 +165,7 @@ def refuse_while_gallery_index_build_runs() -> None:
     """
     if gallery_index_build_running():
         raise sqlite3.OperationalError(
-            f"{_BUSY_MESSAGES[0]} (the gallery index build holds the library lock)")
+            f"{BUSY_MESSAGES[0]} (the gallery index build holds the library lock)")
 
 
 def library_lock_held_error(returncode):
@@ -185,7 +179,7 @@ def library_lock_held_error(returncode):
     if returncode != LIBRARY_LOCK_HELD_EXIT_CODE:
         return None
     return sqlite3.OperationalError(
-        f"{_BUSY_MESSAGES[0]} (another library job holds the library lock)")
+        f"{BUSY_MESSAGES[0]} (another library job holds the library lock)")
 
 
 # Side-table probes read synchronously inside async handlers.

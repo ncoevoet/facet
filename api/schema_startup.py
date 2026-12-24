@@ -25,6 +25,7 @@ first, on the same thread and under the same lock. Nothing is served meanwhile b
 ``api.library_upgrade`` lets through, and it is retried until it is done.
 """
 
+import errno
 import logging
 import sqlite3
 import threading
@@ -69,6 +70,7 @@ _INTERRUPT_PERIOD_SECONDS = 0.1
 _status_lock = threading.Lock()
 _status = {'state': STATE_READY, 'done': 0, 'total': 0}
 _upgrade = {'state': UPGRADE_READY, 'progress': None}
+_lock_blocked = False
 
 
 def index_build_status() -> dict:
@@ -86,6 +88,11 @@ def library_upgrade_status() -> dict:
     """``{'state': ready|waiting|running|no_space|failed, 'progress': percent or None}``."""
     with _status_lock:
         return dict(_upgrade)
+
+
+def upgrade_lock_blocked() -> bool:
+    """True when the last try could not write the lock file beside the library. Only the browser page says it."""
+    return _lock_blocked
 
 
 def _set_upgrade(state, progress=None):
@@ -264,6 +271,7 @@ class PhotoIndexBuild:
         The library cannot be shown before that, so a failure is tried again: the disk may
         have been full, or another program may have been using the file.
         """
+        global _lock_blocked
         from api.db_helpers import invalidate_existing_columns_cache
         from db.thumbnails import ThumbnailMoveError, upgrade_library
         from facet import (
@@ -294,6 +302,8 @@ class PhotoIndexBuild:
             if self._stop.is_set():
                 logger.info("Library upgrade stopped by shutdown; the next start goes on from there")
                 return False
+            _lock_blocked = (isinstance(problem, LibraryLockUnusableError)
+                             and getattr(problem.__cause__, 'errno', None) not in (errno.ENOSPC, errno.EDQUOT))
             _set_upgrade(state)
             # A refusal by another job says for how long that job has been running.
             holder = getattr(problem, 'holder', None)

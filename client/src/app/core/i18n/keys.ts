@@ -4600,6 +4600,7 @@ export interface I18nKeys {
     readonly running: "library_upgrade.running";
     readonly waiting: "library_upgrade.waiting";
     readonly no_space: "library_upgrade.no_space";
+    readonly lock_folder: "library_upgrade.lock_folder";
     readonly failed: "library_upgrade.failed";
   };
   readonly photo_annotations: {
@@ -8666,6 +8667,7 @@ library_upgrade{intro
 running
 waiting
 no_space
+lock_folder
 failed}
 photo_annotations{title
 show

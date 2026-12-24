@@ -739,6 +739,9 @@ that opens an older database moves them, once. For 127,000 photos (15 GB) this t
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` or `ready`;
   `progress` in percent).
 - **Interrupted?** The next start goes on from there.
+- **Backup:** before it starts, the log names the newest `--backup` copy beside the database, or says that there is none.
+- **Database in use or read-only, or disk full?** The command stops with exit code 1 and one sentence that says what to do.
+  Finished steps are kept, so run it again. If the viewer cannot write to `.facet_cache` beside the database, its page says so.
 - **Composition patterns:** the same step renames `global`, `horizontal`, `vertical` and `triangular` to
   `top_bottom`, `left_right`, `diagonal_down` and `diagonal_up`, in photos and smart albums. Change a
   bookmarked filter with an old name yourself: it finds no photo now.

@@ -12,6 +12,7 @@ from db.embedding_space import ARCFACE_MODEL, tag_matches
 from utils.path_mapping import mapped_disk_path
 from db.person_carry_over import box_iou, refresh_person_counts
 from db.person_centroids import recompute_person_centroid
+from db.problems import ViewerExportError
 from db.schema import FACES_COLUMNS
 from utils.manual_face_frame import file_stamp, read_frame
 
@@ -133,12 +134,12 @@ def preflight_viewer_corrections(source_database, database, path_mapping):
         if source_has and conn.execute(
                 'SELECT 1 FROM main.ignored_face_detections d JOIN src.ignored_face_detections s '
                 'ON s.ignore_id=d.ignore_id WHERE s.photo_path<>d.photo_path LIMIT 1').fetchone():
-            raise ValueError('Ignored detection identity belongs to different photos')
+            raise ViewerExportError('Ignored detection identity belongs to different photos')
         inverse = (' OR EXISTS (SELECT 1 FROM src.ignored_face_detections s WHERE s.ignore_id=d.ignore_id '
                    'AND s.active=1)' if source_has else '')
         paths = conn.execute('SELECT DISTINCT photo_path FROM ignored_face_detections d WHERE active=1' + inverse).fetchall()
         if any(not os.path.isfile(mapped_disk_path(path, path_mapping)) for (path,) in paths):
-            raise ValueError('Mount the original photos before refreshing a viewer database with ignored face detections')
+            raise ViewerExportError('Mount the original photos before refreshing a viewer database with ignored face detections')
 
 
 def merge_viewer_corrections(conn, path_mapping):
@@ -160,7 +161,7 @@ def merge_viewer_corrections(conn, path_mapping):
                                (row['ignore_id'],)).fetchone()
             if old is not None:
                 if old[0] != row['photo_path']:
-                    raise ValueError('Ignored detection identity belongs to different photos')
+                    raise ViewerExportError('Ignored detection identity belongs to different photos')
                 if not old[1] or row['active']:
                     continue
             row['person_id'] = None  # Restore resolves the stable person_key.

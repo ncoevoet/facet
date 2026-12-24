@@ -11,6 +11,7 @@ is the GPU dump comparison done outside the suite.
 
 import contextlib
 import math
+import sqlite3
 import tracemalloc
 from io import BytesIO
 from types import SimpleNamespace
@@ -400,6 +401,21 @@ def test_interrupt_keeps_committed_batches_unloads_and_resumes(db):
     _facet(ref_db, {'topiq_iaa': _Stub('topiq_iaa')})._run_iqa_pass(
         ['topiq_iaa'], 2, _counters(('aesthetic_iaa',)))
     assert _state(db)[0] == _state(ref_db)[0]
+
+
+def test_the_viewer_can_save_while_a_later_model_of_the_pass_works(db):
+    _insert(db, [_photo(n) for n in range(1, 4)])
+
+    def viewer_saves(_call):
+        with contextlib.closing(sqlite3.connect(db, timeout=0)) as viewer:
+            viewer.execute("UPDATE photos SET star_rating = 5 WHERE path = '/p0001.jpg'")
+            viewer.commit()
+
+    counters = _counters()
+    _facet(db, _scorers(on_call=viewer_saves))._run_iqa_pass(list(_MODEL_COL), 2, counters)
+
+    assert counters['updated'] == {column: 3 for column in _COLS}
+    assert all(None not in row for row in _state(db)[0])
 
 
 class _Boom(_Stub):

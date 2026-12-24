@@ -740,6 +740,9 @@ Les miniatures ont désormais leur propre table. Le premier démarrage de la vis
   renvoie `library_upgrade` (`state` : `waiting`, `running`, `no_space`, `failed` ou `ready` ;
   `progress` en pourcentage).
 - **Interrompue ?** Le démarrage suivant reprend où elle en était.
+- **Sauvegarde :** avant de commencer, le journal nomme la copie `--backup` la plus récente à côté de la base, ou dit qu'il n'y en a pas.
+- **Base utilisée ou en lecture seule, ou disque plein ?** La commande s'arrête avec le code 1 et une phrase qui dit quoi faire.
+  Les étapes terminées sont conservées : relancez-la. Si la visionneuse ne peut pas écrire dans `.facet_cache` à côté de la base, sa page le dit.
 - **Motifs de composition :** la même étape renomme `global`, `horizontal`, `vertical` et `triangular` en
   `top_bottom`, `left_right`, `diagonal_down` et `diagonal_up`, dans les photos et les albums intelligents.
   Corrigez vous-même un favori qui contient un ancien nom : il ne trouve plus aucune photo.

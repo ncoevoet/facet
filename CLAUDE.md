@@ -111,7 +111,7 @@ Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pi
 
 For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA; a user's own install, no Docker image contains them)
 
-For vector search (optional): `sqlite-vec>=0.1.6` (enables KNN search in SQLite, replaces in-memory NumPy cache)
+For vector search (optional): `sqlite-vec>=0.1.7` (enables KNN search in SQLite, replaces in-memory NumPy cache)
 
 For the extended IQA tier (optional, `scoring_config.json` `iqa_extended`): `qrealign` loads natively via `transformers` in both modes (no `pyiqa` needed) and defaults to `"auto"`: off for `legacy`/CPU, and on the `8gb`/`12gb`/`16gb`/`24gb` profiles on only where the score is needed (commercial licensing mode, or a category with `qrealign_percent` above 0); `config.scoring_config.resolve_qrealign` is the one statement of that rule. `aesthetic-predictor-v2-5` (for `aesthetic_v25`, **deprecated**: AGPL-3.0-licensed, unmaintained upstream since 2024-12-18, prefer `qrealign`) is the tier's only remaining optional package, installed via `pip install -e .[iqa-extended]`. DeQA-Score loads via `transformers`.
 

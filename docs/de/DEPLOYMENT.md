@@ -743,6 +743,10 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` oder `ready`;
   `progress` in Prozent).
 - **Unterbrochen?** Der nächste Start macht dort weiter.
+- **Backup:** Vor dem Beginn nennt das Protokoll die neueste mit `--backup` erstellte Kopie neben der Datenbank oder sagt, dass es keine gibt.
+- **Datenbank in Gebrauch oder schreibgeschützt, oder Datenträger voll?** Der Befehl endet mit Exit-Code 1 und einem Satz, der sagt,
+  was zu tun ist. Fertige Schritte bleiben erhalten: Führen Sie ihn erneut aus. Kann der Viewer nicht in `.facet_cache` neben der
+  Datenbank schreiben, steht das auf seiner Seite.
 - **Kompositionsmuster:** Derselbe Schritt benennt `global`, `horizontal`, `vertical` und `triangular` in
   `top_bottom`, `left_right`, `diagonal_down` und `diagonal_up` um, in Fotos und intelligenten Alben. Ändern Sie
   ein Lesezeichen mit einem alten Namen selbst: Es findet jetzt kein Foto.

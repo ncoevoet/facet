@@ -4585,6 +4585,7 @@
     "running": "Aggiornamento delle foto memorizzate. Non si perde nulla se chiudi Facet: riprenderà da qui al prossimo avvio.",
     "waiting": "Un’altra attività di Facet sta usando la libreria. L’aggiornamento inizierà quando sarà terminata.",
     "no_space": "Non c’è abbastanza spazio libero su disco accanto al database. Libera spazio: Facet riprova ogni 30 secondi. Il log indica quanto ne serve.",
+    "lock_folder": "Facet non può scrivere nella cartella .facet_cache accanto al database, quindi l’aggiornamento non può iniziare. Concedi all’account che esegue Facet il permesso di scrittura su quella cartella e sui file che contiene. Facet riprova ogni 30 secondi.",
     "failed": "L’aggiornamento non è riuscito. Facet riprova ogni 30 secondi. Il log indica la causa."
   },
   "photo_annotations": {

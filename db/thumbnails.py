@@ -29,6 +29,7 @@ from contextlib import closing, contextmanager
 
 from db.connection import object_exists
 from db.pattern_names import RENAMED_PATTERN_SQL, rename_patterns, rename_pending
+from db.problems import database_problem, is_disk_full
 
 logger = logging.getLogger("facet.thumbnails")
 
@@ -145,14 +146,28 @@ def finish_if_nothing_to_move(conn) -> None:
     _create_triggers(conn, _GUARDS)
 
 
+def upgrade_space_needed(conn) -> int:
+    """Free bytes an upgrade needs beside the database; enough for building its indexes too."""
+    photos = conn.execute('SELECT COUNT(*) FROM photos').fetchone()[0]
+    return _FREE_SPACE_FLOOR_BYTES + photos * _FREE_SPACE_BYTES_PER_PHOTO
+
+
+def upgrade_space_needed_at(db_path) -> int | None:
+    """``upgrade_space_needed`` of a database file, None when it cannot be read."""
+    from db.connection import read_only_uri
+    try:
+        with closing(sqlite3.connect(read_only_uri(db_path), uri=True)) as conn:
+            return upgrade_space_needed(conn)
+    except sqlite3.Error:
+        return None
+
+
 def _check_free_space(conn) -> None:
     db_path = conn.execute('PRAGMA database_list').fetchone()[2]
     if not db_path:
         return
     from db.maintenance import check_disk_space  # it imports this module
-    photos, = conn.execute('SELECT COUNT(*) FROM photos').fetchone()
-    ok, free, needed = check_disk_space(
-        db_path, _FREE_SPACE_FLOOR_BYTES + photos * _FREE_SPACE_BYTES_PER_PHOTO, margin=1)
+    ok, free, needed = check_disk_space(db_path, upgrade_space_needed(conn), margin=1)
     if not ok:
         raise ThumbnailMoveError(
             f"not enough free disk space next to the database: {needed / 1e9:.1f} GB needed, "
@@ -272,14 +287,29 @@ def _empty_old_table(conn, should_stop, on_progress) -> None:
 
 def upgrade_library(db_path, should_stop: Callable[[], bool] = lambda: False,
                     on_progress: Callable[[float], None] = lambda share: None,
-                    on_connect: Callable[[sqlite3.Connection | None], None] = lambda conn: None) -> bool:
+                    on_connect: Callable[[sqlite3.Connection | None], None] = lambda conn: None,
+                    name_backup: bool = True) -> bool:
     """Bring ``db_path`` up to date, move its thumbnails and rename its old composition patterns.
 
-    The caller holds the library lock.
+    The caller holds the library lock. ``name_backup`` is False for a private copy, which needs none.
 
     ``on_connect`` receives the connection while it is open and None after, so another
     thread can interrupt it. True once complete, False when stopped before.
+
+    Raises ``ThumbnailMoveError`` when the disk is or gets full; the next call goes on from there.
     """
+    if name_backup:
+        from db.maintenance import log_backup_state  # it imports this module
+        log_backup_state(db_path)
+    try:
+        return _upgrade_library(db_path, should_stop, on_progress, on_connect)
+    except sqlite3.OperationalError as ex:
+        if not is_disk_full(ex):
+            raise
+        raise ThumbnailMoveError(database_problem(ex, db_path, upgrade_space_needed_at(db_path))) from ex
+
+
+def _upgrade_library(db_path, should_stop, on_progress, on_connect) -> bool:
     from db.connection import apply_pragmas, load_sqlite_vec
     from db.schema import init_database
     init_database(db_path, build_photo_indexes=False)

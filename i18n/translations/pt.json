@@ -4585,6 +4585,7 @@
     "running": "A atualizar as fotos guardadas. Nada se perde se parar o Facet: continua a partir daí no próximo arranque.",
     "waiting": "Outra tarefa do Facet está a usar a biblioteca. A atualização começará quando ela terminar.",
     "no_space": "Não há espaço livre suficiente em disco junto da base de dados. Liberte espaço: o Facet tenta de novo a cada 30 segundos. O registo indica quanto é necessário.",
+    "lock_folder": "O Facet não consegue escrever na pasta .facet_cache junto da base de dados, por isso a atualização não pode começar. Dê à conta que executa o Facet permissão de escrita nessa pasta e nos ficheiros dela. O Facet tenta de novo a cada 30 segundos.",
     "failed": "A atualização falhou. O Facet tenta de novo a cada 30 segundos. O registo indica a causa."
   },
   "photo_annotations": {

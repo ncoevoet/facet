@@ -145,7 +145,7 @@ vec = [
     # On-disk KNN over the photos_vec virtual table. Optional by design: without
     # it db.connection sets HAS_SQLITE_VEC=False and search falls back to an
     # in-memory NumPy matmul (~440MB for 100k photos).
-    "sqlite-vec>=0.1.6",
+    "sqlite-vec>=0.1.7",
 ]
 dev = [
     "pytest>=7.4.0",

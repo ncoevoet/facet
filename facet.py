@@ -88,9 +88,11 @@ from pathlib import Path
 from datetime import datetime
 from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
 from db.connection import read_only_uri, select_in_chunks
+from db.problems import database_problem, exit_on_database_problem
 from db.render_version import raw_path_predicate
 from db.thumbnails import (
     ThumbnailMoveError, get_thumbnail, upgrade_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
+    upgrade_space_needed_at,
 )
 
 try:
@@ -556,6 +558,38 @@ def _commit_in_chunks(conn, sql, rows, size=RECOMPUTE_COMMIT_BATCH):
     for k in range(0, len(rows), size):
         conn.executemany(sql, rows[k:k + size])
         conn.commit()
+
+
+# Photos per read and per commit of the captioning and translating commands.
+TEXT_COMMIT_BATCH = 100
+
+
+def _write_texts(conn, paths, columns, make_values, update_sql, desc, task):
+    """Run ``update_sql`` with ``make_values(row)`` for each photo of ``paths``, a block at a time.
+
+    ``row`` holds the path and ``columns``. A block is read in full, then the model works, then its
+    texts are saved together: no read is open and no lock is held meanwhile, so the viewer can save,
+    and a stopped run keeps the finished blocks. A photo that fails is logged and left for the next run.
+    """
+    with tqdm(total=len(paths), desc=desc) as pbar:
+        for start in range(0, len(paths), TEXT_COMMIT_BATCH):
+            block = paths[start:start + TEXT_COMMIT_BATCH]
+            rows = {row['path']: row for row in select_in_chunks(
+                conn, f"SELECT path, {columns} FROM photos WHERE path IN ({{placeholders}})", block)}
+            values = []
+            for path in block:
+                try:
+                    if path in rows:  # else deleted since the start
+                        values.append(make_values(rows[path]))
+                except Exception as e:
+                    logger.warning("%s failed for %s: %s", task, path, e)
+                pbar.update(1)
+            try:
+                conn.executemany(update_sql, values)
+                conn.commit()
+            except sqlite3.OperationalError as e:
+                conn.rollback()
+                logger.warning("Could not save %d photos, run the command again for them: %s", len(values), e)
 
 
 # Rows per read of the stored vectors: 130,000 photos' vectors together are 0.4 to 1.2 GB.
@@ -1960,9 +1994,12 @@ def _lock_upgraded_library(lock, db_path, upgrade=True):
     except LibraryLockError as ex:
         logger.error("%s", ex)
         sys.exit(_library_lock_exit_code(ex))
-    except ThumbnailMoveError as ex:
+    except (ThumbnailMoveError, sqlite3.OperationalError) as ex:
         lock.release()
-        logger.error("Cannot upgrade %s: %s", db_path, ex)
+        reason = ex if isinstance(ex, ThumbnailMoveError) else database_problem(ex, db_path)
+        if reason is None:
+            raise
+        logger.error("Cannot upgrade %s: %s", db_path, reason)
         sys.exit(ERROR_EXIT_CODE)
 
 
@@ -2061,7 +2098,8 @@ def _upgrade_db_schema(args, db_path):
     before_columns = _get_photo_column_count(db_path)
     lock = _acquire_library_lock(args, LIBRARY_JOB_MAINTENANCE)
     try:
-        init_database(db_path)
+        with exit_on_database_problem(db_path, upgrade_space_needed_at(db_path)):
+            init_database(db_path)
         return _get_photo_column_count(db_path) - before_columns
     finally:
         lock.release()
@@ -3921,10 +3959,10 @@ def main():
         updated = 0
 
         # Fetch each thumbnail BLOB on demand (a fetchall would hold the whole
-        # library's thumbnails in RAM) and commit in RECOMPUTE_COMMIT_BATCH steps.
+        # library's thumbnails in RAM). Commit before the model runs again: the
+        # viewer cannot save while a write is open.
         with get_connection(args.db) as read_conn, get_connection(args.db) as conn:
             batch_paths, batch_pil, batch_cv = [], [], []
-            pending = 0
             for path in tqdm(paths, desc="Saliency"):
                 blob = get_thumbnail(read_conn, path)
                 if not blob:
@@ -3938,11 +3976,8 @@ def main():
                 batch_cv.append(cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR))
                 if len(batch_paths) >= batch_size:
                     updated += _flush_saliency_batch(conn, scorer_model, batch_paths, batch_pil, batch_cv)
-                    pending += len(batch_paths)
+                    conn.commit()
                     batch_paths, batch_pil, batch_cv = [], [], []
-                    if pending >= RECOMPUTE_COMMIT_BATCH:
-                        conn.commit()
-                        pending = 0
             if batch_paths:
                 updated += _flush_saliency_batch(conn, scorer_model, batch_paths, batch_pil, batch_cv)
             conn.commit()
@@ -4000,6 +4035,7 @@ def main():
 
                 if len(batch_images) >= batch_size:
                     updated += _flush_topiq_batch(conn, scorer_model, batch_paths, batch_images)
+                    conn.commit()  # before the model runs again: the viewer cannot save while a write is open
                     batch_paths = []
                     batch_images = []
 
@@ -4040,8 +4076,14 @@ def main():
                 f"SELECT path FROM photos WHERE {where}"
             ).fetchall()]
         counted = 0
-        pending = 0
+        pending = []  # (sql, values), written together: no lock is held while ``compute`` works
         with get_connection(args.db) as read_conn, get_connection(args.db) as conn:
+            def store():
+                for sql, values in pending:
+                    conn.execute(sql, values)
+                conn.commit()
+                pending.clear()
+
             for path in tqdm(paths, desc=desc):
                 blob = get_thumbnail(read_conn, path)
                 if not blob:
@@ -4056,17 +4098,12 @@ def main():
                 if not updates:
                     continue
                 set_sql = ", ".join(f"{col} = ?" for col in updates)
-                conn.execute(
-                    f"UPDATE photos SET {set_sql} WHERE path = ?",
-                    (*updates.values(), path),
-                )
-                pending += 1
-                if pending >= RECOMPUTE_COMMIT_BATCH:
-                    conn.commit()
-                    pending = 0
+                pending.append((f"UPDATE photos SET {set_sql} WHERE path = ?", (*updates.values(), path)))
+                if len(pending) >= RECOMPUTE_COMMIT_BATCH:
+                    store()
                 if is_counted:
                     counted += 1
-            conn.commit()
+            store()
         return len(paths), counted
 
     # Extract in-image text into ocr_text so the gallery can search it (opt-in).
@@ -4324,32 +4361,24 @@ def main():
                 gate_params = [caption_min_conf]
                 logger.info("Caption gate active: moment confidence >= %.2f, non-'other' only", caption_min_conf)
 
-            total = conn.execute(f"SELECT COUNT(*) FROM photos WHERE {where_caption}", gate_params).fetchone()[0]
-            logger.info("Generating captions for %d photos...", total)
+            paths = [path for path, in conn.execute(f"SELECT path FROM photos WHERE {where_caption}", gate_params)]
+            logger.info("Generating captions for %d photos...", len(paths))
             vlm.load()
-            cursor = conn.execute(
-                f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos WHERE {where_caption}", gate_params)
-            batch_size = 100
-            with tqdm(total=total, desc="Captioning") as pbar:
-                while True:
-                    rows = cursor.fetchmany(batch_size)
-                    if not rows:
-                        break
-                    for row in rows:
-                        try:
-                            if row['thumbnail']:
-                                img = Image.open(io.BytesIO(row['thumbnail'])).convert('RGB')
-                            else:
-                                img = load_display_image(row['path'])
-                                if img is None:
-                                    raise RuntimeError("image could not be decoded")
-                                img.thumbnail((640, 640))
-                            caption = vlm.generate(img, "Describe this photo in one concise sentence.", max_new_tokens=100)
-                            conn.execute("UPDATE photos SET caption = ? WHERE path = ?", (caption.strip(), row['path']))
-                        except Exception as e:
-                            logger.warning("Caption failed for %s: %s", row['path'], e)
-                        pbar.update(1)
-                    conn.commit()
+
+            def _caption(row):
+                if row['thumbnail']:
+                    img = Image.open(io.BytesIO(row['thumbnail'])).convert('RGB')
+                else:
+                    img = load_display_image(row['path'])
+                    if img is None:
+                        raise RuntimeError("image could not be decoded")
+                    img.thumbnail((640, 640))
+                caption = vlm.generate(img, "Describe this photo in one concise sentence.", max_new_tokens=100)
+                return caption.strip(), row['path']
+
+            # A caption written in the viewer meanwhile stays.
+            _write_texts(conn, paths, f"{thumbnail_sql()} AS thumbnail", _caption,
+                         "UPDATE photos SET caption = ? WHERE path = ? AND caption IS NULL", "Captioning", "Caption")
             vlm.unload()
         logger.info("Caption generation complete.")
         exit()
@@ -4375,36 +4404,19 @@ def main():
                       "Run 'python database.py' to migrate the schema first.")
                 sys.exit(ERROR_EXIT_CODE)
 
-            total = conn.execute(
-                "SELECT COUNT(*) FROM photos WHERE caption IS NOT NULL "
-                "AND caption != '' AND (caption_translated IS NULL OR caption_translated = '')"
-            ).fetchone()[0]
-            logger.info("Translating %d captions to %s ...", total, target_lang)
+            paths = [path for path, in conn.execute(
+                "SELECT path FROM photos WHERE caption IS NOT NULL "
+                "AND caption != '' AND (caption_translated IS NULL OR caption_translated = '')")]
+            logger.info("Translating %d captions to %s ...", len(paths), target_lang)
 
             translator = CaptionTranslator(target_lang)
             translator.load()
 
-            cursor = conn.execute(
-                "SELECT path, caption FROM photos WHERE caption IS NOT NULL "
-                "AND caption != '' AND (caption_translated IS NULL OR caption_translated = '')"
-            )
-            batch_size = 100
-            with tqdm(total=total, desc=f"Translating → {target_lang}") as pbar:
-                while True:
-                    rows = cursor.fetchmany(batch_size)
-                    if not rows:
-                        break
-                    for row in rows:
-                        try:
-                            translated = translator.translate(row['caption'])
-                            conn.execute(
-                                "UPDATE photos SET caption_translated = ? WHERE path = ?",
-                                (translated, row['path']),
-                            )
-                        except Exception as e:
-                            logger.warning("Translation failed for %s: %s", row['path'], e)
-                        pbar.update(1)
-                    conn.commit()
+            # Not stored for a caption that was changed in the viewer meanwhile.
+            _write_texts(conn, paths, "caption",
+                         lambda row: (translator.translate(row['caption']), row['path'], row['caption']),
+                         "UPDATE photos SET caption_translated = ? WHERE path = ? AND caption = ?",
+                         f"Translating → {target_lang}", "Translation")
             translator.unload()
         logger.info("Caption translation complete.")
         exit()

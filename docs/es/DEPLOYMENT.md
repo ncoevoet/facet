@@ -739,6 +739,9 @@ Las miniaturas tienen ahora su propia tabla. El primer inicio del visor, escaneo
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` en porcentaje).
 - **¿Se interrumpió?** El siguiente inicio sigue desde ahí.
+- **Copia de seguridad:** antes de empezar, el registro nombra la copia más reciente hecha con `--backup` junto a la base de datos, o dice que no hay ninguna.
+- **¿Base de datos en uso o de solo lectura, o disco lleno?** El comando termina con el código 1 y una frase que dice qué hacer.
+  Los pasos terminados se conservan: ejecútalo de nuevo. Si el visor no puede escribir en `.facet_cache` junto a la base de datos, su página lo dice.
 - **Patrones de composición:** el mismo paso cambia `global`, `horizontal`, `vertical` y `triangular` por
   `top_bottom`, `left_right`, `diagonal_down` y `diagonal_up`, en las fotos y en los álbumes inteligentes.
   Cambia tú mismo un marcador con un nombre antiguo: ahora no encuentra ninguna foto.

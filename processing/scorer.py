@@ -430,6 +430,9 @@ def _thumbnail_rows(conn: sqlite3.Connection, desc: str, only: str = "1") -> Ite
 _LEGACY_POWER_POINT_SQL = "power_point_score = 5.0 AND +date_added IS NULL"
 # A NULL power-point score alone is a result (no subject box), not a gap.
 _COMPOSITION_GAP_SQL = "comp_score IS NULL OR leading_lines_score IS NULL"
+# Photos per commit of the rule-based composition pass, written together: the library is locked for the
+# write of one block only.
+_COMPOSITION_COMMIT_BATCH = 500
 _COMPOSITION_REPLACE_SET = "comp_score = :comp, power_point_score = :power_point, leading_lines_score = :lines"
 _COMPOSITION_FILL_SET = (
     "comp_score = COALESCE(comp_score, :comp), "
@@ -2254,7 +2257,8 @@ class Facet:
         Re-run composition analysis using stored thumbnails.
 
         This allows updating comp_score after changes to detect_subject_region()
-        without re-processing original images (much faster).
+        without re-processing original images (much faster). Photos are saved in
+        blocks, so an interrupted run keeps the blocks it saved.
 
         Args:
             missing_only: Fill what no scan measured and set the legacy power-point
@@ -2270,9 +2274,22 @@ class Facet:
             if missing_only:
                 cleared = conn.execute(
                     f"UPDATE photos SET power_point_score = NULL WHERE {_LEGACY_POWER_POINT_SQL}").rowcount
+                conn.commit()
                 logger.info("Cleared %s old power-point placeholders", cleared)
             updated = 0
             decode_failed = 0
+            measured: list[dict] = []
+            update_sql = (f"UPDATE photos SET {_COMPOSITION_FILL_SET if missing_only else _COMPOSITION_REPLACE_SET} "
+                          "WHERE path = :path")
+
+            def store_values():
+                """Save the measured photos, and return how many there were."""
+                conn.executemany(update_sql, measured)
+                conn.commit()
+                count = len(measured)
+                measured.clear()
+                return count
+
             for row in _thumbnail_rows(conn, "Recomputing composition",
                                        _COMPOSITION_GAP_SQL if missing_only else "1"):
                 path = row['path']
@@ -2308,16 +2325,14 @@ class Facet:
                 # None = no subject box: stored as NULL
                 new_power_point = comp_data.get('power_point_score', 5.0)
 
-                conn.execute(
-                    f"UPDATE photos SET {_COMPOSITION_FILL_SET if missing_only else _COMPOSITION_REPLACE_SET} "
-                    "WHERE path = :path",
+                measured.append(
                     {'comp': round(new_comp_score, 2),
                      'power_point': None if new_power_point is None else round(new_power_point, 2),
-                     'lines': round(leading_lines_data.get('leading_lines_score', 0), 2), 'path': path}
-                )
-                updated += 1
+                     'lines': round(leading_lines_data.get('leading_lines_score', 0), 2), 'path': path})
+                if len(measured) >= _COMPOSITION_COMMIT_BATCH:
+                    updated += store_values()
 
-            conn.commit()
+            updated += store_values()
 
         logger.info("Updated composition scores for %s photos", updated)
         if decode_failed > 0:
@@ -2823,7 +2838,7 @@ class Facet:
                                 "scan_fingerprint = excluded.scan_fingerprint",
                                 declined)
                             counters['declined'] += len(declined)
-                    conn.commit()
+                        conn.commit()  # before the next model runs: the viewer cannot save while a write is open
 
                 def _process(chunk, pool):
                     fetched = []
@@ -3076,6 +3091,9 @@ class Facet:
             edited_paths = {res['path'] for res in results if shows_another_picture(
                 conn, res['path'], res.get('file_size'), (res['image_width'], res['image_height']),
                 functools.partial(res.get, 'thumbnail'))}
+            # Preparing the INSERT below reads the search index. After a read SQLite refuses a busy
+            # library at once; asked for first, the write lock waits for a viewer that is saving.
+            conn.execute('BEGIN IMMEDIATE')
             forget_face_places(conn, edited_paths & unknown_faces)
             apply_review_states(conn, review_states)
             # A file can still hold a correction its photo no longer has: such a photo keeps its
@@ -3246,6 +3264,7 @@ class Facet:
         with get_connection(self.db_path, row_factory=False) as conn:
             edited_paths = {res['path'] for res, photo, _ in batch if refresh_faces and shows_another_picture(
                 conn, res['path'], res.get('file_size'), photo.size, functools.partial(thumbnail, res, photo))}
+            conn.execute('BEGIN IMMEDIATE')  # as in save_photos_batch
             apply_review_states(conn, review_states)
             for res, _, computed_columns in batch:
                 # A caller that never read the file metadata binds NULL for it.

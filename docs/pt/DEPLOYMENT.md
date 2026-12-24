@@ -740,6 +740,9 @@ As miniaturas têm agora a sua própria tabela. A primeira inicialização do vi
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` ou `ready`;
   `progress` em porcentagem).
 - **Foi interrompido?** A inicialização seguinte continua dali.
+- **Backup:** antes de começar, o log indica a cópia `--backup` mais recente ao lado do banco de dados, ou diz que não há nenhuma.
+- **Banco de dados em uso ou somente leitura, ou disco cheio?** O comando termina com o código 1 e uma frase que diz o que fazer.
+  As etapas concluídas são mantidas: execute-o de novo. Se o visualizador não puder gravar em `.facet_cache` ao lado do banco de dados, a página dele informa isso.
 - **Padrões de composição:** a mesma etapa renomeia `global`, `horizontal`, `vertical` e `triangular` para
   `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nas fotos e nos álbuns inteligentes.
   Altere você mesmo um favorito com um nome antigo: agora ele não encontra nenhuma foto.

@@ -740,6 +740,9 @@ Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` in percentuale).
 - **Interrotto?** Il prossimo avvio riprende da lì.
+- **Backup:** prima di iniziare, il log indica la copia `--backup` più recente accanto al database, o dice che non ce n'è nessuna.
+- **Database in uso o in sola lettura, o disco pieno?** Il comando termina con il codice 1 e una frase che dice cosa fare.
+  I passaggi completati restano: eseguilo di nuovo. Se il viewer non può scrivere in `.facet_cache` accanto al database, lo dice la sua pagina.
 - **Schemi di composizione:** lo stesso passaggio rinomina `global`, `horizontal`, `vertical` e `triangular` in
   `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nelle foto e negli album intelligenti.
   Correggi tu un segnalibro con un vecchio nome: ora non trova alcuna foto.

@@ -13,7 +13,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from api.db_helpers import LIBRARY_BUSY_DETAIL, LIBRARY_BUSY_RETRY_AFTER_SECONDS
 from api.localized_page import localized, preferred_language, text_page
 from api.routers.health import LIVENESS_PATH
-from api.schema_startup import UPGRADE_READY, library_upgrade_status
+from api.schema_startup import UPGRADE_FAILED, UPGRADE_READY, library_upgrade_status, upgrade_lock_blocked
 
 # None of these opens the library. The macOS app polls the scan status and stops the viewer without it.
 OPEN_PATHS = frozenset({LIVENESS_PATH, '/api/scan/status'})
@@ -38,15 +38,17 @@ class LibraryUpgradeGate:
             return
         headers = HTTPConnection(scope).headers
         if scope['method'] == 'GET' and 'text/html' in headers.get('accept', ''):
-            response = self._page(preferred_language(headers.get('accept-language', '')), status)
+            blocked = status['state'] == UPGRADE_FAILED and upgrade_lock_blocked()
+            response = self._page(preferred_language(headers.get('accept-language', '')), status,
+                                  'lock_folder' if blocked else status['state'])
         else:
             response = JSONResponse({'detail': LIBRARY_BUSY_DETAIL}, status_code=503,
                                     headers={'Retry-After': str(LIBRARY_BUSY_RETRY_AFTER_SECONDS)})
         await response(scope, receive, send)
 
     @staticmethod
-    def _page(lang, status):
-        paragraphs = [localized(lang, 'library_upgrade', 'intro'), localized(lang, 'library_upgrade', status['state'])]
+    def _page(lang, status, message):
+        paragraphs = [localized(lang, 'library_upgrade', 'intro'), localized(lang, 'library_upgrade', message)]
         if status['progress'] is not None:
             paragraphs.append(f"{status['progress']} %")
         return text_page(lang, paragraphs, 503, {'Refresh': str(_PAGE_RELOAD_SECONDS), 'Cache-Control': 'no-store'})

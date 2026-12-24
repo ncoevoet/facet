@@ -729,6 +729,9 @@ photos.yourdomain.com {
   `library_upgrade`（`state`：`waiting`、`running`、`no_space`、`failed` 或 `ready`；
   `progress` 为百分比）。
 - **中断了？** 下一次启动会从中断处继续。
+- **备份：** 开始之前，日志会写明数据库旁边最新的 `--backup` 副本，或说明没有副本。
+- **数据库正被使用、为只读，或磁盘已满？** 命令会以退出代码 1 结束，并用一句话说明该怎么做。
+  已完成的步骤会保留，再运行一次即可。如果查看器无法写入数据库旁边的 `.facet_cache`，它的页面会说明这一点。
 - **构图模式：** 同一步骤会在照片和智能相册中把 `global`、`horizontal`、`vertical`、`triangular` 改名为
   `top_bottom`、`left_right`、`diagonal_down`、`diagonal_up`。含旧名称的书签请自行修改：它现在找不到任何照片。
 - **构图分数：** 已评分照片的构图分数保持不变，直到你先运行 `python facet.py --recompute-composition-gpu`，再运行 `python facet.py --recompute-average`。第一条命令不需要原始照片，也不要求显卡；没有显卡只是更慢。
