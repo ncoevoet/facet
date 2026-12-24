@@ -36,13 +36,13 @@ PHOTO_EFFECT_TOOLS = frozenset({
     "batch_manual_tags", "clear_junk", "set_caption", "album_add_photos", "album_remove_photos", "delete_album",
     "cull_apply", "delete_photos", "override_sequence", "clear_sequence_override", "override_category",
     "clear_category_override", "assign_faces", "culling.auto", "culling.confirm",
+    # No photo row changes, but the photo page draws the overlay and must read it again.
+    "annotations.set", "annotations.clear",
 })
 NO_PHOTO_EFFECT_TOOLS = frozenset({"create_album", "update_album", "export_metadata", "scan_start", "update_weights", "restore_weights",
                                    "recompute_start",
                                    # A new file plus a scan of it, like scan_start: no existing row changes.
-                                   "import_ai_edit",
-                                   # An overlay changes no photo row and nothing the gallery shows.
-                                   "annotations.set", "annotations.clear"})
+                                   "import_ai_edit"})
 
 # ``(principal, tool, request body, response body)``, sync or async.
 WriteSink = Callable[[str, str, Any, Any], Any]
@@ -100,6 +100,8 @@ def frame_for(tool: str, body: Any, response: Any) -> Optional[dict]:
     if tool not in PHOTO_EFFECT_TOOLS:
         return None
     if isinstance(body, dict) and body.get("dry_run") is True:
+        return None
+    if tool == "annotations.clear" and isinstance(response, dict) and response.get("removed") is False:
         return None
     paths = None if _rejects_whole_burst(tool, body) else changed_paths(tool, body)
     count = len(paths) if paths is not None else _response_count(response)

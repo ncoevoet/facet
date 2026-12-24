@@ -4571,6 +4571,18 @@ export interface I18nKeys {
     readonly no_space: "library_upgrade.no_space";
     readonly failed: "library_upgrade.failed";
   };
+  readonly photo_annotations: {
+    readonly title: "photo_annotations.title";
+    readonly show: "photo_annotations.show";
+    readonly hide: "photo_annotations.hide";
+    readonly retry: "photo_annotations.retry";
+    readonly other_shape: "photo_annotations.other_shape";
+    readonly shown_count: "photo_annotations.shown_count";
+    readonly show_scores: "photo_annotations.show_scores";
+    readonly show_members: "photo_annotations.show_members";
+    readonly score: "photo_annotations.score";
+    readonly reset: "photo_annotations.reset";
+  };
 }
 
 const TREE = `
@@ -8596,7 +8608,17 @@ library_upgrade{intro
 running
 waiting
 no_space
-failed}`;
+failed}
+photo_annotations{title
+show
+hide
+retry
+other_shape
+shown_count
+show_scores
+show_members
+score
+reset}`;
 
 function expand(tree: string): I18nKeys {
   const root: Record<string, unknown> = {};

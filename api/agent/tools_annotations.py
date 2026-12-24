@@ -128,7 +128,7 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
         "`r`), `circle` (`x`, `y`, `r`) or `lines` (`segments: [[[x1, y1], [x2, y2]]]`). Optional: `groups: [{id}]` (then "
         "every item's `group` is one of these ids), `metrics: [{key, min, max, direction}]` (`direction` is `max` or "
         "`min`) and `score: {min, max}`. At most "
-        f"{MAX_ITEMS} items and {MAX_PAYLOAD_BYTES // 1024} KB. The viewer does not display stored overlays yet.",
+        f"{MAX_ITEMS} items and {MAX_PAYLOAD_BYTES // 1024} KB. The photo page can draw it over the photo.",
         WRITE_ANNOTATIONS, WRITE_TOOL_LEVELS["set_annotations"])
 
     async def clear_annotations(ctx: Context, path: Path, source: Source = None) -> CallToolResult:

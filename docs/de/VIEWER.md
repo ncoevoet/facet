@@ -20,7 +20,7 @@ Escape kehrt von einem aus der Galerie geöffneten Foto über den Verlauf zur Sa
 
 - [Galerie starten](#galerie-starten) · [Authentifizierung](#authentifizierung) · [Filteroptionen](#filteroptionen) · [Sortierung](#sortierung) · [Sichtungsentscheidungen](#sichtungsentscheidungen) · [Galeriefunktionen](#galeriefunktionen)
 - [Panoramen und Belichtungsreihen](#panoramen-und-belichtungsreihen)
-- [Personenverwaltung](#personenverwaltung) · [Scan auslösen](#scan-auslösen) · [Semantische Suche](#semantische-suche) · [Alben](#alben)
+- [Personenverwaltung](#personenverwaltung) · [Foto-Anmerkungen](#foto-anmerkungen) · [Scan auslösen](#scan-auslösen) · [Semantische Suche](#semantische-suche) · [Alben](#alben)
 - [KI-Kritik](#ki-kritik) · [KI-Bildbeschreibung](#ki-bildbeschreibung-gpu-12gb16gb24gb-edition) · [Erinnerungen ("Heute vor Jahren")](#erinnerungen-heute-vor-jahren) · [Zeitleisten-Ansicht](#zeitleisten-ansicht) · [Kartenansicht](#kartenansicht) · [Kapseln](#kapseln)
 - [Ordner-Ansicht](#ordner-ansicht) · [GPS-Filterdialog](#gps-filterdialog) · [Zusammenführungsvorschläge](#zusammenführungsvorschläge) · [Editor-Export](#editor-export) · [Download](#download) · [Auswahl](#auswahl) · [Müll aufräumen](#müll-aufräumen) · [Paarweiser Vergleichsmodus](#paarweiser-vergleichsmodus)
 - [EXIF-Statistiken](#exif-statistiken) · [Tastenkürzel](#tastenkürzel-galerie) · [Rückgängig](#rückgängig) · [Progressive Web App](#progressive-web-app) · [Mobil](#mobil) · [Bilderrahmen / Kiosk](#bilderrahmen--kiosk) · [Automatischer Upload vom Telefon](#automatischer-upload-vom-telefon)
@@ -622,6 +622,17 @@ Beim Speichern, Bearbeiten oder Entfernen eines manuellen Gesichts werden die Ge
 Die veraltete Einstellung `viewer.performance.face_cache_size` wird ignoriert und kann entfernt werden.
 
 **Objekte.** Derselbe Editor kann stattdessen ein Objekt markieren: **Objekt** wählen, das Rechteck ziehen, eine Bezeichnung eingeben (zum Beispiel „Geburtstagstorte“) und speichern. Objekte erscheinen als blaue, beschriftete Rechtecke auf dem Foto, die Galeriesuche findet sie über die Bezeichnung, und Assistenten können sie lesen (`GET /api/photo/objects` oder das Feld `objects` des Tools `get_photo`), um zu wissen, welcher Bereich gemeint ist. Markierungen zeichnen immer Sie selbst, sie werden nie automatisch erkannt: Sie zeigen einem Assistenten, wo er handeln soll, zum Beispiel ein Rechteck mit der Bezeichnung „entfernen“ um eine von drei Flaschen auf einem Foto. Ein Objekt ist nie ein Gesicht: Es berührt weder Erkennung, Clustering, Personen noch Gesichtswertungen. Lassen sich die Einblendungen für Gesichter und Objekte nicht laden, hat jede eine eigene beschriftete Schaltfläche auf dem Foto. Laden Sie eine Einblendung erneut, bleibt die andere unverändert. Sind die Gesichtsrahmen auf **Aus** gestellt, wird die Schaltfläche für Gesichter ausgeblendet.
+
+## Foto-Anmerkungen
+
+Ein Plugin kann Beschriftungen dafür speichern, was auf einem Foto zu sehen ist, zum Beispiel die Sterne und Planeten, die ein Plate Solver gefunden hat. Hat das geöffnete Foto welche, kann die Fotoseite sie über das Bild zeichnen.
+
+- **Einschalten.** In der Werkzeugleiste der Fotoseite erscheint eine Schaltfläche mit einem Etikett (auf dem Telefon im Menü **Mehr**). Sie blendet die Anmerkungen ein oder aus. Dieser Browser merkt sich die Wahl für alle Fotos mit Anmerkungen. Anfangs sind die Anmerkungen ausgeblendet.
+- **Was Sie sehen.** Punkte erhalten einen kleinen Ring, Bereiche einen Kreis, Figuren ihre Linien. Jede Gruppe hat eine eigene Beschriftungsfarbe. Die Zeichnung folgt Zoom und Verschieben. Zeigen Sie auf eine Markierung oder tippen Sie sie auf einem Touchscreen an, um Gruppe, Wert und weitere Angaben zu lesen. Mit der Tastatur führt Tab zu einer Markierung; von dort gehen Links und Rechts alle Markierungen quer über das Bild durch, Oben und Unten von oben nach unten, und Pos1 und Ende springen zur ersten und zur letzten. Die Pfeiltasten blättern wieder durch die Fotos, sobald Sie die Markierungen verlassen. Würden sich zwei Beschriftungen überlappen, wird nur die mit dem höheren Wert geschrieben; die andere erscheint, wenn Sie auf ihre Markierung zeigen oder mit den Pfeiltasten dorthin gehen. Anmerkungen, die für ein Bild mit anderem Seitenverhältnis erstellt wurden, werden nicht gezeichnet, und der Detailbereich weist darauf hin.
+- **Filter.** Solange die Anmerkungen eingeblendet sind, hat der Detailbereich einen Block je Plugin: ein Kontrollkästchen je Gruppe, einen Regler für den niedrigsten anzuzeigenden Wert und einen Regler für jede Messgröße, die das Plugin anbietet (zum Beispiel die schwächste Helligkeit). Ein Element ohne diese Messgröße bleibt sichtbar. **Werte anzeigen** ergänzt jede Beschriftung um den Wert. **Mitglieder anzeigen** zeigt auch die Teile einer Figur, etwa die Sterne eines Sternbilds, die ausgeblendet sind, solange die Figur selbst zu sehen ist.
+- **Standardwerte.** Jedes Plugin legt die Ausgangswerte fest. Ihre Änderungen gelten sofort und werden von diesem Browser je Plugin gemerkt. Die Schaltfläche zum Zurücksetzen löscht auch, was dieser Browser gespeichert hat, und kehrt zu den Werten des Plugins zurück.
+
+Wie ein Plugin Anmerkungen speichert: [plugins/examples/README.md](../../plugins/examples/README.md#photo-annotations).
 
 ## Scan auslösen
 

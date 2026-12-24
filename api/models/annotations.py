@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 class PhotoAnnotation(BaseModel):
     """One source's overlay for a photo. ``payload`` is the stored v1 JSON object
-    (see ``db.annotations``); the viewer does not display it yet."""
+    (see ``db.annotations``), which the photo page draws over the photo."""
 
     source: str
     payload: dict[str, Any]
