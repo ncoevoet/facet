@@ -20,7 +20,7 @@ Esc torna tramite cronologia da una foto aperta nella galleria, mantenendo il co
 
 - [Avvio della galleria](#avvio-della-galleria) · [Autenticazione](#autenticazione) · [Opzioni di filtraggio](#opzioni-di-filtraggio) · [Ordinamento](#ordinamento) · [Decisioni di revisione](#decisioni-di-revisione) · [Funzionalità della galleria](#funzionalità-della-galleria)
 - [Panorami e bracket di esposizione](#panorami-e-bracket-di-esposizione)
-- [Gestione delle persone](#gestione-delle-persone) · [Avvio scansione](#avvio-scansione) · [Ricerca semantica](#ricerca-semantica) · [Album](#album)
+- [Gestione delle persone](#gestione-delle-persone) · [Annotazioni delle foto](#annotazioni-delle-foto) · [Avvio scansione](#avvio-scansione) · [Ricerca semantica](#ricerca-semantica) · [Album](#album)
 - [Critica IA](#critica-ia) · [Didascalie IA](#didascalie-ia-gpu-12gb16gb24gb-edition) · [Ricordi ("In questo giorno")](#ricordi-in-questo-giorno) · [Vista cronologia](#vista-cronologia) · [Vista mappa](#vista-mappa) · [Capsule](#capsule)
 - [Vista cartelle](#vista-cartelle) · [Finestra filtro GPS](#finestra-filtro-gps) · [Suggerimenti di unione](#suggerimenti-di-unione) · [Esportazione per editor](#esportazione-per-editor) · [Download](#download) · [Selezione](#selezione) · [Pulizia degli scarti](#pulizia-degli-scarti) · [Modalità di confronto a coppie](#modalità-di-confronto-a-coppie)
 - [Statistiche EXIF](#statistiche-exif) · [Scorciatoie da tastiera](#scorciatoie-da-tastiera-galleria) · [Annulla](#annulla) · [Progressive Web App](#progressive-web-app) · [Mobile](#mobile) · [Cornice digitale / Chiosco](#cornice-digitale--chiosco) · [Caricamento automatico dal telefono](#caricamento-automatico-dal-telefono)
@@ -621,6 +621,17 @@ Salvare, modificare o rimuovere un volto manuale aggiorna i riquadri e le person
 L'impostazione legacy `viewer.performance.face_cache_size` viene ignorata e si può rimuovere.
 
 **Oggetti.** Lo stesso editor può segnare invece un oggetto: scegli **Oggetto**, disegna il rettangolo, scrivi un'etichetta (per esempio «torta di compleanno») e salva. Gli oggetti appaiono come rettangoli blu con etichetta sulla foto, la ricerca della galleria li trova per etichetta e gli assistenti possono leggerli (`GET /api/photo/objects`, o il campo `objects` dello strumento `get_photo`) per sapere quale zona si intende. I segni li disegni sempre tu, non vengono mai rilevati automaticamente: indicano a un assistente dove intervenire, per esempio un rettangolo con l'etichetta «rimuovi» su una di tre bottiglie in una foto. Un oggetto non è mai un volto: non tocca rilevamento, raggruppamento, persone né punteggi dei volti. Se non si caricano i riquadri dei volti e degli oggetti, ciascun livello ha un proprio pulsante con etichetta sulla foto per riprovare. Riprovare su un livello non ricarica l’altro. Il pulsante per i volti non compare quando i riquadri dei volti sono disattivati.
+
+## Annotazioni delle foto
+
+Un plugin può salvare etichette per ciò che si trova in una foto, per esempio le stelle e i pianeti trovati da un plate solver. Quando la foto aperta ne ha, la pagina della foto può disegnarle sopra l'immagine.
+
+- **Attivarle.** Un pulsante a forma di etichetta compare nella barra degli strumenti della pagina della foto (nel menu **Altro** su un telefono). Mostra o nasconde le annotazioni. Questo browser ricorda la scelta per tutte le foto annotate. All'inizio le annotazioni sono nascoste.
+- **Cosa si vede.** I punti hanno un piccolo anello, le regioni un cerchio, le figure le loro linee. Ogni gruppo ha il proprio colore di etichetta. Il disegno segue lo zoom e lo spostamento. Punta un marcatore, o toccalo su uno schermo tattile, per leggere gruppo, punteggio e valori. Con la tastiera, Tab va a un marcatore; da lì Sinistra e Destra scorrono tutti i marcatori in orizzontale, Su e Giù dall'alto in basso, e Inizio e Fine vanno al primo e all'ultimo. Le frecce tornano a scorrere le foto quando lasci i marcatori. Quando due etichette si sovrapporrebbero, viene scritta solo quella con il punteggio più alto; l'altra compare quando punti il suo marcatore o lo raggiungi con le frecce. Le annotazioni create per un'immagine di proporzioni diverse non vengono disegnate, e il pannello dei dettagli lo segnala.
+- **Filtri.** Finché le annotazioni sono visibili, il pannello dei dettagli ha un blocco per plugin: una casella per gruppo, un cursore per il punteggio minimo da mostrare e un cursore per ogni valore offerto dal plugin (per esempio la magnitudine più debole). Un elemento senza quel valore resta visibile. **Mostra punteggi** aggiunge il punteggio a ogni etichetta. **Mostra membri** mostra anche le parti di una figura, come le stelle di una costellazione, che sono nascoste mentre la figura stessa è visibile.
+- **Valori predefiniti.** Ogni plugin imposta i valori iniziali. Le tue modifiche si applicano subito e questo browser le ricorda per plugin. Il pulsante di ripristino cancella anche ciò che questo browser ha salvato e torna ai valori del plugin.
+
+Come un plugin salva le annotazioni: [plugins/examples/README.md](../../plugins/examples/README.md#photo-annotations).
 
 ## Avvio scansione
 

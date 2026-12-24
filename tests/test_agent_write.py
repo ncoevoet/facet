@@ -813,11 +813,22 @@ class TestAnnotations:
         stored = env.call(token, "set_annotations", {"path": P[0], "source": "sky-labels", "payload": payload})
         assert stored["ok"] and stored["data"]["items"] == 3
 
-    def test_overlay_writes_send_no_live_update(self):
-        # An overlay changes no photo row: neither write may make an open tab reload its view.
+    def test_overlay_writes_tell_open_tabs_which_photo_changed(self, edition, photos, monkeypatch):
+        # The photo page draws overlays, so it has to hear which photo to read again.
+        from api.agent.internal_client import InternalClient
         from api.agent.live_updates import frame_for
-        assert frame_for("annotations.set", {"path": P[0], "source": "s", "payload": {}}, {"success": True}) is None
-        assert frame_for("annotations.clear", None, {"success": True, "removed": True}) is None
+        sent = []
+
+        async def record(self, resolved, tool, body, response):
+            sent.append((tool, frame_for(tool, body, response)))
+
+        monkeypatch.setattr(InternalClient, "_notify_write", record)
+        env, token = edition
+        named = {"path": P[0], "source": "sky-labels"}
+        assert env.call(token, "set_annotations", {**named, "payload": self.PAYLOAD})["ok"]
+        assert env.call(token, "clear_annotations", named)["ok"]
+        assert [(tool, frame["paths"], frame["count"]) for tool, frame in sent] == [
+            ("annotations.set", [P[0]], 1), ("annotations.clear", [P[0]], 1)]
 
 
 class TestSetCaption:

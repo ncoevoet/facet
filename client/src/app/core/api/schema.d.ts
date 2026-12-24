@@ -10071,7 +10071,7 @@ export interface components {
         /**
          * PhotoAnnotation
          * @description One source's overlay for a photo. ``payload`` is the stored v1 JSON object
-         *     (see ``db.annotations``); the viewer does not display it yet.
+         *     (see ``db.annotations``), which the photo page draws over the photo.
          */
         PhotoAnnotation: {
             /** Payload */

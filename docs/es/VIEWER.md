@@ -20,7 +20,7 @@ Escape vuelve desde una foto abierta en la galería mediante el historial, conse
 
 - [Iniciar el visor](#iniciar-el-visor) · [Autenticación](#autenticación) · [Opciones de filtrado](#opciones-de-filtrado) · [Ordenación](#ordenación) · [Decisiones de revisión](#decisiones-de-revisión) · [Funciones de la galería](#funciones-de-la-galería)
 - [Panorámicas y bracketing de exposición](#panorámicas-y-bracketing-de-exposición)
-- [Gestión de personas](#gestión-de-personas) · [Activador de escaneo](#activador-de-escaneo) · [Búsqueda semántica](#búsqueda-semántica) · [Álbumes](#álbumes)
+- [Gestión de personas](#gestión-de-personas) · [Anotaciones de fotos](#anotaciones-de-fotos) · [Activador de escaneo](#activador-de-escaneo) · [Búsqueda semántica](#búsqueda-semántica) · [Álbumes](#álbumes)
 - [Crítica con IA](#crítica-con-ia) · [Subtitulado con IA](#subtitulado-con-ia-gpu-12gb16gb24gb-edition) · [Recuerdos ("En este día")](#recuerdos-en-este-día) · [Vista de línea de tiempo](#vista-de-línea-de-tiempo) · [Vista de mapa](#vista-de-mapa) · [Cápsulas](#cápsulas)
 - [Vista de carpetas](#vista-de-carpetas) · [Diálogo de filtro GPS](#diálogo-de-filtro-gps) · [Sugerencias de fusión](#sugerencias-de-fusión) · [Exportación al editor](#exportación-al-editor) · [Descarga](#descarga) · [Descarte](#descarte) · [Limpieza de basura](#limpieza-de-basura) · [Modo de comparación por pares](#modo-de-comparación-por-pares)
 - [Estadísticas EXIF](#estadísticas-exif) · [Atajos de teclado](#atajos-de-teclado-galería) · [Deshacer](#deshacer) · [Aplicación web progresiva](#aplicación-web-progresiva) · [Móvil](#móvil) · [Marco de fotos / Quiosco](#marco-de-fotos--quiosco) · [Subida automática desde el teléfono](#subida-automática-desde-el-teléfono)
@@ -622,6 +622,17 @@ Al guardar, editar o eliminar un rostro manual, los recuadros y las personas de 
 El ajuste heredado `viewer.performance.face_cache_size` se ignora y se puede quitar.
 
 **Objetos.** El mismo editor puede marcar un objeto en su lugar: elija **Objeto**, dibuje el rectángulo, escriba una etiqueta (por ejemplo «tarta de cumpleaños») y guarde. Los objetos se muestran como rectángulos azules con etiqueta sobre la foto, la búsqueda de la galería los encuentra por su etiqueta y los asistentes pueden leerlos (`GET /api/photo/objects`, o el campo `objects` de la herramienta `get_photo`) para saber a qué zona se refiere. Las marcas siempre las dibuja usted, nunca se detectan automáticamente: indican a un asistente dónde actuar, por ejemplo un rectángulo con la etiqueta «quitar» sobre una de tres botellas de una foto. Un objeto nunca es una cara: no afecta a la detección, al agrupamiento, a las personas ni a las puntuaciones de cara. Si las capas de caras y objetos no se cargan, cada una tiene su propio botón de reintento etiquetado sobre la foto. Reintentar una no vuelve a cargar la otra. El botón de caras se oculta cuando los recuadros de cara están desactivados.
+
+## Anotaciones de fotos
+
+Un plugin puede guardar etiquetas de lo que hay en una foto, por ejemplo las estrellas y los planetas que ha encontrado un plate solver. Cuando la foto abierta las tiene, la página de la foto puede dibujarlas sobre la imagen.
+
+- **Activarlas.** Un botón con forma de etiqueta aparece en la barra de herramientas de la página de la foto (en el menú **Más** en un teléfono). Muestra u oculta las anotaciones. Este navegador recuerda la elección para todas las fotos anotadas. Al principio las anotaciones están ocultas.
+- **Lo que se ve.** Los puntos reciben un pequeño anillo, las regiones un círculo y las figuras sus líneas. Cada grupo tiene su propio color de etiqueta. El dibujo sigue el zoom y el desplazamiento. Señale un marcador, o tóquelo en una pantalla táctil, para leer su grupo, su puntuación y sus valores. Con el teclado, Tab va a un marcador; desde ahí Izquierda y Derecha recorren todos los marcadores a lo ancho de la imagen, Arriba y Abajo de arriba abajo, e Inicio y Fin van al primero y al último. Las flechas vuelven a pasar las fotos cuando sale de los marcadores. Cuando dos etiquetas se solaparían, solo se escribe la de mayor puntuación; la otra aparece al señalar su marcador o al llegar a él con las flechas. Las anotaciones creadas para una imagen de otra proporción no se dibujan, y el panel de detalles lo indica.
+- **Filtros.** Mientras las anotaciones están visibles, el panel de detalles tiene un bloque por plugin: una casilla por grupo, un control deslizante para la puntuación mínima que se muestra y otro para cada valor que ofrece el plugin (por ejemplo la magnitud más débil). Un elemento sin ese valor sigue visible. **Mostrar puntuaciones** añade la puntuación a cada etiqueta. **Mostrar miembros** muestra también las partes de una figura, como las estrellas de una constelación, que están ocultas mientras se muestra la figura.
+- **Valores predeterminados.** Cada plugin fija los valores iniciales. Sus cambios se aplican al momento y este navegador los recuerda por plugin. El botón de restablecer borra también lo que este navegador ha guardado y vuelve a los valores del plugin.
+
+Cómo guarda un plugin las anotaciones: [plugins/examples/README.md](../../plugins/examples/README.md#photo-annotations).
 
 ## Activador de escaneo
 

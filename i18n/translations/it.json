@@ -4555,5 +4555,17 @@
     "waiting": "Un’altra attività di Facet sta usando la libreria. L’aggiornamento inizierà quando sarà terminata.",
     "no_space": "Non c’è abbastanza spazio libero su disco accanto al database. Libera spazio: Facet riprova ogni 30 secondi. Il log indica quanto ne serve.",
     "failed": "L’aggiornamento non è riuscito. Facet riprova ogni 30 secondi. Il log indica la causa."
+  },
+  "photo_annotations": {
+    "title": "Annotazioni",
+    "show": "Mostra annotazioni",
+    "hide": "Nascondi annotazioni",
+    "retry": "Riprova a caricare le annotazioni",
+    "other_shape": "Create per un'immagine di proporzioni diverse, quindi non vengono disegnate su questa foto.",
+    "shown_count": "{shown} di {total} visibili",
+    "show_scores": "Mostra punteggi",
+    "show_members": "Mostra membri",
+    "score": "Punteggio",
+    "reset": "Ripristina i valori predefiniti del plugin"
   }
 }
