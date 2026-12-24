@@ -1145,6 +1145,76 @@ describe('GalleryStore', () => {
     });
   });
 
+  describe('a filter change made while the visit still reads its own filters', () => {
+    const address = { path_prefix: '/photos/2024', camera: 'Sony A7', hide_bursts: 'true' };
+    const synced = () => routerNavigate.mock.calls.at(-1)?.[1]?.queryParams as Record<string, string>;
+    const stored = () => JSON.parse(localStorage.getItem('facet_display_options') ?? '{}');
+    let visit: boolean;
+
+    beforeEach(() => {
+      visit = true;
+      apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+      Object.assign(queryParams, address);
+      store.holdFilterChanges(() => visit);
+    });
+
+    it('shows at once, and reaches the address together with the filters the address carries', async () => {
+      await store.updateFilter('tooltip_mode', 'off');
+      expect(store.filters().tooltip_mode).toBe('off');
+      expect(routerNavigate).not.toHaveBeenCalled();
+
+      await store.loadConfig();
+      expect(routerNavigate).not.toHaveBeenCalled();
+      store.releaseFilterChanges();
+
+      expect(store.filters()).toMatchObject({ path_prefix: '/photos/2024', camera: 'Sony A7', tooltip_mode: 'off' });
+      expect(synced()).toMatchObject({ path_prefix: '/photos/2024', camera: 'Sony A7', tooltip_mode: 'off' });
+    });
+
+    it('wins over the same option in the address', async () => {
+      await store.updateFilter('hide_bursts', false);
+      expect(apiGet).not.toHaveBeenCalledWith('/photos', expect.anything());
+      await store.loadConfig();
+      store.releaseFilterChanges();
+      expect(store.filters().hide_bursts).toBe(false);
+      expect(synced()).toMatchObject({ path_prefix: '/photos/2024', hide_bursts: 'false' });
+    });
+
+    it('is saved at once, beside the display options an earlier visit saved', async () => {
+      localStorage.setItem('facet_display_options', JSON.stringify({ hide_details: false, hide_blinks: false }));
+      await store.updateFilter('tile_fit', 'natural');
+      expect(stored()).toEqual({ hide_details: false, hide_blinks: false, tile_fit: 'natural' });
+      await store.loadConfig();
+      store.releaseFilterChanges();
+      expect(stored()).toMatchObject({ hide_details: false, hide_blinks: false, tile_fit: 'natural' });
+    });
+
+    it('is not saved when its caller asks for that', async () => {
+      await store.updateFilters({ hide_blinks: false }, { persist: false });
+      expect(localStorage.getItem('facet_display_options')).toBeNull();
+    });
+
+    it('is made in the order of the clicks, whichever way it changes the filters', async () => {
+      await store.resetFilters();
+      await store.updateFilters({ tag: 'night' });
+      store.updateFilterDebounced('min_score', '7');
+      await store.loadConfig();
+      store.releaseFilterChanges();
+      expect(synced()).toMatchObject({ tag: 'night', min_score: '7' });
+      expect(synced()).not.toHaveProperty('path_prefix');
+      expect(synced()).not.toHaveProperty('camera');
+    });
+
+    it('is dropped with the visit, and nothing is held back after it', async () => {
+      await store.updateFilter('tag', 'night');
+      visit = false;
+      await store.updateFilter('tooltip_mode', 'off');
+      expect(routerNavigate).toHaveBeenCalledOnce();
+      store.releaseFilterChanges();
+      expect(routerNavigate).toHaveBeenCalledOnce();
+    });
+  });
+
   describe('remembered sort (facet_last_sort)', () => {
     const KEY = 'facet_last_sort';
 

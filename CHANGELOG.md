@@ -93,6 +93,8 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **The photos stay in place when you use the gallery header.** In a scrolled gallery, closing **Display**, **Review** or the sort menu, or moving through the header with `Tab`, moved the photos by up to half a screen.
+- **A choice made while the gallery is still loading no longer drops the filters of the address.** Choosing a **Display** option before the first photos arrived removed the folder, camera and other filters from the page's address. The filters stay now, and so does the choice.
 - **Converted downloads get a proper file name** (PR #702, thanks @raysalem). They failed when the name had letters such as Japanese ones, and showed the whole folder path in the name for libraries with Windows paths.
 - **On Windows, a RAW with a name of more than eight characters keeps its own spelling** (PR #701, thanks @raysalem). `PAIR_0001.ARW` was listed, downloaded and exported as `PAIR_0001.arw`.
 - **The photo page shows Related files only when there are some** (PR #692, thanks @raysalem). The section was always there and listed the photo itself, so for most photos it opened on nothing new. It now lists only the RAW, JPEG and XMP files beside the photo, and the photo itself only when its own file is missing, a link or unreadable.

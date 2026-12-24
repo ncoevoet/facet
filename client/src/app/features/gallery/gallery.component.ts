@@ -284,7 +284,11 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
 
       <!-- Main content. The drawer reserves its own strip, so the grid gets
            exactly the width it has whenever the filters are open. -->
-      <mat-sidenav-content [style.scroll-padding-top.px]="collectionHeaderHeight()">
+      <!-- The padding is what the sticky header hides: a photo that takes the focus stops below it. The header
+           hides nothing from itself: with the padding, the browser takes its buttons for hidden ones and
+           scrolls the photos each time a button gets the focus, for example when its menu closes. -->
+      <mat-sidenav-content [style.scroll-padding-top.px]="collectionHeaderHeight()"
+          class="has-[header:focus-within]:scroll-pt-0! lg:has-[app-gallery-criteria:focus-within]:scroll-pt-0!">
         <header #collectionHeader data-collection-header class="sticky top-0 z-40 @container border-b border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)] px-2 md:px-4">
           <div data-collection-bar class="-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1 bg-[var(--mat-sys-surface-container)] px-2 py-2 md:-mx-4 md:px-4 @min-[480px]:@max-[639px]:grid @min-[480px]:@max-[639px]:grid-cols-[minmax(0,1fr)_auto]">
           <div class="min-w-40 flex-1 @min-[960px]:max-w-52 @min-[960px]:min-w-32 @min-[960px]:basis-0 @min-[1280px]:max-w-64 @min-[480px]:@max-[639px]:col-start-1 @min-[480px]:@max-[639px]:col-span-2 @min-[480px]:@max-[639px]:row-start-1 @min-[480px]:@max-[639px]:pr-48">
@@ -2216,6 +2220,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (setScope || this.revisit || this.opensAnotherListing()) this.store.clearListing();
     // Reset album state to avoid stale singleton data; loadConfig() resets filters from scratch
     this.store.currentAlbum.set(null);
+    this.store.holdFilterChanges(current);
     this.store.initializing.set(true);
     this.awaitingInitialScope = true;
     try {
@@ -2263,6 +2268,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
       this.resumeInitialization = null;
       if (!current()) return;
       this.awaitingInitialScope = false;
+      this.store.releaseFilterChanges();
       // Photos first — a slow filter-option endpoint must never hold back the grid
       const firstPage = this.store.loadPhotos(current);
       // The sidebar's type list is on screen with the grid, and only now are the hide toggles it counts under known.
@@ -2284,7 +2290,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
     } finally {
       this.awaitingInitialScope = false;
       this.resumeInitialization = null;
-      if (mount === this.store.galleryMounts()) this.store.initializing.set(false);
+      if (mount === this.store.galleryMounts()) {
+        this.store.initializing.set(false);
+        this.store.releaseFilterChanges();
+      }
     }
   }
 

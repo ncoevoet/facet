@@ -251,6 +251,7 @@ describe('GalleryComponent', () => {
       temporaryReviewQueue: signal(false),
       initializing: signal(false),
       galleryMounts: signal(0),
+      holdFilterChanges: vi.fn(), releaseFilterChanges: vi.fn(),
       galleryMode: signal('mosaic'),
       setGalleryMode: vi.fn((mode: string) => mockStore.galleryMode.set(mode)),
       cardWidth: signal(300),
@@ -585,6 +586,17 @@ describe('GalleryComponent', () => {
       } finally {
         spy.mockRestore();
       }
+    });
+
+    it('drops the padding while the focus is in what sticks, which hides nothing from itself', () => {
+      const { fixture } = render();
+      const content = (fixture.nativeElement as HTMLElement).querySelector('mat-sidenav-content')!;
+      expect(content.classList).toContain('has-[header:focus-within]:scroll-pt-0!');
+      // Below lg the criteria row scrolls away under the header, so it needs the padding there.
+      expect(content.classList).toContain('lg:has-[app-gallery-criteria:focus-within]:scroll-pt-0!');
+      expect(content.classList).not.toContain('has-[app-gallery-criteria:focus-within]:scroll-pt-0!');
+      expect(content.querySelectorAll('header')).toHaveLength(1);
+      fixture.destroy();
     });
 
     it('pads the scroll by the bar below lg and by bar plus criteria from lg', () => {
@@ -2119,6 +2131,24 @@ describe('GalleryComponent', () => {
       expect(mockStore.loadFilterOptions).toHaveBeenCalled();
       expect(mockStore.loadTypeCounts).toHaveBeenCalled();
       expect(mockStore.loadPhotos).toHaveBeenCalled();
+    });
+
+    it('holds filter changes back until the address and the album are read, then makes them before the first photos', async () => {
+      const order: string[] = [];
+      let releaseConfig!: () => void;
+      mockStore.holdFilterChanges.mockImplementation(() => order.push('hold'));
+      mockStore.loadConfig.mockImplementation(() => { order.push('config'); return new Promise<boolean>(resolve => { releaseConfig = () => resolve(true); }); });
+      (TestBed.inject(AlbumService).get as Mock).mockImplementation(() => { order.push('album'); return of({ id: 3, is_smart: false }); });
+      mockStore.releaseFilterChanges.mockImplementation(() => order.push('release'));
+      mockStore.loadPhotos.mockImplementation(async () => { order.push('photos'); });
+      routeMock.snapshot.paramMap.get = vi.fn((k: string) => (k === 'albumId' ? '3' : null));
+
+      const init = component.ngOnInit();
+      expect(order).toEqual(['hold', 'config']);
+      releaseConfig();
+      await init;
+
+      expect(order.slice(0, 5)).toEqual(['hold', 'config', 'album', 'release', 'photos']);
     });
 
     it('should call loadConfig before loadFilterOptions and loadTypeCounts', async () => {
