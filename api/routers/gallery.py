@@ -1346,18 +1346,9 @@ async def api_review_progress(
     qp['show_rejected'] = '0'
     try:
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, params, "review progress", logical=logical,
-                    file_state=_logical_file_state(qp))
-            pref = {field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical else get_preference_columns(user_id)
+            logical, from_clause, where_str, params = await open_view_async(conn, qp, user, "review progress")
+            pref = ({field: f'photos.{field}' for field in ('is_kept', 'is_rejected')} if logical
+                    else get_preference_columns(user.user_id if user else None))
             rejected = f"COALESCE({pref['is_rejected']}, 0)"
             kept = f"COALESCE({pref['is_kept']}, 0)"
             cur = await conn.execute(
@@ -1395,17 +1386,7 @@ async def api_photos_count(
     try:
         token = await snapshot_count_token()
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, all_params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
-                    file_state=_logical_file_state(qp))
+            _, from_clause, where_str, all_params = await open_view_async(conn, qp, user, 'gallery selection')
             total = await get_cached_count_async(
                 conn, where_str, all_params, from_clause=from_clause, token=token
             )
@@ -1462,17 +1443,7 @@ async def api_photos_paths(
     try:
         token = await snapshot_count_token()
         async with get_async_db() as conn:
-            await conn.execute('BEGIN')
-            from api.logical_collection import enabled_async
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, all_params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, all_params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, all_params, 'gallery selection', logical=logical,
-                    file_state=_logical_file_state(qp))
+            _, from_clause, where_str, all_params = await open_view_async(conn, qp, user, 'gallery selection')
             # LIMIT one past the cap: enough to KNOW the view is oversized
             # without ever materialising the list it would have returned. The
             # exact count for the message is only paid for on the refusal path.
@@ -1560,6 +1531,27 @@ async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, 
         logger.exception("Semantic %s failed for query: %s", label, semantic_q)
         raise HTTPException(status_code=503, detail="Semantic search failed")
     return candidates, _with_semantic_clause(where_str), [*params, candidates.paths_json]
+
+
+async def open_view_async(conn, qp, user, label):
+    """Start the read of one gallery view: ``(logical, from_clause, where_str, params)``.
+
+    Opens the transaction that keeps every statement of the read on one state of the library,
+    and applies the view's semantic search. ``label`` names the surface in the log.
+    """
+    from api.logical_collection import enabled_async
+
+    await conn.execute('BEGIN')
+    logical = await enabled_async(conn)
+    user_id = user.user_id if user else None
+    from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
+    semantic_q, threshold = _semantic_params(qp)
+    if semantic_q is not None:
+        _require_semantic_search_enabled()
+        _, where_str, params = await _apply_semantic_gate(
+            conn, semantic_q, threshold, user_id, where_str, params, label, logical=logical,
+            file_state=_logical_file_state(qp))
+    return logical, from_clause, where_str, params
 
 
 def _with_semantic_clause(where_str: str) -> str:

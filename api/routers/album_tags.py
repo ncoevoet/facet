@@ -156,27 +156,14 @@ async def api_album_tag_facets(
     photographer stays listed, with its own count, while one is chosen. A tag every photo of
     the view carries (the event itself) is still returned; the client decides whether to show it.
     """
-    from api.logical_collection import enabled_async
-    from api.routers.gallery import (
-        _apply_semantic_gate, _logical_file_state, _raise_422_for_invalid_gallery_params,
-        _require_semantic_search_enabled, _semantic_params, gallery_scope_sql_async,
-    )
+    from api.routers.gallery import _raise_422_for_invalid_gallery_params, open_view_async
 
     qp = {k: v for k, v in request.query_params.items() if k != 'album_tags'}
     try:
         async with get_async_db() as conn:
             if not is_album_tags_available():
                 return {"tags": []}
-            await conn.execute('BEGIN')
-            logical = await enabled_async(conn)
-            user_id = user.user_id if user else None
-            from_clause, where_str, params = await gallery_scope_sql_async(conn, qp, user_id, logical=logical)
-            semantic_q, threshold = _semantic_params(qp)
-            if semantic_q is not None:
-                _require_semantic_search_enabled()
-                _, where_str, params = await _apply_semantic_gate(
-                    conn, semantic_q, threshold, user_id, where_str, params, 'album tag facets', logical=logical,
-                    file_state=_logical_file_state(qp))
+            _, from_clause, where_str, params = await open_view_async(conn, qp, user, 'album tag facets')
             cur = await conn.execute(
                 "SELECT m.tag, COUNT(*) FROM photo_manual_tags m "
                 "JOIN album_tags a ON a.tag = m.tag "
