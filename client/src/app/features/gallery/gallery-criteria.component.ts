@@ -221,9 +221,9 @@ export class GalleryCriteriaComponent {
  private readonly active=signal(true);
  private readonly pending=trackPendingNavigation({
    started: () => this.closeDisclosures(),
-   settled: event => { if(event instanceof NavigationEnd && this.canAct()) this.history.remember(event.urlAfterRedirects); },
+   settled: event => { if(event instanceof NavigationEnd && this.active() && !this.pinned()) this.history.remember(event.urlAfterRedirects); },
  });
- protected readonly canAct=computed(()=>this.active()&&!this.pending()&&!this.pinned());
+ protected readonly canAct=computed(()=>this.active()&&!this.pending()&&!this.pinned()&&!this.store.filtersHeld());
  private readonly tooltips = viewChildren(MatTooltip);
  private readonly quickDetails = viewChild<ElementRef<HTMLDetailsElement>>('quickFilters');
  private readonly quickSummary = viewChild<ElementRef<HTMLElement>>('quickSummary');

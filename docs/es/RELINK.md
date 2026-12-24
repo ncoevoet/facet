@@ -66,7 +66,7 @@ Estos elementos conservan su asociación con la foto:
 - anulaciones, pertenencia fija a álbumes, portadas y selecciones de clientes
 - instantáneas de extracción y vectores de embeddings
 - valores de grupos de ráfagas, duplicados y secuencias
-- el historial de deshacer
+- el historial de deshacer. Una entrada que con rutas más largas superaría 1 MiB conserva las rutas antiguas, así que ya no se puede deshacer para las fotos movidas
 
 Las estadísticas derivadas se invalidan; el estado de entrenamiento se conserva.
 
