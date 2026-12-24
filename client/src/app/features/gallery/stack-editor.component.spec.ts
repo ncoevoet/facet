@@ -35,7 +35,7 @@ describe('StackDialog HTTP workflow', () => {
       { provide: Router, useValue: { url: '/gallery', events, navigate: vi.fn() } },
       { provide: AuthService, useValue: { identity, isEdition: signal(true) } },
       { provide: GalleryStore, useValue: { pinnedPaths: signal(null), refreshPaths: refresh, restoreSelection: vi.fn(), showPaths: vi.fn(async () => []), loadError: signal(false), photos: signal(stack.members.map(m => ({ path: m.path }))) } },
-      { provide: UndoService, useValue: { register } },
+      { provide: UndoService, useValue: { register, track: <T>(work: Promise<T>) => work } },
       { provide: UserActivityJournal, useValue: { record: journal } },
     ] });
     component = TestBed.inject(StackEditorComponent); http = TestBed.inject(HttpTestingController);

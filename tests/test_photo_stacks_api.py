@@ -48,7 +48,16 @@ def test_http_create_update_unstack_undo(edition_client, seed_photos_prefix):
     assert reverted.status_code == 200, reverted.text
     restored = edition_client.get('/api/stacks/' + stack['id']).json()
     assert restored['members'] == stack['members'] and restored['cover_path'] == b
-    assert edition_client.post('/api/organization_history/' + str(created['undo']['entry_id']) + '/revert').status_code == 409
+    # The update was undone, so the create can be undone next (a revert chain), and
+    # that undo redone from its own history entry.
+    undone = edition_client.post('/api/organization_history/' + str(created['undo']['entry_id']) + '/revert')
+    assert undone.status_code == 200, undone.text
+    assert edition_client.get('/api/stacks/by-photo', params=dict(path=a)).json() is None
+    undo_entry = edition_client.get('/api/organization_history').json()['entries'][0]
+    assert undo_entry['kind'] == 'stack' and undo_entry['origin'] == 'undo'
+    assert edition_client.post(f"/api/organization_history/{undo_entry['id']}/revert").status_code == 200
+    restored = edition_client.get('/api/stacks/' + stack['id']).json()
+    assert restored['members'] == stack['members'] and restored['cover_path'] == b
     deleted = edition_client.delete('/api/stacks/' + stack['id'], params=dict(expected_revision=restored['revision']))
     assert deleted.status_code == 200
     assert edition_client.get('/api/stacks/by-photo', params=dict(path=a)).json() is None

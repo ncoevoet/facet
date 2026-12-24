@@ -3763,7 +3763,11 @@
   "undo": {
     "action": "Deshacer",
     "restored": "Acción deshecha",
-    "restore_failed": "No se pudo deshacer"
+    "restore_failed": "No se pudo deshacer",
+    "history_undone": "Deshecho: {kind} · Fotos: {count}",
+    "history_redone": "Rehecho: {kind} · Fotos: {count}",
+    "history_nothing_to_undo": "No hay nada que deshacer en el historial",
+    "history_nothing_to_redo": "No hay nada que rehacer en el historial"
   },
   "cull": {
     "file_preview": {
@@ -3868,7 +3872,8 @@
     "stack": "Apilar fotos seleccionadas (solo edición)",
     "quick_stack": "Apilar rápidamente la selección (las pilas existentes abren el editor)",
     "actual_pixels": "Ampliar a píxeles reales o volver a Ajustar",
-    "undo": "Deshacer (mientras se muestra la barra Deshacer)",
+    "undo": "Deshacer (la acción de la barra Deshacer, una decisión de selección en cuenta atrás o, si no, el último cambio del historial)",
+    "redo": "Rehacer el último cambio deshecho desde el historial",
     "unassigned": "Sin asignar",
     "stack_hint": "Apilar fotos ({key})",
     "keymap_title": "Personalizar atajos"
@@ -4185,7 +4190,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "Pila de fotos",
     "limits_title": "Qué puede restaurar el historial",
-    "limits": "Hasta 50 entradas recientes de esta cuenta. Se admiten campos de revisión, ubicación, fecha de captura y pilas manuales. Aquí no se deshacen etiquetas manuales, exportaciones ni movimientos de archivos. La acción breve Deshacer es independiente y se limita a su captura.",
+    "limits": "Hasta 50 entradas recientes de esta cuenta. Se admiten campos de revisión, ubicación, fecha de captura y pilas manuales. Aquí no se deshacen etiquetas manuales, exportaciones ni movimientos de archivos.",
     "reload": "Recargar historial",
     "preview_action": "Restaurar…",
     "restore_preview": "Devuelve esta foto a sus valores anteriores. Si ha cambiado desde entonces, no se restaura nada.",

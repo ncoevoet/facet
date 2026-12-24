@@ -104,7 +104,7 @@ export class GallerySelectionActions {
     this.snackBar.open(this.i18n.t(I18N.gallery.selection.copied), '', { duration: 2000 });
   }
 
-  /** Above this size, undo (chunked per-photo inverse calls) is not offered. */
+  /** Above this size, undo is not offered. */
   private static readonly UNDO_MAX_PHOTOS = 500;
 
   /** Above this many photos a download is confirmed first: it is one blob fetch
@@ -201,16 +201,19 @@ export class GallerySelectionActions {
     params: Record<string, string | number>,
     restoreSelection = true,
   ): void {
-    // Undo replays inverse calls from a snapshot, and the snapshot can only
-    // cover LOADED photos -- so offering it for an action that reached further
-    // would promise to restore 64 of 5,000. Gate on coverage, not just size.
+    // Undo restores the server's history entry. Without one there is nothing to
+    // restore, or not all of it, and the values on screen may be out of date.
+    const entryId = result.undoEntryId;
+    // The snapshot puts back what is on screen, and can only cover LOADED
+    // photos. Gate on coverage, not just size.
     const covered = result.snapshot.size === result.targeted;
-    if (covered && result.snapshot.size > 0 && result.snapshot.size <= GallerySelectionActions.UNDO_MAX_PHOTOS) {
+    if (entryId !== undefined && covered && result.snapshot.size > 0 && result.snapshot.size <= GallerySelectionActions.UNDO_MAX_PHOTOS) {
       this.undoService.register({
         labelKey: i18nKey,
         labelParams: params,
+        entryId,
         undo: async () => {
-          await this.store.restoreSnapshot(result.snapshot);
+          await this.store.revertBatch(entryId, result.snapshot);
           // The snapshot's keys, not `paths`: they are the same set whenever
           // undo is offered at all (that is what `covered` asserts), and they
           // are the only ones a view-scoped action ever named.
@@ -280,9 +283,11 @@ export class GallerySelectionActions {
       if (!result || !guard.current()) return;
       if (target.current()) this.host.clearSelection();
       const params = { count: result.count, rating: chosen };
-      if (loaded === paths.length && result.snapshot.size === result.targeted && result.targeted > 0 && result.targeted <= GallerySelectionActions.UNDO_MAX_PHOTOS) {
-        this.undoService.register({ labelKey: 'gallery.selection.batch_rated', labelParams: params, undo: async () => {
-          if (await this.store.restoreRatingSnapshot(result.snapshot, chosen)) this.store.restoreSelection(result.snapshot.keys());
+      const entryId = result.undoEntryId;
+      if (entryId !== undefined && loaded === paths.length && result.snapshot.size === result.targeted && result.targeted > 0 && result.targeted <= GallerySelectionActions.UNDO_MAX_PHOTOS) {
+        this.undoService.register({ labelKey: 'gallery.selection.batch_rated', labelParams: params, entryId, undo: async () => {
+          await this.store.revertBatch(entryId, result.snapshot);
+          this.store.restoreSelection(result.snapshot.keys());
         } });
       } else this.snackBar.open(this.i18n.t(I18N.gallery.selection.batch_rated, params), '', { duration: 3000 });
     } finally { guard.dispose(); }

@@ -388,7 +388,7 @@ As ferramentas de escrita estão na mesma lista `/mcp` que as de leitura. Cada u
 
 - `list_changes` lista locais (`gps`), datas de captura (`date`), classificações e marcadores (`review`, `logical_review`) e pilhas de fotos (`stack`), com os valores da primeira foto antes e depois. Inclui também as alterações do próprio usuário, por isso um assistente deve dizer qual é a alteração e perguntar antes de `undo_change`.
 - O Facet guarda as últimas 50 entradas por conta. Uma alteração de mais de 1000 fotos tem várias `parts`, uma entrada cada: desfaça todas.
-- Desfazer restaura todas as fotos da entrada ou nenhuma: responde `conflict` quando uma delas mudou entretanto. `undoable` é uma indicação; ao desfazer, a verificação é repetida. Desfazer cria uma nova entrada, por isso também pode ser desfeito.
+- Desfazer restaura todas as fotos da entrada ou nenhuma: responde `conflict` quando uma delas mudou entretanto e essa alteração continua em vigor. `undoable` é false numa entrada já desfeita ou seguida de uma alteração assim. É só uma indicação; ao desfazer, a verificação é repetida. Desfazer cria uma nova entrada, por isso também pode ser desfeito.
 - Pessoas, álbuns, etiquetas, legendas, arquivos movidos ou enviados para o lixo e exclusões não estão nesta lista; as marcas de manter e rejeitar de uma triagem estão, como entradas `review`.
 
 ### Ações destrutivas: pré-visualizar e confirmar

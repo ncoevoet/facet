@@ -1304,7 +1304,8 @@ Le scorciatoie a tasto singolo sono inattive mentre il fuoco è in un campo di t
 | `/` | Porta il focus sulla ricerca della raccolta; la mostra prima sugli schermi stretti |
 | `S` | Apre l'editor delle pile per la selezione esplicita (modalità di modifica; rimappabile, può restare non assegnato) |
 | `Ctrl+Maiusc+S` / `Cmd+Maiusc+S` | Impila subito la selezione esplicita non impilata nell’ordine di selezione, con la prima foto come copertina (modalità di modifica; i membri di pile esistenti aprono l’editor) |
-| `Ctrl+Z` / `Cmd+Z` | Annulla l'ultima modifica finché la sua snackbar [Annulla](#annulla) è visibile (ogni pagina; non nei campi di testo o nelle finestre di dialogo) |
+| `Ctrl+Z` / `Cmd+Z` | Annulla l'ultima modifica: preme la snackbar [Annulla](#annulla) finché è visibile o annulla una decisione di selezione con il conto alla rovescia in corso, a meno che dopo non siano state valutate, contrassegnate o impilate foto; altrimenti ripristina la modifica più recente della [Cronologia delle modifiche](#cronologia-delle-modifiche) che si può ancora ripristinare (ogni pagina; la cronologia solo in modalità di modifica; non nei campi di testo o nelle finestre di dialogo) |
+| `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Ripete l'ultima modifica annullata dalla [Cronologia delle modifiche](#cronologia-delle-modifiche) (ogni pagina, modalità di modifica; non nei campi di testo o nelle finestre di dialogo) |
 | `B` | Mostra / nasconde la barra laterale dei filtri |
 | `V` | Alterna i layout a griglia, mosaico ed elenco |
 | `?` | Mostra il riferimento delle scorciatoie da tastiera (ogni pagina; anche nel menu utente → Aiuto) |
@@ -1321,10 +1322,10 @@ Usa **Copia immagine** per copiare una versione PNG da incollare in un’altra a
 
 ## Annulla
 
-Le modifiche di gruppo a preferito/rifiuto/valutazione e le conferme differite di selezione mostrano una snackbar con **Annulla** per circa 7 secondi. `Ctrl+Z` / `Cmd+Z` la preme finché è visibile; in un campo di testo il tasto mantiene la sua funzione abituale.
+Le modifiche di gruppo a preferito/rifiuto/valutazione e le conferme differite di selezione mostrano una snackbar con **Annulla** per circa 7 secondi. `Ctrl+Z` / `Cmd+Z` la preme finché è visibile; in un campo di testo il tasto mantiene la sua funzione abituale. Annulla anche una decisione di selezione con il conto alla rovescia in corso, a partire dalla più recente. Se dopo sono state valutate, contrassegnate o impilate foto, il tasto annulla prima queste modifiche dalla [Cronologia delle modifiche](#cronologia-delle-modifiche). Senza snackbar né conto alla rovescia, annulla sempre dalla cronologia.
 
-- Le modifiche di gruppo ai flag si applicano subito e si annullano invertendole (fino a 500 foto).
-- Annullare una valutazione ripristina solo le stelle, conservando gli altri flag. Richiede un’istantanea osservata completa di al massimo 500 foto e controlla le modifiche successive note localmente; non è il ripristino della cronologia che verifica i conflitti sul server.
+- Le modifiche di gruppo ai flag si applicano subito. **Annulla** viene proposto fino a 500 foto, e non se la modifica di gruppo non ha cambiato nulla.
+- Annullare una modifica di gruppo ripristina la sua voce nella [Cronologia delle modifiche](#cronologia-delle-modifiche), tutto o niente. Viene rifiutato, senza scrivere nulla, se una delle foto è cambiata da allora. `Ctrl+Shift+Z` / `Cmd+Shift+Z` la ripete.
 - Le conferme di selezione sono differite: il gruppo sparisce subito, ma nulla viene salvato finché la finestra di annullamento non termina.
 - Annullare quella conferma differita ne impedisce la scrittura; non è un annullamento dopo che la scrittura è stata confermata.
 - Le modifiche ai [tag manuali](#tag-manuali) non sono annullabili.
@@ -1645,12 +1646,13 @@ Esamina e ripristina le modifiche recenti in tutta la libreria. In modalità di 
 
 - **Che cosa viene registrato:** GPS, date di scatto, decisioni di revisione, stelle, preferiti e pile manuali. Non tag manuali, file né riconoscimento dei volti.
 - GPS e date di scatto sono valori condivisi della libreria. Decisioni di revisione, stelle e preferiti sono tuoi.
-- Il breve Annulla e l'elenco di attività dell'assistente sono separati.
+- L'elenco di attività dell'assistente è separato.
 - **Limiti.** Le ultime **50 voci per account**, ciascuna fino a **1000 foto e 1 MiB** di valori. Le azioni di revisione filtrate più grandi vengono divise in parti; il ripristino ripristina una parte. Una sostituzione di pila può coprire fino a 2000 foto in una voce.
 - La cronologia sopravvive a riavvii e aggiornamenti incrementali del database della galleria. Un'esportazione nuova/completa della galleria parte vuota. Non si sincronizza con un altro database.
-- **Il ripristino è tutto o niente.** Viene rifiutato se il valore di una qualsiasi foto è cambiato da allora, anche se è stato rimesso com'era. La modifica privata di revisione di un altro account non blocca la tua. Anche nuove scansioni, importazioni e Annulla possono invalidare voci più vecchie.
+- **Il ripristino è tutto o niente.** Viene rifiutato se il valore di una qualsiasi foto è cambiato da allora, anche se è stato rimesso com'era. La modifica privata di revisione di un altro account non blocca la tua. Anche nuove scansioni, importazioni e Annulla possono invalidare voci più vecchie. Le modifiche annullate dalla cronologia non contano: dopo aver annullato una modifica più recente, una modifica più vecchia delle stesse foto si può ancora ripristinare e poi ripetere. L’eccezione è una coppia RAW/JPEG raggruppata, con le foto revisionate nello stesso lotto: si può ripristinare solo la loro modifica più recente.
 - Una voce è nascosta quando una delle sue foto viene eliminata o non è più visibile a te.
 - Un ripristino aggiunge una propria voce e segna l'originale come ripristinato.
+- **Annulla e ripeti da tastiera.** In modalità di modifica, `Ctrl+Z` / `Cmd+Z` ripristina la modifica più recente che si può ancora ripristinare. Una snackbar Annulla visibile o una decisione di selezione con il conto alla rovescia in corso viene prima, a meno che dopo non siano state valutate, contrassegnate o impilate foto. Le voci aggiunte da un annullamento vengono saltate. `Ctrl+Shift+Z` / `Cmd+Shift+Z` rimette l'ultima modifica annullata. Una modifica in corso di salvataggio viene salvata prima; se il salvataggio non riesce, non viene annullato nulla. Una nuova modifica chiude la catena del ripeti, e `Ctrl+Shift+Z` non fa nulla mentre è visibile una snackbar Annulla o è in corso il conto alla rovescia di una decisione di selezione. Una voce suddivisa in parti viene annullata una parte per pressione. Un conflitto mostra «Alcune foto sono cambiate dopo questa azione» e non scrive nulla; la pressione successiva salta quella voce. La galleria si aggiorna dopo ogni ripristino. Anche **Annulla** nella snackbar di una modifica di gruppo o di una pila conta qui: un altro `Ctrl+Z` passa alla modifica precedente e `Ctrl+Shift+Z` rimette la modifica annullata. In sola lettura i tasti non fanno nulla.
 
 ### Elaborazione e ricevute
 

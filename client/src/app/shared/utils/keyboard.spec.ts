@@ -1,4 +1,4 @@
-import { isPageShortcutBlocked, isTypingContext } from './keyboard';
+import { isPageShortcutBlocked, isRedoChord, isTypingContext, isUndoChord } from './keyboard';
 
 function eventFrom(el: Partial<HTMLElement> | null): Event {
   return { target: el } as unknown as Event;
@@ -66,5 +66,22 @@ describe('isPageShortcutBlocked', () => {
   it.each(['mat-dialog-container', 'mat-bottom-sheet-container'])('is true while a %s is open', tag => {
     document.body.append(document.createElement(tag));
     expect(isPageShortcutBlocked(key())).toBe(true);
+  });
+});
+
+describe('isUndoChord / isRedoChord', () => {
+  const chord = (init: KeyboardEventInit) => new KeyboardEvent('keydown', init);
+
+  it.each([
+    ['Ctrl+Z', { key: 'z', ctrlKey: true }, true, false],
+    ['Cmd+Z', { key: 'z', metaKey: true }, true, false],
+    ['Ctrl+Shift+Z', { key: 'Z', ctrlKey: true, shiftKey: true }, false, true],
+    ['Cmd+Shift+Z', { key: 'Z', metaKey: true, shiftKey: true }, false, true],
+    ['Ctrl+Cmd+Shift+Z', { key: 'Z', ctrlKey: true, metaKey: true, shiftKey: true }, false, false],
+    ['Ctrl+Alt+Shift+Z (AltGr layouts)', { key: 'Z', ctrlKey: true, altKey: true, shiftKey: true }, false, false],
+    ['Shift+Z', { key: 'Z', shiftKey: true }, false, false],
+  ])('%s', (_name, init, undo, redo) => {
+    expect(isUndoChord(chord(init))).toBe(undo);
+    expect(isRedoChord(chord(init))).toBe(redo);
   });
 });

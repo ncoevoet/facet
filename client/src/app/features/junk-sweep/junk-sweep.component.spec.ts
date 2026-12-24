@@ -10,6 +10,7 @@ import { Observable, Subject, from, of, throwError } from 'rxjs';
 import { Router, provideRouter } from '@angular/router';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { UserActivityJournal } from '../../core/agent/user-activity-journal.service';
 import { JunkSweepComponent } from './junk-sweep.component';
 
@@ -201,6 +202,23 @@ describe('JunkSweepComponent', () => {
       .map(c => (c[1] as { photo_paths: string[] }).photo_paths);
     expect(chunks.map(c => c.length)).toEqual([1000, 500]);
     expect(chunks.flat()).toEqual(many.map(p => p.path));
+  });
+
+  it.each(['one', 'all'])('makes Ctrl/Cmd+Z wait for a reject of %s photo(s) still on its way', async which => {
+    createComponent();
+    await component.ngOnInit();
+    const response = new Subject<unknown>();
+    mockApi.post.mockReturnValue(response);
+    const rejecting = which === 'one' ? component.reject(initialPhotos[1]) : component.rejectAllShown();
+    await vi.waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
+    let settled = false;
+    const settling = TestBed.inject(UndoService).settle().then(() => { settled = true; });
+    await new Promise(resolve => setTimeout(resolve));
+    expect(settled).toBe(false);
+    response.next({ count: 1 });
+    response.complete();
+    await settling;
+    await rejecting;
   });
 
   it('journals a single reject and a clear, and nothing when either fails', async () => {

@@ -91,6 +91,14 @@ function createApp(routerUrl = '/', extraProviders: Provider[] = []) {
 }
 
 describe('App', () => {
+  it('connects Ctrl/Cmd+Z to the organization history', () => {
+    createApp('/', [{ provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: () => true, isEdition: () => true, loadStatus: () => Promise.resolve() } }]);
+    const event = new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(event);
+    // No Undo is on offer, so only the history takes the key.
+    expect(event.defaultPrevented).toBe(true);
+  });
+
   describe('help dialog shortcuts', () => {
     afterEach(() => {
       TestBed.inject(KeyboardMappingService).resetAll();

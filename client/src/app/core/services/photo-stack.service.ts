@@ -5,6 +5,7 @@ import { GuardsCheckEnd, NavigationStart, ResolveEnd, Router } from '@angular/ro
 import { components } from '../api/schema';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
+import type { OrganizationRevert } from './organization-history';
 import { Photo } from '../../shared/models/photo.model';
 import { privateImageSessionKey } from '../../shared/utils/private-image-session';
 
@@ -103,5 +104,5 @@ export class PhotoStackService {
     return this.api.post<void>('/stacks/suggestions/dismissals', { kind, paths });
   }
   restoreSuggestion(key: string) { return this.api.delete<void>(`/stacks/suggestions/dismissals/${key}`); }
-  revert(entryId: number) { return this.api.post(`/organization_history/${entryId}/revert`, {}).pipe(tap(this.changed)); }
+  revert(entryId: number) { return this.api.post<OrganizationRevert>(`/organization_history/${entryId}/revert`, {}).pipe(tap(this.changed)); }
 }

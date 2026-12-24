@@ -1305,7 +1305,8 @@ Einzeltasten-Kürzel sind inaktiv, solange der Fokus in einem Textfeld, Menü od
 | `/` | Die Sammlungssuche fokussieren; auf schmalen Bildschirmen zuerst einblenden |
 | `S` | Den Stapel-Editor für die ausdrückliche Auswahl öffnen (Bearbeitungsmodus; umbelegbar, kann unbelegt bleiben) |
 | `Strg+Umschalt+S` / `Cmd+Umschalt+S` | Die ausdrückliche, ungestapelte Auswahl sofort in Auswahlreihenfolge stapeln, das erste Foto als Titelbild (Bearbeitungsmodus; vorhandene Stapelmitglieder öffnen den Editor) |
-| `Strg+Z` / `Cmd+Z` | Macht die letzte Änderung rückgängig, solange ihre [Rückgängig](#rückgängig)-Snackbar angezeigt wird (jede Seite; nicht in Textfeldern oder Dialogen) |
+| `Strg+Z` / `Cmd+Z` | Macht die letzte Änderung rückgängig: löst die [Rückgängig](#rückgängig)-Snackbar aus, solange sie angezeigt wird, oder bricht eine Aussortier-Entscheidung im Countdown ab, sofern danach keine Fotos bewertet, markiert oder gestapelt wurden; sonst wird die neueste Änderung im [Änderungsverlauf](#änderungsverlauf) wiederhergestellt, bei der das noch möglich ist (jede Seite; der Verlauf nur im Bearbeitungsmodus; nicht in Textfeldern oder Dialogen) |
+| `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` | Stellt die zuletzt aus dem [Änderungsverlauf](#änderungsverlauf) rückgängig gemachte Änderung wieder her (jede Seite, Bearbeitungsmodus; nicht in Textfeldern oder Dialogen) |
 | `B` | Die Filter-Seitenleiste ein-/ausblenden |
 | `V` | Zwischen Raster, Mosaik und Liste wechseln |
 | `?` | Die Tastenkürzel-Referenz anzeigen (auf jeder Seite; auch unter Benutzermenü → Hilfe) |
@@ -1322,10 +1323,10 @@ Mit **Bild kopieren** kopieren Sie eine PNG-Darstellung zum Einfügen in eine an
 
 ## Rückgängig
 
-Sammeländerungen an Favorit/Ablehnung/Bewertung und verzögerte Auswahl-Bestätigungen zeigen etwa 7 Sekunden lang eine Snackbar mit **Rückgängig**. `Strg+Z` / `Cmd+Z` löst sie aus, solange sie angezeigt wird; in einem Textfeld behält die Taste ihre übliche Bedeutung.
+Sammeländerungen an Favorit/Ablehnung/Bewertung und verzögerte Auswahl-Bestätigungen zeigen etwa 7 Sekunden lang eine Snackbar mit **Rückgängig**. `Strg+Z` / `Cmd+Z` löst sie aus, solange sie angezeigt wird; in einem Textfeld behält die Taste ihre übliche Bedeutung. Sie bricht auch eine Aussortier-Entscheidung ab, deren Countdown noch läuft, die neueste zuerst. Wurden danach Fotos bewertet, markiert oder gestapelt, macht die Taste zuerst diese Änderungen über den [Änderungsverlauf](#änderungsverlauf) rückgängig. Ohne Snackbar und ohne Countdown nutzt sie ebenfalls den Verlauf.
 
-- Sammeländerungen von Markierungen gelten sofort und werden durch Umkehren rückgängig gemacht (bis zu 500 Fotos).
-- Rückgängig für Bewertungen stellt nur Sterne wieder her und erhält andere Markierungen. Es erfordert eine vollständige beobachtete Momentaufnahme von höchstens 500 Fotos und prüft lokal bekannte spätere Änderungen; es ist nicht die Verlaufsaktion mit serverseitiger Konfliktprüfung.
+- Sammeländerungen von Markierungen gelten sofort. **Rückgängig** wird für bis zu 500 Fotos angeboten, aber nicht, wenn die Sammeländerung nichts geändert hat.
+- Rückgängig einer Sammeländerung stellt deren Eintrag im [Änderungsverlauf](#änderungsverlauf) wieder her, ganz oder gar nicht. Es wird abgelehnt und nichts geschrieben, wenn sich eines der Fotos seither geändert hat. `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` wiederholt die Änderung.
 - Auswahl-Bestätigungen sind verzögert: Die Gruppe verschwindet sofort, aber nichts wird gespeichert, bis das Rückgängig-Fenster endet.
 - Das Abbrechen dieser verzögerten Bestätigung verhindert ihren Schreibvorgang; es ist kein Rückgängig nach einem bereits gespeicherten Schreibvorgang.
 - Änderungen an [manuellen Tags](#manuelle-tags) lassen sich nicht rückgängig machen.
@@ -1646,12 +1647,13 @@ Prüfen Sie die letzten Änderungen in der gesamten Bibliothek und stellen Sie f
 
 - **Was erfasst wird:** GPS, Aufnahmedaten, Sichtungsentscheidungen, Sterne, Favoriten und manuelle Stapel. Nicht manuelle Tags, Dateien oder Gesichtserkennung.
 - GPS und Aufnahmedaten sind geteilte Bibliothekswerte. Sichtungsentscheidungen, Sterne und Favoriten gehören Ihnen.
-- Das kurze Rückgängig und die Assistenten-Aktivitätsliste sind davon getrennt.
+- Die Assistenten-Aktivitätsliste ist davon getrennt.
 - **Grenzen.** Die letzten **50 Einträge pro Konto**, jeder mit bis zu **1000 Fotos und 1 MiB** an Werten. Größere gefilterte Sichtungsaktionen werden in Teile aufgeteilt; ein Wiederherstellen umfasst einen Teil. Ein Ersatz eines Stapels kann in einem Eintrag bis zu 2000 Fotos umfassen.
 - Der Verlauf übersteht Neustarts und inkrementelle Aktualisierungen der Viewer-Datenbank. Ein frischer/vollständiger Viewer-Export beginnt leer. Er wird nicht mit einer anderen Datenbank synchronisiert.
-- **Das Wiederherstellen gilt ganz oder gar nicht.** Es wird abgelehnt, wenn sich der Wert irgendeines Fotos seither geändert hat, auch wenn er zurückgeändert wurde. Die private Sichtungsänderung eines anderen Kontos blockiert Ihre nicht. Erneute Scans, Importe und Rückgängig können ältere Einträge ebenfalls ungültig machen.
+- **Das Wiederherstellen gilt ganz oder gar nicht.** Es wird abgelehnt, wenn sich der Wert irgendeines Fotos seither geändert hat, auch wenn er zurückgeändert wurde. Die private Sichtungsänderung eines anderen Kontos blockiert Ihre nicht. Erneute Scans, Importe und Rückgängig können ältere Einträge ebenfalls ungültig machen. Über den Verlauf rückgängig gemachte Änderungen zählen nicht: Nach dem Rückgängigmachen einer neueren Änderung lässt sich eine ältere Änderung derselben Fotos weiterhin wiederherstellen und erneut wiederholen. Die Ausnahme sind gruppierte RAW/JPEG-Paare und Fotos, die im selben Stapel mit ihnen gesichtet wurden: Dort lässt sich nur die neueste Änderung wiederherstellen.
 - Ein Eintrag wird ausgeblendet, wenn eines seiner Fotos gelöscht wurde oder für Sie nicht mehr sichtbar ist.
 - Ein Wiederherstellen fügt einen eigenen Eintrag hinzu und markiert das Original als wiederhergestellt.
+- **Rückgängig und Wiederherstellen per Tastatur.** Im Bearbeitungsmodus stellt `Strg+Z` / `Cmd+Z` die neueste Änderung wieder her, bei der das noch möglich ist. Eine angezeigte Rückgängig-Snackbar oder eine Aussortier-Entscheidung im Countdown kommt zuerst, sofern danach keine Fotos bewertet, markiert oder gestapelt wurden. Einträge, die ein Rückgängigmachen hinzugefügt hat, werden übersprungen. `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` setzt die zuletzt rückgängig gemachte Änderung wieder ein. Eine Änderung, die noch gespeichert wird, wird zuerst gespeichert; schlägt das fehl, wird nichts rückgängig gemacht. Eine neue Änderung beendet die Wiederherstellungskette, und `Strg+Umschalt+Z` bewirkt nichts, solange eine Rückgängig-Snackbar angezeigt wird oder eine Aussortier-Entscheidung im Countdown ist. Ein in Teile aufgeteilter Eintrag wird pro Tastendruck um einen Teil rückgängig gemacht. Ein Konflikt meldet „Fotos wurden seit dieser Aktion geändert“ und schreibt nichts; der nächste Tastendruck überspringt diesen Eintrag. Die Galerie wird nach jedem Wiederherstellen aktualisiert. **Rückgängig** in der Snackbar einer Sammel- oder Stapeländerung zählt hier ebenfalls: Ein weiteres `Strg+Z` geht zur Änderung davor über, und `Strg+Umschalt+Z` setzt die rückgängig gemachte Änderung wieder ein. Im Nur-Lese-Modus bewirken die Tasten nichts.
 
 ### Verarbeitung und Belege
 

@@ -388,7 +388,7 @@ Les outils d'écriture figurent dans la même liste `/mcp` que les outils de lec
 
 - `list_changes` liste les lieux (`gps`), les dates de prise de vue (`date`), les notes et indicateurs (`review`, `logical_review`) et les piles de photos (`stack`), avec les valeurs de la première photo avant et après. La liste comprend aussi les changements faits par l'utilisateur : l'assistant doit donc nommer le changement et demander avant d'appeler `undo_change`.
 - Facet conserve les 50 dernières entrées par compte. Un changement de plus de 1000 photos compte plusieurs `parts`, une entrée chacune : annulez-les toutes.
-- Une annulation rétablit toutes les photos de l'entrée ou aucune : elle répond `conflict` quand l'une d'elles a changé depuis. `undoable` n'est qu'une indication ; l'annulation vérifie de nouveau. Une annulation est une nouvelle entrée, elle peut donc être annulée à son tour.
+- Une annulation rétablit toutes les photos de l'entrée ou aucune : elle répond `conflict` quand l'une d'elles a changé depuis et que cette modification est toujours en place. `undoable` vaut false pour une entrée déjà annulée ou suivie d'une telle modification. Ce n'est qu'une indication ; l'annulation vérifie de nouveau. Une annulation est une nouvelle entrée, elle peut donc être annulée à son tour.
 - Les personnes, albums, étiquettes, légendes, fichiers déplacés ou mis à la corbeille et suppressions ne figurent pas dans cette liste ; les marques garder et rejeter d'un tri y figurent, comme entrées `review`.
 
 ### Actions destructives : aperçu puis confirmation
