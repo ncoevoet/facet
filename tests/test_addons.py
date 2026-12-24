@@ -119,10 +119,14 @@ class TestManifest:
         except OSError:
             pytest.skip("this system cannot make a symlink")
         closed.chmod(0)
+        # Windows has no folder permission bits: there the link still leads to a folder, without an addon.json.
+        unreadable = ("loop",) if os.name == "nt" else ("hidden", "loop")
         try:
             usable, refused = addons.list_addons()
             assert [addon.id for addon in usable] == ["sky"]
-            assert refused == [{"folder": name, "reason": "addon.json cannot be read"} for name in ("hidden", "loop")]
+            assert [r for r in refused if r["folder"] in unreadable] == [
+                {"folder": name, "reason": "addon.json cannot be read"} for name in unreadable]
+            assert {r["folder"] for r in refused} <= {"hidden", "loop"}
             assert addons.get_addon("sky") is not None
         finally:
             closed.chmod(0o700)
