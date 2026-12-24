@@ -16,6 +16,7 @@ from api.raw_processing import load_viewer_image
 from api.routers.capture_dates import _identity
 from api.routers.faces import _require_writable_photo
 from api.routers.thumbnails import _image_render_budget
+from db.camera_dates import date_after_reset, fill_camera_dates
 from db.maintenance import evict_derived_stats_cache
 from db.manual_faces import apply_review_states, is_current
 from db.render_version import render_version_for
@@ -114,6 +115,7 @@ def _refresh(path, user):
         updates['file_size'] = 0
     source_date = values.get('date_taken')
     date = parse_capture_date(source_date) if isinstance(source_date, str) else None
+    file_date = format_capture_date(date) if date else source_date
     with get_db() as conn, conn:
         conn.execute('BEGIN IMMEDIATE')
         _require_writable_photo(conn, user, path)
@@ -124,7 +126,11 @@ def _refresh(path, user):
         params = list(updates.values())
         if date:
             assignments.append('date_taken=CASE WHEN date_manually_set=1 THEN date_taken ELSE ? END')
-            params.append(format_capture_date(date))
+            # The file can still hold a correction this photo no longer has.
+            params.append(date_after_reset(conn, path, file_date))
+        # A corrected photo with no recorded camera time gets the file's (fill-only), a partial
+        # one too: "Use file date" can give it back only when it is recorded.
+        fill_camera_dates(conn, [(path, file_date)])
         latitude, longitude = values.get('gps_latitude'), values.get('gps_longitude')
         if latitude is not None and longitude is not None and -90 <= latitude <= 90 and -180 <= longitude <= 180:
             assignments += ['gps_latitude=CASE WHEN gps_manually_set=1 THEN gps_latitude ELSE ? END',

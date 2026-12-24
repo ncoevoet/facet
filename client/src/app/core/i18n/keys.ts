@@ -4172,6 +4172,12 @@ export interface I18nKeys {
     readonly exact_label_set: "capture_date.exact_label_set";
     readonly invalid_set: "capture_date.invalid_set";
     readonly summary_set: "capture_date.summary_set";
+    readonly corrected_time: "capture_date.corrected_time";
+    readonly camera_time: "capture_date.camera_time";
+    readonly camera_time_unknown: "capture_date.camera_time_unknown";
+    readonly offset_tooltip: "capture_date.offset_tooltip";
+    readonly already_corrected: "capture_date.already_corrected";
+    readonly already_corrected_one: "capture_date.already_corrected_one";
   };
   readonly organization_history: {
     readonly title: "organization_history.title";
@@ -8222,7 +8228,13 @@ exact_label
 reference
 exact_label_set
 invalid_set
-summary_set}
+summary_set
+corrected_time
+camera_time
+camera_time_unknown
+offset_tooltip
+already_corrected
+already_corrected_one}
 organization_history{title
 hint
 gps

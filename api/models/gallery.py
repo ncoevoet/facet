@@ -132,6 +132,16 @@ class PhotoMetadata(BaseModel):
     gps_latitude: Optional[float] = None
     gps_longitude: Optional[float] = None
     date_manually_set: CoercedInt = None
+    # The camera's own capture time and the hand correction, corrected - camera, as text
+    # (``+3m``, ``-9h41m``) and in seconds (db/camera_dates.py). Not corrected:
+    # date_taken_camera = date_taken and both corrections are null. Corrected: date_taken is
+    # the corrected time; date_taken_camera is null when the camera time was never recorded
+    # (a correction older than the record). A photo with date_manually_set 0 counts as
+    # corrected when its date_taken is an earlier correction that was read back from the file.
+    # All local walltimes, zone unknown.
+    date_taken_camera: Optional[str] = None
+    time_correction: Optional[str] = None
+    time_correction_seconds: Optional[int] = None
     gps_manually_set: CoercedInt = None
     dominant_hue: Optional[float] = None
     color_temp: Optional[str] = None

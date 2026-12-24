@@ -200,6 +200,19 @@ def test_get_metadata_returns_on_stalled_process(monkeypatch):
             pass
 
 
+@pytest.mark.parametrize('raw,date', [
+    ({'DateTimeOriginal': 2019}, '2019'),
+    ({'CreateDate': 2019}, '2019'),
+    ({'DateTimeOriginal': 0, 'CreateDate': '2019:06:01 10:00:00'}, '2019:06:01 10:00:00'),
+    ({'DateTimeOriginal': 0}, None),
+    ({'CreateDate': 0}, None),
+    ({'CreateDate': ''}, None),
+    ({}, None),
+])
+def test_parse_exif_data_gives_the_date_as_text(raw, date):
+    assert parse_exif_data(raw)['date_taken'] == date
+
+
 class TestParseExifDataIso:
     """#142: ISO must land as int, since photos.iso is INTEGER-affinity and a
     fractional REAL (e.g. an Immich-sourced exposure index) 500s the gallery's

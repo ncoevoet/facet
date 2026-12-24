@@ -789,6 +789,37 @@ describe('PhotoDetailComponent', () => {
     expect(mockApi.get.mock.calls.filter(([url]) => url === '/photo/related_files')).toHaveLength(1);
   });
 
+  it('shows the corrected time with its offset and keeps the camera time on a second line', async () => {
+    const render = async (extra: Record<string, unknown>) => {
+      const view = renderDetail();
+      const photo = makePhoto({ date_taken: '2024:12:20 21:03:10', ...extra });
+      mockApi.get.mockImplementation((url: string) => of(url === '/photo' ? photo : {}));
+      view.componentInstance.photo.set(photo);
+      for (let i = 0; i < 3; i++) { view.detectChanges(); await new Promise<void>(resolve => setTimeout(resolve, 0)); }
+      view.detectChanges();
+      return (view.nativeElement as HTMLElement).querySelector<HTMLElement>('[data-photo-when]')!;
+    };
+    const corrected = await render({ date_manually_set: 1, date_taken_camera: '2024:12:20 21:00:10', time_correction: '+3m', time_correction_seconds: 180 });
+    expect(corrected.querySelector('[data-photo-date-corrected]')!.textContent).toContain('capture_date.corrected_time');
+    expect(corrected.querySelector('[data-photo-time-offset]')!.textContent!.trim()).toBe('(+3m)');
+    const camera = corrected.querySelector<HTMLElement>('[data-photo-camera-time]')!;
+    expect(camera.textContent).toContain('capture_date.camera_time');
+    expect(camera.textContent).toMatch(/21:00:10/);
+    expect(corrected.querySelector('[data-photo-date-corrected]')!.textContent).toMatch(/21:03:10/);
+    // Camera time sits directly under the corrected time, before the category.
+    const order = [...corrected.querySelectorAll('[data-photo-date-corrected], [data-photo-camera-time], [data-photo-category]')].map(el => el.hasAttribute('data-photo-category') ? 'category' : el.hasAttribute('data-photo-camera-time') ? 'camera' : 'corrected');
+    expect(order.slice(0, 2)).toEqual(['corrected', 'camera']);
+    TestBed.resetTestingModule();
+    const unknown = await render({ date_manually_set: 1, date_taken_camera: null, time_correction: null });
+    expect(unknown.querySelector('[data-photo-time-offset]')).toBeNull();
+    expect(unknown.querySelector('[data-photo-camera-time]')!.textContent).toContain('capture_date.camera_time_unknown');
+    TestBed.resetTestingModule();
+    const plain = await render({ date_manually_set: 0, date_taken_camera: '2024:12:20 21:03:10', time_correction: null });
+    expect(plain.querySelector('[data-photo-date-corrected]')).toBeNull();
+    expect(plain.querySelector('[data-photo-camera-time]')).toBeNull();
+    expect(plain.querySelector('[data-photo-date]')!.textContent).not.toMatch(/21:03:10/);
+  });
+
   it('orders the inspector Review, date line, Describe, metric tabs, set, file details and pins Review on wide screens', async () => {
     const view = renderDetail();
     const photo = makePhoto({ camera_model: 'Canon EOS R6', lens_model: 'RF 85mm F2', focal_length: 85, f_stop: 2.8, shutter_speed: '0.01', iso: 4000,
@@ -3069,6 +3100,23 @@ describe('PhotoDetailComponent', () => {
       component.photo.set(neighbour);
       closed.next({ date_taken: null, date_manually_set: 0 });
       expect(component.photo().path).toBe(neighbour.path);
+    });
+
+    it('cancelling the capture date dialog changes nothing', async () => {
+      createComponent();
+      seedGrid();
+      const closed = new Subject();
+      mockDialog.open.mockReturnValue({ afterClosed: () => closed });
+      const patch = vi.spyOn(component.store, 'patchPhoto');
+      const progress = vi.spyOn(component.store, 'loadReviewProgress').mockResolvedValue(undefined);
+      await import('./capture-date-dialog.component');
+      component.editCaptureDate(component.photo());
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      const before = component.photo();
+      closed.next('');
+      expect(patch).not.toHaveBeenCalled();
+      expect(progress).not.toHaveBeenCalled();
+      expect(component.photo()).toBe(before);
     });
 
     it('GPS results preserve concurrent metadata and do not resurrect a navigated photo', async () => {

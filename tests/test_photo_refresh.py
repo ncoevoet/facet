@@ -153,6 +153,48 @@ def test_refresh_preserves_manual_date_gps_and_refreshes_token_even_same_thumbna
         assert row['preview_revision'] != old['preview_revision']
 
 
+def test_refresh_fills_the_camera_time_of_a_correction_made_before_the_record(edition_client, seed_photos_prefix, tmp_path):
+    path = _source(tmp_path)
+    _seed(seed_photos_prefix, path, date_taken='2024:01:02 03:10:05', date_manually_set=1)
+    assert edition_client.post('/api/photos/refresh', json={'paths': [path]}).json()['refreshed'] == [path]
+    with get_db() as conn:
+        assert conn.execute('SELECT camera_date FROM photo_camera_dates WHERE photo_path=?', (path,)).fetchone()[0] == '2024:01:02 03:04:05'
+    photo = edition_client.get('/api/photo', params={'path': path}).json()
+    assert (photo['date_taken'], photo['time_correction'], photo['time_correction_seconds']) == ('2024:01:02 03:10:05', '+6m', 360)
+
+
+def test_refresh_records_a_partial_file_date_as_the_camera_time(edition_client, seed_photos_prefix, tmp_path):
+    corrected, partial = '1987:06:01 10:00:00', '1987:06:01'
+    path = _source(tmp_path, exif_ifd={36867: partial})
+    _seed(seed_photos_prefix, path, date_taken=corrected, date_manually_set=1)
+    with patch.object(photo_refresh, 'get_exif_batch', lambda paths: {path: {'date_taken': partial}}):
+        assert edition_client.post('/api/photos/refresh', json={'paths': [path]}).json()['refreshed'] == [path]
+    photo = edition_client.get('/api/photo', params={'path': path}).json()
+    assert (photo['date_taken'], photo['date_taken_camera'], photo['time_correction']) == (corrected, partial, None)
+    with get_db() as conn, conn:   # an uncorrected photo still takes only a full date
+        conn.execute('UPDATE photos SET date_manually_set=0 WHERE path=?', (path,))
+    with patch.object(photo_refresh, 'get_exif_batch', lambda paths: {path: {'date_taken': partial}}):
+        assert edition_client.post('/api/photos/refresh', json={'paths': [path]}).json()['refreshed'] == [path]
+    assert _row(path)['date_taken'] == corrected
+
+
+def test_refresh_never_brings_an_embedded_correction_back(edition_client, seed_photos_prefix, tmp_path):
+    camera, corrected = '2024:01:02 03:04:05', '2024:01:02 03:05:05'
+    path = _source(tmp_path)
+    _seed(seed_photos_prefix, path, date_taken=camera)
+    body = dict(photo_paths=[path], offset_seconds=60)
+    token = edition_client.post('/api/photos/capture_date/preview', json=body).json()['preview_token']
+    assert edition_client.post('/api/photos/capture_date/apply', json={**body, 'preview_token': token}).status_code == 200
+    _source(tmp_path, exif_ifd={36867: corrected})   # what "Write metadata to file" leaves in the file
+    assert edition_client.delete('/api/photo/capture_date', params={'path': path}).json()['date_taken'] == camera
+    assert edition_client.post('/api/photos/refresh', json={'paths': [path]}).json()['refreshed'] == [path]
+    assert (_row(path)['date_taken'], _row(path)['date_manually_set']) == (camera, 0)
+    # A date another program wrote is the file's own and is taken.
+    _source(tmp_path, exif_ifd={36867: '2024:01:02 09:00:00'})
+    assert edition_client.post('/api/photos/refresh', json={'paths': [path]}).json()['refreshed'] == [path]
+    assert _row(path)['date_taken'] == '2024:01:02 09:00:00'
+
+
 def test_partial_failure_leaves_bad_row_untouched_and_success_can_be_retried(edition_client, seed_photos_prefix, tmp_path):
     good = _source(tmp_path)
     bad = str(tmp_path/'broken.jpg')

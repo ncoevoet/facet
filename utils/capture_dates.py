@@ -20,3 +20,33 @@ def parse_capture_date(value: str | None) -> datetime | None:
 
 def format_capture_date(value: datetime) -> str:
     return f"{value.year:04d}:{value.month:02d}:{value.day:02d} {value.hour:02d}:{value.minute:02d}:{value.second:02d}"
+
+
+def format_time_correction(seconds: int) -> str:
+    """A signed walltime correction as compact text: ``+3m``, ``-9h41m``, ``+1d2h0m5s`` -> ``+1d2h5s``, ``0s``.
+
+    Units are days, hours, minutes and seconds; zero units are left out and a zero
+    correction reads ``0s``. The API carries it as ``time_correction``, beside the integer
+    ``time_correction_seconds``.
+    """
+    if seconds == 0:
+        return "0s"
+    sign = "-" if seconds < 0 else "+"
+    rest = abs(int(seconds))
+    parts = []
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60), ("s", 1)):
+        amount, rest = divmod(rest, size)
+        if amount:
+            parts.append(f"{amount}{unit}")
+    return sign + "".join(parts)
+
+
+def time_correction_seconds(camera: str | None, corrected: str | None) -> int | None:
+    """``corrected - camera`` in whole seconds, or ``None`` when either is not a full walltime.
+
+    Both values are local walltimes with no zone, so this is plain walltime arithmetic.
+    """
+    before, after = parse_capture_date(camera), parse_capture_date(corrected)
+    if before is None or after is None:
+        return None
+    return int((after - before).total_seconds())
