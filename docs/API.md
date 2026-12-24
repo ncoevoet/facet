@@ -409,23 +409,25 @@ Shared by `POST /api/export/sidecars`, `POST /api/lightroom/manifest` and `POST 
 
 - With a `filters` body, `filters.hide_brackets` / `filters.hide_panoramas` decide the scope, not `viewer.defaults`.
 - `action`: `copy_keeps \| trash_rejects \| move_rejects`.
-- `include_companions` (default `false`): add each file's same-stem companion RAW and `.xmp`. Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
+- `include_companions` (default `false`): add each file's same-stem companion RAW and its sidecar files (`.xmp`, `.acr`, `.dtdata`). Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
 - `include_sequence_siblings` (default `false`): add every other frame sharing a matched photo's `(sequence_kind, sequence_group_id)` **whose own reject state matches the action**. Excluded paths are never re-added as siblings.
 - `dry_run` (default `true`) returns `preview_digest`, a 64-character digest of the resolved files and settings. Send it with Apply: `409` before any write if the preview changed.
 - A dry run also returns `items`, one per photo, newest `date_taken` first and undated photos last: `{path, files, size_bytes, date_taken, aggregate, category}`, where `files` lists the photo's own file first, then its companions.
 - Move and trash keep each photo's row and record it in `photo_file_state` (`moved` with its destination, or `trashed`), which takes it out of the default gallery and culling. A rescan that finds the file again, or a relink, clears it.
+- When a photo cannot be copied, moved or trashed, its sidecars stay with it and are counted neither as done nor as errors.
 - Response adds `matched` and `sequence_siblings` (count, reported even when the flag is off) to `skipped` / `excluded_by_state` / `not_visible`.
 
 **`POST /api/photo/delete` details:**
 
 - Needs `viewer.cull.allow_trash` (same flag as `/api/cull/apply`): `403` when off; `400` when `send2trash` is not installed.
 - `paths` only (max 10000); no `filters`/`exclude`, so select-all-in-view cannot use it. Default scope is the named file only.
-- `include_companions` (default `false`): add the same-stem RAW and `.xmp`; a companion with its own `photos` row is removed once it trashes. Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
+- `include_companions` (default `false`): add the same-stem RAW and the sidecar files (`.xmp`, `.acr`, `.dtdata`); a companion with its own `photos` row is removed once it trashes. Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
 - `include_sequence_siblings` (default `false`): widen to every frame sharing `(sequence_kind, sequence_group_id)`, as on `/api/cull/apply`.
 - A bracket's base exposure (`sequence_ev_offset = 0`) is refused (`refused_bracket_lead`) unless `include_sequence_siblings` deletes the whole bracket. A panorama lead deleted alone hands the lead to a surviving sibling. A burst left without a lead gets one again: the best remaining frame by the burst pass's rule (`pick_lead`), so the burst stays visible under Hide bursts.
 - A trashed file's row is deleted at once (no `--cleanup-missing-photos` needed).
 - `skipped` (file already missing) keeps its row (`--cleanup-missing-photos` marks such photos gone library-wide, `--purge` removes them); with `remove_missing` (default `false`) the row is removed and listed in `removed_missing`, not `deleted`. Paths refused by the scan-directory allowlist, or in a missing or empty folder, stay in `skipped`.
 - `errors` (trash failed) keep their row.
+- When a photo cannot be trashed, its sidecars stay with it and are counted neither as done nor as errors.
 - `dry_run` defaults to `true`. Per-path response: `{dry_run, would_trash, deleted, not_found, not_visible, refused_bracket_lead, sequence_siblings, skipped, removed_missing, trashed, errors}`.
 
 ## Plugins

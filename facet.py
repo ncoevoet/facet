@@ -3127,14 +3127,15 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
                     conn, user_id, scope, exclude_paths=() if apply else rejected_now)
                 items, skipped = _resolve_cull_files(keepers, include_companions=True)
                 # A rejected photo's own files must never ride along as a keeper's
-                # companion (a same-stem RAW that is a row of its own).
+                # companion (a same-stem RAW that is a row of its own, and that RAW's sidecars).
                 rejected_disk = {
                     os.path.realpath(map_disk_path(p))
                     for p in list_rejected_paths(conn, user_id, None) | rejected_now}
                 files = list(dict.fromkeys(
                     f for _, fs in items
                     for i, f in enumerate(fs)
-                    if i == 0 or os.path.realpath(f) not in rejected_disk))
+                    if i == 0 or rejected_disk.isdisjoint(
+                        (os.path.realpath(f), os.path.realpath(os.path.splitext(f)[0])))))
                 if not apply:
                     print(f"keepers={len(keepers)}  would_copy={len(files)}  skipped={len(skipped)}")
                     if skipped and not items:

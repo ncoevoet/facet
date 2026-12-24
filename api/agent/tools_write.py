@@ -875,7 +875,7 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
     add(cull_apply, "cull_apply",
         "Act on culling decisions: copy_keeps copies non-rejected photos into target_dir; move_rejects moves, "
         "and trash_rejects sends to the OS trash, ONLY photos the owner rejected (others are reported as "
-        "excluded_by_state). target_dir must be inside an allowed export location. Companion RAW/xmp files "
+        "excluded_by_state). target_dir must be inside an allowed export location. Companion RAW and sidecar files "
         "and bracket/panorama siblings are untouched unless include_companions / include_sequence_siblings "
         "is set. Target EITHER `paths` OR `filters` (+ required `expected_count`); the viewer's default hide "
         "toggles apply as in search_photos, so rejected photos are hidden from `filters` unless you pass "

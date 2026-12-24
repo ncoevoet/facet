@@ -91,10 +91,10 @@ export class PhotoRelatedFilesComponent extends PhotoPanelReader<RelatedFilesRes
   protected readonly shown = signal(false);
   protected readonly rows = computed(() => this.listed().map(file => ({
     ...file,
-    icon: file.kind.startsWith('xmp') ? 'description' : file.kind === 'raw' ? 'raw_on' : 'image',
+    icon: file.kind === 'raw' ? 'raw_on' : file.kind === 'photo' || file.kind === 'jpeg' ? 'image' : 'description',
     kindLabel: ({ photo: I18N.related_files.photo, raw: I18N.related_files.raw, jpeg: I18N.related_files.jpeg,
       xmp_full: I18N.related_files.xmp_full, xmp_basename: I18N.related_files.xmp_basename,
-      xmp_fallback: I18N.related_files.xmp_fallback })[file.kind],
+      xmp_fallback: I18N.related_files.xmp_fallback, acr: I18N.related_files.acr, dtdata: I18N.related_files.dtdata })[file.kind],
     stateLabel: ({ available: I18N.related_files.available, missing: I18N.related_files.missing,
       unavailable: I18N.related_files.unavailable, link: I18N.related_files.link })[file.state],
   })));

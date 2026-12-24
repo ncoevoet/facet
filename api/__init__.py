@@ -793,7 +793,7 @@ def create_app() -> FastAPI:
         from api.agent.bridge import TabRegistry
         from api.agent.server import mount_agent
         from api.routers.mcp_bridge import router as mcp_bridge_router
-        from api.routers.mcp_inpage import router as mcp_inpage_router
+        from api.routers.mcp_inpage import router as mcp_inpage_router, ui_router as mcp_ui_router
     except ImportError as ex:
         logger.warning("Agent (MCP) endpoint unavailable: %s; run `pip install -r requirements.txt`", ex)
         set_mcp_available(False)
@@ -803,6 +803,7 @@ def create_app() -> FastAPI:
         app.state.tab_registry = TabRegistry()
         app.include_router(mcp_bridge_router)
         app.include_router(mcp_inpage_router)
+        app.include_router(mcp_ui_router)
         app.state.mcp_session_manager = mount_agent(app)
         agent_paths = (MCP_PATH,)
 

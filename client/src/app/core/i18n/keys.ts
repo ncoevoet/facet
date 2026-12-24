@@ -4403,6 +4403,8 @@ export interface I18nKeys {
     readonly xmp_full: "related_files.xmp_full";
     readonly xmp_basename: "related_files.xmp_basename";
     readonly xmp_fallback: "related_files.xmp_fallback";
+    readonly acr: "related_files.acr";
+    readonly dtdata: "related_files.dtdata";
     readonly available: "related_files.available";
     readonly missing: "related_files.missing";
     readonly unavailable: "related_files.unavailable";
@@ -8503,6 +8505,8 @@ jpeg
 xmp_full
 xmp_basename
 xmp_fallback
+acr
+dtdata
 available
 missing
 unavailable

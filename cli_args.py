@@ -499,7 +499,7 @@ Configuration:
                         help='With --auto-cull: write the rejects (default is a dry run that changes nothing)')
     cull_group.add_argument('--copy-keepers', type=str, default=None, metavar='DIR',
                         help='With --auto-cull: copy every non-rejected in-scope photo (plus same-stem '
-                             'RAW / .xmp companions) into DIR on --apply; originals are never moved or deleted')
+                             'RAW and sidecar companions) into DIR on --apply; originals are never moved or deleted')
     cull_group.add_argument('--cull-strictness', type=int, default=None, metavar='0-100',
                         help='With --auto-cull: keeper budget (100 keeps only the best of a group; '
                              'default: auto_cull.default_strictness)')

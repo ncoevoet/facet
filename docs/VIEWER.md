@@ -444,7 +444,7 @@ When an assistant connected through [AI Agents (MCP)](AGENTS.md) shows you an ex
 - **Photos already gone from disk** are counted in their own box. **Mark as gone** hides them from the gallery and from later previews; their decisions keep training My Taste. A photo is marked when the library folder it belongs to (its scan directory) is there and not empty, even if you emptied or deleted its own subfolder; a photo on an unplugged drive is left alone.
 - **Trashed or moved photos stay in the library.** Their rows and decisions are kept for My Taste, and each card shows **In Trash**, **Moved** or **Gone**. The gallery, smart albums and the culling darkroom leave them out; the **Files** row in the Review tab shows them again (On disk, Gone from disk, All; Gone from disk and All include rejected photos). A scan that finds the file again, or [relinking](RELINK.md) a moved file, clears the mark. Sidebar counts, folders, the timeline, the map, memories, search and statistics leave them out too, so their numbers match the gallery. For a logical RAW/JPEG photo, On disk and Gone from disk each use a matching file when one is available. The chosen primary stays the same.
 - **The server picks the files from each photo's own state.** Copy acts only on keeps, move/trash only on rejects. Anything else is reported as `excluded_by_state`. The client cannot hand over a list of files to delete.
-- **Companions are opt-in.** Rejecting a JPEG does not take its RAW unless you tick **Include companion RAW / XMP** (`include_companions`).
+- **Companions are opt-in.** Rejecting a JPEG does not take its RAW unless you tick **Include companion RAW and sidecars** (`include_companions`).
 - **Companion safety also applies to Delete.** With companions enabled, preview and apply refuse the whole request before any changes if a companion belongs to a hidden indexed photo or the file inventory is unavailable, linked or ambiguous. Inspect the files or disable companions to act only on the selected photos.
 - On macOS and Windows, companion RAW files keep their on-disk names, including uppercase extensions; on Windows, `.xmp` sidecars do too.
 
@@ -452,7 +452,7 @@ When an assistant connected through [AI Agents (MCP)](AGENTS.md) shows you an ex
 
 **Multi-frame sets.** With the default `hide_brackets` / `hide_panoramas`, the selection holds only a bracket's base exposure or a panorama's middle frame. So by default, culling a set acts on that **one** file. Two opt-in boxes widen it:
 
-- **Include companion RAW / XMP** (`include_companions`) adds the same frame's RAW and `.xmp` sidecar.
+- **Include companion RAW and sidecars** (`include_companions`) adds the same frame's RAW and its sidecar files: `.xmp`, Adobe's `.acr` (Camera Raw and Lightroom: masks and AI edits) and darktable's `.dtdata` (raster masks), also those named after the RAW (`shot.raf.xmp`).
 - **Include sequence siblings** (`include_sequence_siblings`) adds the set's other frames, but only those whose own keep/reject state matches the action. Kept frames are never trashed because a sibling was rejected. A frame you deselected is never pulled back in.
 - The preview always reports how many sibling frames exist (`sequence_siblings`). `matched` tells "nothing qualified" apart from an empty result.
 - Moving or trashing a set's lead promotes a surviving sibling, so the set stays visible. The same goes for a burst's lead (for example an AI edit that led its burst): the best remaining frame becomes the lead.
@@ -470,7 +470,7 @@ A filter-scoped cull follows the same filter rules as the gallery, Photo Type in
 
 - **The library entry goes at once.** Unlike Cull to folder, the photo's row is removed as soon as its file is trashed; no `--cleanup-missing-photos` needed. A companion RAW pulled in that was scanned as its own photo goes too.
 - **Explicit selection only.** Up to 10000 paths; "select all in view" is disabled.
-- **Scope.** The named file only by default. **Include companion RAW / XMP** (`include_companions`) and **Include sequence siblings** (`include_sequence_siblings`) widen it, as in Cull to folder. Both default off.
+- **Scope.** The named file only by default. **Include companion RAW and sidecars** (`include_companions`) and **Include sequence siblings** (`include_sequence_siblings`) widen it, as in Cull to folder. Both default off.
 - **Bracket base exposures are protected.** A bracket's base frame (`sequence_ev_offset = 0`) is refused (`refused_bracket_lead`) unless you include siblings; then the whole bracket goes together. A deleted panorama lead promotes a surviving sibling.
 - **Partial results.** Each path is reported separately. A refused bracket lead does not stop the rest. A file whose trash attempt failed (`errors`) keeps its row.
 - **Files already missing from disk.** **Also remove library entries whose file is already missing from disk** (on by default) removes those rows too, reported as `removed_missing`. Unchecked, they come back in `skipped` with their rows kept. A path outside the scan directories, or in a missing or empty folder (an offline volume), always stays in `skipped`. Use `--cleanup-missing-photos` to hide every missing photo in the library, or add `--purge` to remove their rows.
@@ -1036,7 +1036,7 @@ Granularity, sort and category persist in `localStorage`. Controls that don't ap
 - The preview works like [Cull to folder](#cull-to-folder)'s: **Undo reject** takes a photo back out, and **Mark as gone** hides rejected photos whose file is already missing. **Review all rejects in the gallery** opens the gallery on every rejected photo, frames of sets included.
 - Needs edition access, `viewer.cull.allow_trash` and trash support.
 - Capped at 10,000 photos. For more, use Show Rejected Only in the gallery, narrow by date or album, and use Cull to folder → Trash rejects in batches. Turn off group-hiding filters to include every rejected frame.
-- Companion RAW/XMP files are opt-in.
+- Companion RAW and sidecar files are opt-in.
 - If the resolved files, options or destination changed since the preview, Apply is refused; preview again. The check compares file names and settings, not file contents, and does not lock the files.
 - A filesystem failure partway leaves completed files trashed; the dialog stays open for a new preview.
 - In containers, trash and recovery depend on the server's filesystem.

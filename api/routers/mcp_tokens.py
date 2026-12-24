@@ -25,7 +25,7 @@ from api.models.mcp import (
 logger = logging.getLogger(__name__)
 
 
-def _require_enabled() -> None:
+def require_mcp_enabled() -> None:
     if not mcp_settings()['enabled']:
         raise HTTPException(status_code=404, detail="Not Found")
 
@@ -71,7 +71,7 @@ def _require_local_on_open_install(request: Request, user: CurrentUser = Depends
 
 
 # In this order, on every route that manages tokens or shows what one can be minted for (``GET /api/addons``).
-TOKEN_ROUTE_GATES = (Depends(_require_enabled), Depends(_refuse_agent_token), Depends(_require_local_on_open_install))
+TOKEN_ROUTE_GATES = (Depends(require_mcp_enabled), Depends(_refuse_agent_token), Depends(_require_local_on_open_install))
 
 router = APIRouter(prefix="/api/mcp", tags=["mcp"], dependencies=[*TOKEN_ROUTE_GATES])
 

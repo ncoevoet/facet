@@ -38,7 +38,8 @@ from api.agent.bridge import TabConn, TabRegistry
 from api.agent.tokens import OPEN_PRINCIPAL
 from api.agent.ui_tools import TAB_ID_PATTERN, tools_version
 from api.auth import (
-    SHARE_CLIENT_ROLE, VIEWER_PASSWORD_KEY, CurrentUser, _is_open_install, decode_access_token, trusted_local_for,
+    JWT_LEEWAY_SECONDS, SHARE_CLIENT_ROLE, VIEWER_PASSWORD_KEY, CurrentUser, _is_open_install, decode_access_token,
+    trusted_local_for,
 )
 from api.config import VIEWER_CONFIG, mcp_settings
 
@@ -259,7 +260,7 @@ async def _keepalive(ws: WebSocket, conn: TabConn, session_token: Optional[str],
     while True:
         wait = bridge.PING_INTERVAL_S
         if exp is not None:
-            wait = min(wait, max(0.05, exp - time.time()))
+            wait = min(wait, max(0.05, exp + JWT_LEEWAY_SECONDS - time.time()))
         await asyncio.sleep(wait)
         settings = mcp_settings()
         if not (settings["enabled"] and settings["bridge"]):

@@ -19,6 +19,19 @@ from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.raw_processing import _companion_entry_path, find_companion_raw
 from utils.image_loading import JPEG_EXTENSIONS, RAW_EXTENSIONS
 
+# The sidecar files that travel with a photo: XMP, Adobe's .acr (Camera Raw masks and AI
+# edits) and darktable's .dtdata (raster masks).
+SIDECAR_EXTENSIONS = ('.xmp', '.acr', '.dtdata')
+
+
+def is_sidecar(path):
+    return path.lower().endswith(SIDECAR_EXTENSIONS)
+
+
+def numbered_name(stem, number, tail):
+    """``stem`` + ``tail`` for number 0, else with ``_<number>`` between them."""
+    return f'{stem}_{number}{tail}' if number else stem + tail
+
 
 def _inside(path, root):
     try:
@@ -107,6 +120,8 @@ def related_files(conn, path, user_id):
         (str(photo.with_suffix('.xmp')), 'xmp_basename'),
         (str(photo) + '.facet.xmp', 'xmp_fallback'),
     ])
+    candidates.extend((Path(value), extension[1:]) for extension in SIDECAR_EXTENSIONS[1:]
+                      for value in (str(photo) + extension, str(photo.with_suffix(extension))))
     visible_sql, visible_params = get_visibility_clause(user_id)
     seen = {str(photo)}
     raw_paths = []
@@ -144,7 +159,10 @@ def related_files(conn, path, user_id):
         if kind == 'raw':
             if state == 'available':
                 raw_paths.append(actual)
-        if kind == 'xmp_basename':
+                # Read later in this loop: a RAW listed as available brings its own sidecars.
+                candidates.append((Path(actual + '.xmp'), 'xmp_full'))
+                candidates.extend((Path(actual + extension), extension[1:]) for extension in SIDECAR_EXTENSIONS[1:])
+        if kind not in ('raw', 'jpeg') and candidate.stem == photo.stem:
             result['basename_sidecar_unverified'] = True
     result['multiple_raw_candidates'] = len(raw_paths) > 1
     # /image loads the indexed photo unless variant=raw asks for this RAW. Only that,

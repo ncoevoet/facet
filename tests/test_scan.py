@@ -537,7 +537,7 @@ class TestScanStreamAuth:
         viewer_cfg = _viewer_config_with_scan()
         token = create_access_token(
             {"sub": "sa1", "role": "superadmin", "purpose": SCAN_STREAM_PURPOSE},
-            expires_delta=timedelta(seconds=-1),
+            expires_delta=timedelta(seconds=-60),
         )
         with mock.patch(f"{_ROUTER_MODULE}.VIEWER_CONFIG", viewer_cfg):
             app = create_app()

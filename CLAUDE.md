@@ -547,7 +547,7 @@ only what reading those two will NOT tell you.
   gallery selection, which under the default `hide_brackets` / `hide_panoramas` (both `true`)
   contains only a bracket's base exposure or a panorama's marked middle frame — so by default,
   acting on a set touches that ONE file. `include_companions` only ever reaches the SAME frame's
-  same-stem RAW/`.xmp`; the separate `include_sequence_siblings` opt-in is what reaches the rest
+  same-stem RAW and sidecars (`.xmp` / `.acr` / `.dtdata`); the separate `include_sequence_siblings` opt-in is what reaches the rest
   of the set (every other row sharing `(sequence_kind, sequence_group_id)`), and moving/trashing
   a set's lead re-picks a surviving sibling as the new `is_sequence_lead` so the set stays visible
   under the default hide toggles. Its DB writes are the `photo_file_state` rows of the photos it
@@ -566,7 +566,7 @@ only what reading those two will NOT tell you.
   the SERVER config (`api.config`), not `--config`. Its `--cull-min-score` is CLI-only and skips set
   frames, burst members (similar / scene members only when grouped, best effort; scene only under
   `--cull-group-by scene`), earlier-culled and favourited / star-rated / kept photos; `--copy-keepers` copies every
-  non-rejected in-scope frame with its same-stem RAW / `.xmp` companions, never a rejected one's.
+  non-rejected in-scope frame with its same-stem RAW / sidecar companions, never a rejected one's.
 - **Every model the viewer runs on MPS takes `api.model_cache.accelerator_lock(device)`** around
   both its load and its inference. PyTorch's MPS backend is not thread-safe and all models share the
   one device, so two unlocked ones running together (two searches, a search and a saliency overlay)

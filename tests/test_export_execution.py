@@ -228,12 +228,14 @@ def test_job_naming_cache_discards_an_index_built_while_the_folder_changes(tmp_p
     assert job.naming_directories == {} and job.naming_key is None
 
 
-def test_companion_xmp_competitor_between_copy_units_refuses_next_unit(edition_client, library, monkeypatch):
+@pytest.mark.parametrize('extension', ['.xmp', '.acr', '.dtdata'])
+def test_companion_sidecar_competitor_between_copy_units_refuses_next_unit(
+        edition_client, library, monkeypatch, extension):
     from api import export_execution
 
     paths, target = library
-    packet = Path(str(paths[0]) + '.xmp')
-    packet.write_bytes(b'<xmp>companion</xmp>')
+    packet = Path(str(paths[0]) + extension)
+    packet.write_bytes(b'companion')
     before = {path: path.read_bytes() for path in [*paths, packet]}
     apply, _ = confirmed_body(edition_client, {'paths': [str(paths[0])], 'mode': 'copy',
                                              'target_dir': str(target), 'include_companions': True})
@@ -252,6 +254,33 @@ def test_companion_xmp_competitor_between_copy_units_refuses_next_unit(edition_c
     assert receipt['written'] == 1
     assert sorted(path.name for path in target.iterdir()) == [paths[0].name]
     assert {path: path.read_bytes() for path in before} == before
+
+
+@pytest.mark.parametrize('competitor', [None, 'alpha.png', 'alpha.CR2.jpg'])
+def test_a_raw_jpeg_pair_is_one_bundle_until_another_image_claims_a_sidecar(
+        edition_client, library, monkeypatch, competitor):
+    from api import export_execution
+
+    paths, target = library
+    bundle = {'alpha.jpg', 'alpha.CR2', 'alpha.acr', 'alpha.xmp', 'alpha.CR2.xmp', 'alpha.CR2.dtdata'}
+    for name in bundle - {'alpha.jpg'}:
+        paths[0].with_name(name).write_bytes(name.encode())
+    apply, _ = confirmed_body(edition_client, {'paths': [str(paths[0])], 'mode': 'copy',
+                                             'target_dir': str(target), 'include_companions': True})
+    deliver = export_execution._deliver
+
+    def deliver_beside_competitor(*args, **kwargs):
+        result = deliver(*args, **kwargs)
+        if competitor:
+            paths[0].with_name(competitor).write_bytes(b'another image')
+        return result
+
+    monkeypatch.setattr(export_execution, '_deliver', deliver_beside_competitor)
+    response = edition_client.post('/api/export/apply', json=apply)
+    assert response.status_code == 202, response.text
+    receipt = done(response.json())
+    assert receipt['state'] == ('failed' if competitor else 'completed'), receipt
+    assert {path.name for path in target.iterdir()} == ({'alpha.jpg'} if competitor else bundle)
 
 
 @pytest.mark.parametrize('operation', ['sidecars', 'copy', 'symlink'])
@@ -444,6 +473,22 @@ def test_copy_accepts_windows_descriptor_ctime_difference_but_checks_path(tmp_pa
     monkeypatch.setattr(export_execution, '_stat_identity', lambda stat: [*real_identity(stat)[:4], real_identity(stat)[4] + 1])
     export_execution._deliver(item, 'copy')
     assert target.read_bytes() == b'original'
+
+
+def test_copy_survives_a_drive_that_refuses_dates(tmp_path, monkeypatch, caplog):
+    from api import export_execution
+    from api.export_preview import _identity
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError(1, 'the drive keeps its own dates')
+
+    source, target = tmp_path / 'source.jpg', tmp_path / 'copy.jpg'
+    source.write_bytes(b'original')
+    item = {'source': str(source), 'target': str(target), 'source_identity': _identity(str(source))}
+    monkeypatch.setattr(export_execution.os, 'utime', refuse)
+    export_execution._deliver(item, 'copy')
+    assert target.read_bytes() == b'original'
+    assert 'without its date' in caplog.text
 
 
 def test_copy_refuses_changed_path_identity_before_creating_target(tmp_path, monkeypatch):

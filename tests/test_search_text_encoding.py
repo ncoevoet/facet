@@ -295,8 +295,8 @@ class TestEncoderServesOneQueryAtATime:
 
 
 class TestEncoderKeepsTheTextHalfOnly:
-    """What the loader asks for on an accelerator. Faked: neither CI nor a CPU-only
-    machine would notice a forgotten dtype, which makes the shared loader answer fp16.
+    """What the loader asks for on each device. Faked: neither CI nor a CPU-only machine
+    would notice full precision on a graphics card.
     """
 
     def _load(self, config, modules, device="cuda"):
@@ -307,15 +307,16 @@ class TestEncoderKeepsTheTextHalfOnly:
              mock.patch("utils.device.get_device", return_value=device):
             return search._load_text_encoder()
 
-    def test_siglip_on_cuda_loads_the_text_tower_in_fp32(self):
+    @pytest.mark.parametrize("device, precision", [("cuda", "float16"), ("cpu", "float32"), ("mps", "float32")])
+    def test_siglip_loads_the_text_tower_in_half_precision_on_cuda_only(self, device, precision):
         fake_transformers, loads = _fake_transformers()
         fake_torch = mock.MagicMock()
 
         self._load({"backend": "transformers", "model_name": "m"},
-                   {"torch": fake_torch, "transformers": fake_transformers})
+                   {"torch": fake_torch, "transformers": fake_transformers}, device)
 
         assert [(cls, name) for cls, name, _ in loads] == [("Siglip2TextModel", "m")]
-        assert loads[0][2]["dtype"] is fake_torch.float32
+        assert loads[0][2]["dtype"] is getattr(fake_torch, precision)
 
     @pytest.mark.parametrize("device", ["cuda", "mps"])
     def test_clip_gives_the_image_half_back_to_the_device(self, device):

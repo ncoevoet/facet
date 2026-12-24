@@ -134,6 +134,11 @@ def _match_password_generations(payload: dict) -> Optional[dict]:
     return payload
 
 
+# A server clock set back by a few seconds must not refuse the token it has just issued (``iat``
+# in its future). PyJWT applies the same allowance to ``exp``.
+JWT_LEEWAY_SECONDS = 10
+
+
 def decode_access_token(token: str) -> Optional[dict]:
     """Decode a JWT access token. Returns None if invalid or stale.
 
@@ -143,7 +148,7 @@ def decode_access_token(token: str) -> Optional[dict]:
     from api import config  # fresh read — see create_access_token
 
     try:
-        payload = jwt.decode(token, config.JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(token, config.JWT_SECRET, algorithms=[JWT_ALGORITHM], leeway=JWT_LEEWAY_SECONDS)
     except (jwt.InvalidTokenError, jwt.ExpiredSignatureError):
         return None
     return _match_password_generations(payload)

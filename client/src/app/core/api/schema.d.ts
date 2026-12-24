@@ -2814,6 +2814,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/check_filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Filters
+         * @description Check the arguments of `ui_set_gallery_filters` for a page that runs the tool itself.
+         *
+         *     `data` holds them as a tab gets them over `/mcp`; a refused value is the same `ok: false` envelope.
+         */
+        post: operations["check_filters_api_mcp_check_filters_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/inpage_tools": {
         parameters: {
             query?: never;
@@ -3645,7 +3667,7 @@ export interface paths {
          *     re-derived here rather than trusted from the client, exactly as
          *     ``api_cull_apply`` does.
          *
-         *     Default scope is the named file only: a companion RAW/XMP is reached only
+         *     Default scope is the named file only: a companion RAW or sidecar is reached only
          *     with ``include_companions``, and a sequence sibling only with
          *     ``include_sequence_siblings`` -- which behaves exactly as it does on
          *     ``POST /api/cull/apply``: every visible requested path widens to every
@@ -10915,7 +10937,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "photo" | "raw" | "jpeg" | "xmp_full" | "xmp_basename" | "xmp_fallback";
+            kind: "photo" | "raw" | "jpeg" | "xmp_full" | "xmp_basename" | "xmp_fallback" | "acr" | "dtdata";
             /** Name */
             name: string;
             /**
@@ -16938,6 +16960,62 @@ export interface operations {
                 content?: never;
             };
             /** @description In-page tools are disabled (viewer.mcp.enabled / viewer.mcp.inpage_tools). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_filters_api_mcp_check_filters_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCallResponse"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An agent credential or a foreign origin was used. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The agent endpoint is disabled (viewer.mcp.enabled). */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import sys
+import time
 from datetime import timedelta
 from pathlib import Path
 from unittest import mock
@@ -63,13 +64,34 @@ class TestJWTTokens:
 
     def test_expired_token_returns_none(self):
         token = create_access_token(
-            {"sub": "alice"}, expires_delta=timedelta(seconds=-1)
+            {"sub": "alice"}, expires_delta=timedelta(seconds=-60)
         )
         assert decode_access_token(token) is None
 
     def test_invalid_token_returns_none(self):
         assert decode_access_token("not-a-jwt") is None
         assert decode_access_token("") is None
+
+    @staticmethod
+    def _dated(claim, offset):
+        """A real token whose ``claim`` lies ``offset`` seconds from now, as a reader with another clock sees it."""
+        from api.auth import JWT_ALGORITHM
+        from api.config import JWT_SECRET
+
+        payload = decode_access_token(create_access_token({"sub": "alice"}))
+        payload[claim] = int(time.time()) + offset
+        return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+    @pytest.mark.parametrize("claim,offset,accepted", [
+        ("iat", 8, True), ("iat", 60, False), ("exp", -8, True), ("exp", -12, False)])
+    def test_a_clock_off_by_ten_seconds_at_most_is_tolerated(self, claim, offset, accepted):
+        assert (decode_access_token(self._dated(claim, offset)) is not None) is accepted
+
+    def test_the_tolerance_does_not_revive_a_token_of_an_old_password(self):
+        token = self._dated("iat", 8)
+        assert decode_access_token(token) is not None
+        with mock.patch.dict("api.auth.VIEWER_CONFIG", {"password": "rotated-since"}):
+            assert decode_access_token(token) is None
 
     def test_token_carries_both_password_generations(self):
         decoded = decode_access_token(create_access_token({"sub": "alice"}))
@@ -225,7 +247,7 @@ def _expired_bearer(**claims):
     """Return an Authorization header carrying an already-expired token."""
     return _bearer(create_access_token(
         {"sub": "_legacy", "role": "user", **claims},
-        expires_delta=timedelta(seconds=-1),
+        expires_delta=timedelta(seconds=-60),
     ))
 
 

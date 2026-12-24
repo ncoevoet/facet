@@ -81,6 +81,9 @@ RETRY_BUDGET_SECONDS = 2.5
 # route to it). The client keys its "try again in a moment" message on it.
 LIBRARY_BUSY_DETAIL = 'library_busy'
 LIBRARY_BUSY_RETRY_AFTER_SECONDS = 5
+# Words that mark a refusal as one that waiting solves: the agent layer reads them as ``library_busy``.
+RETRY_MARKER = "try again in a moment"
+SEARCH_MODEL_BUSY = f"Search model is busy with another task, {RETRY_MARKER}"
 
 
 def after_commit() -> None:

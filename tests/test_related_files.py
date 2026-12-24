@@ -76,6 +76,36 @@ def test_indexed_pair_and_sidecar_candidates_never_change_files_or_catalog(regul
         assert conn.execute('SELECT * FROM photos ORDER BY path').fetchall() == before_rows
 
 
+def test_acr_and_dtdata_sidecars_are_listed_under_both_names(regular_client, files):
+    photo, _, _ = files
+    photo.with_suffix('.xmp').unlink()
+    expected = {f'{photo.name}.acr': 'acr', 'shot.acr': 'acr',
+                f'{photo.name}.dtdata': 'dtdata', 'shot.dtdata': 'dtdata'}
+    for name in [*expected, 'other.acr']:
+        (photo.parent / name).write_bytes(b'helper')
+    body = inventory(regular_client, photo)
+    listed = {entry['name']: entry['kind'] for entry in body['files']}
+    assert {name: kind for name, kind in listed.items() if kind in ('acr', 'dtdata')} == expected
+    assert body['basename_sidecar_unverified'] is True
+
+
+def test_full_name_sidecars_alone_leave_no_basename_question(regular_client, files):
+    photo, _, _ = files
+    photo.with_suffix('.xmp').unlink()
+    for extension in ('.acr', '.dtdata'):
+        Path(str(photo) + extension).write_bytes(b'helper')
+    assert inventory(regular_client, photo)['basename_sidecar_unverified'] is False
+
+
+def test_sidecars_named_after_the_raw_are_listed_with_it(regular_client, files):
+    photo, raw, _ = files
+    expected = {f'{raw.name}.xmp': 'xmp_full', f'{raw.name}.acr': 'acr', f'{raw.name}.dtdata': 'dtdata'}
+    for name in expected:
+        (photo.parent / name).write_bytes(b'helper')
+    listed = {entry['name']: entry['kind'] for entry in inventory(regular_client, photo)['files']}
+    assert {name: kind for name, kind in listed.items() if name.startswith(raw.name + '.')} == expected
+
+
 def test_raw_photo_keeps_own_display_source_and_lists_jpeg_candidate(regular_client, files):
     photo, raw, _ = files
     body = inventory(regular_client, raw)
@@ -112,10 +142,12 @@ def test_raw_symlink_is_reported_as_link_without_resolving_its_target(regular_cl
     target = tmp_path / 'private-foreign-name.bin'
     target.write_bytes(b'private')
     symlink_or_skip(raw, target)
+    Path(str(raw) + '.acr').write_bytes(b'helper')
     monkeypatch.setattr('api.related_files.find_companion_raw', lambda *args: pytest.fail('followed companion link'))
     body = inventory(regular_client, photo)
     entry = next(entry for entry in body['files'] if entry['name'] == raw.name)
     assert entry['state'] == 'link' and entry['raw_download'] is False
+    assert f'{raw.name}.acr' not in str(body)
     assert target.name not in str(body) and str(tmp_path) not in str(body)
 
 
@@ -131,6 +163,7 @@ def test_invisible_photo_refuses_before_any_disk_inspection(regular_client, file
 
 def test_indexed_invisible_candidate_name_is_omitted(regular_client, files, monkeypatch):
     photo, raw, _ = files
+    Path(str(raw) + '.xmp').write_text('<xmp/>', encoding='utf-8')
     monkeypatch.setattr('api.related_files.get_visibility_clause', lambda user: ('photos.path != ?', [str(raw)]))
     body = inventory(regular_client, photo)
     assert raw.name not in str(body)

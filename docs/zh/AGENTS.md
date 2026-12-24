@@ -299,7 +299,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **仅限安全上下文。** Facet 只在 HTTPS 或 `localhost` 下注册这些工具。在普通 HTTP 下不会提供页面内的工具，**连接助手**窗口会说明这一点；基于令牌的连接仍可使用。
 - 当 `viewer.mcp.enabled` 为 true 且您已登录时注册，退出登录时移除。
 - 该对象是 `document.modelContext`（不提供已弃用的 `navigator.modelContext` 别名）。它是一个 polyfill，仅在浏览器没有原生实现时安装，且无法卸载：登录前它可能已存在但不含任何 Facet 工具，退出登录后它仍保留，工具列表为空。
-- 这些工具的功能与上表相同，并受同一账户级别的限制。浏览器智能体通过 `ui_get_context` 读取同一份 `actions` 列表。有一个例外：`ui_set_gallery_filters` 只在通过 `/mcp` 调用时检查补丁中的值（未知的 `category` 或 `type`、按姓名给出的人物、不是某一天的日期、晚于 `date_to` 的 `date_from`）。在页面内，标签页按原样应用补丁，图库会忽略它不认识的 `type`。
+- 这些工具的功能与上表相同，并受同一账户级别的限制。浏览器智能体通过 `ui_get_context` 读取同一份 `actions` 列表。`ui_set_gallery_filters` 补丁中的值在页面内与通过 `/mcp` 调用时一样接受检查：页面先向服务器查询（`POST /api/mcp/check_filters`，只需 `viewer.mcp.enabled`），然后标签页才应用补丁；无法检查时不应用任何内容。
 - **页面内的图库工具。** 开启**允许此浏览器中的助手使用图库工具**后（位于**连接助手**窗口；默认关闭，每个浏览器单独设置），标签页还会提供服务器自身的工具（搜索、评分、标签、人物、地点、相册、暗房、报告）。`ui_*` 工具不需要此开关。
   - `GET /api/mcp/inpage_tools` 列出它们，含每个工具的 schema、`required_level` 以及会话当前的 `level`。
   - `POST /api/mcp/call`（`{tool, arguments, tab_id?, selection_snapshot?}`）以你已登录的会话身份运行其中一个，经与 `/mcp` 相同的封装层，因此级别、预览、`confirm` 值和速率限制的行为完全一致。工具失败时返回正常的 `ok: false` 信封（HTTP 200）。`tab_id` 是发起调用的标签页自身的 ID：读取页面的工具只读取该标签页，没有该 ID 则不读取任何标签页。调用还会报告 `changed`（已写入的照片数）。
@@ -405,7 +405,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
 **推荐做法：** 在调用 `dry_run: false` 之前，务必把试运行摘要（数量和文件列表）展示给用户并获得明确同意。切勿擅自确认。
 
-- `move_rejects` 和 `trash_rejects` 只作用于所有者已淘汰的照片；其余的会报告为 `excluded_by_state`。随附的 RAW 和 `.xmp` 文件（`include_companions`）以及包围曝光或全景组中的其他帧（`include_sequence_siblings`）不会被触及，除非你主动开启。
+- `move_rejects` 和 `trash_rejects` 只作用于所有者已淘汰的照片；其余的会报告为 `excluded_by_state`。随附的 RAW、`.xmp`、`.acr` 和 `.dtdata` 文件（`include_companions`）以及包围曝光或全景组中的其他帧（`include_sequence_siblings`）不会被触及，除非你主动开启。
 - **前提条件。** `trash_rejects` 和 `delete_photos` 需要将 `viewer.cull.allow_trash` 设为 `true`（默认 `false`）。`copy_keeps` 和 `move_rejects` 的 `target_dir` 必须位于允许的导出位置之下：`viewer.export.allowed_target_dirs` 加上你的扫描目录（参见[导出与选片目标位置](CONFIGURATION.md#导出与选片目标位置)）。
 
 > **警告：** `delete_photos` 把文件送入系统回收站并**删除其照片库记录**。评分、标签和评级无法恢复，即使文件本身可以恢复。

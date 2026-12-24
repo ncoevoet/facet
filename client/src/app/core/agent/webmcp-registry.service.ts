@@ -4,6 +4,7 @@ import { HttpBackend, HttpClient, HttpHeaders } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import type { Album } from '../services/album.service';
+import type { McpCallResponse } from '../api/types';
 import { GalleryStore } from '../../features/gallery/gallery.store';
 import { CompareFiltersService } from '../../features/comparison/compare-filters.service';
 import { validateAgainstSchema, withDefaults } from './schema-validate';
@@ -24,6 +25,8 @@ import {
 
 export interface UiToolDefinition extends UiToolContract {
   execute(args: unknown): Promise<UiToolEnvelope>;
+  /** What an in-page agent calls instead of `execute`, for a tool whose values the server checks first. */
+  executeInPage?(args: unknown): Promise<UiToolEnvelope | McpCallResponse>;
 }
 
 /** Contract entries that have no handler, and handlers that have no contract entry. Both must be empty. */
@@ -76,9 +79,7 @@ export class WebMcpToolRegistry {
     compareFilters: inject(CompareFiltersService),
     journal: inject(UserActivityJournal),
     plan: inject(AssistantCullPlanService),
-    fetchAlbum: id => firstValueFrom(this.rawHttp.get<Album>(`/api/albums/${id}`, {
-      headers: new HttpHeaders(this.auth.token ? { Authorization: `Bearer ${this.auth.token}` } : {}),
-    })),
+    fetchAlbum: id => firstValueFrom(this.rawHttp.get<Album>(`/api/albums/${id}`, { headers: this.authHeaders() })),
   });
   private readonly journal = inject(UserActivityJournal);
   private loading: Promise<void> | null = null;
@@ -94,7 +95,11 @@ export class WebMcpToolRegistry {
       this.actions = contract.actions;
       this.tools = contract.tools
         .filter(tool => Object.hasOwn(this.handlers, tool.name))
-        .map(tool => ({ ...tool, execute: args => this.run(tool, this.handlers[tool.name], args) }));
+        .map(tool => {
+          const definition: UiToolDefinition = { ...tool, execute: args => this.run(tool, this.handlers[tool.name], args) };
+          if (tool.name === 'ui_set_gallery_filters') definition.executeInPage = args => this.runChecked(definition, args);
+          return definition;
+        });
       for (const tool of this.tools) this.byName.set(tool.name, tool);
       this.ready.set(true);
     }).catch(() => {
@@ -115,6 +120,29 @@ export class WebMcpToolRegistry {
     const tool = this.byName.get(name);
     if (!tool) return { ok: false, error: 'not_found', message: `Unknown tool ${name}.` };
     return tool.execute(args);
+  }
+
+  private authHeaders(): HttpHeaders {
+    return new HttpHeaders(this.auth.token ? { Authorization: `Bearer ${this.auth.token}` } : {});
+  }
+
+  /**
+   * A bridge call reaches the tab with its values already checked and spelled by the server; an in-page one
+   * does not. A refusal is returned as the server words it, and nothing is applied unchecked.
+   */
+  private async runChecked(tool: UiToolDefinition, args: unknown): Promise<UiToolEnvelope | McpCallResponse> {
+    let checked: McpCallResponse;
+    try {
+      checked = await firstValueFrom(this.rawHttp.post<McpCallResponse>(
+        '/api/mcp/check_filters', args ?? {}, { headers: this.authHeaders() }));
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      return {
+        ok: false, error: status === 403 ? 'forbidden_level' : 'upstream_error',
+        message: `The filters could not be checked (${status ? status : 'network error'}).`,
+      };
+    }
+    return checked.ok ? tool.execute(checked.data) : checked;
   }
 
   private async run(tool: UiToolContract, handler: UiToolHandler, args: unknown): Promise<UiToolEnvelope> {

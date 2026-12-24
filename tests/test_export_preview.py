@@ -99,6 +99,21 @@ def test_current_packet_check_preserves_portable_collision_policy(tmp_path, sour
     assert not Path(packet).exists()
 
 
+def test_packet_check_accepts_other_owners_only_from_the_same_bundle(tmp_path):
+    from api import export_preview
+
+    source, raw, packet = (str(tmp_path / name) for name in ('shot.jpg', 'shot.dng', 'shot.acr'))
+    for path in (source, raw, packet):
+        Path(path).write_bytes(b'original')
+    directories: dict[str, dict[str, set[str]]] = {}
+    for check in (lambda bundle: export_preview._packet_ownership(source, [packet], directories, [20000], bundle),
+                  lambda bundle: export_preview._current_packet_ownership(source, [packet], bundle)):
+        check([raw, packet])
+        # The folder index is shared: what one bundle may own is not kept for the next.
+        with pytest.raises(HTTPException, match='shared or ambiguous'):
+            check([packet])
+
+
 def test_current_packet_check_ignores_a_matching_directory_but_refuses_a_link(tmp_path):
     from api.export_preview import _current_packet_ownership
 
@@ -177,9 +192,9 @@ def test_companion_bundle_collision_keeps_matching_names_together(edition_client
     assert bytes_in(target.parent) == before
 
 
-def test_ambiguous_raw_jpeg_basename_xmp_refuses_without_writes(edition_client, library):
+def test_ambiguous_basename_xmp_refuses_without_writes(edition_client, library):
     paths, target = library
-    paths[0].with_suffix('.CR2').write_bytes(b'RAW fixture')
+    paths[0].with_suffix('.png').write_bytes(b'another image')
     paths[0].with_suffix('.xmp').write_text('<xmp/>', encoding='utf-8')
     before = bytes_in(target.parent)
     response = edition_client.post('/api/export/preview', json={

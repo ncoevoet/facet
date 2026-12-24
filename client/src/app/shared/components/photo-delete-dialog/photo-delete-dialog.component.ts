@@ -18,7 +18,7 @@ export interface PhotoDeleteDialogData {
   paths: string[];
   /** How many photos the action targets -- `paths.length` for photo-detail. */
   count: number;
-  /** Whether to offer the companion RAW/XMP checkbox at all. Computed by the
+  /** Whether to offer the companion RAW and sidecar checkbox at all. Computed by the
    *  caller (there is no cheap client-side signal of "this file actually has
    *  a companion" -- mirrors `cull-dialog`'s own unconditional checkbox). */
   hasCompanion: boolean;

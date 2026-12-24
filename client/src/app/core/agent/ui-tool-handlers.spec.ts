@@ -522,25 +522,31 @@ describe('UI tool registry and handlers', () => {
     });
   });
 
+  /** A fresh TestBed over a stubbed HTTP backend: what the registry sends and reads without the app's interceptors. */
+  const provideBackend = (handle: HttpBackend['handle']): { open: Mock; revalidate: Mock } => {
+    const open = vi.fn();
+    const revalidate = vi.fn();
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: HttpBackend, useValue: { handle } },
+        { provide: Router, useValue: router },
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParams: {} } } },
+        { provide: AuthService, useValue: { status: signal(null), token: 'tok', identity: () => '0|', isEdition: () => false, isMultiUser: () => false, isAuthenticated: () => true, revalidate } },
+        { provide: AssistantChangesService, useValue: { batch$: assistantBatches } },
+        { provide: AlbumService, useValue: { list: vi.fn(() => of({ albums: [] })) } },
+        { provide: ApiService, useValue: { get: apiGet, post: vi.fn(() => of({})) } },
+        { provide: MatSnackBar, useValue: { open } },
+        { provide: I18nService, useValue: { t: (k: string) => k } },
+      ],
+    });
+    return { open, revalidate };
+  };
+
   describe('ui_open_album probe through the registry', () => {
     it('reads the album without an interceptor toast, revalidation or crash report', async () => {
       const handle = vi.fn(() => of(new HttpResponse({ status: 200, body: { id: 5, name: 'Iceland', is_smart: false } })));
-      TestBed.resetTestingModule();
-      const open = vi.fn();
-      const revalidate = vi.fn();
-      TestBed.configureTestingModule({
-        providers: [
-          { provide: HttpBackend, useValue: { handle } },
-          { provide: Router, useValue: router },
-          { provide: ActivatedRoute, useValue: { snapshot: { queryParams: {} } } },
-          { provide: AuthService, useValue: { status: signal(null), token: 'tok', identity: () => '0|', isEdition: () => false, isMultiUser: () => false, isAuthenticated: () => true, revalidate } },
-          { provide: AssistantChangesService, useValue: { batch$: assistantBatches } },
-          { provide: AlbumService, useValue: { list: vi.fn(() => of({ albums: [] })) } },
-          { provide: ApiService, useValue: { get: apiGet, post: vi.fn(() => of({})) } },
-          { provide: MatSnackBar, useValue: { open } },
-          { provide: I18nService, useValue: { t: (k: string) => k } },
-        ],
-      });
+      const { open, revalidate } = provideBackend(handle);
       mountsAlbum(TestBed.inject(GalleryStore), { id: 5, name: 'Iceland', is_smart: false });
       const fresh = TestBed.inject(WebMcpToolRegistry);
       await fresh.load();
@@ -555,6 +561,58 @@ describe('UI tool registry and handlers', () => {
       expect(open).not.toHaveBeenCalled();
       expect(revalidate).not.toHaveBeenCalled();
       expect(handle).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe('ui_set_gallery_filters from an in-page agent', () => {
+    const answer = (body: unknown) => of(new HttpResponse({ status: 200, body }));
+    const handle = vi.fn();
+    let fresh: WebMcpToolRegistry;
+    let gallery: GalleryStore;
+
+    const inPage = (args: unknown): Promise<unknown> => fresh.get('ui_set_gallery_filters')!.executeInPage!(args);
+
+    beforeEach(async () => {
+      handle.mockReset();
+      provideBackend(handle);
+      gallery = TestBed.inject(GalleryStore);
+      gallery.config.set(CONFIG);
+      fresh = TestBed.inject(WebMcpToolRegistry);
+      await fresh.load();
+    });
+
+    it('answers a refused value in the server\'s words and changes nothing', async () => {
+      const refusal = { ok: false, error: 'invalid_input', message: 'Invalid arguments', issues: [{ field: 'patch.person', message: 'never a name' }] };
+      handle.mockReturnValue(answer(refusal));
+      const before = gallery.filters();
+      expect(await inPage({ patch: { person: 'Ann' } })).toEqual(refusal);
+      expect(gallery.filters()).toBe(before);
+      expect(apiGet).not.toHaveBeenCalled();
+      const sent = (handle.mock.calls[0] as unknown as [HttpRequest<unknown>])[0];
+      expect([sent.method, sent.url, sent.body, sent.headers.get('Authorization')])
+        .toEqual(['POST', '/api/mcp/check_filters', { patch: { person: 'Ann' } }, 'Bearer tok']);
+    });
+
+    it('applies the values as the server returns them', async () => {
+      handle.mockReturnValue(answer({ ok: true, data: { patch: { category: 'landscape' }, replace: false } }));
+      expect(await inPage({ patch: { category: 'LANDSCAPE' } })).toMatchObject({ ok: true });
+      expect(gallery.filters().type).toBe('landscape');
+    });
+
+    it.each([
+      [500, 'upstream_error', '500'],
+      [403, 'forbidden_level', '403'],
+      [0, 'upstream_error', 'network error'],
+    ])('applies nothing when the check cannot be made (status %i)', async (status, error, reason) => {
+      handle.mockReturnValue(throwError(() => new HttpErrorResponse({ status, url: '/api/mcp/check_filters' })));
+      const before = gallery.filters();
+      expect(await inPage({ patch: { camera: 'Canon' } })).toEqual({ ok: false, error, message: `The filters could not be checked (${reason}).` });
+      expect(gallery.filters()).toBe(before);
+    });
+
+    it('does not ask again for a call the server relayed to the tab', async () => {
+      expect(await fresh.execute('ui_set_gallery_filters', { patch: { camera: 'Canon' } })).toMatchObject({ ok: true });
+      expect(handle).not.toHaveBeenCalled();
     });
   });
 

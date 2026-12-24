@@ -31,7 +31,7 @@ from api.database import get_async_db
 from api.db_helpers import (
     get_visibility_clause, get_photos_from_clause, on_disk_where, is_file_state_available,
     build_photo_select_columns, is_manual_tags_available,
-    split_photo_tags, attach_person_data_async, format_date, sanitize_float_values,
+    split_photo_tags, attach_person_data_async, format_date, sanitize_float_values, SEARCH_MODEL_BUSY,
 )
 from api.model_cache import AcceleratorBusy, accelerator_lock, model_load, model_run, register_idle_model
 from api.models.discovery import PhotoSearchResponse
@@ -345,11 +345,10 @@ def _build_text_encoder(clip_config, device):
     backend = clip_config.get('backend', 'open_clip')
     model_name = clip_config.get('model_name')
     if backend == 'transformers':
-        # The text half only, as the scan loads it, but in fp32: moving search
-        # to the scan's fp16 needs its ranking measured again first.
+        # The text half only, in the scan's fp16 on CUDA. Everywhere else fp32, whatever the checkpoint holds.
         from utils.siglip import load_siglip_text_encoder
         logger.info(f"Loading SigLIP text encoder: {model_name}")
-        model = load_siglip_text_encoder(model_name, device, dtype=torch.float32)
+        model = load_siglip_text_encoder(model_name, device, dtype=None if device == 'cuda' else torch.float32)
     else:
         backend = 'open_clip'
         import open_clip
@@ -1103,7 +1102,7 @@ async def api_search(
 
     except AcceleratorBusy as ex:
         logger.warning("Semantic search for %s gave up waiting: %s", q, ex)
-        return {'photos': [], 'total': 0, 'query': q, 'error': 'Search model is busy with another task, try again in a moment'}
+        return {'photos': [], 'total': 0, 'query': q, 'error': SEARCH_MODEL_BUSY}
 
     except Exception:
         logger.exception("Semantic search failed for query: %s", q)
