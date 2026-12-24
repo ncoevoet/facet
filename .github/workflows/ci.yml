@@ -9,9 +9,9 @@ on:
 permissions:
   contents: read
 
-# A new push on a pull request supersedes the previous run: the shards take
-# ~27/31 minutes each, so letting dead revisions run to completion holds 8+
-# runners for nothing. Every master push gets a group of its own (keyed by
+# A new push on a pull request supersedes the previous run: the 10 shards take
+# about 100 runner minutes, so letting dead revisions run to completion holds
+# them for nothing. Every master push gets a group of its own (keyed by
 # commit): a shared group would queue master runs behind each other and
 # cancel a pending one when a third push arrives, leaving a commit with no CI.
 concurrency:
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   changes:
     name: Detect changed areas
-    # A pull request runs the full Python suites (four parallel Linux shards,
+    # A pull request runs the full Python suites (five parallel Linux shards,
     # plus Windows) unless it changes only client/, i18n/, docs/, .claude/, the
     # READMEs or the CHANGELOG. Such a pull request still runs the
     # Python tests that check NON-Python files against the server (client
@@ -77,9 +77,10 @@ jobs:
 
   python-tests-shard:
     name: Python Tests (shard ${{ matrix.shard }})
-    # The full suite is ~27 min on one 4-vCPU runner, so it runs as four jobs
+    # The full suite is ~40 min on one 4-vCPU runner, so it runs as five jobs
     # of four xdist workers each; FACET_TEST_SHARD picks a job's files
-    # (tests/_sharding.py). A cross-file pull request runs one job only.
+    # (tests/_sharding.py), their number comes from the matrix. A cross-file
+    # pull request runs one job only.
     # "Python Tests" below is the single status branch protection requires.
     needs: changes
     runs-on: ubuntu-latest
@@ -87,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.scope == 'full' && '[1, 2, 3, 4]' || '[1]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.scope == 'full' && '[1, 2, 3, 4, 5]' || '[1]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -106,7 +107,7 @@ jobs:
       - name: Run tests
         env:
           SCOPE: ${{ needs.changes.outputs.scope }}
-          FACET_TEST_SHARD: ${{ needs.changes.outputs.scope == 'full' && format('{0}/4', matrix.shard) || '' }}
+          FACET_TEST_SHARD: ${{ needs.changes.outputs.scope == 'full' && format('{0}/{1}', matrix.shard, strategy.job-total) || '' }}
           COVERAGE_FILE: coverage-shard-${{ matrix.shard }}.dat
           # Line coverage through sys.monitoring, faster than the default tracer on 3.12. It cannot
           # measure per-test contexts, nor branches before Python 3.14: drop this if either is turned on.
@@ -198,7 +199,7 @@ jobs:
     name: Python Tests (Windows shard ${{ matrix.shard }})
     # Runs beside the Linux shards rather than after them: waiting for Linux
     # added its ~12 min to every pull request's critical path. The whole suite is
-    # ~31 min on one runner, so it is sharded four ways like the Linux job
+    # ~45 min on one runner, so it is sharded five ways like the Linux job
     # (FACET_TEST_SHARD, tests/_sharding.py). The job only runs for a full-scope
     # change; "Python Tests (Windows)" below is the status branch protection requires.
     needs: changes
@@ -208,7 +209,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -254,7 +255,7 @@ jobs:
         # `thread` method a timeout kills the xdist worker instead of failing one test, so read a crashed-worker
         # report as a timeout.
         env:
-          FACET_TEST_SHARD: ${{ format('{0}/4', matrix.shard) }}
+          FACET_TEST_SHARD: ${{ format('{0}/{1}', matrix.shard, strategy.job-total) }}
         run: python -m pytest -n 4 --durations=30 --tb=short -q --timeout=600
 
   windows-tests-result:

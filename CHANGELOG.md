@@ -182,6 +182,7 @@ All notable changes to Facet are documented in this file.
 - **A scan no longer stops because the computer goes to sleep.** A Windows PC or a Mac on mains power stays awake during a scan and every other command that takes the library lock; the display may still switch off. Watch mode lets the computer sleep between its scans.
 - **A photo you mark "keep" while a scan looks for junk no longer gets a junk label again.**
 - **Refreshing a photo in the viewer refuses a RAW file that was probably cut short by a stopped copy.** Copy it again.
+- **RAW photos fail at once when the RAW library cannot be loaded.** Each one waited the whole `raw_decode_timeout_seconds` first (120 seconds by default) before the scan reported it. A test with a 20-second limit now ends in under a second (Ryzen 5 7600X). This was already so in 1.33.1.
 
 ### Security
 
