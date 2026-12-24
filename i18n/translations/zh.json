@@ -1266,6 +1266,15 @@
       "click": "点击",
       "both": "悬停或点击"
     },
+    "panel_side": {
+      "filters": "筛选位置",
+      "details": "照片详情位置",
+      "left": "左侧",
+      "right": "右侧",
+      "tip": "此面板在窗口的哪一侧打开",
+      "resize_filters": "调整筛选面板宽度",
+      "resize_details": "调整照片详情面板宽度"
+    },
     "hide_blinks": "隐藏闭眼照片",
     "hide_bursts": "连拍最佳照片",
     "hide_duplicates": "隐藏重复照片",
@@ -1838,7 +1847,7 @@
       "card_buttons": "选择照片卡片在悬停时显示哪些按钮及其顺序",
       "tooltip_mode": "照片详情的打开方式：悬停、点击、在侧边面板中，或不显示",
       "tile_fit": "将缩略图裁切为正方形，或按原有比例显示每张照片",
-      "reset_display": "恢复默认的布局、缩略图大小和照片详情。筛选、排序和选择保持不变。"
+      "reset_display": "恢复默认的布局、缩略图大小、照片详情和侧边面板。筛选、排序和选择保持不变。"
     },
     "file_state": {
       "trashed": "在回收站",

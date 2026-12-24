@@ -1266,6 +1266,15 @@
       "click": "Clic",
       "both": "Survol ou clic"
     },
+    "panel_side": {
+      "filters": "Position des filtres",
+      "details": "Position des détails de la photo",
+      "left": "À gauche",
+      "right": "À droite",
+      "tip": "Le côté de la fenêtre où s’ouvre ce panneau",
+      "resize_filters": "Redimensionner le panneau des filtres",
+      "resize_details": "Redimensionner le panneau des détails de la photo"
+    },
     "hide_blinks": "Masquer clignements",
     "hide_bursts": "Meilleure de la rafale",
     "hide_duplicates": "Masquer doublons",
@@ -1838,7 +1847,7 @@
       "card_buttons": "Choisissez les boutons qu’une vignette affiche au survol, et leur ordre",
       "tooltip_mode": "Comment s’ouvrent les détails d’une photo : au survol, au clic, dans le panneau latéral, ou jamais",
       "tile_fit": "Recadre les vignettes en carré, ou montre chaque photo dans son ratio d’origine",
-      "reset_display": "Rétablit la disposition, la taille des vignettes et les détails des photos par défaut. Les filtres, le tri et la sélection restent inchangés."
+      "reset_display": "Rétablit la disposition, la taille des vignettes, les détails des photos et les panneaux latéraux par défaut. Les filtres, le tri et la sélection restent inchangés."
     },
     "file_state": {
       "trashed": "À la corbeille",

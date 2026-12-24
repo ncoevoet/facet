@@ -1266,6 +1266,15 @@
       "click": "Klick",
       "both": "Hover oder Klick"
     },
+    "panel_side": {
+      "filters": "Position der Filter",
+      "details": "Position der Fotodetails",
+      "left": "Links",
+      "right": "Rechts",
+      "tip": "Die Fensterseite, auf der sich diese Leiste öffnet",
+      "resize_filters": "Breite der Filterleiste ändern",
+      "resize_details": "Breite der Fotodetails ändern"
+    },
     "hide_blinks": "Blinzler ausblenden",
     "hide_bursts": "Beste aus Serie",
     "hide_duplicates": "Duplikate ausblenden",
@@ -1838,7 +1847,7 @@
       "card_buttons": "Wählen Sie, welche Knöpfe eine Fotokarte beim Überfahren zeigt und in welcher Reihenfolge",
       "tooltip_mode": "Wie sich die Details eines Fotos öffnen: beim Überfahren, per Klick, in der Seitenleiste oder gar nicht",
       "tile_fit": "Schneidet Miniaturbilder quadratisch zu oder zeigt jedes Foto im Originalformat",
-      "reset_display": "Stellt Standardlayout, Miniaturbildgröße und Fotodetails wieder her. Filter, Sortierung und Auswahl bleiben erhalten."
+      "reset_display": "Stellt Standardlayout, Miniaturbildgröße, Fotodetails und Seitenleisten wieder her. Filter, Sortierung und Auswahl bleiben erhalten."
     },
     "file_state": {
       "trashed": "Im Papierkorb",

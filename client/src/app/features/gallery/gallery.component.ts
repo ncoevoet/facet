@@ -1,6 +1,9 @@
 import { injectLazyAction } from '../../core/services/lazy-action';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
+import { PanelResizeHandleComponent } from '../../shared/components/panel-resize-handle/panel-resize-handle.component';
 import { closeDetailsOnEscape, closeOverlayDirectives } from '../../shared/utils/overlays';
+import { PanelSide, PanelWidth } from '../../shared/utils/panel-width';
+import { GalleryPanel, PANEL_DEFAULT_WIDTH_PX, PANEL_MIN_WIDTH_PX, panelLimits } from './panel-layout.util';
 import { GallerySelectionActions, refreshBlockedReason } from './gallery-selection-actions';
 import { GalleryVisitPositions, GalleryHistoryPosition } from './gallery-visit-positions.service';
 import { TagNavigation } from '../../shared/models/tag-navigation';
@@ -63,7 +66,7 @@ import { PhotoSetKindIconPipe, PhotoSetKindLabelPipe } from '../../shared/pipes/
 import { AuthService } from '../../core/services/auth.service';
 import { StalenessGuardFactory } from '../../core/services/staleness-guard.service';
 import { ScanService } from '../../core/services/scan.service';
-import { useDesktopSignal, DETAILS_RAIL_MIN_WIDTH_PX, LG_BREAKPOINT_PX } from '../../shared/utils/media-query';
+import { useDesktopSignal, useHoverCapableSignal, DETAILS_RAIL_MIN_WIDTH_PX, LG_BREAKPOINT_PX } from '../../shared/utils/media-query';
 import { privateImageSessionKey } from '../../shared/utils/private-image-session';
 import { I18nService } from '../../core/services/i18n.service';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
@@ -113,9 +116,26 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
   burst: 'hide_bursts', duplicate: 'hide_duplicates', bracket: 'hide_brackets', panorama: 'hide_panoramas',
 };
 
+/** A panel of the gallery's row. */
+interface SidePanel {
+  id: GalleryPanel;
+  label: string;
+  resizeLabel: string;
+  size: PanelWidth;
+}
+
+/** A photo to keep in place, and how far under the top of the view it starts. */
+interface EdgeAnchor {
+  path: string;
+  offset: number;
+  held: boolean;
+  stop: () => void;
+}
+
 @Component({
   selector: 'app-gallery',
   imports: [ControlPopoverComponent,
+    PanelResizeHandleComponent,
     FirstScanHintComponent,
     MovableToolbarDirective,
     NgTemplateOutlet,
@@ -228,56 +248,34 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
     </ng-template>
 
 
-    <div #noticeHost class="relative h-full">
+    <!-- Side by side (see sideBySide) the filters and the photo details are two panels of this row, each on the
+         side the user chose. Their order here is the order on screen and the one the Tab key walks. Everywhere
+         else the row holds the photos alone, and the two share the end drawer inside. -->
+    <div #panelRow class="flex h-full">
+    @for (panel of leftPanels(); track panel) {
+      <ng-container [ngTemplateOutlet]="sidePanel" [ngTemplateOutletContext]="{ $implicit: panel, side: 'left' }" />
+    }
+    <div #noticeHost class="relative h-full min-w-0 flex-1">
     <mat-sidenav-container class="h-full !overflow-clip">
       <!-- One end drawer, two occupants. Material allows a single drawer per
-           side, which is also the behaviour we want: the details rail and the
-           filters compete for the same strip, so opening the filters hides the
-           rail and closing them brings it back, without either changing how much
-           room the grid gets. -->
-      <app-gallery-view-controls #collectionViewControls (slideshowRequested)="closeCollectionPopovers(true)" [portPrimary]="true" [portFilters]="true" [portDisplay]="true" class="contents" />
+           side, which is also the behaviour we want where the window has no room
+           for both: the details rail and the filters compete for the same strip,
+           so opening the filters hides the rail and closing them brings it back,
+           without either changing how much room the grid gets. -->
+      <app-gallery-view-controls #collectionViewControls (slideshowRequested)="closeCollectionPopovers(true)" [portPrimary]="true" [portFilters]="true" [portDisplay]="true" (displayReset)="resetPanelWidths()" class="contents" />
       <app-gallery-filter-sidebar #collectionSettings [portSettings]="true"
          [layoutControls]="collectionViewControls.sidebarLayoutControls() ?? null"
          [displayExtras]="collectionViewControls.displayControls() ?? null" />
       <mat-sidenav #filterDrawer [disableClose]="detailsRailVisible()" [mode]="isDesktop() ? 'side' : 'over'" position="end" class="w-[min(320px,100vw)] p-0"
         (openedChange)="onFilterDrawerChange($event)">
-        @if (detailsRailVisible()) {
-          <!-- Deselect stays put above the scrolling details; the tooltip
-               background covers the whole rail instead of a rounded card. -->
-          <div class="flex flex-col h-full bg-[var(--facet-rail-bg)]" data-details-rail tabindex="-1" (keydown.escape)="onRailEscape($event)"
-               (focusout)="onGridFocusOut($event)">
-            <header class="flex items-center gap-2 px-4 py-2 border-b border-[var(--mat-sys-outline-variant)] shrink-0">
-              <div class="min-w-0 flex-1">
-                <h2 class="m-0 text-sm font-medium text-[var(--mat-sys-on-surface)]">{{ I18N.gallery.tooltip_mode.details | translate }}</h2>
-                @if (panelPhoto(); as owner) {
-                  <p data-inspector-owner class="m-0 truncate text-xs text-[var(--mat-sys-on-surface-variant)]" [title]="owner.filename">{{ owner.filename }}</p>
-                }
-              </div>
-            </header>
-            @if (hasActivePhoto()) {
-              <button mat-button class="!min-w-0 !px-0 shrink-0 self-start mx-4 mt-2" (click)="deselectFromRail()">
-                <mat-icon class="!ml-0">arrow_back</mat-icon> {{ I18N.gallery.tooltip_mode.panel_deselect | translate }}
-              </button>
+        @if (!sideBySide()) {
+          @if (detailsRailVisible()) {
+            <ng-container [ngTemplateOutlet]="detailsBody" />
+          } @else {
+            <!-- Usually closed, and heavy enough that building it eagerly holds up the grid's first paint. -->
+            @defer (on idle; when store.filterDrawerOpen()) {
+              <ng-container [ngTemplateOutlet]="collectionSettings.bodyContent()" />
             }
-            <div class="min-h-0 flex-1 overflow-y-auto">
-            @if (panelPhoto(); as p) {
-              <app-photo-tooltip [photo]="p" [docked]="true" [pinned]="true"
-                                 [histogramDefaultMode]="tooltipHistogramDefaultMode()"
-                                 [indicatorPercent]="clippingIndicatorPercent()"
-                                 [explainable]="railCritiqueVisible()" (explain)="openRailCritique()"
-                                 [personLinks]="!pinned()" [tagCollectionAvailable]="!store.filters().similar_to" (tagSelected)="navigateTag($event)"
-        (personSelected)="store.updateFilter('person_id', $event)" />
-            } @else {
-              <div class="p-4 text-sm text-[var(--mat-sys-on-surface-variant)] text-center">
-                {{ I18N.gallery.tooltip_mode.panel_empty | translate }}
-              </div>
-            }
-            </div>
-          </div>
-        } @else {
-          <!-- Usually closed, and heavy enough that building it eagerly holds up the grid's first paint. -->
-          @defer (on idle; when store.filterDrawerOpen()) {
-            <ng-container [ngTemplateOutlet]="collectionSettings.bodyContent()" />
           }
         }
       </mat-sidenav>
@@ -986,7 +984,68 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
           </mat-menu>
         </div>
       }
+      @if (scrollTopShown() && !noticeStackVisible()) {
+        <ng-container *ngTemplateOutlet="scrollTopFab; context: { $implicit: sideBySide() ? '!absolute right-6 bottom-6 z-40' : '!fixed right-4 lg:right-6 bottom-[60px] lg:bottom-6 z-40' }" />
+      }
     </div>
+    @for (panel of rightPanels(); track panel) {
+      <ng-container [ngTemplateOutlet]="sidePanel" [ngTemplateOutletContext]="{ $implicit: panel, side: 'right' }" />
+    }
+    </div>
+
+    <!-- A panel of the row. The strip on its inner edge keeps the handle's 24 px target off the panel's own controls
+         and off the photos' scrollbar: on a left panel the target reaches over the margin beside the photos, on a
+         right one over the panel's own margin. -->
+    <ng-template #sidePanel let-panel let-side="side">
+      <aside [attr.data-side-panel]="panel.id" tabindex="-1" class="relative flex h-full shrink-0 border-[var(--mat-sys-outline-variant)]"
+             [class]="panel.id === 'details' ? 'bg-[var(--facet-rail-bg)]' : 'bg-[var(--mat-sys-surface-container-lowest)]'"
+             [class.border-l]="side === 'right'" [class.border-r]="side === 'left'" [style.width.px]="panel.size.width()"
+             [attr.aria-label]="panel.label | translate" (keydown.escape)="onPanelEscape(panel.id, $event)">
+        @if (side === 'right') { <ng-container [ngTemplateOutlet]="panelHandle" [ngTemplateOutletContext]="{ $implicit: panel, place: '-left-1 pl-0.5 pr-[18px]' }" /> }
+        <div class="h-full min-w-0 flex-1"><ng-container [ngTemplateOutlet]="panel.id === 'details' ? detailsBody : (collectionSettings.bodyContent() ?? null)" /></div>
+        @if (side === 'left') { <ng-container [ngTemplateOutlet]="panelHandle" [ngTemplateOutletContext]="{ $implicit: panel, place: 'left-0 px-2.5' }" /> }
+      </aside>
+    </ng-template>
+    <ng-template #panelHandle let-panel let-place="place">
+      <div class="relative w-3 shrink-0">
+        <app-panel-resize-handle [panel]="panel.size" class="w-6 hover:bg-[var(--mat-sys-primary)]" [class]="place" [attr.aria-label]="panel.resizeLabel | translate" />
+      </div>
+    </ng-template>
+    <!-- The photo details, in the drawer or in their own panel. -->
+    <ng-template #detailsBody>
+      <!-- Deselect stays put above the scrolling details; the tooltip
+           background covers the whole rail instead of a rounded card. -->
+      <div class="flex flex-col h-full bg-[var(--facet-rail-bg)]" data-details-rail tabindex="-1" (keydown.escape)="onRailEscape($event)"
+           (focusout)="onGridFocusOut($event)">
+        <header class="flex items-center gap-2 px-4 py-2 border-b border-[var(--mat-sys-outline-variant)] shrink-0">
+          <div class="min-w-0 flex-1">
+            <h2 class="m-0 text-sm font-medium text-[var(--mat-sys-on-surface)]">{{ I18N.gallery.tooltip_mode.details | translate }}</h2>
+            @if (panelPhoto(); as owner) {
+              <p data-inspector-owner class="m-0 truncate text-xs text-[var(--mat-sys-on-surface-variant)]" [title]="owner.filename">{{ owner.filename }}</p>
+            }
+          </div>
+        </header>
+        @if (hasActivePhoto()) {
+          <button mat-button class="!min-w-0 !px-0 shrink-0 self-start mx-4 mt-2" (click)="deselectFromRail()">
+            <mat-icon class="!ml-0">arrow_back</mat-icon> {{ I18N.gallery.tooltip_mode.panel_deselect | translate }}
+          </button>
+        }
+        <div data-details-scroll class="min-h-0 flex-1 overflow-y-auto">
+        @if (panelPhoto(); as p) {
+          <app-photo-tooltip [photo]="p" [docked]="true" [pinned]="true"
+                             [histogramDefaultMode]="tooltipHistogramDefaultMode()"
+                             [indicatorPercent]="clippingIndicatorPercent()"
+                             [explainable]="railCritiqueVisible()" (explain)="openRailCritique()"
+                             [personLinks]="!pinned()" [tagCollectionAvailable]="!store.filters().similar_to" (tagSelected)="navigateTag($event)"
+    (personSelected)="store.updateFilter('person_id', $event)" />
+        } @else {
+          <div class="p-4 text-sm text-[var(--mat-sys-on-surface-variant)] text-center">
+            {{ I18N.gallery.tooltip_mode.panel_empty | translate }}
+          </div>
+        }
+        </div>
+      </div>
+    </ng-template>
 
     <!-- Scroll-to-top button: rides on top of the notice stack while one is up, so the two never share the corner -->
     <ng-template #scrollTopFab let-fabClass>
@@ -1022,9 +1081,6 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
         <mat-icon class="!text-base !w-4 !h-4 !leading-4">close</mat-icon>
       </button>
     </ng-template>
-    @if (scrollTopShown() && !noticeStackVisible()) {
-      <ng-container *ngTemplateOutlet="scrollTopFab; context: { $implicit: '!fixed right-4 lg:right-6 bottom-[60px] lg:bottom-6 z-40' }" />
-    }
 
     <!-- Slideshow overlay -->
     @if (store.slideshowActive()) {
@@ -1352,6 +1408,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
    * narrow to browse, so it wants its own, higher bar.
    */
   private readonly railWide = useDesktopSignal({ breakpointPx: DETAILS_RAIL_MIN_WIDTH_PX });
+  private readonly hoverCapable = useHoverCapableSignal();
+
+  /** The filters and the photo details are two panels beside the photos, each with its own side and width,
+   *  instead of taking turns in the end drawer. */
+  protected readonly sideBySide = computed(() => this.railWide.isDesktop() && this.hoverCapable.isHoverCapable());
 
   /** Whether the viewport is lg+ (1024px): the notice stack floats as cards above it and is one bar below it,
    *  and the criteria row only sticks under the header from there up. */
@@ -1403,17 +1464,78 @@ export class GalleryComponent implements OnInit, OnDestroy {
   protected readonly pinned = computed(() => this.store.pinnedPaths() !== null);
 
   /**
-   * Whether the end drawer currently shows details rather than filters.
+   * Whether the photo details are docked: in their own panel, or in the end drawer.
    *
-   * The filters win while they are open: they are an explicit, transient action,
-   * and the rail is a standing preference to come back to once they are closed.
+   * In the drawer the filters win while they are open: they are an explicit, transient
+   * action, and the rail is a standing preference to come back to once they are closed.
+   *
+   * On the left they keep their column, with or without a photo: a panel that opened there on a hover would
+   * push every photo sideways, and the click that follows would open the neighbour of the one hovered.
    */
-  readonly detailsRailVisible = computed(
-    () => this.panelMode() && this.railOpen() && (!this.store.filterDrawerOpen() || this.pinned()),
-  );
+  readonly detailsRailVisible = computed(() => this.panelMode() && (this.sideBySide()
+    ? this.railOpen() || this.store.panelSides().details === 'left'
+    : this.railOpen() && (!this.store.filterDrawerOpen() || this.pinned())));
+
+  /** The panels of the row that are open. Empty while the two share the end drawer. */
+  private readonly openPanels = computed<Record<GalleryPanel, boolean>>(() => ({
+    filters: this.sideBySide() && this.store.filterDrawerOpen() && !this.pinned(),
+    details: this.sideBySide() && this.detailsRailVisible(),
+  }));
+  private readonly panelRow = viewChild<ElementRef<HTMLElement>>('panelRow');
+  /** Width of the row the panels and the photos share; 0 until it is measured. */
+  private readonly panelRoom = signal(0);
+  private readonly widestPanels = computed<Record<GalleryPanel, number>>(() =>
+    panelLimits(this.panelRoom(), this.openPanels(), this.filtersPanel.size.chosen()));
+  private readonly filtersPanel: SidePanel = {
+    id: 'filters', label: I18N.gallery.filters, resizeLabel: I18N.gallery.panel_side.resize_filters,
+    size: this.panelWidth('filters', 'facet_gallery_filters_width'),
+  };
+  private readonly detailsPanel: SidePanel = {
+    id: 'details', label: I18N.gallery.tooltip_mode.details, resizeLabel: I18N.gallery.panel_side.resize_details,
+    size: this.panelWidth('details', 'facet_gallery_details_width'),
+  };
+  private panelWidth(panel: GalleryPanel, storageKey: string): PanelWidth {
+    return new PanelWidth({
+      storageKey, defaultWidth: PANEL_DEFAULT_WIDTH_PX, min: PANEL_MIN_WIDTH_PX,
+      max: computed(() => this.widestPanels()[panel]), side: computed(() => this.store.panelSides()[panel]),
+    });
+  }
+
+  private panelsOn(side: PanelSide, order: SidePanel[]): SidePanel[] {
+    return order.filter(({ id }) => this.openPanels()[id] && this.store.panelSides()[id] === side);
+  }
+  /** On one side the filters sit at the edge of the window and the details next to the photos. */
+  protected readonly leftPanels = computed(() => this.panelsOn('left', [this.filtersPanel, this.detailsPanel]));
+  protected readonly rightPanels = computed(() => this.panelsOn('right', [this.detailsPanel, this.filtersPanel]));
+
+  /** Before the store resets the layout, the thumbnail size and the sides: they all move the photos too. */
+  protected resetPanelWidths(): void {
+    this.keepAnchorDuring(false);
+    this.filtersPanel.size.reset();
+    this.detailsPanel.size.reset();
+  }
+
+  /** A panel that moves or comes back is a new element: hand it the scroll position of the one before. */
+  private filterScroll = 0;
+  private keepPanelState(): void {
+    const row = this.panelRow()?.nativeElement;
+    if (!row) return;
+    const scroller = (panel: GalleryPanel) => row.querySelector(panel === 'filters' ? '[data-scroll]' : '[data-details-scroll]');
+    const filters = scroller('filters');
+    if (filters) this.filterScroll = filters.scrollTop;
+    const detailsScroll = scroller('details')?.scrollTop ?? 0;
+    const focusLost = !this.openPanels().filters && !!this.document.activeElement?.closest('[data-side-panel="filters"]');
+    const restore = (element: Element | null, top: number) => { if (element) element.scrollTop = top; };
+    afterNextRender(() => {
+      restore(scroller('filters'), this.filterScroll);
+      restore(scroller('details'), detailsScroll);
+      if (focusLost) row.querySelector<HTMLElement>('[data-filters-toggle]')?.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
 
   /**
-   * Whether the rail has been opened. The strip is 320px of the grid, so it stays
+   * Whether the rail has been opened (on the left it does not need to be, see `detailsRailVisible`).
+   * The strip is 320px of the grid, so it stays
    * closed until a photo first enters it (a hover or a click in panel mode) and then
    * stays until the user dismisses it or the view it belongs to is reset. The latch,
    * not the held photo, drives the drawer: a hover that crosses the gap between two
@@ -2015,11 +2137,31 @@ export class GalleryComponent implements OnInit, OnDestroy {
       if (previousMode !== null && previousMode !== mode) untracked(() => this.preserveLayoutAnchor());
       previousMode = mode;
     });
+    // Before the first paint: the panels must not start out in the drawer and move.
+    this.railWide.setup();
+    this.hoverCapable.setup();
+    effect(() => {
+      this.sideBySide();
+      this.leftPanels();
+      this.rightPanels();
+      untracked(() => this.keepPanelState());
+    });
+    let shown: Record<GalleryPanel, boolean> | null = null;
+    effect(() => {
+      const sizes = [this.filtersPanel.size, this.detailsPanel.size];
+      const moving = [this.drawerSliding(), ...sizes.map(size => size.dragging())].includes(true);
+      for (const size of sizes) size.chosen();
+      this.leftPanels();
+      this.rightPanels();
+      const before = shown;
+      shown = this.openPanels();
+      const detailsOpened = shown.details && !before?.details;
+      if (before) untracked(() => this.keepAnchorDuring(moving, detailsOpened ? this.panelPhoto()?.path : undefined));
+    });
     afterNextRender(() => {
       this.isTouchDevice.set(window.matchMedia('(hover: none)').matches);
       this.touchOnly.set(window.matchMedia('(hover: none) and (pointer: coarse)').matches);
       this.desktop.setup();
-      this.railWide.setup();
       this.lgDesktop.setup();
       this.setupResizeObserver();
       this.setupScrollTracking();
@@ -2106,13 +2248,19 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
     // Sync store.filterDrawerOpen signal → mat-sidenav. The details rail shares
     // this drawer, so it keeps the strip open on its own once the filters close.
+    // Side by side, neither uses it.
+    let wide: boolean | null = null;
     effect(() => {
       // The persisted flag is left alone while pinned: the drawer only stays shut.
-      const open = (this.store.filterDrawerOpen() && !this.pinned()) || this.detailsRailVisible();
+      const open = !this.sideBySide() && ((this.store.filterDrawerOpen() && !this.pinned()) || this.detailsRailVisible());
       const drawer = this.filterDrawer();
       if (!drawer) return;
-      if (open) drawer.open();
-      else drawer.close();
+      const still = open ? drawer.open() : drawer.close();
+      const crossed = wide !== null && wide !== this.sideBySide();
+      wide = this.sideBySide();
+      if (!crossed) return;
+      this.drawerSliding.set(true);
+      void still.then(() => this.drawerSliding.set(false));
     });
 
     // Re-check sentinel whenever photos, card width, gallery mode, or hide_details change
@@ -2297,20 +2445,80 @@ export class GalleryComponent implements OnInit, OnDestroy {
     return index >= 0 ? document.querySelector(`[data-pidx="${index}"]`)?.getBoundingClientRect() ?? null : null;
   }
 
+  /** The photo to hold on to while the rows change: `path` (the current one) when it is in view, else the first one
+   *  below the top `covered` pixels of the view. `offset` is how far under the top of the view it starts. */
+  private visibleAnchor(covered = 0, path = this.activePath()): { path: string; offset: number } | null {
+    const viewport = this.scrollContent()?.getElementRef().nativeElement;
+    if (!viewport) return null;
+    const box = viewport.getBoundingClientRect();
+    const candidates = [...viewport.querySelectorAll<HTMLElement>('[data-pidx]')]
+      .filter(node => { const rect = node.getBoundingClientRect(); return rect.bottom > box.top + covered && rect.top < box.bottom; });
+    const pathOf = (node: HTMLElement | undefined) => this.store.photos()[Number(node?.dataset['pidx'])]?.path;
+    const node = candidates.find(node => pathOf(node) === path) ?? candidates[0];
+    const found = pathOf(node);
+    return found && box.height > 0 ? { path: found, offset: node.getBoundingClientRect().top - box.top } : null;
+  }
+
+  /** The photo held in place while the panels take or give room. `held` turns false when the user turns the wheel. */
+  private edgeAnchor: EdgeAnchor | null = null;
+  private edgeAnchorEnd: number | null = null;
+  /** The window went from two panels to the drawer or back: the photos change width until the drawer is in or out. */
+  private readonly drawerSliding = signal(false);
+
+  /** A panel opens, closes, changes sides or width: hold the photo at the top of the view (or the current one, or
+   *  the one that opened the details) where it is, until the move is over and the last width is laid out. A wheel turn
+   *  in between wins: an edge then holds the photo the user scrolled to. `preserveLayoutAnchor` cannot do this: the
+   *  pointer and the keys that move an edge would end it. */
+  private keepAnchorDuring(moving: boolean, path = this.activePath()): void {
+    if (this.edgeAnchorEnd !== null) cancelAnimationFrame(this.edgeAnchorEnd);
+    this.edgeAnchorEnd = null;
+    if (!this.edgeAnchor?.held) {
+      this.edgeAnchor?.stop();
+      this.edgeAnchor = null;
+      const anchor = this.parked ? null : this.visibleAnchor(this.collectionHeaderHeight(), path);
+      // Unscrolled, the page keeps its top by itself.
+      if (!anchor || (this.scrollContent()?.measureScrollOffset('top') === 0 && anchor.path !== this.activePath())) return;
+      const hold: EdgeAnchor = { ...anchor, held: true, stop: this.watchRestorationInput(() => { hold.held = false; }, ['wheel']) };
+      this.edgeAnchor = hold;
+    }
+    if (moving) return;
+    // The next frame lays the last width out. The one after it puts the photo back also where the photos kept their
+    // width and the observer has nothing to report, as when Reset display only changes the thumbnail size.
+    this.edgeAnchorEnd = requestAnimationFrame(() => {
+      this.edgeAnchorEnd = requestAnimationFrame(() => {
+        this.edgeAnchorEnd = null;
+        if (this.edgeAnchor) this.holdEdgeAnchor(this.edgeAnchor);
+        this.edgeAnchor?.stop();
+        this.edgeAnchor = null;
+      });
+    });
+  }
+
+  /** Lay the rows out for the new width and scroll the held photo back to its place, before the browser paints them. */
+  private holdEdgeAnchor(anchor: EdgeAnchor): void {
+    const index = anchor.held && !this.parked && !this.destroyRef.destroyed ? this.indexOfPath(anchor.path) : -1;
+    const content = this.scrollContent();
+    if (index < 0 || !content) return;
+    const row = this.virtualOn() ? this.rowsModel().find(row => row.photos.some(photo => photo.path === anchor.path)) : null;
+    // The window of rows to draw follows the photo, which can be far from where the old rows had it.
+    if (row) this.relScrollTop.set(Math.max(0, row.offset - anchor.offset));
+    this.changeDetector.detectChanges();
+    const card = this.cardRect(index);
+    if (!card) return;
+    const delta = card.top - content.getElementRef().nativeElement.getBoundingClientRect().top - anchor.offset;
+    if (Math.abs(delta) >= 1) content.scrollTo({ top: Math.max(0, content.measureScrollOffset('top') + delta) });
+    this.updateWindowPosition();
+  }
+
   /** Keep a visible photo in place when changing presentation, without taking
    * focus away from the View control that the user is operating. */
   private preserveLayoutAnchor(): void {
     if (this.parked || this.store.initializing()) return;
     const content = this.scrollContent(); const viewport = content?.getElementRef().nativeElement;
-    if (!content || !viewport) return;
-    const box = viewport.getBoundingClientRect();
-    const candidates = [...viewport.querySelectorAll<HTMLElement>('[data-pidx]')]
-      .filter(node => { const rect = node.getBoundingClientRect(); return rect.bottom > box.top && rect.top < box.bottom; });
-    const node = candidates.find(node => Number(node.dataset['pidx']) === this.activeIndex()) ?? candidates[0];
-    const index = Number(node?.dataset['pidx']); const photos = this.store.photos();
-    const path = photos[index]?.path;
-    if (!node || !path || box.height <= 0) return;
-    const offset = node.getBoundingClientRect().top - box.top;
+    // Reset display can change the layout and the panels at once: one photo to hold for both.
+    const anchor = this.edgeAnchor?.held ? this.edgeAnchor : this.visibleAnchor();
+    if (!content || !viewport || !anchor) return;
+    const { path, offset } = anchor; const box = viewport.getBoundingClientRect(); const photos = this.store.photos();
     const active = this.activePath(); const mode = this.effectiveGalleryMode(); const navigation = this.resumeNavigation;
     const route = this.router.url.split('?')[0]; const query = this.store.filterKey();
     let interacted = false;
@@ -2345,8 +2553,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   /** User input cancels automatic positioning; listeners end on completion or destruction. */
-  private watchRestorationInput(interrupt: () => void): () => void {
-    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
+  private watchRestorationInput(
+    interrupt: () => void, events: readonly (keyof DocumentEventMap)[] = ['pointerdown', 'keydown', 'wheel', 'touchstart'],
+  ): () => void {
     const remove = () => {
       for (const event of events) this.document.removeEventListener(event, interrupt, true);
     };
@@ -2428,6 +2637,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.criteriaObserver?.disconnect();
     this.desktop.cleanup();
     this.railWide.cleanup();
+    this.hoverCapable.cleanup();
     this.lgDesktop.cleanup();
   }
 
@@ -2545,6 +2755,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   /** Save/restore sidebar scroll position on drawer open/close */
   onFilterDrawerChange(open: boolean): void {
+    // Side by side the drawer stays shut: what it still reports is its own closing, not the user's choice.
+    if (this.sideBySide()) return;
     // openedChange fires when an animation ends, so a close() followed quickly by
     // open() reports the stale close after the drawer is open again. Recording it
     // would make the sync effect close the drawer, whose pending open would then
@@ -3259,13 +3471,25 @@ export class GalleryComponent implements OnInit, OnDestroy {
       if (this.parked) return;
       measureListRow();
       const header = this.collectionHeader()?.nativeElement;
+      const row = this.panelRow()?.nativeElement;
       for (const entry of entries) {
         if (header && entry.target === header) {
           this.collectionBarHeight.set(entry.target.getBoundingClientRect().height);
+        } else if (row && entry.target === row) {
+          // A parked gallery measures 0: its panels keep the widths they come back with.
+          if (entry.contentRect.width > 0) this.panelRoom.set(Math.floor(entry.contentRect.width));
         } else this.containerWidth.set(Math.floor(entry.contentRect.width));
       }
       this.updateWindowPosition();
+      // Not in here: a change to the layout inside its own observer makes the browser report a resize loop.
+      const anchor = this.edgeAnchor;
+      if (anchor) requestAnimationFrame(() => this.holdEdgeAnchor(anchor));
     });
+    const row = this.panelRow()?.nativeElement;
+    if (row) {
+      this.panelRoom.set(row.clientWidth);
+      this.resizeObserver.observe(row);
+    }
 
     // Observe the sidenav-content area for width changes
     const content = document.querySelector('mat-sidenav-content');
@@ -3373,11 +3597,12 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *  the cursor moving, not going away. The selection action bar is where Clear
    *  lives, and `clearSelection` has to be able to hand focus back to the marked
    *  card afterwards, so the bar is excluded by name. The overlay container is
-   *  the photo context menu taking focus, which is not leaving either. A null relatedTarget --
+   *  the photo context menu taking focus, which is not leaving either, and the side panels and
+   *  their handles are where the held photo is read and filtered around. A null relatedTarget --
    *  focus dropped to the body, or out to the browser chrome -- does count. */
   protected onGridFocusOut(event: FocusEvent): void {
     const next = event.relatedTarget as HTMLElement | null;
-    if (next?.closest('[role="grid"], [data-photo-collection], [data-collection-header], [data-selection-bar], [data-details-rail], .cdk-overlay-container')) return;
+    if (next?.closest('[role="grid"], [data-photo-collection], [data-collection-header], [data-selection-bar], [data-details-rail], [data-side-panel], .cdk-overlay-container')) return;
     this.setCursor(-1);
   }
 
@@ -3464,6 +3689,13 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.escapeSelection();
     this.railOpen.set(false);
     this.focusAfterRail(index);
+  }
+
+  /** Escape on the handle of the details does what it does inside them (`onRailEscape`). The filters stay open on it,
+   *  as they do in the drawer, and let it through: an open list, menu or calendar of theirs closes on it, and hears it
+   *  only further up the page than this. */
+  protected onPanelEscape(panel: GalleryPanel, event: Event): void {
+    if (panel === 'details' && !event.defaultPrevented) this.onRailEscape(event);
   }
 
   /** Columns per row in grid mode (mirrors the CSS auto-fill column math). */

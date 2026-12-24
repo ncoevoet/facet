@@ -1307,6 +1307,15 @@ export interface I18nKeys {
       readonly click: "gallery.panel_activation.click";
       readonly both: "gallery.panel_activation.both";
     };
+    readonly panel_side: {
+      readonly filters: "gallery.panel_side.filters";
+      readonly details: "gallery.panel_side.details";
+      readonly left: "gallery.panel_side.left";
+      readonly right: "gallery.panel_side.right";
+      readonly tip: "gallery.panel_side.tip";
+      readonly resize_filters: "gallery.panel_side.resize_filters";
+      readonly resize_details: "gallery.panel_side.resize_details";
+    };
     readonly hide_blinks: "gallery.hide_blinks";
     readonly hide_bursts: "gallery.hide_bursts";
     readonly hide_duplicates: "gallery.hide_duplicates";
@@ -5808,6 +5817,13 @@ panel_activation{label
 hover
 click
 both}
+panel_side{filters
+details
+left
+right
+tip
+resize_filters
+resize_details}
 sequence_override{label
 all
 any

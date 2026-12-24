@@ -1266,6 +1266,15 @@
       "click": "Clic",
       "both": "Hover o clic"
     },
+    "panel_side": {
+      "filters": "Posición de los filtros",
+      "details": "Posición de los detalles de la foto",
+      "left": "A la izquierda",
+      "right": "A la derecha",
+      "tip": "El lado de la ventana en el que se abre este panel",
+      "resize_filters": "Cambiar el ancho del panel de filtros",
+      "resize_details": "Cambiar el ancho del panel de detalles de la foto"
+    },
     "hide_blinks": "Ocultar parpadeos",
     "hide_bursts": "Mejor de ráfaga",
     "hide_duplicates": "Ocultar duplicados",
@@ -1838,7 +1847,7 @@
       "card_buttons": "Elige qué botones muestra una tarjeta al pasar el ratón, y en qué orden",
       "tooltip_mode": "Cómo se abren los detalles de una foto: al pasar el ratón, al hacer clic, en el panel lateral o nunca",
       "tile_fit": "Recorta las miniaturas en cuadrado o muestra cada foto en su proporción original",
-      "reset_display": "Restablece el diseño, el tamaño de las miniaturas y los detalles de las fotos predeterminados. Los filtros, el orden y la selección no cambian."
+      "reset_display": "Restablece el diseño, el tamaño de las miniaturas, los detalles de las fotos y los paneles laterales predeterminados. Los filtros, el orden y la selección no cambian."
     },
     "file_state": {
       "trashed": "En la papelera",

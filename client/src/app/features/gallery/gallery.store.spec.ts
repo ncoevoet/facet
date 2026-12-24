@@ -192,7 +192,7 @@ describe('GalleryStore', () => {
   });
 
   describe('filter drawer restore', () => {
-    const restoreWith = (wide: boolean): boolean => {
+    const restoreWith = (wide: boolean): GalleryStore => {
       localStorage.setItem('facet_filter_drawer_open', 'true');
       vi.stubGlobal('matchMedia', (query: string) => ({ matches: wide, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
       TestBed.resetTestingModule();
@@ -206,13 +206,24 @@ describe('GalleryStore', () => {
         { provide: I18nService, useValue: { t: (k: string) => k } },
         { provide: AssistantChangesService, useValue: { batch$: assistantBatches.asObservable() } },
       ] });
-      const open = TestBed.inject(GalleryStore).filterDrawerOpen();
+      const restored = TestBed.inject(GalleryStore);
       vi.unstubAllGlobals();
-      return open;
+      return restored;
     };
 
-    it('reopens the saved drawer on a wide screen', () => expect(restoreWith(true)).toBe(true));
-    it('keeps it closed on a phone, where it would cover the whole grid', () => expect(restoreWith(false)).toBe(false));
+    it('reopens the saved drawer on a wide screen', () => expect(restoreWith(true).filterDrawerOpen()).toBe(true));
+    it('keeps it closed on a phone, where it would cover the whole grid', () => expect(restoreWith(false).filterDrawerOpen()).toBe(false));
+
+    it('keeps the side of each panel across a reload, on the right until chosen, and Reset display puts both back', async () => {
+      localStorage.removeItem('facet_gallery_details_side');
+      store.setPanelSide('filters', 'left');
+      const restored = restoreWith(true);
+      expect(restored.panelSides()).toEqual({ filters: 'left', details: 'right' });
+      restored.config.set(makeConfig());
+      await restored.resetDisplay();
+      expect(restored.panelSides()).toEqual({ filters: 'right', details: 'right' });
+      expect(restoreWith(true).panelSides()).toEqual({ filters: 'right', details: 'right' });
+    });
   });
 
   describe('nonmutating filter preview', () => {

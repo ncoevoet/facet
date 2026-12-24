@@ -1,5 +1,7 @@
 import type { AlbumTagCount } from './album-tag-groups.util';
 import { localSettings } from '../../shared/utils/local-settings';
+import type { PanelSide } from '../../shared/utils/panel-width';
+import type { GalleryPanel } from './panel-layout.util';
 import { DEFAULT_BREAKPOINT_PX } from '../../shared/utils/media-query';
 import { LogicalAssetApplied } from '../../shared/models/logical-asset-change';
 import { LogicalReviewAction, LogicalReviewService, LogicalReviewState, LogicalReviewWriteError } from '../../core/services/logical-review.service';
@@ -31,7 +33,7 @@ import {
   type GalleryFilters, type GalleryMode, type TooltipMode, type PanelActivation, type DisplayOptions,
   type ViewFilterParams,
   ALBUM_VIEW_KEYS, DEFAULT_FILTERS, DISPLAY_OPTION_KEYS,
-  GALLERY_MODE_KEY, DRAWER_STATE_KEY, CARD_WIDTH_KEY, GALLERY_SESSION_QUERY_KEY, LAST_SORT_KEY, RELEVANCE_SORT, parseGalleryMode,
+  GALLERY_MODE_KEY, DRAWER_STATE_KEY, PANEL_SIDE_KEYS, CARD_WIDTH_KEY, GALLERY_SESSION_QUERY_KEY, LAST_SORT_KEY, RELEVANCE_SORT, parseGalleryMode,
   loadDisplayOptionsFromStorage, saveDisplayOptionsToStorage,
   countActiveFilters, reviewStatusPatch, setScopePatch, inAlbum, applyQueryParams, applySavedAlbumFilters, buildSyncParams, buildApiParams,
   buildViewFilterParams, viewFilterParamsEqual, anyHideToggleActive,
@@ -73,6 +75,10 @@ export function chunkPhotoPaths(paths: string[]): string[][] {
     chunks.push(paths.slice(i, i + BATCH_PATHS_PER_REQUEST));
   }
   return chunks;
+}
+
+function storedPanelSide(panel: GalleryPanel): PanelSide {
+  return localSettings.getItem(PANEL_SIDE_KEYS[panel]) === 'left' ? 'left' : 'right';
 }
 
 function readStackCollapse(): boolean {
@@ -639,6 +645,10 @@ export class GalleryStore {
     localSettings.getItem(DRAWER_STATE_KEY) === 'true'
     && (typeof window.matchMedia !== 'function' || window.matchMedia(`(min-width: ${DEFAULT_BREAKPOINT_PX}px)`).matches),
   );
+  /** The side of the window the filters and the photo details sit on, where the window has room for both. */
+  readonly panelSides = signal<Record<GalleryPanel, PanelSide>>({
+    filters: storedPanelSide('filters'), details: storedPanelSide('details'),
+  });
   readonly slideshowActive = signal(false);
   readonly cardWidth = signal(parseInt(localSettings.getItem(CARD_WIDTH_KEY) ?? '', 10) || 0);
   /** The width thumbnails are requested for. While the size slider moves it stays put: each new size is a new request for every card. */
@@ -2113,6 +2123,11 @@ export class GalleryStore {
     localSettings.setItem(DRAWER_STATE_KEY, String(open));
   }
 
+  setPanelSide(panel: GalleryPanel, side: PanelSide): void {
+    this.panelSides.update(sides => ({ ...sides, [panel]: side }));
+    localSettings.setItem(PANEL_SIDE_KEYS[panel], side);
+  }
+
   /** The size slider on the move: the cards follow; those on screen keep their thumbnails until it rests. */
   previewCardWidth(px: number): void { this.cardWidth.set(px); }
 
@@ -2143,6 +2158,8 @@ export class GalleryStore {
     const config = this.config();
     this.setGalleryMode(config?.defaults.gallery_mode ?? 'grid');
     this.resetCardWidth();
+    this.setPanelSide('filters', 'right');
+    this.setPanelSide('details', 'right');
     await this.updateFilters({
       hide_details: config?.defaults.hide_details ?? true,
       tooltip_mode: config?.defaults.tooltip_mode ?? 'panel',
