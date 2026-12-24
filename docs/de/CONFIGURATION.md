@@ -276,7 +276,7 @@ Fügen Sie einen Schlüssel unter `scoring_contexts` hinzu, und er funktioniert 
 }
 ```
 
-Hat `label_key` keine Übersetzung, zeigt die Auswahl den **`name`** des Kontexts (z. B. `dance_comp`). Fügen Sie den Schlüssel allen sechs `i18n/translations/*.json`-Paketen hinzu, um eine lokalisierte Bezeichnung zu erhalten.
+Hat `label_key` keine Übersetzung, zeigt die Auswahl den **`name`** des Kontexts (z. B. `dance_comp`). Fügen Sie den Schlüssel jedem `i18n/translations/*.json`-Paket hinzu, um eine lokalisierte Bezeichnung zu erhalten.
 
 ### Einen Kontext bearbeiten
 

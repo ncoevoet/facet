@@ -9,6 +9,7 @@ import pytest
 import licensing
 from api.database import get_db
 from api.types import DATA_GATED_SORT_COLS, VALID_SORT_COLS, reset_data_gate_cache
+from i18n import SUPPORTED_LANGUAGES
 
 # Reads client, i18n or docs files: runs on every pull request (see ci.yml).
 pytestmark = pytest.mark.cross_file
@@ -117,7 +118,7 @@ def test_sort_hidden_while_no_photo_has_a_score(spec, anonymous_client):
         reset_data_gate_cache()
 
 
-@pytest.mark.parametrize("lang", ["en", "fr", "de", "it", "es", "pt", "zh"])
+@pytest.mark.parametrize("lang", SUPPORTED_LANGUAGES)
 def test_metric_label_is_translated(spec, lang, anonymous_client):
     response = anonymous_client.get(f"/api/i18n/{lang}")
     assert response.status_code == 200

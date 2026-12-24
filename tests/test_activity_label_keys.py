@@ -9,12 +9,12 @@ from api.agent.internal_client import InternalClient
 from api.agent.server import MCPServer, _preserve_root_logging, register_all_tools
 from api.agent.bridge import TabRegistry
 from api.agent.ui_tools import UI_TOOLS
+from i18n import SUPPORTED_LANGUAGES
 
 # Reads client, i18n or docs files: runs on every pull request (see ci.yml).
 pytestmark = pytest.mark.cross_file
 
 TRANSLATIONS = Path(__file__).resolve().parent.parent / "i18n" / "translations"
-LANGS = ("en", "fr", "de", "it", "es", "pt", "zh")
 
 
 def _bundle(lang):
@@ -46,13 +46,13 @@ def test_every_non_read_ui_tool_has_a_label_in_english():
     assert [t.name for t in UI_TOOLS if not t.name.startswith("ui_get_") and t.name not in ui] == []
 
 
-@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("lang", SUPPORTED_LANGUAGES)
 def test_no_ui_label_reuses_the_show_photos_button_text(lang):
     bundle = _bundle(lang)
     assert [k for k, v in bundle.get("ui", {}).items() if v == bundle["show_photos"]] == []
 
 
-@pytest.mark.parametrize("lang", LANGS)
+@pytest.mark.parametrize("lang", SUPPORTED_LANGUAGES)
 def test_every_bundle_has_the_same_label_keys_as_english(lang):
     en, other = _bundle("en"), _bundle(lang)
     assert set(other.get("tools", {})) == set(en["tools"])

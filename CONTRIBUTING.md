@@ -42,7 +42,7 @@ they collect the project rules and the feedback that comes up most in review.
 | `faces/` | Face detection, HDBSCAN clustering, merge analysis |
 | `db/` | SQLite schema, connection pool, stats cache, maintenance utilities |
 | `utils/` | Image loading, burst detection, duplicate detection, embedding helpers |
-| `i18n/` | Translations for 7 languages (`en`, `fr`, `de`, `es`, `it`, `pt`, `zh`) |
+| `i18n/` | Translations for 9 languages (`en`, `fr`, `de`, `es`, `it`, `pt`, `zh`, `ja`, `ko`) |
 | `client/` | Angular 22 SPA with standalone components and signal-based state |
 
 Other entry points: `viewer.py` (FastAPI server), `database.py` (schema migrations, stats, optimization).
@@ -51,7 +51,7 @@ Other entry points: `viewer.py` (FastAPI server), `database.py` (schema migratio
 
 - **New scoring metric** — follow [`.claude/patterns/new-metric-checklist.md`](.claude/patterns/new-metric-checklist.md) (schema, scorer, config, model pass, API filter, client, i18n).
 - **New API endpoint** — add a router in `api/routers/` (e.g. `albums.py`), register it in `api/__init__.py`, define models in `api/types.py` or `api/models/`, then run `cd client && npm run gen:api` and commit the regenerated `schema.d.ts`.
-- **New or renamed UI strings** — update all 7 files in `i18n/translations/`, then `cd client && npm run gen:i18n`. See [`.claude/patterns/i18n-sync.md`](.claude/patterns/i18n-sync.md).
+- **New or renamed UI strings** — update all 9 files in `i18n/translations/`, then `cd client && npm run gen:i18n`. See [`.claude/patterns/i18n-sync.md`](.claude/patterns/i18n-sync.md).
 
 ## Code Style
 
@@ -72,7 +72,7 @@ Other entry points: `viewer.py` (FastAPI server), `database.py` (schema migratio
 ### i18n
 
 - Keys use the full dot-path from the JSON root: `ui.buttons.remove`, not `buttons.remove`.
-- Every key exists in all 7 language files.
+- Every key exists in all 9 language files.
 
 ## Tests
 

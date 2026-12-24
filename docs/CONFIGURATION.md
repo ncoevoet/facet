@@ -278,7 +278,7 @@ Add a key under `scoring_contexts` and it works like a shipped preset: you can a
 }
 ```
 
-If `label_key` has no translation, the picker shows the context's **`name`** (e.g. `dance_comp`). Add the key to all six `i18n/translations/*.json` bundles for a localized label.
+If `label_key` has no translation, the picker shows the context's **`name`** (e.g. `dance_comp`). Add the key to every `i18n/translations/*.json` bundle for a localized label.
 
 ### Editing a context
 

@@ -277,7 +277,7 @@ Ajoutez une clé sous `scoring_contexts` et elle fonctionne comme un préréglag
 }
 ```
 
-Si `label_key` n'a pas de traduction, le sélecteur affiche le **`name`** du contexte (par ex. `dance_comp`). Ajoutez la clé aux six bundles `i18n/translations/*.json` pour obtenir un libellé localisé.
+Si `label_key` n'a pas de traduction, le sélecteur affiche le **`name`** du contexte (par ex. `dance_comp`). Ajoutez la clé à tous les bundles `i18n/translations/*.json` pour obtenir un libellé localisé.
 
 ### Modifier un contexte
 

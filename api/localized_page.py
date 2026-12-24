@@ -1,5 +1,6 @@
 """A small page the viewer writes itself, for a browser that cannot be given the gallery."""
 
+import re
 from html import escape
 
 from starlette.responses import HTMLResponse
@@ -10,7 +11,8 @@ from i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 
 def preferred_language(accept_language: str) -> str:
     for part in accept_language.split(','):
-        code = part.split(';')[0].strip()[:2].lower()
+        # The whole language subtag: "kok" (Konkani) is not "ko".
+        code = re.split('[-_]', part.split(';')[0].strip())[0].lower()
         if code in SUPPORTED_LANGUAGES:
             return code
     return DEFAULT_LANGUAGE
