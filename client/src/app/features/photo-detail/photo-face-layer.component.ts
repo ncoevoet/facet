@@ -38,7 +38,7 @@ export const FACE_CLICK_SLOP_PX = 5;
 /**
  * How long a still click waits before opening the face menu. The menu's backdrop
  * would swallow the second click of a double-click, so the open waits long enough
- * for a double-click (the zoom reset) to cancel it.
+ * for a double-click (which zooms or fits the photo) to cancel it.
  */
 export const FACE_MENU_DELAY_MS = 250;
 
@@ -63,7 +63,7 @@ interface FacePress {
  * server, which drops any whose stored dimensions cannot be trusted.
  *
  * Each face is a focusable button (Enter or Space opens its menu). Pointer
- * presses bubble to the zoom directive, so panning and the double-click reset
+ * presses bubble to the zoom directive, so panning and the double-click zoom
  * work when started on a face; only a click that stayed within
  * ``FACE_CLICK_SLOP_PX`` opens the menu. A finger cannot hover, so on touch a
  * tap opens the menu only when the box is visible (``always`` mode or a focused person).
@@ -81,7 +81,7 @@ interface FacePress {
         preserveAspectRatio="xMidYMid meet"
         [style.transform]="transform()">
         @for (f of faces(); track f.id) {
-          <!-- Pointer gestures are left to bubble, so a pan or a double-click reset
+          <!-- Pointer gestures are left to bubble, so a pan or a double-click zoom
                started on a face still reaches the zoom directive; only a click that
                did not move opens the menu. -->
           <g
@@ -270,7 +270,7 @@ export class PhotoFaceLayerComponent {
     }
     event.stopPropagation();
     this.cancelPendingOpen();
-    // The second click of a double-click: leave it to the zoom reset.
+    // The second click of a double-click: leave it to the zoom.
     if (event.detail > 1) return;
     const { clientX, clientY } = event;
     this.pendingOpen = setTimeout(() => {
@@ -279,7 +279,7 @@ export class PhotoFaceLayerComponent {
     }, FACE_MENU_DELAY_MS);
   }
 
-  /** Drop a still click's menu open that has not fired yet. Not stopped: the zoom directive resets on dblclick. */
+  /** Drop a still click's menu open that has not fired yet. Not stopped: the zoom directive acts on dblclick. */
   cancelPendingOpen(): void {
     if (this.pendingOpen !== null) clearTimeout(this.pendingOpen);
     this.pendingOpen = null;

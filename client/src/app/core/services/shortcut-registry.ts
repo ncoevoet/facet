@@ -37,6 +37,11 @@ export function shortcutAction(id: ShortcutActionId): ShortcutAction {
   return SHORTCUT_REGISTRY.find(a => a.id === id)!;
 }
 
+/** Z zooms the photo page to actual pixels, unless the user gave Z to an action of that page. */
+export function photoZoomKeyFree(map: Record<ShortcutActionId, string>): boolean {
+  return !SHORTCUT_REGISTRY.some(a => (a.scopes as readonly ShortcutScope[]).includes('photo') && map[a.id] === 'z');
+}
+
 /** Whether two actions are ever live on the same page, so must not share a
  *  key. Every action today is live on the gallery, so all seven conflict;
  *  a photo-only or darkroom-only action added later need not. */

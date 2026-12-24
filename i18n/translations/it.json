@@ -3424,6 +3424,7 @@
     "load_failed": "Impossibile caricare le foto della mappa. Sposta o ingrandisci per riprovare."
   },
   "photo_detail": {
+    "actual_pixels": "Ingrandisci ai pixel reali (1:1)",
     "file_shown": "File mostrato",
     "retry_face_boxes": "Riprova a caricare i riquadri dei volti",
     "retry_object_boxes": "Riprova a caricare i riquadri degli oggetti",
@@ -3866,6 +3867,7 @@
     "key_reserved": "Questo tasto è riservato",
     "stack": "Impila le foto selezionate (solo modifica)",
     "quick_stack": "Impila rapidamente la selezione (le pile esistenti aprono l’editor)",
+    "actual_pixels": "Ingrandisci ai pixel reali o torna ad Adatta",
     "undo": "Annulla (mentre è visibile la barra Annulla)",
     "unassigned": "Non assegnato",
     "stack_hint": "Impila foto ({key})",

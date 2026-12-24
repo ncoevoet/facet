@@ -3424,6 +3424,7 @@
     "load_failed": "Não foi possível carregar as fotos do mapa. Mova ou amplie para tentar de novo."
   },
   "photo_detail": {
+    "actual_pixels": "Ampliar para píxeis reais (1:1)",
     "file_shown": "Ficheiro apresentado",
     "retry_face_boxes": "Voltar a carregar as caixas dos rostos",
     "retry_object_boxes": "Voltar a carregar as caixas dos objetos",
@@ -3866,6 +3867,7 @@
     "key_reserved": "Essa tecla é reservada",
     "stack": "Empilhar fotos selecionadas (apenas edição)",
     "quick_stack": "Empilhar rapidamente a seleção (pilhas existentes abrem o editor)",
+    "actual_pixels": "Ampliar para píxeis reais ou voltar a Ajustar",
     "undo": "Desfazer (enquanto a barra Desfazer estiver visível)",
     "unassigned": "Não atribuído",
     "stack_hint": "Empilhar fotos ({key})",

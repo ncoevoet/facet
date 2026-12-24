@@ -3424,6 +3424,7 @@
     "load_failed": "Kartenfotos konnten nicht geladen werden. Schwenken oder zoomen zum Wiederholen."
   },
   "photo_detail": {
+    "actual_pixels": "Auf tatsächliche Pixel zoomen (1:1)",
     "file_shown": "Angezeigte Datei",
     "retry_face_boxes": "Gesichtsrahmen erneut laden",
     "retry_object_boxes": "Objektrahmen erneut laden",
@@ -3866,6 +3867,7 @@
     "key_reserved": "Diese Taste ist reserviert",
     "stack": "Ausgewählte Fotos stapeln (nur mit Bearbeitungsrechten)",
     "quick_stack": "Auswahl schnell stapeln (vorhandene Stapel öffnen den Editor)",
+    "actual_pixels": "Auf tatsächliche Pixel zoomen oder zurück zum Einpassen",
     "undo": "Rückgängig (solange die Rückgängig-Leiste angezeigt wird)",
     "unassigned": "Nicht zugewiesen",
     "stack_hint": "Fotos stapeln ({key})",

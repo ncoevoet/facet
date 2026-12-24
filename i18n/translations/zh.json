@@ -3424,6 +3424,7 @@
     "load_failed": "地图照片加载失败。平移或缩放即可重试。"
   },
   "photo_detail": {
+    "actual_pixels": "缩放到实际像素 (1:1)",
     "file_shown": "显示的文件",
     "retry_face_boxes": "重试加载人脸框",
     "retry_object_boxes": "重试加载物体框",
@@ -3866,6 +3867,7 @@
     "key_reserved": "该按键为保留按键",
     "stack": "堆叠所选照片（仅限编辑权限）",
     "quick_stack": "快速堆叠所选照片（已有堆叠成员将打开编辑器）",
+    "actual_pixels": "缩放到实际像素，或恢复适应窗格",
     "undo": "撤销（撤销提示条显示期间）",
     "unassigned": "未分配",
     "stack_hint": "堆叠照片（{key}）",

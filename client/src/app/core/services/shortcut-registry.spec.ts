@@ -1,3 +1,4 @@
+import { I18N } from '../i18n/keys';
 import { SHORTCUT_REGISTRY, shareScope, UNDO_SHORTCUT_ROW } from './shortcut-registry';
 import { assignableKey, DEFAULT_KEYMAP } from './keyboard-mapping.service';
 import { galleryShortcutSection, photoShortcutSection } from '../../features/gallery/gallery-shortcuts';
@@ -42,6 +43,13 @@ describe('SHORTCUT_REGISTRY', () => {
     const byLabel = (id: string) => rows.find(r => r.labelKey === SHORTCUT_REGISTRY.find(a => a.id === id)!.labelKey)!;
     expect(byLabel('reject').keys).toEqual(['0', 'R']);
     expect(byLabel('stack').keys).toEqual([]);
+  });
+
+  it('lists Z for actual pixels on the photo page, unless the user mapped Z to one of its actions', () => {
+    const zoomRow = (map: typeof DEFAULT_KEYMAP) => photoShortcutSection(map).rows.find(row => row.labelKey === I18N.shortcuts.actual_pixels);
+    expect(zoomRow(DEFAULT_KEYMAP)?.keys).toEqual(['Z']);
+    expect(zoomRow({ ...DEFAULT_KEYMAP, stack: 'z' })?.keys).toEqual(['Z']);
+    expect(zoomRow({ ...DEFAULT_KEYMAP, keep: 'z' })).toBeUndefined();
   });
 
   it('lists Ctrl/Cmd+Z on every page that offers a snackbar Undo', () => {

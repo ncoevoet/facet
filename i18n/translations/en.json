@@ -3449,6 +3449,7 @@
     "load_failed": "Could not load the map photos. Pan or zoom to retry."
   },
   "photo_detail": {
+    "actual_pixels": "Zoom to actual pixels (1:1)",
     "file_shown": "File shown",
     "retry_face_boxes": "Retry loading face boxes",
     "retry_object_boxes": "Retry loading object boxes",
@@ -3891,6 +3892,7 @@
     "key_reserved": "That key is reserved",
     "stack": "Stack selected photos (editing only)",
     "quick_stack": "Quick stack selection (existing stack members open the editor)",
+    "actual_pixels": "Zoom to actual pixels, or back to Fit",
     "undo": "Undo (while the Undo bar is showing)",
     "unassigned": "Unassigned",
     "stack_hint": "Stack photos ({key})",

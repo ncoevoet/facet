@@ -3424,6 +3424,7 @@
     "load_failed": "Impossible de charger les photos de la carte. Déplacez ou zoomez pour réessayer."
   },
   "photo_detail": {
+    "actual_pixels": "Zoomer aux pixels réels (1:1)",
     "file_shown": "Fichier affiché",
     "retry_face_boxes": "Réessayer de charger les cadres de visages",
     "retry_object_boxes": "Réessayer de charger les cadres d’objets",
@@ -3866,6 +3867,7 @@
     "key_reserved": "Cette touche est réservée",
     "stack": "Empiler les photos sélectionnées (édition uniquement)",
     "quick_stack": "Empiler rapidement la sélection (les piles existantes ouvrent l’éditeur)",
+    "actual_pixels": "Zoomer aux pixels réels, ou revenir à la vue ajustée",
     "undo": "Annuler (tant que la barre Annuler est affichée)",
     "unassigned": "Non attribué",
     "stack_hint": "Empiler les photos ({key})",
