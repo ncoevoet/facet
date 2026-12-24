@@ -1205,12 +1205,85 @@ describe('GalleryStore', () => {
       expect(synced()).not.toHaveProperty('camera');
     });
 
+    it('switches off the option it excludes, also in what the browser keeps', async () => {
+      localStorage.setItem('facet_display_options', JSON.stringify({ favorites_only: true, hide_rejected: false }));
+      store.filters.update(f => ({ ...f, favorites_only: true, hide_rejected: false }));
+      await store.updateFilter('hide_rejected', true);
+      expect(store.filters()).toMatchObject({ favorites_only: false, hide_rejected: true });
+      expect(stored()).toEqual({ favorites_only: false, hide_rejected: true });
+    });
+
+    it('is told to the page for as long as it lasts', () => {
+      expect(store.filtersHeld()).toBe(true);
+      store.releaseFilterChanges();
+      expect(store.filtersHeld()).toBe(false);
+    });
+
+    it('is one change of the address and no read of its own, however many there were', async () => {
+      for (const search of ['b', 'be', 'bea', 'beac', 'beach']) await store.updateFilter('semanticQuery', search);
+      await store.updateFilters({ tag: 'night' });
+      await store.loadConfig();
+      apiGet.mockClear();
+      expect(store.releaseFilterChanges(), 'asks its caller for the listing').toBe(true);
+      expect(apiGet).not.toHaveBeenCalled();
+      expect(routerNavigate).toHaveBeenCalledOnce();
+      expect(synced()).toMatchObject({ path_prefix: '/photos/2024', semanticQuery: 'beach', tag: 'night' });
+
+      await store.loadPhotos();
+      expect(apiGet.mock.calls.filter(([path]) => path === '/photos')).toHaveLength(1);
+    });
+
+    it('asks for no other listing when it only changes how the photos are shown', async () => {
+      await store.updateFilter('tooltip_mode', 'off');
+      await store.loadConfig();
+      expect(store.releaseFilterChanges()).toBe(false);
+      expect(synced()).toMatchObject({ tooltip_mode: 'off' });
+    });
+
     it('is dropped with the visit, and nothing is held back after it', async () => {
       await store.updateFilter('tag', 'night');
       visit = false;
       await store.updateFilter('tooltip_mode', 'off');
       expect(routerNavigate).toHaveBeenCalledOnce();
       store.releaseFilterChanges();
+      expect(routerNavigate).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('the address, while the router is on its way to another page', () => {
+    const heading = (url: string) => Object.assign(TestBed.inject(Router), {
+      currentNavigation: () => ({ extractedUrl: url }), serializeUrl: (target: unknown) => target,
+    });
+    const remembered = () => JSON.parse(sessionStorage.getItem('facet_gallery_session_query') ?? '{}');
+
+    beforeEach(async () => {
+      sessionStorage.clear();
+      apiGet.mockImplementation((path: string) => of(path === '/config' ? makeConfig() : makePhotosResponse()));
+    });
+
+    it('is left alone by a filter change held back until now, which the next visit still finds', async () => {
+      store.holdFilterChanges(() => true);
+      await store.updateFilter('semanticQuery', 'beach');
+      await store.loadConfig();
+      heading('/stats');
+      store.releaseFilterChanges();
+      expect(routerNavigate).not.toHaveBeenCalled();
+      expect(store.filters().semanticQuery).toBe('beach');
+      expect(remembered()).toMatchObject({ semanticQuery: 'beach' });
+    });
+
+    it('is left alone by the filters of the last visit', async () => {
+      await store.loadConfig();
+      heading('/stats');
+      store.applySessionQuery({ tag: 'night' });
+      expect(routerNavigate).not.toHaveBeenCalled();
+      expect(store.filters().tag).toBe('night');
+    });
+
+    it('is written while the gallery itself is still opening', async () => {
+      await store.loadConfig();
+      heading('/?tag=other');
+      store.applySessionQuery({ tag: 'night' });
       expect(routerNavigate).toHaveBeenCalledOnce();
     });
   });

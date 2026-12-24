@@ -108,16 +108,23 @@ export class HistoryUndoService {
       if (direction === 'undo') this.undo.passEntry(step.id);
       // A change made meanwhile was held back until now: a view read again before it is saved would show the old value.
       // One that is not answered in time must not keep the outcome of this undo from the user.
-      await inTime(this.undo.saved());
+      const saved = this.undo.saved();
+      const answered = await inTime(saved) !== null;
       if (!current()) return false;
-      void this.store.refreshPaths(null);
-      this.announce(step.paths);
+      this.refreshViews(step.paths);
+      // The views just read the values from before that change, so they read again once it is answered.
+      if (!answered) void saved.then(() => { if (current() && !this.destroyRef.destroyed) this.refreshViews(step.paths); });
       this.say(this.restoredText(direction, step), step.unavailable || step.stays_reviewed ? 7000 : 3000);
       return true;
     } catch (failure) {
       if (current()) this.explain(direction, failure, current);
       return false;
     }
+  }
+
+  private refreshViews(paths: string[]): void {
+    void this.store.refreshPaths(null);
+    this.announce(paths);
   }
 
   /** Tells the open views which photos a restore from the history changed. */

@@ -454,6 +454,48 @@ describe('HistoryUndoService', () => {
   });
 
   it.each([
+    ['is saved after all', 'saved', () => { /* nothing else happens */ }, 2],
+    ['fails after all', 'refused', () => { /* nothing else happens */ }, 2],
+    ['is saved after another account signed in', 'saved', () => { identity.set('2|bob'); }, 1],
+    ['is saved after edition mode ended', 'saved', () => { isEdition.set(false); }, 1],
+    ['is saved after the app closed', 'saved', () => { TestBed.resetTestingModule(); }, 1],
+  ] as const)('reads the views again without a second message when a change that kept the undo waiting %s', async (_name, answer, meanwhile, refreshes) => {
+    vi.useFakeTimers();
+    try {
+      const paths: string[][] = [];
+      service.reverted$.subscribe(p => paths.push(p));
+      press({ ctrlKey: true });
+      await vi.advanceTimersByTimeAsync(0);
+      const saving = new Subject<void>();
+      undo.track(firstValueFrom(saving)).catch(() => undefined);
+      expectStep('undo').flush(restored(2));
+      await vi.advanceTimersByTimeAsync(HISTORY_STEP_TIMEOUT_MS);
+      expect(store.refreshPaths).toHaveBeenCalledTimes(1);
+      meanwhile();
+      if (answer === 'saved') saving.next();
+      else saving.error(new Error('refused'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.refreshPaths.mock.calls).toEqual(Array(refreshes).fill([null]));
+      expect(store.notifyOrganizationRestored).toHaveBeenCalledTimes(refreshes);
+      expect(paths).toEqual(Array(refreshes).fill(['/p/2.jpg']));
+      expect(messages).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reads the views only once when the change made meanwhile is saved in time', async () => {
+    press({ ctrlKey: true });
+    await settle();
+    const saving = new Subject<void>();
+    void undo.track(firstValueFrom(saving));
+    expectStep('undo').flush(restored(2));
+    await settle();
+    expect(store.refreshPaths).not.toHaveBeenCalled();
+    saving.next();
+    await settle();
+    expect(store.refreshPaths).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it.each([
     ['a culling countdown', (takeBack: () => void) => { undo.offer(takeBack); }],
     ['an Undo bar', (takeBack: () => void) => { undo.register({ labelKey: 'hidden', undo: () => Promise.resolve(takeBack()) }); }],
     ['an action saved when its Undo bar closes', (takeBack: () => void) => {

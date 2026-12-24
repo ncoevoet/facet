@@ -251,7 +251,7 @@ describe('GalleryComponent', () => {
       temporaryReviewQueue: signal(false),
       initializing: signal(false),
       galleryMounts: signal(0),
-      holdFilterChanges: vi.fn(), releaseFilterChanges: vi.fn(),
+      holdFilterChanges: vi.fn(), releaseFilterChanges: vi.fn(), filtersHeld: signal(false),
       galleryMode: signal('mosaic'),
       setGalleryMode: vi.fn((mode: string) => mockStore.galleryMode.set(mode)),
       cardWidth: signal(300),
@@ -2149,6 +2149,15 @@ describe('GalleryComponent', () => {
       await init;
 
       expect(order.slice(0, 5)).toEqual(['hold', 'config', 'album', 'release', 'photos']);
+    });
+
+    it('lists the photos for the changes held back when the visit could not read its own filters', async () => {
+      mockStore.loadConfig.mockResolvedValue(false);
+      await component.ngOnInit();
+      expect(mockStore.loadPhotos).not.toHaveBeenCalled();
+      mockStore.releaseFilterChanges.mockReturnValue(true);
+      await component.ngOnInit();
+      expect(mockStore.loadPhotos).toHaveBeenCalledOnce();
     });
 
     it('should call loadConfig before loadFilterOptions and loadTypeCounts', async () => {

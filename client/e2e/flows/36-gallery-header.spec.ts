@@ -147,3 +147,33 @@ test('a Display choice made before the photos arrive keeps the filters of the ad
     await expect(page.getByRole('button', { name: /^Tooltip/ })).toContainText('Off');
   });
 });
+
+test.describe('leaving before the photos arrive', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('a search typed just before is made without calling the page back', async ({ page }) => {
+    const hold = async (url: string | RegExp) => {
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      await page.route(url, async (route) => { await held; await route.continue(); });
+      return release;
+    };
+    const answerConfig = await hold('**/api/config');
+    await page.goto(folderUrl('filter'));
+    await page.getByRole('searchbox', { name: /^Search/ }).fill('0403');
+    await page.keyboard.press('Enter');
+
+    // The gallery learns its filters, and makes the search, while the code of the next page is still on its way.
+    const answerPage = await hold(/chunk-[^/]*\.js/);
+    await page.locator('[data-destination-tabs]').getByRole('link', { name: 'Statistics' }).click();
+    const listing = page.waitForRequest(/\/api\/photos\?.*search=0403/);
+    answerConfig();
+    await listing;
+    answerPage();
+    await expect(page).toHaveURL(/\/stats/);
+
+    await page.locator('[data-destination-tabs] a[href="/"]').click();
+    await expect(page.getByRole('gridcell')).toHaveCount(1);
+    await expect(page.getByRole('searchbox', { name: /^Search/ })).toHaveValue('0403');
+  });
+});

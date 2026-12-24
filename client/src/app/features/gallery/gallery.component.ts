@@ -2292,7 +2292,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
       this.resumeInitialization = null;
       if (mount === this.store.galleryMounts()) {
         this.store.initializing.set(false);
-        this.store.releaseFilterChanges();
+        if (this.store.releaseFilterChanges()) void this.store.loadPhotos(current);
       }
     }
   }

@@ -545,28 +545,40 @@ export class GalleryStore {
   readonly temporaryReviewQueue = this.transientReviewStatus.asReadonly();
 
   /** The filter changes made while a visit still reads its own filters, for as long as that visit is `current`. */
-  private filterHold: { current: () => boolean; changes: (() => unknown)[] } | null = null;
+  private readonly filterHold = signal<{ current: () => boolean; changes: (() => unknown)[] } | null>(null);
+  /** Whether `filters` still holds those of another view, because the visit has not read its own yet. */
+  readonly filtersHeld = computed(() => !!this.filterHold()?.current());
+  /** Set while the changes held back are made: they share one address write, and `list` tells that they ask for a listing. */
+  private release: { list: boolean } | null = null;
 
   /** A visit starts. Until `releaseFilterChanges`, `filters` still holds those of another view: a change written to
    *  the address now would replace the filters it carries. */
   holdFilterChanges(current: () => boolean): void {
-    this.filterHold = { current, changes: [] };
+    this.filterHold.set({ current, changes: [] });
   }
 
-  /** The visit's own filters are known: make the changes held back, on top of them. A visit that ended drops them. */
-  releaseFilterChanges(): void {
-    const hold = this.filterHold;
-    this.filterHold = null;
-    if (hold?.current()) for (const change of hold.changes) void change();
+  /** The visit's own filters are known: make the changes held back, on top of them. A visit that ended drops them.
+   *  True when they ask for a listing, which the caller reads: once, however many changes there were. */
+  releaseFilterChanges(): boolean {
+    const hold = this.filterHold();
+    this.filterHold.set(null);
+    if (!hold?.changes.length || !hold.current()) return false;
+    const release = this.release = { list: false };
+    for (const change of hold.changes) void change();
+    this.release = null;
+    this.syncUrl();
+    return release.list;
   }
 
-  /** Keep `change` for later when the visit's filters are not known yet. Its `updates` show at once, and the
-   *  display options among them are saved at once, so leaving the page does not lose them. */
+  /** Keep `change` for later when the visit's filters are not known yet. Its `updates`, with what they switch off,
+   *  show at once, and the display options among them are saved at once, so leaving the page does not lose them. */
   private holdBack(change: () => unknown, updates: Partial<GalleryFilters> = {}, persist = true): boolean {
-    if (!this.filterHold?.current()) return false;
-    this.filterHold.changes.push(change);
-    this.filters.update(current => ({ ...current, ...updates }));
-    if (persist) saveDisplayOptionsToStorage({ ...loadDisplayOptionsFromStorage(), ...updates });
+    const hold = this.filterHold();
+    if (!hold?.current()) return false;
+    hold.changes.push(change);
+    const shown = this.normalizedFilterPatch(updates, this.filters());
+    this.filters.update(current => ({ ...current, ...shown }));
+    if (persist) saveDisplayOptionsToStorage({ ...loadDisplayOptionsFromStorage(), ...shown });
     return true;
   }
 
@@ -1381,6 +1393,7 @@ export class GalleryStore {
   /** Load photos based on current filters (replaces list) */
   async loadPhotos(acceptResult: () => boolean = () => true, { retainRows = false }: { retainRows?: boolean } = {}): Promise<void> {
     if (this.destroyRef.destroyed) return;
+    if (this.release) { this.release.list = true; return; }
     this.cancelRangeLoad();
     this.syncReadOwner();
     this.listingReadsActive = true;
@@ -3131,11 +3144,19 @@ export class GalleryStore {
 
   /** Sync current filters to URL query params */
   private syncUrl(): void {
+    if (this.release) return;
     this.saveSessionQuery();
+    if (this.leavingPage()) return;
     this.router.navigate([], {
       queryParams: this.galleryQueryParams(),
       replaceUrl: true,
     });
+  }
+
+  /** The router is on its way to another page: writing the address now would cancel that. */
+  private leavingPage(): boolean {
+    const target = this.router.currentNavigation?.()?.extractedUrl;
+    return !!target && pathOf(this.router.serializeUrl(target)) !== pathOf(this.router.url);
   }
 
   /**
