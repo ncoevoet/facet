@@ -665,6 +665,7 @@ def seed_people(seed_photos_prefix):
     test created is deleted on teardown, before the photos.
     """
     conn = sqlite3.connect(_TEST_DB_FILE.name)
+    conn.execute('PRAGMA foreign_keys = ON')  # deleting a face takes the feedback about it with it
     seeder = _PeopleSeeder(conn, seed_photos_prefix)
     try:
         yield seeder
