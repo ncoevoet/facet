@@ -147,8 +147,8 @@ def related_files(conn, path, user_id):
         if kind == 'xmp_basename':
             result['basename_sidecar_unverified'] = True
     result['multiple_raw_candidates'] = len(raw_paths) > 1
-    # /image always loads the indexed photo. Only RAW download/development
-    # consults the existing companion resolver; do not invent a primary switch.
+    # /image loads the indexed photo unless variant=raw asks for this RAW. Only that,
+    # RAW download and development consult the existing companion resolver; do not invent a primary switch.
     if photo.suffix.lower() in RAW_EXTENSIONS:
         primary['raw_download'] = True
     elif not links:

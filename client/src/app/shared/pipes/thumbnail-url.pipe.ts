@@ -82,10 +82,12 @@ export class ThumbnailSrcsetPipe implements PipeTransform {
   }
 }
 
-export function imageUrl(path: string, fallbackThumbnail = false, revision?: string | null, scope?: SharedAlbumMediaScope | null): string {
+/** `raw` asks for the RAW beside a photo of another format instead of the photo itself; a shared album has no such view. */
+export function imageUrl(path: string, fallbackThumbnail = false, revision?: string | null, scope?: SharedAlbumMediaScope | null, raw = false): string {
   if (scope) return sharedAlbumMediaUrl(scope, 'image', path, undefined, revision);
   const params = new URLSearchParams({ path });
   if (fallbackThumbnail) params.set('fallback', 'thumbnail');
+  if (raw) params.set('variant', 'raw');
   if (revision) params.set('preview', revision);
   return `/image?${privateImageQuery(params)}`;
 }

@@ -3424,6 +3424,7 @@
     "load_failed": "地图照片加载失败。平移或缩放即可重试。"
   },
   "photo_detail": {
+    "file_shown": "显示的文件",
     "retry_face_boxes": "重试加载人脸框",
     "retry_object_boxes": "重试加载物体框",
     "copy_image": "复制图像",

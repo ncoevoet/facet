@@ -336,14 +336,15 @@ function inDetectedSet(photo: Photo): boolean {
         }
         <!-- Image panel -->
         <div class="relative flex min-h-40 max-h-[62dvh] min-w-0 shrink-0 flex-col lg:max-h-none lg:min-h-0 lg:flex-1">
-        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
+        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" [imageSize]="shownRawSize()" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
           @for (imagePhoto of [p]; track imagePhoto.path) {
           <!-- The collection already loads this thumbnail; keep it underneath
                the larger renditions so a cold image request doesn't flash black. -->
           <img
             [src]="p.path | thumbnailUrl:240:p.preview_revision"
             [alt]="p.filename"
-            class="w-full h-full max-w-full max-h-full object-contain pointer-events-none select-none"
+            class="w-full h-full max-w-full max-h-full object-contain transition-opacity duration-300 pointer-events-none select-none"
+            [class.opacity-0]="shownRawSize()"
             [style.transform]="zoom.transform()"
           />
           <img
@@ -386,8 +387,8 @@ function inDetectedSet(photo: Photo): boolean {
             </div>
           }
           <!-- Under the face layer, so a large annotated region never covers a clickable face. -->
-          <app-photo-annotation-layer [transform]="zoom.transform()" />
-          <app-photo-face-layer #faceOverlay
+          <app-photo-annotation-layer [class.invisible]="!overlaysFit()" [transform]="zoom.transform()" />
+          <app-photo-face-layer #faceOverlay [class.invisible]="!overlaysFit()"
             [path]="p.path"
             [imageWidth]="p.image_width"
             [imageHeight]="p.image_height"
@@ -397,7 +398,7 @@ function inDetectedSet(photo: Photo): boolean {
             [focusPersonIds]="focusPersonIds()"
             (changed)="refreshPeople(p.path)" />
           <app-person-face-menu [path]="p.path" [canEdit]="auth.isEdition()" (changed)="onPersonMenuChanged(p.path)" />
-          <app-photo-object-layer #objectOverlay
+          <app-photo-object-layer #objectOverlay [class.invisible]="!overlaysFit()"
             [path]="p.path"
             [imageWidth]="p.image_width"
             [imageHeight]="p.image_height"
@@ -423,6 +424,17 @@ function inDetectedSet(photo: Photo): boolean {
             </div>
           }
         </div>
+          @if (besideRaw(); as own) {
+            <div data-raw-switch role="group" [attr.aria-label]="I18N.photo_detail.file_shown | translate"
+              class="absolute right-2 top-2 z-20 flex overflow-hidden rounded-full bg-black/60 text-xs font-medium text-white"
+              (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
+              @for (choice of [{ label: own, raw: false }, { label: 'RAW', raw: true }]; track choice.raw) {
+                <button type="button" class="min-h-9 min-w-11 pointer-coarse:min-h-11 cursor-pointer px-3 hover:bg-white/15 focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-current"
+                  [class.!bg-white]="showingRaw() === choice.raw" [class.!text-black]="showingRaw() === choice.raw"
+                  [attr.aria-pressed]="showingRaw() === choice.raw" (click)="showRaw(choice.raw)">{{ choice.label }}</button>
+              }
+            </div>
+          }
           <div data-image-readout [class]="readoutPreferences.visible()
             ? 'flex shrink-0 items-center gap-1 border-t border-[var(--facet-image-rule)] bg-[var(--facet-image-chrome)] px-4 py-1 text-[var(--facet-image-ink)] cursor-auto'
             : 'absolute bottom-2 right-2 z-10 w-40 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
@@ -1081,18 +1093,46 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     writeFaceBoxMode(next);
   }
 
-  // Download options
-  private downloadOptionsEffect = effect(() => {
-    const p = this.photo();
-    if (!p) { this.downloadOptions.set([]); return; }
-    if (!this.auth.downloadProfiles().length) {
-      this.downloadOptions.set([{ type: 'original', label: 'original' }]);
-      return;
-    }
-    const requestedPath = p.path;
-    firstValueFrom(this.api.get<{ options: DownloadOption[] }>('/download/options', { path: requestedPath }))
-      .then(res => { if (this.photo()?.path === requestedPath) this.downloadOptions.set(res.options); })
-      .catch(() => { if (this.photo()?.path === requestedPath) this.downloadOptions.set([{ type: 'original', label: 'original' }]); });
+  // What the open photo can be downloaded as, which also says whether a RAW sits beside it
+  private downloadOptionsEffect = effect(onCleanup => {
+    const requestedPath = this.photoPath();
+    // The previous photo's RAW is not this one's.
+    this.downloadOptions.set(requestedPath ? [{ type: 'original', label: 'original' }] : []);
+    if (!requestedPath) return;
+    const request = this.api.get<{ options: DownloadOption[] }>('/download/options', { path: requestedPath }).subscribe({
+      next: res => { if (res?.options) this.downloadOptions.set(res.options); },
+      error: () => { /* the original stays on offer */ },
+    });
+    // Another photo, or the page left: nobody waits for this answer any more.
+    onCleanup(() => request.unsubscribe());
+  });
+
+  /** The photo's own format when a RAW sits beside it, the other choice of the JPEG | RAW switch; null without one. */
+  protected readonly besideRaw = computed(() => {
+    const own = this.photoPath()?.match(/\.([^.\\/]+)$/)?.[1].toLowerCase();
+    const raw = this.downloadOptions().find(option => option.type === 'raw');
+    // A photo that is itself a RAW offers its own file as the RAW download.
+    return own && raw && raw.extension !== own ? own.toUpperCase() : null;
+  });
+
+  protected showRaw(raw: boolean): void {
+    this.originalRequested.set(true);
+    this.showingRaw.set(raw);
+  }
+
+  /** The RAW's size while it is on screen. It can be shaped differently from the photo, which is hidden then. */
+  protected readonly shownRawSize = computed(() => {
+    const { width, height } = this.sourceRendition();
+    return this.showingRaw() && this.fullImageLoaded() && width && height ? { width, height } : null;
+  });
+
+  /** Face and object boxes are placed on the photo; a RAW framed differently (an in-camera crop) would misplace them. */
+  protected readonly overlaysFit = computed(() => {
+    const photo = this.photo();
+    const raw = this.shownRawSize();
+    if (!raw || !photo?.image_width || !photo.image_height) return true;
+    const aspect = photo.image_width / photo.image_height;
+    return Math.abs(raw.width / raw.height - aspect) / aspect < 0.01;
   });
 
   // Social-export crop presets (from viewer config) + which signal frames the crop
@@ -1525,7 +1565,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.copyingPhoto.set(true);
     try {
       if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') throw new Error('Clipboard unavailable');
-      const image = firstValueFrom(this.api.getRaw(this.api.imageUrl(path, photo.preview_revision))).then(async blob => {
+      const image = firstValueFrom(this.api.getRaw(this.api.imageUrl(path, photo.preview_revision, !!this.shownRawSize()))).then(async blob => {
         if (!current()) throw new Error('Photo changed');
         const bitmap = await createImageBitmap(blob);
         try {
@@ -1552,7 +1592,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   protected async download(path: string, type = 'original', profile?: string): Promise<void> {
     this.downloading.set(true);
     try {
-      await downloadFile(this.api.getRaw(this.api.downloadUrl(path, type, profile)), basename(path));
+      await downloadFile(this.api.getFile(this.api.downloadUrl(path, type, profile)), basename(path));
     } catch {
       // A 404 (the file moved on disk) or a 412 passes the interceptor's 5xx
       // toast silently — the click must not look like a no-op.
@@ -1566,7 +1606,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.downloading.set(true);
     try {
       await downloadFile(
-        this.api.getRaw(`/api/photo/social_crop?path=${encodeURIComponent(path)}&preset=${encodeURIComponent(preset)}`),
+        this.api.getFile(`/api/photo/social_crop?path=${encodeURIComponent(path)}&preset=${encodeURIComponent(preset)}`),
         basename(path),
       );
     } catch {

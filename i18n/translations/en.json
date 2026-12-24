@@ -3449,6 +3449,7 @@
     "load_failed": "Could not load the map photos. Pan or zoom to retry."
   },
   "photo_detail": {
+    "file_shown": "File shown",
     "retry_face_boxes": "Retry loading face boxes",
     "retry_object_boxes": "Retry loading object boxes",
     "copy_image": "Copy image",

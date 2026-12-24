@@ -399,6 +399,8 @@ Sul telefono il nome ha una riga a larghezza piena, con al massimo due righe di 
 
 Metti a fuoco l’immagine: +/− regola lo zoom, le frecce spostano l’immagine ingrandita e Home la adatta. Quando è adattata, la pagina mostra un rendering fino a 1920 px; l’immagine a piena risoluzione si carica ingrandendo, o subito su uno schermo che può mostrare più pixel e per un GIF, WebP o AVIF, che può essere animato. Su uno schermo HDR, l’immagine a piena risoluzione di un JPEG sostituisce il rendering appena è caricata. Quando è adattata, le frecce riprendono la navigazione; Tab esce dall’immagine. Viene annunciato un solo nome durante i cambi di resa. Le miniature della pila evidenziano il membro attivo e usano nomi di file anziché percorsi del server. La raccolta ha un solo arresto Tab; `↑`/`↓`, Home e Fine aprono la foto raggiunta. Sul telefono restano visibili l’inizio e il suffisso distintivo dei nomi lunghi. I controlli di revisione vengono per primi; data di scatto e categoria li seguono, con un’etichetta esplicita per la data mancante. **Analisi** nell’intestazione e **Perché questo punteggio?** sulla riga del punteggio IA aprono entrambi la spiegazione del punteggio. I tag lunghi vanno a capo nel pannello. Le letture compatte mantengono il tipo di immagine; le dimensioni nascoste restano disponibili agli screen reader.
 
+Quando accanto a una foto di un altro formato (JPEG, HEIF, TIFF, PNG e così via) c’è un RAW con lo stesso nome, un selettore nell’angolo in alto a destra dell’immagine (**JPG | RAW**, con il formato della foto per primo) mostra l’uno o l’altro file. Il RAW appare come Facet mostra qualsiasi RAW: l’anteprima a dimensione piena della fotocamera se il file ne contiene una, altrimenti una conversione, secondo le impostazioni di [Decodifica RAW](CONFIGURATION.md#decodifica-raw). Ogni foto si apre sul proprio file. I riquadri di volti e oggetti e le annotazioni di un plugin si nascondono sopra un RAW inquadrato diversamente dalla foto, per esempio dopo un ritaglio nella fotocamera. Anche il menu **Scarica** della pagina della foto offre il file RAW. Con più account il RAW è offerto solo quando è esso stesso una foto della libreria che l’account può vedere.
+
 Nell’ispezione ingrandita i trascinamenti tattili spostano l’immagine; Adatta ripristina lo scorrimento della pagina. I limiti seguono l’immagine adattata in ogni direzione per raggiungere tutti i bordi ad alto ingrandimento e rispettare i limiti riducendo lo zoom. Didascalie e nomi lunghi vanno a capo nel pannello.
 
 ### Tieni il top N%
@@ -982,7 +984,7 @@ Scarica le foto dal dettaglio foto o dalla barra di selezione. Il menu di downlo
 - **darktable** (`darktable`) — il RAW collegato convertito con un profilo darktable con nome. Ripiega sull'originale se non c'è un RAW collegato.
 - **RAW** (`raw`) — il file RAW collegato così com'è. Non disponibile negli album condivisi.
 
-Un nuovo file RAW associato può impiegare fino a cinque minuti per comparire in questo menu.
+Un nuovo file RAW associato può impiegare fino a cinque minuti per comparire in questo menu e nel selettore JPG | RAW della pagina della foto.
 
 Il download di più foto selezionate — nella galleria o in un album condiviso — mostra una notifica con il conteggio in corso, una barra di avanzamento e **Annulla**, poi un messaggio quando l'ultimo file è salvato. Una foto non riuscita (errore di rendering darktable, file non più presente su disco) viene saltata e conteggiata, e le altre continuano a scaricarsi. Una connessione o una sessione persa, oppure tre errori consecutivi (un link di condivisione revocato, un server non raggiungibile), interrompono il download. Il messaggio finale attende che sparisca un'offerta di **Annulla** ancora visibile invece di sostituirla.
 
@@ -1313,7 +1315,7 @@ Le scorciatoie a tasto singolo sono inattive mentre il fuoco è in un campo di t
 
 **Nella pagina della foto**, `1`–`5`, il tasto preferito e il tasto rifiuta (`F` e `X` per impostazione predefinita; anche `0` rifiuta) agiscono sulla foto aperta, in modalità di modifica con `viewer.features.show_rating_controls` attivo. Valutazioni e preferiti mantengono la foto attuale. Conserva/Rifiuta in una coda di revisione della galleria aggiorna la coda e apre la prossima foto disponibile, oppure torna alla galleria se non ne restano. Le foto della cronologia non avanzano in questo modo. Usa `←` `→` per navigare manualmente (fuori dalla Cronologia scorrono prima il gruppo o la pila della foto aperta), oppure `↑` `↓` sugli schermi larghi. Il riferimento `?` li elenca sotto *Photo view*.
 
-Usa **Copia immagine** per copiare una versione PNG da incollare in un’altra app. Vengono copiati i pixel, non il file originale o i suoi metadati; usa Scarica per l’originale. Gli appunti richiedono un browser compatibile e una connessione sicura.
+Usa **Copia immagine** per copiare una versione PNG da incollare in un’altra app. Vengono copiati i pixel, non il file originale o i suoi metadati; usa Scarica per l’originale. Mentre è mostrato il RAW, viene copiata la versione del RAW. Gli appunti richiedono un browser compatibile e una connessione sicura.
 
 ## Annulla
 
