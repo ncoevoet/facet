@@ -45,8 +45,8 @@ export class ExportService {
     return this.api.post('/photo/export_xmp', { path, overwrite });
   }
 
-  /** Embed metadata into the original photo file (and write the sidecar). */
-  embedMetadata(path: string): Observable<{ ok: boolean; embedded: string | null; sidecar: string }> {
+  /** Embed metadata into the original photo file (and write the sidecar). `embedded` is null when the original was not written. */
+  embedMetadata(path: string): Observable<{ ok: boolean; embedded: string | null; sidecar: string; unchanged: boolean }> {
     return this.api.post('/photo/embed_metadata', { path });
   }
 

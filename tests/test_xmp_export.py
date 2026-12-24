@@ -667,7 +667,7 @@ class TestPostWriteValidation:
             return {"ok": True, "embedded": None, "sidecar": path + ".xmp", "skipped": False}
         monkeypatch.setattr(xe, "write_metadata", write)
         stats = xe.export_sidecars(conn)
-        assert stats == {"written": 1, "embedded": 0, "missing": 0, "errors": 1}
+        assert stats == {"written": 1, "unchanged": 0, "embedded": 0, "missing": 0, "errors": 1}
         assert sorted(seen) == sorted(paths)
 
     def test_bulk_face_error_isolated_to_its_photo(self, monkeypatch, tmp_path, request):
@@ -696,7 +696,7 @@ class TestPostWriteValidation:
             return {'embedded': False}
 
         monkeypatch.setattr(xe, 'write_metadata', write)
-        assert xe.export_sidecars(conn) == {'written': 1, 'embedded': 0, 'missing': 0, 'errors': 1}
+        assert xe.export_sidecars(conn) == {'written': 1, 'unchanged': 0, 'embedded': 0, 'missing': 0, 'errors': 1}
         assert written == [(paths[1], ['Alice'])]
         assert not Path(paths[0] + '.xmp').exists()
         assert Path(paths[0]).read_bytes() == b'original'

@@ -125,7 +125,7 @@ On a CUDA GPU, once a chunk is decoded the same decode worker starts on the firs
 | `python facet.py --import-sidecars /path --sidecar-fields keywords,gps` | Import only these groups: `review` (stars, favorite, reject, Keep), `gps`, `keywords` (default: all) |
 | `python facet.py --import-sidecars /path --overwrite-sidecar-review` | Apply review fields even over a newer local edit (`newer_local_edit`); preview with `--dry-run` first |
 | `python facet.py --import-sidecars --user alice` | Multi-user mode: import ratings and Keep/Reject into Alice's account, for photos she can see |
-| `python facet.py --import-sidecars --sidecar-naming full` | Read `<image.ext>.xmp` / `<image.ext>.facet.xmp` (default); newer file wins |
+| `python facet.py --import-sidecars --sidecar-naming full` | Read `<image.ext>.xmp` / `<image.ext>.facet.xmp` (default); the newer file wins, but stars, label and decision come from `<image.ext>.xmp` if that `.facet.xmp` holds no review |
 | `python facet.py --import-sidecars --sidecar-naming basename` | Read `<image>.xmp` (extension removed); refuse shared basenames |
 | `python facet.py --import-sidecars --sidecar-naming auto` | Accept either naming; skip a photo that has both |
 | `python facet.py --import-sidecars --overwrite-manual-gps` | Replace manual GPS already set in Facet with the sidecar's |
@@ -153,9 +153,10 @@ If a selected XMP sidecar disappears or changes while it is being read, the impo
 **Two-way metadata sync.** Facet writes ratings, color labels, keywords, captions and named-face regions to a standard `<image>.xmp` sidecar that Lightroom, darktable, digiKam, immich and others read.
 
 - Originals are never modified unless you add `--embed-originals` (JPEG/HEIC/TIFF/PNG/DNG only; RAW is never touched).
+- A file that already holds everything the export would write is left as it is, with its file time, and counts as `unchanged`, with [one exception](INTEROP.md#what-travels). This also covers the originals with `--embed-originals`.
 - Keywords are the AI tags plus your [manual tags](VIEWER.md#manual-tags). They are only added, unless `--reconcile-keywords` removes ones Facet wrote before; foreign keywords are kept. See [Manual tags and XMP keywords](INTEROP.md#manual-tags-and-xmp-keywords).
 - Embedding and keyword merging need **exiftool**. Without it, Facet writes a plain XML sidecar.
-- The summary counts written, embedded, missing and failed files. Any write error exits 1, including a partially successful export; completed files remain written. Missing originals are skipped and counted, and do not alone make the command fail. An empty selection exits 0.
+- The summary counts written, unchanged, embedded, missing and failed files. Any write error exits 1, including a partially successful export; completed files remain written. Missing originals are skipped and counted, and do not alone make the command fail. An empty selection exits 0.
 
 **Sidecar import.**
 

@@ -148,7 +148,11 @@ export class PhotoActionsService {
 
   embedMetadata(photo: Photo): void {
     this.exportService.embedMetadata(photo.path).subscribe({
-      next: () => this.snackBar.open(this.i18n.t(I18N.notifications.metadata_embedded), '', { duration: 2000 }),
+      next: ({ embedded, unchanged }) => {
+        const { metadata_embedded, metadata_unchanged, metadata_sidecar_only } = I18N.notifications;
+        const message = embedded ? metadata_embedded : unchanged ? metadata_unchanged : metadata_sidecar_only;
+        this.snackBar.open(this.i18n.t(message), '', { duration: 2000 });
+      },
       error: () => this.snackBar.open(this.i18n.t(I18N.notifications.metadata_embed_failed), '', { duration: 3000 }),
     });
   }

@@ -976,7 +976,7 @@ Schreiben Sie Bewertungen, Favoriten und Ablehnungen in XMP-Sidecars, damit dark
 **Grenzen und Fortschritt.**
 
 - Exporte sind auf 10.000 Fotos begrenzt, für Auswahlen, gefilterte Ansichten und Alben gleichermaßen. Eine größere Menge wird abgelehnt, bevor etwas geschrieben wird; grenzen Sie die Filter ein und versuchen Sie es erneut.
-- Exporte laufen im Hintergrund, mit Fortschritt und Zählern für geschrieben/übersprungen/Fehler. **Nach aktueller Datei stoppen** bricht zwischen Dateien ab; fertige Sidecars bleiben.
+- Exporte laufen im Hintergrund, mit Fortschritt und Zählern für geschrieben/unverändert/übersprungen/Fehler. Ein Sidecar, das bereits alles enthält, bleibt, wie es ist, und zählt als unverändert, mit [einer Ausnahme](INTEROP.md#was-übertragen-wird); die Vorschau kennzeichnet es mit **Aktuell**. **Nach aktueller Datei stoppen** bricht zwischen Dateien ab; fertige Sidecars bleiben.
 - Es läuft jeweils nur ein Bibliotheksauftrag. Während ein Export läuft, warten Scans, Neuberechnungen und automatisches Nachtrainieren oder werden abgelehnt, und ein Export wird abgelehnt, solange eines davon läuft.
 - Das Schließen des Dialogs beendet nur die Fortschrittsanzeige, nicht den Export.
 - Öffnen Sie „In Editor exportieren“ erneut, um Ihre 20 letzten Exporte zu sehen. **Vorschau der unerledigten Dateien** erstellt eine Vorschau für fehlgeschlagene, übersprungene und unverarbeitete Dateien. Prüfen Sie diese und wählen Sie **Export bestätigen**, um einen neuen Auftrag zu starten. Eine mitten im Schreiben unterbrochene Datei kann erneut geschrieben werden.

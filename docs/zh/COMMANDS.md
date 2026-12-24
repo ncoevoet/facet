@@ -125,7 +125,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --import-sidecars /path --sidecar-fields keywords,gps` | 仅导入这些字段组：`review`（星级、收藏、淘汰、保留）、`gps`、`keywords`（默认：全部） |
 | `python facet.py --import-sidecars /path --overwrite-sidecar-review` | 即使存在较新的本地编辑（`newer_local_edit`）也应用审核字段；请先用 `--dry-run` 预览 |
 | `python facet.py --import-sidecars --user alice` | 多用户模式：把评分和保留/淘汰导入 Alice 的账户，仅限她可见的照片 |
-| `python facet.py --import-sidecars --sidecar-naming full` | 读取 `<image.ext>.xmp` / `<image.ext>.facet.xmp`（默认）；较新的文件优先 |
+| `python facet.py --import-sidecars --sidecar-naming full` | 读取 `<image.ext>.xmp` / `<image.ext>.facet.xmp`（默认）；较新的文件优先，但如果该 `.facet.xmp` 不含评价，则星级、标签和决定取自 `<image.ext>.xmp` |
 | `python facet.py --import-sidecars --sidecar-naming basename` | 读取 `<image>.xmp`（去掉扩展名）；拒绝共享基本名 |
 | `python facet.py --import-sidecars --sidecar-naming auto` | 两种命名都接受；两者同时存在的照片会被跳过 |
 | `python facet.py --import-sidecars --overwrite-manual-gps` | 用附属文件中的位置替换 Facet 中已设置的手动 GPS |
@@ -153,9 +153,10 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 **元数据双向同步。** Facet 会把评分、颜色标记、关键词、照片描述和已命名的人脸区域写入标准的 `<image>.xmp` 附属文件，Lightroom、darktable、digiKam、immich 等都能读取。
 
 - 除非你加上 `--embed-originals`（仅限 JPEG/HEIC/TIFF/PNG/DNG；RAW 绝不会被改动），否则原始文件永远不会被修改。
+- 如果文件已包含导出要写入的全部内容，则保持原样（包括文件时间），并计为 `unchanged`，但有[一个例外](INTEROP.md#哪些内容会流转)。使用 `--embed-originals` 时，原始文件也是如此。
 - 关键字是 AI 标签加上你的[手动标签](VIEWER.md#手动标签)。它们只会被添加，除非 `--reconcile-keywords` 移除 Facet 之前写入的关键字；外部关键字会保留。参见[手动标签与 XMP 关键字](INTEROP.md#手动标签与-xmp-关键字)。
 - 嵌入和关键字合并需要 **exiftool**。没有它时，Facet 会写入纯 XML 附属文件。
-- 摘要会统计已写入、已嵌入、缺失和失败的文件。任何写入错误都会以退出码 1 结束，包括部分成功的导出；已完成的文件仍保持写入。缺失的原始文件会被跳过并计数，单凭这一点不会使命令失败。选择为空时以 0 退出。
+- 摘要会统计已写入、未更改、已嵌入、缺失和失败的文件。任何写入错误都会以退出码 1 结束，包括部分成功的导出；已完成的文件仍保持写入。缺失的原始文件会被跳过并计数，单凭这一点不会使命令失败。选择为空时以 0 退出。
 
 **附属文件导入。**
 

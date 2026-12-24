@@ -365,7 +365,7 @@ def build_export_snapshot(conn, body: ExportPreviewRequest, user_id, *, stop_req
             writer = validated['writer']
             item = {'photo_path': path, 'source': disk, 'source_identity': source_identity,
                     'target': target, 'target_identity': _identity(target), 'metadata': metadata,
-                    'companion': False, 'writer': writer, 'tool_identity': validated.get('tool_identity'),
+                    'companion': False, 'unchanged': validated['unchanged'], 'writer': writer, 'tool_identity': validated.get('tool_identity'),
                     'logical_review_guard': logical_guard(rows[path])}
             if source_identity != _identity(disk):
                 raise HTTPException(409, 'A source file changed during preview')
@@ -445,11 +445,13 @@ def export_preview(conn, body, user_id):
     token = signed_tokens.issue(_DOMAIN, payload)
     items = [{'photo_path': item['photo_path'], 'source_name': Path(item['source']).name,
               'target_name': Path(item['target']).name, 'state': 'ready', 'companion': item['companion'],
-              'target_exists': item['target_identity'] is not None, 'metadata': item['metadata']}
+              'target_exists': item['target_identity'] is not None, 'unchanged': item.get('unchanged', False),
+              'metadata': item['metadata']}
              for item in snapshot['files']]
     return {'preview_token': token, 'receipt_id': receipt_id, 'expires_at': expires,
             'mode': body.mode, 'target_dir': snapshot['target_dir'], 'selected_paths': snapshot['paths'],
-            'items': items + snapshot['missing'], 'ready': len(items), 'missing': len(snapshot['missing']),
+            'items': items + snapshot['missing'], 'ready': len(items),
+            'unchanged': sum(item['unchanged'] for item in items), 'missing': len(snapshot['missing']),
             'writer': snapshot['writer'], 'request': body.model_dump()}
 
 

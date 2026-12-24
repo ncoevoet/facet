@@ -379,7 +379,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
   - 预览与确认之间选择发生变化时返回 `invalid_input` 并带 `selection_changed`；选择过大而无法放入标签页回复时返回 `too_large`。`delete_photos` 在确认时会重新读取选择。
   - `get_photo`、`get_thumbnail`（恰好一张选中的照片）和 `contact_sheet`（最多 16 张）也接受 `target: "selection"`，可在任意页面使用。
   - `junk_reject` 仅在图库页面接受它（否则返回 `invalid_input`）。
-- **说明文字与导出。** `set_caption` 只保存文本。说明文字不会重新嵌入，因此语义说明搜索在重新嵌入之前仍会匹配旧文本。增量导出到查看器数据库时，若来源的说明为空则保留已有说明，所以已清除的说明可能随之后的导出或扫描重新出现。`export_metadata` 最多等待 180 秒，报告 `written`、`skipped` 和 `errors`（第一条错误文本在 `first_error` 中），并且在 exiftool 为 13.23 至 13.27 时拒绝写入。
+- **说明文字与导出。** `set_caption` 只保存文本。说明文字不会重新嵌入，因此语义说明搜索在重新嵌入之前仍会匹配旧文本。增量导出到查看器数据库时，若来源的说明为空则保留已有说明，所以已清除的说明可能随之后的导出或扫描重新出现。`export_metadata` 最多等待 180 秒，报告 `written`、`unchanged`（sidecar 已包含全部内容）、`skipped` 和 `errors`（第一条错误文本在 `first_error` 中），并且在 exiftool 为 13.23 至 13.27 时拒绝写入。
 - **人脸。** `assign_faces` 会跳过并列出：不存在的、已在该人物下的、属于其他人物的（除非 `allow_reassign`）、使用其他嵌入模型的或属于已忽略人物的人脸。`assigned_count` 是实际移动的数量。
 - **人物。** `update_person`、`merge_persons` 和 `delete_person` 无法撤销。当某个姓名已被使用时，`same_name_persons` 会列出其他同名人物，他们可能是同一个人。没有任何人脸的人物会连同姓名一起被删除，因此 `unassign_faces` 会返回 `last_face` 并保留那张人脸。`allow_delete_person: true` 表示接受删除，并需要 `viewer.mcp.allow_destructive`。
 - **地点和日期。** 只有照片库会改变，图像文件绝不改动。除非 `only_missing` 为 `false`，否则 `set_location` 保留照片已有的地点；试运行会把将被替换的照片计为 `overwritten`。`set_date` 从不替换可用的日期。`skipped` 统计保持原样的照片。

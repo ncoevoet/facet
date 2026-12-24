@@ -4827,8 +4827,8 @@ def main():
                 reconcile_keywords=args.reconcile_keywords,
             )
         logger.info(
-            "Sidecar export: %d written, %d embedded, %d missing, %d errors",
-            stats['written'], stats['embedded'], stats['missing'], stats['errors'],
+            "Sidecar export: %d written, %d unchanged, %d embedded, %d missing, %d errors",
+            stats['written'], stats['unchanged'], stats['embedded'], stats['missing'], stats['errors'],
         )
         sys.exit(ERROR_EXIT_CODE if stats['errors'] else SUCCESS_EXIT_CODE)
 

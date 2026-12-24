@@ -64,6 +64,16 @@ describe('PhotoActionsService', () => {
     service = TestBed.inject(PhotoActionsService);
   });
 
+  it.each([
+    [{ embedded: '/photos/test.jpg', unchanged: false }, 'notifications.metadata_embedded'],
+    [{ embedded: null, unchanged: false }, 'notifications.metadata_sidecar_only'],
+    [{ embedded: null, unchanged: true }, 'notifications.metadata_unchanged'],
+  ])('says which file the metadata went to: %o', (result, message) => {
+    vi.spyOn(TestBed.inject(ApiService), 'post').mockReturnValue(of({ ok: true, sidecar: '/photos/test.jpg.xmp', ...result }) as never);
+    service.embedMetadata(mockPhoto);
+    expect(mockSnackBar.open).toHaveBeenCalledWith(message, '', { duration: 2000 });
+  });
+
   describe('removeFromCatalog count wording', () => {
     const run = async (paths: string[]) => {
       mockStore.removePhotos = vi.fn();

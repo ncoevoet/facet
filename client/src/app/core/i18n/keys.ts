@@ -306,6 +306,8 @@ export interface I18nKeys {
     readonly error_deleting: "notifications.error_deleting";
     readonly faces_assigned: "notifications.faces_assigned";
     readonly metadata_embedded: "notifications.metadata_embedded";
+    readonly metadata_unchanged: "notifications.metadata_unchanged";
+    readonly metadata_sidecar_only: "notifications.metadata_sidecar_only";
     readonly metadata_embed_failed: "notifications.metadata_embed_failed";
     readonly connection_error: "notifications.connection_error";
     readonly downloading_count: "notifications.downloading_count";
@@ -3798,6 +3800,8 @@ export interface I18nKeys {
       readonly summary: "export.preview.summary";
       readonly unavailable: "export.preview.unavailable";
       readonly existing: "export.preview.existing";
+      readonly unchanged: "export.preview.unchanged";
+      readonly unchanged_note: "export.preview.unchanged_note";
       readonly companion: "export.preview.companion";
       readonly metadata: "export.preview.metadata";
       readonly rating: "export.preview.rating";
@@ -4882,6 +4886,8 @@ error_merging
 error_deleting
 faces_assigned
 metadata_embedded
+metadata_unchanged
+metadata_sidecar_only
 metadata_embed_failed
 connection_error
 downloading_count
@@ -7965,6 +7971,8 @@ title
 summary
 unavailable
 existing
+unchanged
+unchanged_note
 companion
 metadata
 rating

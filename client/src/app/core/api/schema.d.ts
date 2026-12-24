@@ -7985,6 +7985,11 @@ export interface components {
             target_exists: boolean;
             /** Target Name */
             target_name: string | null;
+            /**
+             * Unchanged
+             * @default false
+             */
+            unchanged?: boolean;
         };
         /** ExportPreviewRequest */
         ExportPreviewRequest: {
@@ -8043,6 +8048,11 @@ export interface components {
             selected_paths: string[];
             /** Target Dir */
             target_dir: string | null;
+            /**
+             * Unchanged
+             * @default 0
+             */
+            unchanged?: number;
             /** Writer */
             writer: ("exiftool" | "xml") | null;
         };
@@ -11850,6 +11860,11 @@ export interface components {
             state: "running" | "completed" | "cancelled" | "failed" | "interrupted";
             /** Total */
             total: number;
+            /**
+             * Unchanged
+             * @default 0
+             */
+            unchanged?: number;
             /** Written */
             written: number;
         };

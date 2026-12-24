@@ -975,7 +975,7 @@ Scrivi valutazioni, preferiti e scarti nei sidecar XMP così darktable, Lightroo
 **Limiti e avanzamento.**
 
 - Le esportazioni sono limitate a 10.000 foto, per selezioni, viste filtrate e album allo stesso modo. Un insieme più grande viene rifiutato prima che venga scritto qualcosa; restringi i filtri e riprova.
-- Le esportazioni girano in background, con avanzamento e conteggi di scritti/saltati/errori. **Ferma dopo il file corrente** annulla tra un file e l'altro; i sidecar completati restano.
+- Le esportazioni girano in background, con avanzamento e conteggi di scritti/invariati/saltati/errori. Un sidecar che contiene già tutto resta com'è e conta come invariato, con [un'eccezione](INTEROP.md#cosa-viene-trasferito); l'anteprima lo segna come **Aggiornato**. **Ferma dopo il file corrente** annulla tra un file e l'altro; i sidecar completati restano.
 - Solo un lavoro sulla libreria alla volta. Mentre un'esportazione è in corso, scansioni, ricalcoli e riaddestramento automatico attendono o vengono rifiutati, e un'esportazione viene rifiutata mentre uno di essi è in corso.
 - Chiudere la finestra smette di seguire l'avanzamento, non l'esportazione.
 - Riapri Esporta per l'editor per vedere le tue 20 esportazioni più recenti. **Anteprima dei file incompleti** mostra un’anteprima dei file falliti, saltati e non elaborati. Controllala e scegli **Conferma esportazione** per avviare un nuovo lavoro. Un file interrotto a metà scrittura può essere riscritto.

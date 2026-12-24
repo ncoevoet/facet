@@ -82,6 +82,8 @@ class ExportPreviewItem(BaseModel):
     state: Literal['ready', 'missing']
     companion: bool
     target_exists: bool
+    # The sidecar holds everything already and stays as it is.
+    unchanged: bool = False
     metadata: ExportMetadata | None = None
 
 
@@ -94,6 +96,8 @@ class ExportPreviewResponse(BaseModel):
     selected_paths: list[str]
     items: list[ExportPreviewItem]
     ready: int
+    # Those of ``ready`` whose sidecar stays as it is.
+    unchanged: int = 0
     missing: int
     writer: Literal['exiftool', 'xml'] | None
     request: ExportPreviewRequest

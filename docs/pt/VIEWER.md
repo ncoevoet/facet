@@ -973,7 +973,7 @@ Grave avaliações, favoritos e rejeições em sidecars XMP para que darktable, 
 **Limites e progresso.**
 
 - As exportações são limitadas a 10 000 fotos, seja para seleções, visualizações filtradas ou álbuns. Um conjunto maior é recusado antes de qualquer gravação; refine os filtros e tente de novo.
-- As exportações rodam em segundo plano, com progresso e contagens de gravados/ignorados/erros. **Parar após o arquivo atual** cancela entre arquivos; os sidecars concluídos permanecem.
+- As exportações rodam em segundo plano, com progresso e contagens de gravados/sem alterações/ignorados/erros. Um sidecar que já contém tudo fica como está e conta como sem alterações, com [uma exceção](INTEROP.md#o-que-é-transferido); a prévia o marca como **Atualizado**. **Parar após o arquivo atual** cancela entre arquivos; os sidecars concluídos permanecem.
 - Só um trabalho da biblioteca roda por vez. Enquanto uma exportação roda, varreduras, recálculos e o retreinamento automático esperam ou são recusados, e uma exportação é recusada enquanto um deles roda.
 - Fechar o diálogo deixa de acompanhar o progresso, não a exportação.
 - Reabra Exportar para o editor para ver as suas 20 exportações mais recentes. **Prévia dos arquivos pendentes** mostra uma prévia dos arquivos com falha, ignorados e não processados. Confira essa prévia e escolha **Confirmar exportação** para iniciar um novo trabalho. Um arquivo interrompido durante a gravação pode ser gravado de novo.

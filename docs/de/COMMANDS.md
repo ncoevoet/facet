@@ -125,7 +125,7 @@ Auf einer CUDA-GPU beginnt der Decode-Worker, sobald ein Chunk dekodiert ist, mi
 | `python facet.py --import-sidecars /path --sidecar-fields keywords,gps` | Nur diese Gruppen importieren: `review` (Sterne, Favorit, Ablehnung, Keep), `gps`, `keywords` (Standard: alle) |
 | `python facet.py --import-sidecars /path --overwrite-sidecar-review` | Bewertungsfelder auch über eine neuere lokale Änderung (`newer_local_edit`) hinweg anwenden; zuvor mit `--dry-run` prüfen |
 | `python facet.py --import-sidecars --user alice` | Mehrbenutzermodus: Bewertungen und Keep/Ablehnung in Alices Konto importieren, für Fotos, die sie sehen kann |
-| `python facet.py --import-sidecars --sidecar-naming full` | `<image.ext>.xmp` / `<image.ext>.facet.xmp` lesen (Standard); die neuere Datei gewinnt |
+| `python facet.py --import-sidecars --sidecar-naming full` | `<image.ext>.xmp` / `<image.ext>.facet.xmp` lesen (Standard); die neuere Datei gewinnt, aber Sterne, Label und Entscheidung kommen aus `<image.ext>.xmp`, wenn diese `.facet.xmp` keine Bewertung enthält |
 | `python facet.py --import-sidecars --sidecar-naming basename` | `<image>.xmp` (ohne Endung) lesen; geteilte Basisnamen ablehnen |
 | `python facet.py --import-sidecars --sidecar-naming auto` | Beide Benennungen akzeptieren; ein Foto mit beiden überspringen |
 | `python facet.py --import-sidecars --overwrite-manual-gps` | In Facet bereits gesetztes manuelles GPS durch das der Sidecar ersetzen |
@@ -153,9 +153,10 @@ Verschwindet oder ändert sich ein ausgewählter XMP-Sidecar während des Lesens
 **Zwei-Wege-Metadatensynchronisierung.** Facet schreibt Bewertungen, Farblabels, Stichwörter, Bildunterschriften und benannte Gesichtsregionen in eine standardmäßige `<image>.xmp`-Sidecar, die Lightroom, darktable, digiKam, immich und andere lesen.
 
 - Originale werden nie verändert, außer Sie fügen `--embed-originals` hinzu (nur JPEG/HEIC/TIFF/PNG/DNG; RAW wird nie angetastet).
+- Eine Datei, die bereits alles enthält, was der Export schreiben würde, bleibt mitsamt ihrer Dateizeit, wie sie ist, und zählt als `unchanged`, mit [einer Ausnahme](INTEROP.md#was-übertragen-wird). Mit `--embed-originals` gilt das auch für die Originale.
 - Stichwörter sind die KI-Tags plus Ihre [manuellen Tags](VIEWER.md#manuelle-tags). Sie werden nur ergänzt, außer `--reconcile-keywords` entfernt solche, die Facet früher geschrieben hat; fremde Stichwörter bleiben erhalten. Siehe [Manuelle Tags und XMP-Stichwörter](INTEROP.md#manuelle-tags-und-xmp-stichwörter).
 - Einbetten und Zusammenführen von Stichwörtern erfordern **exiftool**. Ohne es schreibt Facet eine reine XML-Sidecar.
-- Die Zusammenfassung zählt geschriebene, eingebettete, fehlende und fehlgeschlagene Dateien. Jeder Schreibfehler beendet mit Exit-Code 1, auch ein teilweise erfolgreicher Export; fertige Dateien bleiben geschrieben. Fehlende Originale werden übersprungen und gezählt und lassen den Befehl allein nicht fehlschlagen. Eine leere Auswahl beendet mit 0.
+- Die Zusammenfassung zählt geschriebene, unveränderte, eingebettete, fehlende und fehlgeschlagene Dateien. Jeder Schreibfehler beendet mit Exit-Code 1, auch ein teilweise erfolgreicher Export; fertige Dateien bleiben geschrieben. Fehlende Originale werden übersprungen und gezählt und lassen den Befehl allein nicht fehlschlagen. Eine leere Auswahl beendet mit 0.
 
 **Sidecar-Import.**
 

@@ -977,7 +977,7 @@ Write ratings, favorites and rejects to XMP sidecars so darktable, Lightroom and
 **Limits and progress.**
 
 - Exports are capped at 10,000 photos, for selections, filtered views and albums alike. A larger set is refused before anything is written; narrow the filters and retry.
-- Exports run in the background, with progress and written/skipped/error counts. **Stop after current file** cancels between files; completed sidecars stay.
+- Exports run in the background, with progress and written/unchanged/skipped/error counts. A sidecar that already holds everything is left as it is and counts as unchanged, with [one exception](INTEROP.md#what-travels); the preview marks it **Up to date**. **Stop after current file** cancels between files; completed sidecars stay.
 - Only one library job runs at a time. While an export runs, scans, recomputes and automatic retraining wait or are refused, and an export is refused while one of them runs.
 - Closing the dialog stops watching progress, not the export.
 - Reopen Export to editor to see your 20 most recent exports. **Preview unfinished files** previews failed, skipped and unprocessed files. Review that preview and choose **Confirm export** to start a new job. A file interrupted mid-write may be written again.

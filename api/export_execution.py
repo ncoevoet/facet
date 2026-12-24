@@ -19,7 +19,8 @@ from api.models.export_preview import ExportPreviewRequest
 from api.path_validation import resolve_photo_disk_path
 from api.related_files import is_sidecar
 from processing.xmp_export import (
-    DefectiveExifToolError, MetadataPreconditionError, preview_metadata_write, write_confirmed_metadata,
+    DefectiveExifToolError, MetadataPreconditionError, let_an_import_read, preview_metadata_write,
+    write_confirmed_metadata,
 )
 
 logger = logging.getLogger(__name__)
@@ -187,7 +188,7 @@ class _Execution:
                     or _identity(item['target']) != item['target_identity']):
                 _changed()
             self.check_packet_ownership(original['path'], [item['target']])
-            return rating
+            return rating, planned['unchanged']
         if self.request.paths is None:
             from api.logical_export import representation
             if 'collection_guard' not in item or representation(conn, path, self.owner) != item['collection_guard']:
@@ -208,7 +209,7 @@ class _Execution:
             _changed()
         if os.path.lexists(item['target']):
             _changed()
-        return None
+        return None, False
 
     def work(self, unit):
         item = self.units[int(unit)]
@@ -219,9 +220,12 @@ class _Execution:
                 with get_db() as conn:
                     conn.execute('PRAGMA query_only=ON')
                     conn.execute('BEGIN')
-                    rating = self._check(conn, item)
+                    rating, unchanged = self._check(conn, item)
             except (HTTPException, OSError, RuntimeError, ValueError) as exc:
                 raise sidecar_jobs.ExportConditionsChanged() from exc
+            if unchanged:
+                let_an_import_read(item['target'])
+                return {'written': 0, 'unchanged': 1, 'skipped': 0, 'errors': 0}
             if self.request.mode == 'sidecars':
                 original = self.snapshot['photo_sources'][item['photo_path']]['path']
                 write_confirmed_metadata(original, rating, target=item['target'], writer=item['writer'],

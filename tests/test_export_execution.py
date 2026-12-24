@@ -283,6 +283,45 @@ def test_a_raw_jpeg_pair_is_one_bundle_until_another_image_claims_a_sidecar(
     assert {path.name for path in target.iterdir()} == ({'alpha.jpg'} if competitor else bundle)
 
 
+@pytest.mark.parametrize('exiftool', [False, pytest.param(True, marks=needs_exiftool)])
+def test_a_sidecar_that_holds_everything_is_not_written_again(edition_client, library, monkeypatch, exiftool):
+    paths, _ = library
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: exiftool)
+    body = {'paths': list(map(str, paths))}
+    apply, preview = confirmed_body(edition_client, body)
+    assert preview['unchanged'] == 0 and not any(item['unchanged'] for item in preview['items'])
+    assert done(edition_client.post('/api/export/apply', json=apply).json())['written'] == 2
+    packets = [str(path) + '.xmp' for path in paths]
+    with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+        conn.execute('UPDATE photos SET star_rating=1 WHERE path=?', (str(paths[1]),))
+    for packet in packets:
+        os.utime(packet, (1_500_000_000, 1_500_000_000))
+    apply, preview = confirmed_body(edition_client, body)
+    assert preview['ready'] == 2 and preview['unchanged'] == 1
+    assert [item['unchanged'] for item in preview['items']] == [True, False]
+    receipt = done(edition_client.post('/api/export/apply', json=apply).json())
+    assert (receipt['state'], receipt['written'], receipt['unchanged'], receipt['processed']) == ('completed', 1, 1, 2)
+    if exiftool:  # without it the changed one goes to <image>.facet.xmp
+        assert [os.stat(packet).st_mtime == 1_500_000_000 for packet in packets] == [True, False]
+    again = edition_client.post('/api/export/sidecars', json={'paths': body['paths']}).json()
+    assert (again['written'], again['unchanged'], len(again['sidecars'])) == (0, 2, 2)
+
+
+@needs_exiftool
+def test_an_unchanged_sidecar_is_still_the_one_an_import_reads(edition_client, library, monkeypatch):
+    path = library[0][0]
+    packet, own = str(path) + '.xmp', Path(str(path) + '.facet.xmp')
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: True)
+    _unreviewed(path, 5.0)
+    _exported(edition_client, path, _previewed(edition_client, path)[0])
+    own.write_text(xmp_export.build_xmp(xmp_export.XmpRating()), encoding='utf-8')
+    os.utime(packet, (1_500_000_000, 1_500_000_000))
+    apply, _ = _previewed(edition_client, path)
+    assert done(edition_client.post('/api/export/apply', json=apply).json())['unchanged'] == 1
+    assert os.stat(packet).st_mtime == 1_500_000_000
+    assert xmp_export.newest_sidecar(str(path)) == packet
+
+
 @pytest.mark.parametrize('operation', ['sidecars', 'copy', 'symlink'])
 def test_confirmed_job_writes_exact_outputs_and_replay_returns_same_receipt(edition_client, library, operation):
     paths, target = library

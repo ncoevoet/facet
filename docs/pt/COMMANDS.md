@@ -125,7 +125,7 @@ Numa GPU CUDA, assim que um chunk é decodificado, o mesmo worker de decodifica�
 | `python facet.py --import-sidecars /path --sidecar-fields keywords,gps` | Importa apenas estes grupos: `review` (estrelas, favorito, rejeição, Manter), `gps`, `keywords` (padrão: todos) |
 | `python facet.py --import-sidecars /path --overwrite-sidecar-review` | Aplica os campos de revisão mesmo sobre uma edição local mais recente (`newer_local_edit`); pré-visualize antes com `--dry-run` |
 | `python facet.py --import-sidecars --user alice` | Modo multiusuário: importa avaliações e Manter/Rejeitar para a conta da Alice, nas fotos que ela vê |
-| `python facet.py --import-sidecars --sidecar-naming full` | Lê `<image.ext>.xmp` / `<image.ext>.facet.xmp` (padrão); vence o arquivo mais recente |
+| `python facet.py --import-sidecars --sidecar-naming full` | Lê `<image.ext>.xmp` / `<image.ext>.facet.xmp` (padrão); vence o arquivo mais recente, mas estrelas, rótulo e decisão vêm de `<image.ext>.xmp` se esse `.facet.xmp` não contiver nenhuma avaliação |
 | `python facet.py --import-sidecars --sidecar-naming basename` | Lê `<image>.xmp` (sem a extensão); recusa nomes-base compartilhados |
 | `python facet.py --import-sidecars --sidecar-naming auto` | Aceita qualquer um dos nomes; ignora uma foto que tenha ambos |
 | `python facet.py --import-sidecars --overwrite-manual-gps` | Substitui o GPS manual já definido no Facet pelo do sidecar |
@@ -153,9 +153,10 @@ Se um sidecar XMP selecionado desaparecer ou mudar durante a leitura, a importa�
 **Sincronização bidirecional de metadados.** O Facet grava avaliações, rótulos de cor, palavras-chave, legendas e regiões de rostos nomeados em um sidecar `<image>.xmp` padrão que Lightroom, darktable, digiKam, immich e outros leem.
 
 - Os originais nunca são modificados, a menos que você adicione `--embed-originals` (apenas JPEG/HEIC/TIFF/PNG/DNG; o RAW nunca é tocado).
+- Um arquivo que já contém tudo o que a exportação gravaria fica como está, com a sua data, e conta como `unchanged`, com [uma exceção](INTEROP.md#o-que-é-transferido). Com `--embed-originals`, isso vale também para os originais.
 - As palavras-chave são as tags de IA mais as suas [tags manuais](VIEWER.md#tags-manuais). Elas só são acrescentadas, a menos que `--reconcile-keywords` remova as que o Facet gravou antes; as palavras-chave de terceiros são mantidas. Veja [Manual tags and XMP keywords](INTEROP.md#tags-manuais-e-palavras-chave-xmp).
 - A incorporação e a fusão de palavras-chave exigem o **exiftool**. Sem ele, o Facet grava um sidecar XML simples.
-- O resumo conta os arquivos gravados, incorporados, ausentes e com falha. Qualquer erro de gravação termina com código 1, inclusive uma exportação parcialmente bem-sucedida; os arquivos concluídos permanecem gravados. Os originais ausentes são ignorados e contados, e sozinhos não fazem o comando falhar. Uma seleção vazia termina com 0.
+- O resumo conta os arquivos gravados, sem alterações, incorporados, ausentes e com falha. Qualquer erro de gravação termina com código 1, inclusive uma exportação parcialmente bem-sucedida; os arquivos concluídos permanecem gravados. Os originais ausentes são ignorados e contados, e sozinhos não fazem o comando falhar. Uma seleção vazia termina com 0.
 
 **Importação de sidecar.**
 

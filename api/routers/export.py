@@ -461,6 +461,7 @@ def _write_sidecars_for_paths(conn, paths, user_id, overwrite):
     rating_rows = _fetch_rating_rows(conn, paths, user_id)
     regions_map = _fetch_regions_map(conn, list(rating_rows.keys()))
     written = 0
+    unchanged = 0
     skipped = 0
     errors = 0
     first_error = None
@@ -479,7 +480,10 @@ def _write_sidecars_for_paths(conn, paths, user_id, overwrite):
         try:
             result = write_metadata(real_disk, _rating_from(row, regions_map),
                                     overwrite=overwrite, embed_original=False)
-            written += 1
+            if result.get("unchanged"):
+                unchanged += 1
+            else:
+                written += 1
             sidecars.append(result["sidecar"])
         except (OSError, RuntimeError) as ex:
             logger.exception("Failed to write metadata for %s", path)
@@ -494,6 +498,7 @@ def _write_sidecars_for_paths(conn, paths, user_id, overwrite):
     return {
         "ok": True,
         "written": written,
+        "unchanged": unchanged,
         "skipped": skipped,
         "errors": errors,
         "sidecars": sidecars,
