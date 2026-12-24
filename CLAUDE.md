@@ -270,6 +270,14 @@ than a copy. The semantics you cannot read off a column name:
   carries no clipping badge and matches neither side of the gallery's clipping filter.
   Distinct from the binary `shadow_clipped`/`highlight_clipped` flags, which cover
   luminance bands 0–29/225–255 and feed `exposure_score`.
+- **`raw_companion`** is the file name of a same-stem RAW beside a JPEG/HEIF row (the scan scored the
+  JPEG/HEIF and skipped that RAW): `''` = checked, none; `NULL` = unknown (never checked, folder
+  unreachable) or not a JPEG/HEIF row, matching neither side of the gallery filter. Derived from
+  disk, so it lives on `photos`: every scan of the folder updates it (`_record_scan_raw_companions`
+  writes the existing rows that differ, the upsert writes new ones), and `--backfill-raw-companions`
+  fills an existing library. A folder that cannot be listed, or lists without the photo itself (an
+  empty mount point), never writes `''`. See `utils/file_types.py`.
+  In multi-user mode the photo payload says `'yes'` instead of the name (`RAW_COMPANION_PRESENCE_SELECT`), and a share link gets no `raw_companion` and cannot filter by it.
 - **Thumbnails live in `photo_thumbnails`** (`db/thumbnails.py`). Read them with `get_thumbnail` or
   `thumbnail_sql()`, write them with `save_thumbnails`, after the photo row and never with `REPLACE`:
   triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`
@@ -289,7 +297,8 @@ than a copy. The semantics you cannot read off a column name:
   (the gallery's date-ascending page, bracket and panorama candidate reads, panorama
   signatures) and `idx_burst_members` (the burst feed's count and the similar feed's
   unscoped lone-frame pass; an album or date scope reads rows) and `idx_file_size` (the size check of every
-  scan) exist for that; their column lists in `db/schema.py` are the contract, and a
+  scan) and `idx_gallery_raw_companion` (its RAW companion check, and the gallery filter) exist for
+  that; their column lists in `db/schema.py` are the contract, and a
   test plans each production SELECT (skipped below the SQLite floor: 3.31.1, or 3.41.2 for
   the panorama read). A new library-wide read must be covered
   by one of them or justify itself. Face clustering deliberately has no covering index (a

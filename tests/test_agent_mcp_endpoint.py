@@ -217,10 +217,11 @@ class TestReadTools:
     @pytest.mark.parametrize("given", (
         {"min_iso": 200.0}, {"max_iso": "200"}, {"min_star_rating": 4.0}, {"min_rating": 4.0}, {"min_face_count": 3.0},
         {"min_score": 7}, {"min_score": "7.5"}, {"is_monochrome": "true"}, {"is_silhouette": "yes"},
-        {"color_temp": "warm"}, {"quality_tier": "excellent"}, {"no_capture_date": None, "date_from": "2026:06:01"},
+        {"color_temp": "warm"}, {"quality_tier": "excellent"},
+        {"file_type": "raw, JPEG", "raw_companion": "yes"}, {"no_capture_date": None, "date_from": "2026:06:01"},
         {"gps_lat": 0, "gps_lng": 0, "gps_radius_km": 5}), ids=str)
     def test_a_filter_finds_its_photo_however_its_value_is_written(self, agent_app, photos, given):
-        agent_db("UPDATE photos SET star_rating = 4, face_count = 3, is_silhouette = 1, color_temp = 'warm', "
+        agent_db("UPDATE photos SET star_rating = 4, face_count = 3, is_silhouette = 1, color_temp = 'warm', raw_companion = 'a.arw', "
                  "date_taken = '2026:06:01 10:00:00', gps_latitude = 0, gps_longitude = 0 WHERE path = ?", ROWS[0]["path"])
         env = agent_app("open")
         found = env.call(env.token(env.login()), "search_photos", {

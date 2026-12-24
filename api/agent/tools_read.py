@@ -20,9 +20,9 @@ from api.agent.internal_client import InternalClient, err, ok, unavailable
 from api.agent.runtime import run_tool
 from api.agent.target import SELECTION, resolve_selected_paths, with_target
 from api.agent.tools_common import (
-    CATEGORY_NAMES, FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, READ_ANNOTATIONS, TOOL_LEVELS, FilterCount, FilterFlag, FilterNumber,
-    FilterTrue, FilterValue, RowId, SortColumn, OPTIONAL_TAB_ID, album_tag_rows, configured_type, hidden_tools, known_type, over_mcp, person_ids,
-    refuse_reversed_dates, register_tool,
+    CATEGORY_NAMES, FILE_TYPE_DESCRIPTION, FILTER_STRING_MAX_LENGTH, MCP_FILTER_KEYS, RAW_COMPANION_DESCRIPTION, READ_ANNOTATIONS,
+    TOOL_LEVELS, FileTypeList, FilterCount, FilterFlag, FilterNumber, FilterTrue, FilterValue, RawCompanionAnswer, RowId, SortColumn,
+    OPTIONAL_TAB_ID, album_tag_rows, configured_type, hidden_tools, known_type, over_mcp, person_ids, refuse_reversed_dates, register_tool,
     unavailable_tools,
 )
 from api.agent.ui_tools import TAB_ID_PATTERN
@@ -68,6 +68,9 @@ _FILTER_FIELDS["min_rating"] = (Optional[Annotated[int, Field(ge=0, le=5)]], Non
 _FILTER_FIELDS["type"] = (Optional[Annotated[str, AfterValidator(known_type)]], None)
 _FILTER_FIELDS["color_temp"] = (Optional[Literal[COLOR_TEMPS]], None)
 _FILTER_FIELDS["quality_tier"] = (Optional[Literal[QUALITY_TIERS]], None)
+_FILTER_FIELDS["file_type"] = (Optional[FileTypeList], Field(default=None, description=FILE_TYPE_DESCRIPTION))
+_FILTER_FIELDS["raw_companion"] = (
+    Optional[RawCompanionAnswer], Field(default=None, description=RAW_COMPANION_DESCRIPTION))
 _FILTER_FIELDS["date_from"] = _FILTER_FIELDS["date_to"] = (
     Optional[Annotated[str, AfterValidator(to_day_granularity)]], None)
 _FILTER_FIELDS["gps_lat"] = (Optional[Annotated[float, Field(ge=-90, le=90)]], None)
@@ -135,7 +138,7 @@ SHOW_LIST_DESCRIPTION = ("false (default): true opens the page in the user's ope
 READ_SELECTION_RULE = ('Or pass `target: "selection"`' + OPTIONAL_TAB_ID + ' instead of {what}, to use exactly what '
                        "the user has selected in their open Facet tab ({how}). It reads the gallery selection from any page.")
 SelectionTarget = Optional[Literal["selection"]]
-FIELDS_DESCRIPTION = ("Extra photo columns to add to every row (any photo column except the image data). "
+FIELDS_DESCRIPTION = ("Extra photo columns to add to every row (any but the image data). "
                       "Rows already carry camera, lens, aperture, shutter, ISO, focal length and "
                       "is_monochrome, so ask only for what is missing. date_taken is the effective capture "
                       "time (hand-corrected when date_manually_set is 1), date_taken_camera the camera's own; "
@@ -755,19 +758,17 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
 
     add(search_photos, "search_photos",
         "Search and filter the photo library like the viewer gallery. Applies the viewer's "
-        "stack collapse: `total` counts displayed items; `photo_total` counts matching originals, including "
-        "folded stack members. Use `photo_total` as a filter-scoped write's expected_count. Exact pinned lists "
-        "keep the requested photos. Applies the viewer's "
+        "stack collapse: `total` counts displayed items, `photo_total` the folded stack members too; use "
+        "`photo_total` as a filter-scoped write's expected_count. Applies the viewer's "
         "default hide toggles (bursts, duplicates, brackets, panoramas, blinks) unless the filter "
-        "sets them, and reports `hidden_summary` so you can say how many more are hidden. " + SHOW_RULE + over_mcp(
+        "sets them, and reports in `hidden_summary` how many more are hidden. " + SHOW_RULE + over_mcp(
             " Filters the gallery sidebar has no field for (exclude_tags, require_tags, is_silhouette, "
             "junk_kind, narrative_moment, min_rating, min_aggregate) make the show report "
             "`unsupported_filters`: drop those keys to show the search, or tell the user.") +
-        " `fields` adds any photo column to the rows. " + over_mcp("`show_rejected` can be shown in the tab; an", "An") +
+        " " + over_mcp("`show_rejected` can be shown in the tab; an", "An") +
         " explicit `review_status` determines the review decision. Combining `show_rejected` with `favorites_only` "
-        "still returns their intersection" + over_mcp(
-            ", but `shown_in_tab` reports `invalid_combination` and leaves "
-            "the tab unchanged because its controls cannot represent both",
+        "returns their intersection" + over_mcp(
+            ", but the tab cannot show both: `shown_in_tab` reports `invalid_combination`",
             ", which the gallery's own controls cannot represent") + ".")
     add(semantic_search, "semantic_search",
         "Find photos by meaning (text-to-image) or, with scope='text', by words in captions/OCR. "

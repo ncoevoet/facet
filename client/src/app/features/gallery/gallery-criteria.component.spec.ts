@@ -234,6 +234,23 @@ describe('activeFilterChips', () => {;
       expect((app as any).activeFilterChips().some((c: any) => c.id === 'camera' && c.value === 'Canon R5')).toBe(true);
     });
 
+    it('names each selected file type on one chip and clears only that key', () => {
+      const { app, filtersSignal } = createCriteria();
+      filtersSignal.set({ ...DEFAULT_FILTERS, file_type: 'jpeg,raw' });
+      const chip = (app as any).activeFilterChips().find((c: any) => c.id === 'file_type');
+      expect(chip).toMatchObject({ labelKey: 'gallery.file_type', value: 'gallery.file_types.jpeg, gallery.file_types.raw', clearKeys: ['file_type'] });
+      filtersSignal.set({ ...DEFAULT_FILTERS, file_type: 'raw, JPEG' });
+      expect((app as any).activeFilterChips().find((c: any) => c.id === 'file_type').value).toBe('gallery.file_types.raw, gallery.file_types.jpeg');
+    });
+
+    it('produces a Has RAW companion chip only while the filter is set', () => {
+      const { app, filtersSignal } = createCriteria();
+      expect((app as any).activeFilterChips().some((c: any) => c.id === 'raw_companion')).toBe(false);
+      filtersSignal.set({ ...DEFAULT_FILTERS, raw_companion: 'no' });
+      const chip = (app as any).activeFilterChips().find((c: any) => c.id === 'raw_companion');
+      expect(chip).toMatchObject({ labelKey: 'gallery.raw_companion', value: 'gallery.raw_companions.no', clearKeys: ['raw_companion'] });
+    });
+
     it('produces one chip per person in comma-separated person_id', () => {
       const { app, filtersSignal } = createCriteria();
       filtersSignal.set({ ...DEFAULT_FILTERS, person_id: '1,2,3' });

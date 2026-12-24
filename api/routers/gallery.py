@@ -60,6 +60,7 @@ from db.preview_versions import attach_preview_versions_async
 from db.metadata_provenance import photo_provenance
 from api.related_files import related_files
 from api.shared_assets import CAPTURE_EDIT_FIELDS
+from utils.file_types import file_type_clause, parse_file_types, raw_companion_clause
 from utils.histogram import HISTOGRAM_BLOB_SIZE, LEGACY_HISTOGRAM_BLOB_SIZE, unpack_histogram, unpack_histograms
 from utils.sequence import BRACKET as BRACKET_KIND
 
@@ -571,6 +572,15 @@ def _apply_color_quality_filters(where_clauses, sql_params, params):
             sql_params.append(hi)
 
 
+def _apply_file_filters(where_clauses, sql_params, params):
+    """Apply the file-type (path extension) and Has-RAW-companion filters."""
+    for clause, clause_params in (file_type_clause(parse_file_types(params.get('file_type'))),
+                                  raw_companion_clause(params.get('raw_companion'))):
+        if clause:
+            where_clauses.append(clause)
+            sql_params.extend(clause_params)
+
+
 def _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_id, stack_owner=None, *, logical=False):
     """Apply visibility, top picks, aggregate minimum, and hide blinks/bursts/duplicates."""
     vis_sql, vis_params = get_visibility_clause(user_id)
@@ -826,6 +836,7 @@ def _build_gallery_where(params, conn=None, user_id=None, include_manual=True, *
     _apply_score_range_filters(where_clauses, sql_params, params, user_id, preference_columns)
     _apply_exif_range_filters(where_clauses, sql_params, params)
     _apply_color_quality_filters(where_clauses, sql_params, params)
+    _apply_file_filters(where_clauses, sql_params, params)
     _apply_date_album_geo_filters(where_clauses, sql_params, params, logical=logical)
     _apply_set_scope_filter(where_clauses, sql_params, params)
     if params.get('stack_id'):

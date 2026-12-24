@@ -112,6 +112,9 @@ export interface Photo {
    *  predates the per-channel format — which is NOT the same as "clean". */
   channel_clip_shadow_pct?: number | null;
   channel_clip_highlight_pct?: number | null;
+  /** RAW of the same name beside this JPEG/HEIF: its file name, or `'yes'` when several accounts
+   *  share the library; `''` = checked, none; `null`/absent = unknown or not a JPEG/HEIF. */
+  raw_companion?: string | null;
   // Metadata
   date_taken: string | null;
   /** When the row was first scanned into the library (ISO UTC). Null for a photo
@@ -257,7 +260,8 @@ export type PhotoFlagCoverage = AssertNever<Exclude<PhotoBooleanField, PhotoFlag
 
 /** Whether the photo carries any EXIF field a viewer shows. */
 export function hasExifFields(p: Photo): boolean {
-  return !!(p.camera_model || p.lens_model || p.focal_length || p.f_stop || p.shutter_speed || p.iso);
+  return !!(p.camera_model || p.lens_model || p.focal_length || p.f_stop || p.shutter_speed || p.iso
+    || p.raw_companion);
 }
 
 /** Whether the photo carries a stored file fact (size) the EXIF tab shows; 0 marks an edited photo the next scan scores again. Dimensions and path are on nearly every row and would pin the tab. */

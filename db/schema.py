@@ -35,6 +35,13 @@ PHOTOS_COLUMNS = [
     ('shutter_speed', 'TEXT'),
     ('focal_length', 'REAL'),
     ('focal_length_35mm', 'REAL'),
+    # The file name of a same-stem RAW beside a JPEG/HEIF row (the scan scores
+    # the JPEG/HEIF and skips that RAW). Derived from disk, rewritten by every
+    # scan of the folder and by --backfill-raw-companions: NULL = unknown (never
+    # checked, folder unreachable or without the photo, or not a JPEG/HEIF row),
+    # '' = checked, none.
+    # See utils/file_types.py.
+    ('raw_companion', 'TEXT'),
     ('image_width', 'INTEGER'),
     ('image_height', 'INTEGER'),
     # Display aspect (width / height) for a row whose recorded pixel dimensions
@@ -587,6 +594,9 @@ INDEXES = [
     ('idx_file_size', 'photos', 'path, file_size'),
     # Category / type dropdown (the most common filter).
     ('idx_gallery_category', 'photos', f'category, aggregate DESC, path, {_GALLERY_COVER_SQL}'),
+    # Has-RAW-companion filter and its count. Every scan also reads all stored names from it
+    # (utils/file_types.py): on an upgraded library the column lies behind the embedding.
+    ('idx_gallery_raw_companion', 'photos', f'raw_companion, aggregate DESC, path, {_GALLERY_COVER_SQL}'),
     # Camera filter (and the camera+lens pair). `camera_model = ?` is the only
     # sargable term (the lens filter is a LIKE, never a seek), so the sort columns
     # follow it directly and the page reads `aggregate DESC, path` off the index;

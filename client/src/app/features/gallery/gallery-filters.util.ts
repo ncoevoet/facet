@@ -232,7 +232,32 @@ export interface GalleryFilters {
   hue_bucket: string;   // red | orange | yellow | green | cyan | blue | purple | magenta
   // Quality tier (on the fly from aggregate thresholds)
   quality_tier: string; // excellent | good | fair | poor
+  /** Comma-separated file types (`FILE_TYPES`): '' = any. */
+  file_type: string;
+  /** Same-stem RAW beside a JPEG/HEIF: '' | 'yes' | 'no'. Unknown (never checked) rows match neither. */
+  raw_companion: string;
 }
+
+/** The gallery's file-type filter values, in display order (server `utils/file_types.py` FILE_TYPES). */
+export const FILE_TYPES = ['jpeg', 'raw', 'heif', 'other'] as const;
+
+/** The tokens of a `file_type` value, read the way the server reads them: any letter case, spaces around the commas. */
+export function fileTypeTokens(value: string | null | undefined): string[] {
+  return [...new Set((value ?? '').split(',').map(token => token.trim().toLowerCase()).filter(Boolean))];
+}
+
+/** Whether one entry of a `file_type` list is a type the gallery filters by. */
+export function isFileType(token: string): boolean {
+  return (FILE_TYPES as readonly string[]).includes(token.trim().toLowerCase());
+}
+
+/** A `file_type` value as its translated labels; a type the server does not know has none, so its own token shows. */
+export function fileTypeLabels(value: string, translate: (key: string) => string): string {
+  return fileTypeTokens(value).map(type => isFileType(type) ? translate(`gallery.file_types.${type}`) : type).join(', ');
+}
+
+/** Has-RAW-companion filter values (server `RAW_COMPANION_VALUES`). */
+export const RAW_COMPANION_VALUES = ['yes', 'no'] as const;
 
 /** Sort that ranks a semantic query's matches by similarity; meaningful only while a query is set. */
 export const RELEVANCE_SORT = 'relevance';
@@ -406,6 +431,7 @@ export function setScopePatch(
 export const RANGE_AND_SELECT_KEYS: (keyof GalleryFilters)[] = [
   'type', 'camera', 'lens', 'tag', 'album_set', 'photographer', 'tag_groups', 'keyword_branch', 'score_presence', 'person_id', 'person_match', 'composition_pattern', 'search',
   'color_temp', 'hue_bucket', 'quality_tier', 'sequence_override', 'review_status', 'file_state',
+  'file_type', 'raw_companion',
   'min_score', 'max_score', 'min_aesthetic', 'max_aesthetic',
   'min_quality_score', 'max_quality_score', 'min_topiq', 'max_topiq',
   'min_face_quality', 'max_face_quality', 'min_composition', 'max_composition',
@@ -573,6 +599,8 @@ export const DEFAULT_FILTERS: GalleryFilters = {
   color_temp: '',
   hue_bucket: '',
   quality_tier: '',
+  file_type: '',
+  raw_companion: '',
 };
 
 export type DisplayOptions = Pick<GalleryFilters,

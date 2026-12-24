@@ -1,5 +1,6 @@
 """What every tool module shares: the untrusted-content marker, the MCP safety hints and the registrar."""
 
+import operator
 from typing import Annotated, Any, Callable, Literal, Mapping, Optional, Union
 
 from mcp.server.mcpserver import MCPServer
@@ -10,6 +11,7 @@ from typing_extensions import TypeAliasType
 from api.models.common import SQLITE_MAX_INT
 from api.models.gallery import PERSON_FILTER_LIMIT, GalleryParams, person_filter_ids
 from api.types import TYPE_FILTERS
+from utils.file_types import FILE_TYPES, RAW_COMPANION_VALUES, parse_file_types
 
 # The id of a person, face, album or snapshot. SQLite cannot take a larger one.
 RowId = Annotated[int, Field(ge=1, le=SQLITE_MAX_INT)]
@@ -155,7 +157,7 @@ _PLAIN_KEYS = (
     "hide_brackets", "hide_panoramas", "is_monochrome", "manual_faces_need_review", "faces_need_names", "is_silhouette", "favorites_only",
     "hide_rejected", "show_rejected", "blinks_only", "duplicates_only", "review_status", "min_rating",
     "require_tags", "exclude_tags", "score_presence",
-    "color_temp", "quality_tier",
+    "color_temp", "quality_tier", "file_type", "raw_companion",
 )
 # min_/max_ for every stem GalleryParams knows; a stem it does not know is dropped
 # here and caught by the subset test, not silently ignored by the route.
@@ -189,6 +191,19 @@ def _only_true(value: bool) -> bool:
 
 FilterTrue = TypeAliasType("FilterTrue", Optional[Annotated[
     bool, AfterValidator(_only_true), Field(json_schema_extra={"const": True})]])
+
+
+def _known_file_types(value: str) -> str:
+    if value and not all(token.strip().lower() in FILE_TYPES for token in value.split(",")):
+        raise ValueError(f"not a comma-separated list of {', '.join(FILE_TYPES)}")
+    return ",".join(parse_file_types(value))
+
+
+# The gallery ignores a value of these two it does not know and lists everything, so both filter models refuse it.
+FileTypeList = Annotated[str, AfterValidator(_known_file_types)]
+RawCompanionAnswer: Any = operator.getitem(Literal, RAW_COMPANION_VALUES)
+FILE_TYPE_DESCRIPTION = f"Any of, comma-separated: {', '.join(FILE_TYPES)}."
+RAW_COMPANION_DESCRIPTION = "A same-name RAW beside a JPEG or HEIF."
 SortColumn = Literal[
     "aggregate", "aesthetic", "date_taken", "comp_score", "face_quality", "tech_sharpness",
     "exposure_score", "color_score", "contrast_score", "topiq_score", "quality_score",

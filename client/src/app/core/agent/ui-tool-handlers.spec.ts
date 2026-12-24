@@ -306,6 +306,22 @@ describe('UI tool registry and handlers', () => {
     });
   });
 
+  describe('file filters', () => {
+    it('refuse a value the gallery would ignore, before the view changes', async () => {
+      for (const patch of [{ file_type: 'tiff' }, { file_type: 'jpeg,tiff' }, { file_type: ',' }, { raw_companion: 'maybe' }]) {
+        expect(await run('ui_set_gallery_filters', { patch: { camera: 'Retarget', ...patch } })).toMatchObject({ ok: false, error: 'invalid_input' });
+      }
+      expect(store.filters()).toMatchObject({ camera: '', file_type: '', raw_companion: '' });
+    });
+
+    it('take a list in any letter case, and null clears them', async () => {
+      expect(await run('ui_set_gallery_filters', { patch: { file_type: 'raw, JPEG', raw_companion: 'yes' } })).toMatchObject({ ok: true });
+      expect(store.filters()).toMatchObject({ file_type: 'raw, JPEG', raw_companion: 'yes' });
+      expect(await run('ui_set_gallery_filters', { patch: { file_type: null, raw_companion: null } })).toMatchObject({ ok: true });
+      expect(store.filters()).toMatchObject({ file_type: '', raw_companion: '' });
+    });
+  });
+
   describe('contract parity', () => {
     it('every ui_set_gallery_filters patch key lands on a key of DEFAULT_FILTERS', () => {
       const tool = (contractFile as unknown as UiToolContractFile).tools.find(t => t.name === 'ui_set_gallery_filters');

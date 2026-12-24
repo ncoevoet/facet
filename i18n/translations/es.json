@@ -240,7 +240,8 @@
     "folder": "Carpeta",
     "copy_folder": "Copiar la ruta de la carpeta",
     "artist": "Artista",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Escribir metadatos en el archivo",
@@ -1515,7 +1516,9 @@
         "star_rating_range": "Tu valoración en estrellas (0–5).",
         "quality_tier": "Nivel de calidad derivado de la puntuación agregada: excelente, buena, aceptable o baja.",
         "color_temp": "Dominante de color general de la foto: cálida, fría o neutra.",
-        "hue_bucket": "Tono dominante de la foto, agrupado en ocho familias de color."
+        "hue_bucket": "Tono dominante de la foto, agrupado en ocho familias de color.",
+        "file_type": "El formato del archivo, leído de su extensión. Elige varios para mostrar cualquiera de ellos.",
+        "raw_companion": "Fotos JPEG y HEIF con un RAW del mismo nombre en la misma carpeta (el escaneo solo puntúa el JPEG/HEIF y omite ese RAW). Las fotos aún no comprobadas no coinciden con ninguna opción hasta que su carpeta se vuelva a escanear o se ejecute --backfill-raw-companions."
       },
       "count_scope": "Qué significan los recuentos",
       "count_scope_options": "Los recuentos de cámara, objetivo, etiqueta, persona, composición y color son frecuencias de fotos en toda la biblioteca a la que tienes acceso. No se restringen por la búsqueda, carpeta, álbum u otros filtros actuales.",
@@ -1599,6 +1602,18 @@
       "warm": "Cálida",
       "cool": "Fría",
       "neutral": "Neutra"
+    },
+    "file_type": "Tipo de archivo",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Otro"
+    },
+    "raw_companion": "Con RAW asociado",
+    "raw_companions": {
+      "yes": "Sí",
+      "no": "No"
     },
     "hue": "Tono",
     "hue_buckets": {

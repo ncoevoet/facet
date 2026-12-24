@@ -37,7 +37,8 @@ import { AdditionalFilterDef } from '../../shared/models/filter-def.model';
 import { computeRangeFilterUpdate } from '../../shared/utils/range-filter';
 import { useCoarsePointerSignal } from '../../shared/utils/media-query';
 import { MOBILE_MIN_CARD_WIDTH_PX } from './gallery-rows.util';
-import { GalleryFilters, PERSON_FILTER_LIMIT, SEARCH_THRESHOLD_MAX, activeFilterUnits, countActiveFilters, filterUnit, hasZeroStarFilter, seededSearchThreshold, smartAlbumFilterJson } from './gallery-filters.util';
+import { FileTypeTokensPipe } from './file-type-tokens.pipe';
+import { FILE_TYPES, GalleryFilters, PERSON_FILTER_LIMIT, RAW_COMPANION_VALUES, SEARCH_THRESHOLD_MAX, activeFilterUnits, countActiveFilters, filterUnit, hasZeroStarFilter, seededSearchThreshold, smartAlbumFilterJson } from './gallery-filters.util';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
@@ -183,7 +184,7 @@ export const UNIT_PANEL: Record<string, string> = {
   date_from: 'date', date_to: 'date', no_capture_date: 'date',
   type: 'content', tag: 'content', album_set: 'content', photographer: 'content', keyword_branch: 'content', tag_groups: 'tag_rules',
   composition_pattern: COMPOSITION_SECTION,
-  camera: 'equipment', lens: 'equipment',
+  camera: 'equipment', lens: 'equipment', file_type: 'equipment', raw_companion: 'equipment',
   review_status: 'refine', file_state: 'refine', favorites_only: 'refine', is_monochrome: 'refine', show_rejected: 'refine',
   blinks_only: 'refine', duplicates_only: 'refine', sequence_override: 'refine', manual_faces_need_review: 'refine',
   path_prefix: 'folder',
@@ -276,6 +277,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
     MatDatepickerModule,
     MatDialogModule,
     TranslatePipe,
+    FileTypeTokensPipe,
     FilterDisplayPipe,
     CountSuffixPipe,
     TagGroupsComponent, KeywordCatalogComponent, KeywordTreeComponent,
@@ -761,8 +763,7 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
       }
           }
           @case ('equipment') {
-      <!-- Equipment -->
-      @if (cameraOptions().length || lensOptions().length) {
+      <!-- Equipment (always shown: the file-type filters need no library data) -->
         @let openEquipment = sectionStates() | sectionOpen:'equipment':true:activeView();
         <mat-expansion-panel class="!mb-1" [expanded]="openEquipment"
                              (opened)="onSectionToggle('equipment', true)"
@@ -800,9 +801,29 @@ type RatingOption = 'any' | '1' | '2' | '3' | '4' | '5' | 'zero';
                 </mat-select>
               </mat-form-field>
             }
+            <mat-form-field subscriptSizing="dynamic" class="w-full" data-test="file-type-filter">
+              <mat-label [appHelpTip]="I18N.gallery.sidebar.metric_help.file_type | translate">{{ I18N.gallery.file_type | translate }}</mat-label>
+              <mat-select multiple [value]="store.filters().file_type | fileTypeTokens" aria-describedby="metric-help-file_type"
+                          [placeholder]="I18N.gallery.all | translate"
+                          (selectionChange)="store.updateFilter('file_type', $event.value.join(','))">
+                @for (t of fileTypes; track t) {
+                  <mat-option [value]="t">{{ ('gallery.file_types.' + t) | translate }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <span class="sr-only" id="metric-help-file_type">{{ I18N.gallery.sidebar.metric_help.file_type | translate }}</span>
+            <mat-form-field subscriptSizing="dynamic" class="w-full" data-test="raw-companion-filter">
+              <mat-label [appHelpTip]="I18N.gallery.sidebar.metric_help.raw_companion | translate">{{ I18N.gallery.raw_companion | translate }}</mat-label>
+              <mat-select [value]="store.filters().raw_companion" aria-describedby="metric-help-raw_companion" (selectionChange)="store.updateFilter('raw_companion', $event.value)">
+                <mat-option value="">{{ I18N.gallery.all | translate }}</mat-option>
+                @for (v of rawCompanionValues; track v) {
+                  <mat-option [value]="v">{{ ('gallery.raw_companions.' + v) | translate }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <span class="sr-only" id="metric-help-raw_companion">{{ I18N.gallery.sidebar.metric_help.raw_companion | translate }}</span>
           </div>
         </mat-expansion-panel>
-      }
           }
           @case ('refine') { <ng-container [ngTemplateOutlet]="reviewSettings" /> }
           <!-- Ratings render inside the Review settings above. -->
@@ -1311,6 +1332,8 @@ export class GalleryFilterSidebarComponent {
 
   // Quality tiers (on-the-fly, derived server-side from aggregate thresholds).
   readonly qualityTiers = ['excellent', 'good', 'fair', 'poor'] as const;
+  readonly fileTypes = FILE_TYPES;
+  readonly rawCompanionValues = RAW_COMPANION_VALUES;
 
   // Representative swatch colour per hue bucket (mid-hue, full saturation).
   readonly hueSwatches: Record<string, string> = {
