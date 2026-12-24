@@ -52,6 +52,7 @@ describe('StackActionsService', () => {
     expect(refresh).toHaveBeenCalledWith(null);
     const command = register.mock.calls[0][0] as UndoableCommand;
     expect(command.labelParams).toEqual({ count: 2 });
+    expect(command.entryId).toBe(3);
     await command.undo();
     expect(stacks.revert).toHaveBeenCalledWith(3);
     expect(record).toHaveBeenCalledWith('stack', ['/a', '/b'], 'undo');

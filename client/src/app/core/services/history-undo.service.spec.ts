@@ -217,6 +217,27 @@ describe('HistoryUndoService', () => {
     expect(messages).toEqual([`organization_history.${message}`, 'undo.history_undone {"kind":"organization_history.review","count":1}']);
   });
 
+  it('tries a refused entry again once another change is undone, and never twice in a row', async () => {
+    const pressFor = async (entries: OrganizationEntry[], id: number, answer: 'undone' | 'refused') => {
+      press({ ctrlKey: true });
+      await settle();
+      expectList().flush({ entries });
+      await settle();
+      const revert = expectRevert(id);
+      if (answer === 'undone') revert.flush(restored(`/p/${id}.jpg`));
+      else revert.flush({ detail: 'refused' }, { status: 409, statusText: 'Conflict' });
+      await settle();
+    };
+    const undone = (id: number) => entry(id, { reverted: true });
+    await pressFor([entry(5), entry(4), entry(3), entry(2)], 5, 'refused');
+    await pressFor([entry(5), entry(4), entry(3), entry(2)], 4, 'undone');
+    // Undoing #4 may have removed what blocked #5. It did not, so the next press moves on again.
+    await pressFor([entry(5), undone(4), entry(3), entry(2)], 5, 'refused');
+    await pressFor([entry(5), undone(4), entry(3), entry(2)], 3, 'undone');
+    await pressFor([entry(5), undone(4), undone(3), entry(2)], 5, 'undone');
+    await pressFor([undone(5), undone(4), undone(3), entry(2)], 2, 'undone');
+  });
+
   it('retries an entry whose revert failed for another reason', async () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       press({ ctrlKey: true });
@@ -350,6 +371,65 @@ describe('HistoryUndoService', () => {
     await settle();
     expectList().flush({ entries: [] });
     await settle();
+  });
+
+  it('undoes a rating made after a batch first, then the batch whose bar is still showing', async () => {
+    const reverse = vi.fn(() => Promise.resolve());
+    undo.register({ labelKey: 'batch', entryId: 7, undo: reverse });
+    await undo.track(Promise.resolve());
+    press({ ctrlKey: true });
+    await settle();
+    expectList().flush({ entries: [entry(8), entry(7)] });
+    await settle();
+    expectRevert(8).flush(restored('/p/8.jpg'));
+    await settle();
+    expect(reverse).not.toHaveBeenCalled();
+    press({ ctrlKey: true });
+    await settle();
+    expect(reverse).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['before', 'after'])('undoes a second batch still being saved, and drops the Undo bar it opens %s the revert', async when => {
+    const reverse = vi.fn(() => Promise.resolve());
+    const openBar = () => undo.register({ labelKey: 'second', entryId: 8, undo: reverse });
+    undo.register({ labelKey: 'first', entryId: 7, undo: reverse });
+    let finish!: () => void;
+    void undo.track(new Promise<void>(resolve => { finish = resolve; }));
+    press({ ctrlKey: true });
+    await settle();
+    finish();
+    await settle();
+    if (when === 'before') openBar();
+    expectList().flush({ entries: [entry(8), entry(7)] });
+    await settle();
+    expectRevert(8).flush(restored('/p/8.jpg'));
+    await settle();
+    if (when === 'after') openBar();
+    expect(messages.at(-1)).toBe(when === 'before' ? 'undo.history_undone {"kind":"organization_history.review","count":1}' : 'first');
+    snackRefs[0].afterDismissed.next();
+    press({ ctrlKey: true });
+    await settle();
+    expectList().flush({ entries: [entry(9, { origin: 'undo' }), entry(8, { reverted: true }), entry(7)] });
+    await settle();
+    expectRevert(7).flush(restored('/p/7.jpg'));
+    await settle();
+    expect(reverse).not.toHaveBeenCalled();
+  });
+
+  it('goes back to an action counting down once the server refused the newer change', async () => {
+    const cancel = vi.fn();
+    undo.offer(cancel);
+    await undo.track(Promise.resolve());
+    press({ ctrlKey: true });
+    await settle();
+    expectList().flush({ entries: [entry(8), entry(7)] });
+    await settle();
+    expectRevert(8).flush({ detail: 'refused' }, { status: 409, statusText: 'Conflict' });
+    await settle();
+    expect(cancel).not.toHaveBeenCalled();
+    press({ ctrlKey: true });
+    await settle();
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it('leaves Ctrl+Shift+Z alone while an Undo snackbar is showing, without committing its deferred action', async () => {

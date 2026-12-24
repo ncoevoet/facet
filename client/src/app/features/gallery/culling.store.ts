@@ -1525,7 +1525,8 @@ export class CullingStore {
     addToSetSignal(this.touchedGroups, key);
     addToSetSignal(this.confirmedGroups, key);
     this.startCountdown(key, () => {
-      const commit = this.undo.track(firstValueFrom(this.api.post('/culling-groups/confirm', this.confirmBody(group, keepPaths))))
+      // The user made this change when the countdown started, so it is no newer than a later one.
+      const commit = this.undo.waitFor(firstValueFrom(this.api.post('/culling-groups/confirm', this.confirmBody(group, keepPaths))))
         .then(() => {
           if (gen !== this.loadGenerationId) return;
           if (this.planActive()) this.plan.recordConfirm(key, keepPaths);
@@ -1559,7 +1560,8 @@ export class CullingStore {
     if (!this.cullWritesAllowed()) return;
     if (this.replanning()) return;
     // Tracked like a single confirm's commit, so a re-plan or Ctrl/Cmd+Z started meanwhile waits for every batch.
-    await this.trackCommit(this.undo.track(this.runConfirmAll(visible)));
+    // Each group's own write below is what counts as a newer change.
+    await this.trackCommit(this.undo.waitFor(this.runConfirmAll(visible)));
   }
 
   private trackCommit(commit: Promise<void>): Promise<void> {

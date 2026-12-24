@@ -207,7 +207,6 @@ describe('GalleryComponent', () => {
       invertSelection: vi.fn(),
       clearSelection: vi.fn(),
       restoreSelection: vi.fn(),
-      restoreSnapshot: vi.fn(() => Promise.resolve()),
       countInView: vi.fn(() => Promise.resolve(650)),
       pathsInView: vi.fn(() => Promise.resolve([] as string[])),
       filterPayload: vi.fn(() => ({ page: '1' })),
@@ -344,7 +343,7 @@ describe('GalleryComponent', () => {
     expect(ref.close).toHaveBeenCalled(); expect(mockStore.batchRatingPaths).not.toHaveBeenCalled();
   });
 
-  it('applies captured rating membership and wires rating-only Undo while preserving a newer selection', async () => {
+  it('applies captured rating membership and wires its Undo while preserving a newer selection', async () => {
     (mockAuth['isEdition'] as Mock).mockReturnValue(true);
     const paths = ['/rating-a.jpg', '/rating-b.jpg'];
     mockStore.selectedPaths.set(new Set(paths)); mockStore.selectionCount.set(2);
@@ -352,9 +351,9 @@ describe('GalleryComponent', () => {
     const snapshot = new Map(paths.map((path, index) => [path, {
       is_favorite: false, is_rejected: false, is_kept: false, star_rating: index * 4,
     }]));
-    let completeWrite!: (result: { snapshot: typeof snapshot; targeted: number; count: number }) => void;
+    let completeWrite!: (result: { snapshot: typeof snapshot; targeted: number; count: number; undoEntryId: number }) => void;
     mockStore.batchRatingPaths = vi.fn(() => new Promise(resolve => { completeWrite = resolve; }));
-    mockStore.restoreRatingSnapshot = vi.fn().mockResolvedValue(true);
+    mockStore.revertBatch = vi.fn().mockResolvedValue(undefined);
     const register = vi.spyOn(TestBed.inject(UndoService), 'register').mockImplementation(() => {});
     const closed = new Subject<number | undefined>();
     const open = TestBed.inject(MatDialog).open as Mock;
@@ -370,7 +369,7 @@ describe('GalleryComponent', () => {
     closed.next(3); closed.complete();
     await vi.waitFor(() => expect(mockStore.batchRatingPaths).toHaveBeenCalledWith(paths, 3));
     mockStore.selectedPaths.set(new Set(['/newer.jpg'])); mockStore.selectionCount.set(1);
-    completeWrite({ snapshot, targeted: 2, count: 2 }); await operation;
+    completeWrite({ snapshot, targeted: 2, count: 2, undoEntryId: 7 }); await operation;
 
     expect(mockStore.selectedPaths()).toEqual(new Set(['/newer.jpg']));
     expect(mockStore.clearSelection).not.toHaveBeenCalled();
@@ -378,9 +377,8 @@ describe('GalleryComponent', () => {
       labelKey: 'gallery.selection.batch_rated', labelParams: { count: 2, rating: 3 },
     }));
     await register.mock.calls[0][0].undo();
-    expect(mockStore.restoreRatingSnapshot).toHaveBeenCalledWith(snapshot, 3);
+    expect(mockStore.revertBatch).toHaveBeenCalledWith(7, snapshot);
     expect([...mockStore.restoreSelection.mock.calls[0][0]]).toEqual(paths);
-    expect(mockStore.restoreSnapshot).not.toHaveBeenCalled();
   });
 
   it('owns matching/group counts and shows exact item totals for an assistant-pinned list', () => {
@@ -5322,42 +5320,58 @@ describe('GalleryComponent', () => {
 
     it.each(['kept', 'undecided'] as const)('offers Undo for a single %s decision without changing selection', async decision => {
       const snapshot = new Map([['/a.jpg', { ...snap, is_kept: false }]]);
-      mockStore.batchReview = vi.fn().mockResolvedValue({ snapshot, targeted: 1, count: 1 });
-      mockStore.restoreSnapshot.mockResolvedValue(undefined);
+      mockStore.batchReview = vi.fn().mockResolvedValue({ snapshot, targeted: 1, count: 1, undoEntryId: 7 });
+      mockStore.revertBatch = vi.fn().mockResolvedValue(undefined);
       await component.selectionActions.reviewSingle('/a.jpg', decision);
       expect(mockStore.batchReview).toHaveBeenCalledWith(['/a.jpg'], decision, false);
       expect(undoRegister).toHaveBeenCalledWith(expect.objectContaining({ labelKey: 'review.updated', labelParams: { count: 1 } }));
       await undoRegister.mock.calls[0][0].undo();
-      expect(mockStore.restoreSnapshot).toHaveBeenCalledWith(snapshot);
+      expect(mockStore.revertBatch).toHaveBeenCalledWith(7, snapshot);
       expect(mockStore.restoreSelection).not.toHaveBeenCalled();
     });
 
-    it.each(['rating', 'reject', 'favorite', 'review'] as const)('Undo after a batch %s reverts its history entry', async action => {
-      const result = { snapshot: new Map([['/a.jpg', { ...snap, is_kept: false }]]), targeted: 1, count: 1, undoEntryId: 7 };
+    type Batch = 'rating' | 'reject' | 'favorite' | 'review' | 'single decision' | 'whole view';
+    /** Runs one batch action on the only loaded photo, which the snapshot covers. */
+    const runBatch = async (action: Batch, undoEntryId?: number) => {
+      const result = { snapshot: new Map([['/a.jpg', { ...snap, is_kept: false }]]), targeted: 1, count: 1, undoEntryId };
       mockStore.selectedPaths.set(new Set(['/a.jpg'])); mockStore.selectionCount.set(1);
       mockStore.photos.set([{ path: '/a.jpg', filename: 'a.jpg', star_rating: 4 }]);
       mockStore.revertBatch = vi.fn().mockResolvedValue(undefined);
-      mockStore.restoreRatingSnapshot = vi.fn();
+      for (const write of ['batchRatingPaths', 'batchReject', 'batchFavorite', 'batchReview']) mockStore[write] = vi.fn().mockResolvedValue(result);
+      (TestBed.inject(MatDialog).open as Mock).mockReturnValue({ afterClosed: () => of(action === 'rating' ? 2 : true), close: vi.fn() });
       const actions = component.selectionActions;
-      if (action === 'rating') {
-        mockStore.batchRatingPaths = vi.fn().mockResolvedValue(result);
-        (TestBed.inject(MatDialog).open as Mock).mockReturnValue({ afterClosed: () => of(2), close: vi.fn() });
-        await actions.batchRate(2);
-      } else if (action === 'reject') { mockStore.batchReject.mockResolvedValue(result); await actions.batchReject(); }
-      else if (action === 'favorite') { mockStore.batchFavorite.mockResolvedValue(result); await actions.batchFavorite(); }
-      else { mockStore.batchReview = vi.fn().mockResolvedValue(result); await actions.batchReview('kept'); }
+      if (action === 'whole view') {
+        mockStore.viewScopeSelected.set(true); mockStore.selectionScope.set('view');
+        mockStore.countInView.mockResolvedValue(1);
+      }
+      await {
+        'rating': () => actions.batchRate(2), 'favorite': () => actions.batchFavorite(), 'review': () => actions.batchReview('kept'),
+        'single decision': () => actions.reviewSingle('/a.jpg', 'kept'), 'reject': reject, 'whole view': reject,
+      }[action]();
+      return result;
+    };
+
+    it.each(['rating', 'reject', 'favorite', 'review', 'whole view'] as const)('Undo after a batch %s reverts its history entry', async action => {
+      const result = await runBatch(action, 7);
+      expect(undoRegister).toHaveBeenCalledWith(expect.objectContaining({ entryId: 7 }));
       await undoRegister.mock.calls[0][0].undo();
       expect(mockStore.revertBatch).toHaveBeenCalledWith(7, result.snapshot);
-      expect(mockStore.restoreSnapshot).not.toHaveBeenCalled();
-      expect(mockStore.restoreRatingSnapshot).not.toHaveBeenCalled();
       expect([...mockStore.restoreSelection.mock.calls[0][0]]).toEqual(['/a.jpg']);
+    });
+
+    // Without an entry the server changed nothing, or split the change: the values on
+    // screen before the action may be older than the server's, so no Undo may write them.
+    it.each(['rating', 'reject', 'favorite', 'review', 'single decision', 'whole view'] as const)('offers no Undo after a %s the server returned no history entry for', async action => {
+      await runBatch(action);
+      expect(undoRegister).not.toHaveBeenCalled();
+      expect(snackOpen.mock.calls.filter(call => call[1] === '' && call[2]?.duration <= 3000)).toHaveLength(1);
     });
 
     it('offers undo when the snapshot covers every photo the action touched', async () => {
       mockStore.selectedPaths.set(new Set(['/a.jpg', '/b.jpg']));
       mockStore.selectionCount.set(2);
       mockStore.batchReject.mockResolvedValue({
-        snapshot: new Map([['/a.jpg', snap], ['/b.jpg', snap]]), targeted: 2, count: 2,
+        snapshot: new Map([['/a.jpg', snap], ['/b.jpg', snap]]), targeted: 2, count: 2, undoEntryId: 7,
       });
 
       await reject();
@@ -5376,6 +5390,7 @@ describe('GalleryComponent', () => {
         snapshot: new Map(paths.slice(0, 64).map(path => [path, snap])),
         targeted: 5000,
         count: 5000,
+        undoEntryId: 7,
       });
 
       await reject();
@@ -5384,13 +5399,13 @@ describe('GalleryComponent', () => {
       expect(snackOpen.mock.calls.some(c => c[0] === 'gallery.selection.batch_rejected')).toBe(true);
     });
 
-    it('withholds undo for a whole-view action, whose snapshot can never cover it', async () => {
+    it('withholds undo for a whole-view action that reaches past the loaded photos', async () => {
       mockStore.viewScopeSelected.set(true);
       mockStore.selectionScope.set('view');
       mockStore.selectionCount.set(650);
       (TestBed.inject(MatDialog).open as Mock).mockReturnValue({ afterClosed: () => of(true) });
       mockStore.batchReject.mockResolvedValue({
-        snapshot: new Map([['/a.jpg', snap]]), targeted: 650, count: 650,
+        snapshot: new Map([['/a.jpg', snap]]), targeted: 650, count: 650, undoEntryId: 7,
       });
 
       await reject();

@@ -36,8 +36,8 @@ export function historyRedoTarget(entries: readonly OrganizationEntry[]): Organi
 /**
  * The history half of Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (#476). UndoService owns
  * the keys and their context guards, takes back what its snackbar or a countdown
- * still offers, and hands every other press here. Reverting needs editing
- * rights, so in read-only mode the keys are left alone.
+ * still offers when nothing was changed since, and hands every other press here.
+ * Reverting needs editing rights, so in read-only mode the keys are left alone.
  */
 @Injectable({ providedIn: 'root' })
 export class HistoryUndoService {
@@ -52,8 +52,8 @@ export class HistoryUndoService {
   /** The photo paths of each revert this service applied, for views that keep their own copy. */
   readonly reverted$: Observable<string[]> = this.revertedSubject.asObservable();
   private running: Promise<void> | null = null;
-  /** Entries the server refused this session. Something the history does not
-   *  record changed their photos, so the list never marks them as superseded. */
+  /** Entries the server refused since the last revert that worked. Something the history
+   *  does not record changed their photos, so the list never marks them as superseded. */
   private readonly refused = new Set<number>();
   private readonly destroyRef = inject(DestroyRef);
   private connected = false;
@@ -105,6 +105,10 @@ export class HistoryUndoService {
       // A stack revert goes through PhotoStackService so open stack views reload.
       const { paths } = await firstValueFrom(target.kind === 'stack' ? this.stacks.revert(target.id) : this.api.post<OrganizationRevert>(path, {}));
       if (!current()) return;
+      // This revert may have removed what blocked those entries. No press can hang on one: a
+      // second refusal puts it back, and the press after that goes on to an older entry.
+      this.refused.clear();
+      if (direction === 'undo') this.undo.passEntry(target.id);
       void this.store.refreshPaths(null);
       this.store.notifyOrganizationRestored();
       this.revertedSubject.next(paths);
@@ -116,7 +120,10 @@ export class HistoryUndoService {
     } catch (failure) {
       if (!current()) return;
       const refusal = REVERT_ERROR_BY_STATUS[(failure as { status?: number }).status ?? 0];
-      if (refusal && target) this.refused.add(target.id);
+      if (refusal && target) {
+        this.refused.add(target.id);
+        if (direction === 'undo') this.undo.passEntry(target.id);
+      }
       this.say(this.i18n.t(I18N.organization_history[refusal ?? 'error']));
     }
   }

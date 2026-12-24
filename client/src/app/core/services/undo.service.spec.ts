@@ -335,6 +335,53 @@ describe('UndoService', () => {
       await Promise.resolve();
     });
 
+    it.each([
+      ['the snackbar', (takeBack: () => void) => { service.register({ labelKey: 'x', undo: async () => takeBack() }); }],
+      ['a countdown', (takeBack: () => void) => { const withdraw = service.offer(() => { takeBack(); withdraw(); }); }],
+    ])('goes to the history while a change newer than %s is saved there, then comes back to it', async (_name, offer) => {
+      const takeBack = vi.fn();
+      offer(takeBack);
+      let finish!: () => void;
+      void service.track(new Promise<void>(resolve => { finish = resolve; }));
+      press();
+      finish();
+      await service.settle();
+      press();
+      expect(step).toHaveBeenCalledTimes(2);
+      expect(takeBack).not.toHaveBeenCalled();
+      // It stays on offer: its button works, and Ctrl+Shift+Z still leaves it alone.
+      expect(service.isOffering()).toBe(true);
+      service.passEntry(8);
+      press();
+      expect(step).toHaveBeenCalledTimes(2);
+      expect(takeBack).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays the newest when a later write failed, or is not a change of its own', async () => {
+      const takeBack = vi.fn();
+      service.offer(takeBack);
+      const failed = service.track(Promise.reject(new Error('refused')));
+      await expect(failed).rejects.toThrow('refused');
+      await service.waitFor(Promise.resolve());
+      press();
+      expect(takeBack).toHaveBeenCalledTimes(1);
+      expect(step).not.toHaveBeenCalled();
+    });
+
+    it('takes back a countdown older than a bar once the bar is undone', async () => {
+      const cancel = vi.fn();
+      service.offer(cancel);
+      await service.track(Promise.resolve());
+      const reverse = vi.fn(() => Promise.resolve());
+      service.register({ labelKey: 'x', entryId: 8, undo: reverse });
+      press();
+      expect(reverse).toHaveBeenCalledTimes(1);
+      expect(cancel).not.toHaveBeenCalled();
+      press();
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(step).not.toHaveBeenCalled();
+    });
+
     it('leaves the key to the history once the action is saved', () => {
       const cancel = vi.fn();
       service.offer(cancel)();

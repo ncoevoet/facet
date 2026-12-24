@@ -42,7 +42,7 @@ export class StackActionsService {
     const entryId = result.undo?.entry_id;
     if (entryId !== undefined) {
       this.undo.register({
-        labelKey: commit.labelKey, labelParams: commit.labelParams,
+        labelKey: commit.labelKey, labelParams: commit.labelParams, entryId,
         // A snackbar outlives the page and the account that made the stack.
         undo: async () => {
           this.stacks.assertLive(commit.session);

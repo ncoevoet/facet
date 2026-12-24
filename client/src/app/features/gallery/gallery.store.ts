@@ -63,11 +63,7 @@ export const BATCH_PATHS_PER_REQUEST = 1000;
  * A list at or under the cap yields one chunk holding it unchanged, so the
  * common case is the single request it always was — including the empty list,
  * which yields one empty chunk: callers that must not post an empty target
- * (undo's replay, junk sweep's reject-all) check for it before calling.
- *
- * Undo cannot reach the cap today — `GalleryComponent.UNDO_MAX_PHOTOS` = 500
- * gates its only caller — but `restoreSnapshot` is a public store method, so it
- * chunks rather than relying on a bound held one file away.
+ * (junk sweep's reject-all) check for it before calling.
  */
 export function chunkPhotoPaths(paths: string[]): string[][] {
   if (paths.length <= BATCH_PATHS_PER_REQUEST) return [paths];
@@ -1046,7 +1042,6 @@ export class GalleryStore {
         if (this.needsFilterRefresh('ranges')) void this.ensureMetricRanges();
       });
     });
-    effect(() => { this.auth.identity(); untracked(() => this.clearForeignReviewedPhotos()); });
     this.router.events.pipe(takeUntilDestroyed()).subscribe(event => {
       // Navigation 1 opens the page; a gallery reached by a later one reads a fresh config.
       if (event instanceof NavigationStart && event.id > 1) this.startupConfig = null;
@@ -1244,12 +1239,8 @@ export class GalleryStore {
     this.listingPagesInterrupted = false;
     if (refresh || interrupted) {
       this.viewRefreshOwed = false;
-      const previous = this.photos();
       if (interrupted && this.filters().similar_to) await this.resumeSimilarPages();
       else await this.refreshPaths(null);
-      if (seq === this._loadSeq && identity === this.auth.identity() && this.filters().review_status) {
-        this.rememberReviewedPhotos(previous);
-      }
     } else if (paths.length) await this.refreshPaths(paths);
     else if (progress) await this.loadReviewProgress();
     if (seq !== this._loadSeq || identity !== this.auth.identity() || query !== this.reviewViewKey() || !this.listingReadsActive) return;
@@ -1636,7 +1627,6 @@ export class GalleryStore {
       this.listingPagesInterrupted = false;
       const preserveLoaded = !this.listingRefreshOwed && !this.reviewRefreshOwed && !this.viewRefreshOwed
         && !this.parkedRefreshPaths.size;
-      const previous = this.photos();
       // Claim only debt that predates this snapshot. Writes arriving during recovery
       // must remain queued for Back instead of being erased by this request's success.
       const owed = {
@@ -1670,8 +1660,6 @@ export class GalleryStore {
           this.reviewRefreshOwed ||= owed.review;
           this.viewRefreshOwed ||= owed.view;
           for (const path of owed.paths) this.parkedRefreshPaths.add(path);
-        } else if (seq === this._loadSeq && this.filters().review_status) {
-          this.rememberReviewedPhotos(previous);
         }
       }
       return;
@@ -2721,17 +2709,6 @@ export class GalleryStore {
     return { snapshot, targeted, count, undoEntryId: entryIds.length === 1 ? entryIds[0] : undefined };
   }
 
-  private readonly reviewedPhotos = new Map<string, Photo>();
-  private reviewedPhotosIdentity: string | undefined;
-
-  private clearForeignReviewedPhotos(): void {
-    const identity = this.auth.identity();
-    if (identity !== this.reviewedPhotosIdentity) {
-      this.reviewedPhotos.clear();
-      this.reviewedPhotosIdentity = identity;
-    }
-  }
-
   /** A rating never changes review membership, so the loaded review list is rebuilt
    *  only when the rating orders or filters it; otherwise every 1-5 key press would
    *  re-fetch each scrolled page. */
@@ -2749,7 +2726,6 @@ export class GalleryStore {
       return;
     }
     this.syncReadOwner();
-    this.clearForeignReviewedPhotos();
     const f = this.filters();
     const identity = this.auth.identity();
     // Pagination changes during a rebuild, but the query and principal must not.
@@ -2808,21 +2784,9 @@ export class GalleryStore {
       }
     }
     if (!current()) return;
-    this.rememberReviewedPhotos(previous);
     if (whileParked && !this.listingReadsActive) {
       this.saveSessionQuery();
     } else this.syncUrl();
-  }
-
-  private rememberReviewedPhotos(previous: Photo[]): void {
-    const currentPaths = new Set(this.photos().map(photo => photo.path));
-    for (const photo of previous) {
-      if (currentPaths.has(photo.path)) continue;
-      // Reinsert to retain the latest removed photos when the cache is capped.
-      this.reviewedPhotos.delete(photo.path);
-      this.reviewedPhotos.set(photo.path, photo);
-    }
-    while (this.reviewedPhotos.size > 1000) this.reviewedPhotos.delete(this.reviewedPhotos.keys().next().value!);
   }
 
   async batchReview(paths: string[], decision: 'kept' | 'undecided', useSelectionScope = true): Promise<BatchResult | null> {
@@ -2918,127 +2882,6 @@ export class GalleryStore {
       this.revertSnapshot(new Map([...snapshot].filter(([path]) => restored.has(path))));
       await this.refreshReviewResults(true);
     } else await this.refreshPaths(paths);
-  }
-
-  /** Rating Undo never restores unrelated favorite or review-decision fields. */
-  async restoreRatingSnapshot(snapshot: Map<string, PhotoFlagSnapshot>, expectedRating: number): Promise<boolean> {
-    const owner = this.auth.identity(), status = this.auth.status(), token = this.auth.token;
-    const authorized = () => owner === this.auth.identity() && status === this.auth.status() && token === this.auth.token && this.auth.isEdition();
-    if (!authorized()) return false;
-    const current = new Map([...this.reviewedPhotos, ...this.photos().map(photo => [photo.path, photo] as const)]);
-    if ([...snapshot.keys()].some(path => !current.has(path) || (current.get(path)!.star_rating ?? 0) !== expectedRating)) {
-      this.notifyActionFailed();
-      return false;
-    }
-    const groups = new Map<number, string[]>();
-    for (const [path, flags] of snapshot) {
-      const rating = flags.star_rating ?? 0;
-      const paths = groups.get(rating) ?? [];
-      paths.push(path); groups.set(rating, paths);
-    }
-    for (const [rating, paths] of groups) {
-      const latest = new Map([...this.reviewedPhotos, ...this.photos().map(photo => [photo.path, photo] as const)]);
-      if (!authorized() || paths.some(path => !latest.has(path) || (latest.get(path)!.star_rating ?? 0) !== expectedRating)) return false;
-      if (!await this.batchRatingPaths(paths, rating)) return false;
-    }
-    return authorized();
-  }
-
-  /** Run up to `limit` path-keyed async tasks concurrently. Returns the paths whose task rejected. */
-  private async runChunked(tasks: { path: string; run: () => Promise<unknown> }[], limit = 10): Promise<Set<string>> {
-    const failed = new Set<string>();
-    for (let i = 0; i < tasks.length; i += limit) {
-      const batch = tasks.slice(i, i + limit);
-      const results = await Promise.allSettled(batch.map(t => t.run()));
-      results.forEach((r, idx) => { if (r.status === 'rejected') failed.add(batch[idx].path); });
-    }
-    return failed;
-  }
-
-  /**
-   * Restore photos to a previously captured flag snapshot via inverse API
-   * calls, then patch local state. Powers undo of batch operations.
-   *
-   * Each API call's outcome is tracked per photo path: only paths whose calls
-   * all succeeded are reverted locally to the snapshot's target state. A path
-   * with any failed call keeps its current (unreverted) local state, since we
-   * cannot know how much of its restore actually landed server-side, and the
-   * user is notified rather than left with a UI that silently disagrees with
-   * the server.
-   */
-  async restoreSnapshot(snapshot: Map<string, PhotoFlagSnapshot>): Promise<void> {
-    const isOrigin = this.captureReviewView();
-    // Reject has one meaning across every public write, including Undo.
-    const snap = new Map([...snapshot].map(([path, flags]) => [path, flags.is_rejected
-      ? { ...flags, is_kept: false, is_favorite: false, star_rating: null }
-      : flags]));
-    this.clearForeignReviewedPhotos();
-    const current = new Map([...this.reviewedPhotos, ...this.photos().map(p => [p.path, p] as const)]);
-    const toKeep: string[] = [];
-    const toReset: string[] = [];
-    const toUnreject: string[] = [];
-    const toReject: string[] = [];
-    const toFavorite: string[] = [];
-    const toUnfavorite: string[] = [];
-    const ratingGroups = new Map<number, string[]>();
-    const failed = new Set<string>();
-
-    for (const [path, want] of snap) {
-      const now = current.get(path);
-      if (!now) { failed.add(path); continue; }
-      if (!want.is_rejected && !!want.is_kept !== !!now.is_kept) {
-        (want.is_kept ? toKeep : toReset).push(path);
-      }
-      if (!want.is_rejected && now.is_rejected) toUnreject.push(path);
-      if (want.is_rejected) { toReject.push(path); continue; }
-      if (want.is_favorite && !now.is_favorite) toFavorite.push(path);
-      if (!want.is_favorite && now.is_favorite) toUnfavorite.push(path);
-      const wantRating = want.star_rating ?? 0;
-      if (wantRating !== (now.star_rating ?? 0)) {
-        const group = ratingGroups.get(wantRating) ?? [];
-        group.push(path);
-        ratingGroups.set(wantRating, group);
-      }
-    }
-
-    // Chunked to the server's `photo_paths` cap like every other batch write:
-    // a chunk that fails marks only its own paths failed, so the rest of the
-    // restore still lands and only what genuinely did not revert is reported.
-    const runBatch = async (
-      endpoint: string, paths: string[], extra: Record<string, unknown> = {},
-    ): Promise<void> => {
-      if (!paths.length) return;
-      for (const chunk of chunkPhotoPaths(paths)) {
-        try {
-          await firstValueFrom(this.api.post(endpoint, { photo_paths: chunk, ...extra }));
-        } catch {
-          chunk.forEach(p => failed.add(p));
-        }
-      }
-    };
-
-    // Order matters: clear rejected first (rejecting wipes rating+favorite
-    // server-side), then re-apply rejected/favorite/rating states
-    (await this.runChunked(toUnreject.map(path => ({
-      path,
-      run: () => firstValueFrom(this.api.post('/photo/toggle_rejected', { photo_path: path })),
-    })))).forEach(p => failed.add(p));
-    await runBatch('/photos/batch_review', toKeep, { decision: 'kept' });
-    await runBatch('/photos/batch_review', toReset, { decision: 'undecided' });
-    await runBatch('/photos/batch_favorite', toFavorite);
-    (await this.runChunked(toUnfavorite.map(path => ({
-      path,
-      run: () => firstValueFrom(this.api.post('/photo/toggle_favorite', { photo_path: path })),
-    })))).forEach(p => failed.add(p));
-    for (const [rating, paths] of ratingGroups) {
-      await runBatch('/photos/batch_rating', paths, { rating });
-    }
-    await runBatch('/photos/batch_review', toReject, { decision: 'rejected' });
-
-    const succeeded = new Map([...snap].filter(([path]) => !failed.has(path)));
-    if (succeeded.size > 0 && isOrigin()) this.revertSnapshot(succeeded);
-    if (failed.size > 0) this.notifyActionFailed();
-    if (isOrigin()) await this.refreshReviewResults(true);
   }
 
   /** Unassign a person from a photo */

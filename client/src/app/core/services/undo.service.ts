@@ -5,7 +5,7 @@ import { REVERT_ERROR_BY_STATUS } from './organization-history';
 import { I18N } from '../i18n/keys';
 import { isImeOrRepeat, isRedoChord, isUndoChord, isUndoContextBlocked } from '../../shared/utils/keyboard';
 
-/** Handles Ctrl/Cmd+Z when no Undo snackbar is showing, and Ctrl/Cmd+Shift+Z.
+/** Handles Ctrl/Cmd+Z when nothing on offer is the newest change, and Ctrl/Cmd+Shift+Z.
  *  Returns whether it took the key (so the browser default is prevented). */
 export type HistoryStep = (direction: 'undo' | 'redo') => boolean;
 
@@ -20,8 +20,17 @@ export interface UndoableCommand {
   commit?: () => Promise<void>;
   /** Reverses the action (inverse API calls + local state restore). */
   undo: () => Promise<void>;
+  /** The history entry of the action, when it has one, so undoing it through the history also ends this Undo. */
+  entryId?: number;
   /** How long the Undo stays offered; 7 s unless the action asks for longer. */
   durationMs?: number;
+}
+
+/** What Ctrl/Cmd+Z can take back without the history. */
+interface Offer {
+  takeBack: () => void;
+  /** How many changes made after it are still in place. They go first. */
+  newer: number;
 }
 
 /**
@@ -43,11 +52,12 @@ export class UndoService {
 
   private pendingCommit: (() => Promise<void>) | null = null;
   /** The Undo snackbar on screen, or null once it is dismissed or replaced. */
-  private showing: MatSnackBarRef<TextOnlySnackBar> | null = null;
+  private showing: { ref: MatSnackBarRef<TextOnlySnackBar>; offer: Offer; entryId?: number } | null = null;
   /** What Ctrl/Cmd+Z takes back without the history, oldest first: the snackbar
    *  on screen and the actions counting down before they are saved. */
-  private readonly offers = new Set<() => void>();
-  private readonly pressSnackbar = () => { this.showing?.dismissWithAction(); };
+  private readonly offers = new Set<Offer>();
+  /** The history entries Ctrl/Cmd+Z is done with; a bar still to come for one of them is not shown. */
+  private readonly passedEntries = new Set<number>();
   /** Writes on their way to the server: deferred commits, Undo reversals and
    *  whatever `track()` was given. */
   private readonly inFlight = new Set<Promise<unknown>>();
@@ -63,8 +73,9 @@ export class UndoService {
     inject(DestroyRef).onDestroy(() => document.removeEventListener('keydown', onKey, true));
   }
 
-  /** Ctrl/Cmd+Z takes back the newest of the Undo snackbar on screen and the
-   *  actions counting down, and otherwise hands the key to the history step;
+  /** Ctrl/Cmd+Z takes back the newest change: the Undo snackbar on screen or an
+   *  action counting down when nothing was changed since, and otherwise the
+   *  history's newest, through the history step;
    *  Ctrl/Cmd+Shift+Z always goes to it. A text field keeps its own undo, and an
    *  open dialog or bottom sheet keeps the keys; the darkroom, a modal marked
    *  `data-undo-surface`, does not. */
@@ -72,7 +83,7 @@ export class UndoService {
     const undo = isUndoChord(event);
     if (!(undo || isRedoChord(event)) || isImeOrRepeat(event) || isUndoContextBlocked(event)) return;
     const newest = undo ? [...this.offers].at(-1) : undefined;
-    if (newest) { event.preventDefault(); newest(); return; }
+    if (newest && !newest.newer) { event.preventDefault(); newest.takeBack(); return; }
     if (this.historyStep?.(undo ? 'undo' : 'redo')) event.preventDefault();
   }
 
@@ -82,30 +93,39 @@ export class UndoService {
   /** Whether an Undo snackbar is on screen. */
   isShowing(): boolean { return this.showing !== null; }
 
-  /** Whether an action was just taken that Ctrl/Cmd+Z takes back itself, not
-   *  through the history: a snackbar on screen or an action counting down. */
+  /** Whether something is on offer without the history: a snackbar on screen
+   *  or an action counting down. */
   isOffering(): boolean { return this.offers.size > 0; }
 
-  /** Makes `takeBack` what the next Ctrl/Cmd+Z runs, for an action that counts
-   *  down before it is saved. The returned function withdraws it; call it once
-   *  the action is saved or cancelled. */
+  /** Makes `takeBack` what Ctrl/Cmd+Z runs until something newer is changed, for
+   *  an action that counts down before it is saved. The returned function
+   *  withdraws it; call it once the action is saved or cancelled. */
   offer(takeBack: () => void): () => void {
-    const run = () => {
+    const offer: Offer = { newer: 0, takeBack: () => {
       takeBack();
       // The countdown may be off screen (the darkroom has moved on), so say it is undone.
       if (!this.showing) this.snackBar.open(this.i18n.t(I18N.undo.restored), '', { duration: 2000 });
-    };
-    this.offers.add(run);
-    return () => { this.offers.delete(run); };
+    } };
+    this.offers.add(offer);
+    return () => { this.offers.delete(offer); };
   }
 
-  private setShowing(ref: MatSnackBarRef<TextOnlySnackBar> | null): void {
-    this.showing = ref;
-    this.offers.delete(this.pressSnackbar);
-    if (ref) this.offers.add(this.pressSnackbar);
+  private setShowing(ref: MatSnackBarRef<TextOnlySnackBar> | null, entryId?: number): void {
+    if (this.showing) this.offers.delete(this.showing.offer);
+    this.showing = ref && { ref, entryId, offer: { newer: 0, takeBack: () => ref.dismissWithAction() } };
+    if (this.showing) this.offers.add(this.showing.offer);
+  }
+
+  /** Ctrl/Cmd+Z is done with this history entry: it was undone, or the server
+   *  refused to. Its Undo snackbar ends, and it no longer goes before older offers. */
+  passEntry(entryId: number): void {
+    this.passedEntries.add(entryId);
+    if (this.showing?.entryId === entryId) this.setShowing(null);
+    for (const offer of this.offers) if (offer.newer) offer.newer--;
   }
 
   register(cmd: UndoableCommand): void {
+    if (cmd.entryId !== undefined && this.passedEntries.has(cmd.entryId)) return;
     // Preempting a pending command with a new one is not a pagehide: if the
     // preempted change fails to commit, the server never saw it and the UI
     // shows state the server does not have — that must be visible.
@@ -120,15 +140,16 @@ export class UndoService {
       this.i18n.t(I18N.undo.action),
       { duration: cmd.durationMs ?? 7000 },
     );
-    this.setShowing(ref);
+    this.setShowing(ref, cmd.entryId);
 
     let undone = false;
     ref.onAction().subscribe(() => {
       undone = true;
       // The bar stays on screen through its exit animation: a second Ctrl+Z must not undo again.
-      if (this.showing === ref) this.setShowing(null);
+      if (this.showing?.ref === ref) this.setShowing(null);
+      if (cmd.entryId !== undefined) this.passEntry(cmd.entryId);
       if (this.pendingCommit === cmd.commit) this.pendingCommit = null;
-      this.track(cmd.undo())
+      this.waitFor(cmd.undo())
         .then(() => this.snackBar.open(this.i18n.t(I18N.undo.restored), '', { duration: 2000 }))
         .catch((error: { status?: number } | undefined) => {
           const refusal = REVERT_ERROR_BY_STATUS[error?.status ?? 0];
@@ -137,10 +158,10 @@ export class UndoService {
     });
 
     ref.afterDismissed().subscribe(() => {
-      if (this.showing === ref) this.setShowing(null);
+      if (this.showing?.ref === ref) this.setShowing(null);
       if (!undone && cmd.commit && this.pendingCommit === cmd.commit) {
         this.pendingCommit = null;
-        void this.track(cmd.commit()).catch(() => {
+        void this.waitFor(cmd.commit()).catch(() => {
           this.snackBar.open(this.i18n.t(I18N.errors.action_failed), '', { duration: 3000 });
         });
       }
@@ -160,7 +181,7 @@ export class UndoService {
     this.pendingCommit = null;
     if (!commit) return;
     try {
-      await this.track(commit());
+      await this.waitFor(commit());
     } catch {
       if (!silent) this.reportCommitFailure();
     }
@@ -180,9 +201,19 @@ export class UndoService {
     return saved;
   }
 
-  /** Makes `settle()` wait for `work`, a write the history records. Returns
+  /** Counts `work`, a write the history records, as a change newer than all that
+   *  is on offer, unless it fails, and makes `settle()` wait for it. Returns
    *  `work` itself, so the caller handles its result and its failure as before. */
   track<T>(work: Promise<T>): Promise<T> {
+    const older = [...this.offers];
+    for (const offer of older) offer.newer++;
+    work.catch(() => { for (const offer of older) offer.newer--; });
+    return this.waitFor(work);
+  }
+
+  /** The waiting half of `track()`, for a write that is not a new change: an
+   *  Undo, or the saving of an action taken earlier. */
+  waitFor<T>(work: Promise<T>): Promise<T> {
     this.inFlight.add(work);
     const forget = () => { this.inFlight.delete(work); };
     work.then(forget, forget);
@@ -197,7 +228,7 @@ export class UndoService {
    * waits until no Undo bar is showing.
    */
   private reportCommitFailure(): void {
-    const live = this.showing;
+    const live = this.showing?.ref;
     if (live) {
       live.afterDismissed().subscribe(() => this.reportCommitFailure());
       return;

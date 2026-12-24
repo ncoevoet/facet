@@ -543,6 +543,32 @@ describe('CullingStore', () => {
         expect(history).toHaveBeenCalledExactlyOnceWith('undo');
       });
 
+      it('goes to the history for groups confirmed since, then back to the confirm counting down', async () => {
+        const [first, second] = store.groups();
+        store.confirmGroup(first);
+        await store.confirmAllRemaining([first, second]);
+        expect(api.post).toHaveBeenCalledExactlyOnceWith('/culling-groups/confirm', expect.objectContaining({ group_id: 2 }));
+        press();
+        expect(history).toHaveBeenCalledExactlyOnceWith('undo');
+        expect(store.passingGroups().has('1_burst')).toBe(true);
+        TestBed.inject(UndoService).passEntry(9);
+        press();
+        expect(history).toHaveBeenCalledTimes(1);
+        expect(store.passingGroups().size).toBe(0);
+      });
+
+      it('still cancels the later confirm once an earlier one is saved', async () => {
+        const [first, second] = store.groups();
+        store.confirmGroup(first);
+        await vi.advanceTimersByTimeAsync(3000);
+        store.confirmGroup(second);
+        await vi.advanceTimersByTimeAsync((store.passCountdownSeconds - 3) * 1000);
+        expect(api.post).toHaveBeenCalledExactlyOnceWith('/culling-groups/confirm', expect.objectContaining({ group_id: 1 }));
+        press();
+        expect(store.passingGroups().size).toBe(0);
+        expect(history).not.toHaveBeenCalled();
+      });
+
       it.each(['one confirm', 'every remaining group'])('makes the history wait for %s on its way', async what => {
         const response = new Subject<unknown>();
         api.post.mockReturnValue(response);
@@ -2261,7 +2287,7 @@ describe('CullingStore suggested stacks HTTP isolation', () => {
       { provide: I18nService, useValue: { locale: signal('en'), t: (key: string) => key } },
       { provide: GalleryStore, useValue: { refreshPaths: stackRefresh } },
       { provide: UserActivityJournal, useValue: { record: stackJournal } },
-      { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command), track: <T>(work: Promise<T>) => work, offer: () => () => undefined } },
+      { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command), track: <T>(work: Promise<T>) => work, waitFor: <T>(work: Promise<T>) => work, offer: () => () => undefined } },
     ] });
     store = TestBed.inject(CullingStore); http = TestBed.inject(HttpTestingController);
   });
