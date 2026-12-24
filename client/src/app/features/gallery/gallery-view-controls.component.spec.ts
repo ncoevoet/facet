@@ -11,6 +11,7 @@ import { Subject } from 'rxjs';
 import { GalleryViewControlsComponent } from './gallery-view-controls.component';
 import { GalleryStore, DEFAULT_FILTERS, ViewerConfig } from './gallery.store';
 import { I18nService } from '../../core/services/i18n.service';
+import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
 import { I18N } from '../../core/i18n/keys';
 
 afterEach(() => TestBed.resetTestingModule());
@@ -154,9 +155,22 @@ describe('GalleryViewControlsComponent', () => {
       host.componentInstance.template = fixture.componentInstance.displayControls()!;
       host.detectChanges();
       const tip = (selector: string) => host.debugElement.query(By.css(selector)).injector.get(MatTooltip).message;
-      expect(tip('[data-choice="tooltip-mode"]')).toBe(I18N.gallery.display_tips.tooltip_mode);
+      expect(tip('[data-choice="tooltip-mode"]')).toBe(`${I18N.shortcuts.with_key}(${I18N.gallery.display_tips.tooltip_mode},T)`);
       expect(tip('[data-choice="tile-fit"]')).toBe(I18N.gallery.display_tips.tile_fit);
       expect(tip('[data-reset-display]')).toBe(I18N.gallery.display_tips.reset_display);
+    });
+
+    it('names the current key in the tooltip of the filters button, without a reload', () => {
+      const { fixture } = render();
+      const host = TestBed.createComponent(RehostedControls);
+      host.componentInstance.template = fixture.componentInstance.filterControls()!;
+      host.detectChanges();
+      const tip = () => host.debugElement.query(By.directive(MatTooltip)).injector.get(MatTooltip).message;
+      expect(tip()).toBe(`${I18N.shortcuts.with_key}(${I18N.gallery.filters},B)`);
+      TestBed.inject(KeyboardMappingService).setKey('toggleSidebar', 'n');
+      host.detectChanges();
+      expect(tip()).toBe(`${I18N.shortcuts.with_key}(${I18N.gallery.filters},N)`);
+      TestBed.inject(KeyboardMappingService).resetAll();
     });
 
     it('offers the display reset in pinned lists and blocks captured commands while parked', () => {

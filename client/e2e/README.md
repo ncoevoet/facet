@@ -73,7 +73,7 @@ FACET_E2E_PYTHON=../venv/bin/python npm run e2e
 | `21-map` | The two GPS photos give two single-photo markers (the third has no GPS); a marker opens a popup that closes |
 | `22-shared-album` | A shared album opens by its link with no login, a wrong token is refused, and unsharing kills the old link |
 | `23-scan-launcher` | The scan launcher (behind `features.show_scan_button`) offers the library folder, already chosen; no scan is started |
-| `24-customize-shortcuts` | Rebinding Toggle favorite to G survives a reload; Reset all restores F |
+| `24-customize-shortcuts` | Rebinding Toggle favorite to J survives a reload; Reset all restores F |
 | `25-connect-assistant` | A named assistant token is created (its prompt shown once), listed under Manage tokens and revoked |
 | `26-download-selection` | Download saves each selected original; Copy filenames puts their names on the clipboard |
 | `27-display-settings` | The Fast scrolling switch in Display persists across a reload |
@@ -82,6 +82,7 @@ FACET_E2E_PYTHON=../venv/bin/python npm run e2e
 | `30-photo-source-readout` | At Fit the photo page asks for the preview only, never the original; desktop and phone source-information preference, persistence, floating zoom/Fit bounds and source-failure retry while hidden |
 | `33-app-update` | With the service worker on, a new build is applied by a reload without a click once the tab is shown again; once the page is in use it waits, a gallery left scrolled down is not reloaded, and the next change of page through the main menu or the header's Reload button applies it. The flow marks the served `index.html` as a new build and restores `dist/` afterwards |
 | `32-album-switch` | Opening an album on a slow network (its config and album reads held back) never shows a photo of the view before it, or "No photos found" |
+| `36-keyboard-and-palette` | Gallery keys select with `Shift` + arrows, file two photos in an album, open their tags, the details panel and a burst, and stay text in the search box; `Ctrl+K` lists and runs actions without a mouse and gives focus back, with no write action read-only; `G` and a letter change the page; a changed key shows in the tooltip, the `?` sheet and the palette at once; on the photo page `[` / `]` walk an exposure bracket and Backspace goes back outside a text field. Typed at 80 and 20 ms a key while the code of a dialog loads slowly, `Ctrl+K`, `A` and `L` put every letter in their field, with no write request and one dialog; `H` keeps the marked photo and its focus; `T` leaves an Undo bar on screen |
 
 Not covered yet: merge suggestions and the other persons tabs (the unnamed seed cluster does not reach "Needs naming"),
 starting a scan (it would run the scoring models), the library export, and settings beyond the Display switches.

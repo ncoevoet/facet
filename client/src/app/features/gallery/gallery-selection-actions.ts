@@ -19,11 +19,13 @@ import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/c
 import { Photo } from '../../shared/models/photo.model';
 import { SEQUENCE_KINDS_KEPT_WHOLE } from '../../shared/pipes/sequence-kind.pipe';
 import { basename, copyLines } from '../../shared/utils/clipboard';
+import { openHoldingKeys } from '../../shared/utils/held-keys';
 import { isBracketLadderRejection } from '../../shared/utils/sequence-ladder';
 import { CreateAlbumDialogComponent } from '../albums/create-album-dialog.component';
 import { ExportEditorDialogComponent } from './export-editor-dialog.component';
 import { GalleryStore, BatchResult } from './gallery.store';
 import { observeManualTags } from './manual-tag-observation.util';
+import type { AlbumPickerResult } from './album-picker-dialog.component';
 import type { ManualTagsDialogData, ManualTagsDialogResult } from './manual-tags-dialog.component';
 
 /** Why the selection cannot be refreshed, as an i18n key; empty when it can. */
@@ -134,20 +136,23 @@ export class GallerySelectionActions {
     const guard = this.staleness.create(this.destroyRef, { track: 'status', requireEdition: false, valid: target.current });
     try {
       if (!guard.current()) return null;
-      const total = await this.store.countInView();
-      if (total === null || !guard.current()) return null;
-      const count = Math.max(0, total - target.excluded.size);
-      if (count === 0) {
-        this.snackBar.open(this.i18n.t(I18N.gallery.selection.view_scope_empty), '', { duration: 3000 });
-        return null;
-      }
-      const ref = this.dialog.open(ConfirmDialogComponent, {
-        data: {
-          title: this.i18n.t(I18N.gallery.selection.view_scope_confirm_title),
-          message: this.i18n.t(messageKey, { count }),
-        },
+      let count = 0;
+      const ref = await openHoldingKeys(async () => {
+        const total = await this.store.countInView();
+        if (total === null || !guard.current()) return undefined;
+        count = Math.max(0, total - target.excluded.size);
+        if (count === 0) {
+          this.snackBar.open(this.i18n.t(I18N.gallery.selection.view_scope_empty), '', { duration: 3000 });
+          return undefined;
+        }
+        return this.dialog.open(ConfirmDialogComponent, {
+          data: {
+            title: this.i18n.t(I18N.gallery.selection.view_scope_confirm_title),
+            message: this.i18n.t(messageKey, { count }),
+          },
+        });
       });
-      const confirmed = await firstValueFrom(ref.afterClosed());
+      const confirmed = ref && await firstValueFrom(ref.afterClosed());
       return confirmed && guard.current() ? count : null;
     } finally { guard.dispose(); }
   }
@@ -368,13 +373,13 @@ export class GallerySelectionActions {
   }
 
   private async confirmDownload(count: number): Promise<boolean> {
-    const ref = this.dialog.open(ConfirmDialogComponent, {
+    const ref = await openHoldingKeys(async () => this.dialog.open(ConfirmDialogComponent, {
       data: {
         title: this.i18n.t(I18N.gallery.selection.download_confirm_title, { count }),
         message: this.i18n.t(I18N.gallery.selection.download_confirm_message, { count }),
       },
-    });
-    return !!await firstValueFrom(ref.afterClosed());
+    }));
+    return !!ref && !!await firstValueFrom(ref.afterClosed());
   }
 
   async addToAlbum(albumId: number, explicitPaths?: string[]): Promise<void> {
@@ -393,9 +398,25 @@ export class GallerySelectionActions {
     if (explicitPaths === undefined) this.host.clearSelection();
   }
 
+  /** Asks for the album first: the way in from the keyboard, where no menu lists the albums. */
+  async pickAlbumAndAdd(explicitPaths?: string[]): Promise<void> {
+    const target = this.captureSelectionContext();
+    const guard = this.staleness.create(this.destroyRef, { track: 'status', valid: target.current });
+    try {
+      const ref = await openHoldingKeys(async () => {
+        const loaded = await this.loadAction(() => import('./album-picker-dialog.component'), guard.current);
+        return loaded && this.dialog.open<InstanceType<typeof loaded.AlbumPickerDialogComponent>, void, AlbumPickerResult>(
+          loaded.AlbumPickerDialogComponent, { width: '95vw', maxWidth: '440px' });
+      });
+      const album = ref && await firstValueFrom(ref.afterClosed());
+      if (album === undefined || !guard.current()) return;
+      await (album === 'create' ? this.createAlbumAndAdd(explicitPaths) : this.addToAlbum(album, explicitPaths));
+    } finally { guard.dispose(); }
+  }
+
   async createAlbumAndAdd(explicitPaths?: string[]): Promise<void> {
-    const ref = this.dialog.open(CreateAlbumDialogComponent, { width: '400px' });
-    const album = await firstValueFrom(ref.afterClosed());
+    const ref = await openHoldingKeys(async () => this.dialog.open(CreateAlbumDialogComponent, { width: '400px' }));
+    const album = ref && await firstValueFrom(ref.afterClosed());
     if (!album) return;
     this.host.albumAdded(album);
     await this.addToAlbum(album.id, explicitPaths);
@@ -404,24 +425,16 @@ export class GallerySelectionActions {
   openExportDialog(explicitPaths?: string[]): void {
     // Explicit paths and a live selection both name what to export, so the
     // album route below -- the whole album -- only claims an empty selection.
-    if (explicitPaths !== undefined) {
-      this.dialog.open(ExportEditorDialogComponent, { width: '420px', data: { paths: [...explicitPaths] } });
-      return;
-    }
+    const open = (data: object) => void openHoldingKeys(async () => this.dialog.open(ExportEditorDialogComponent, { width: '420px', data }));
+    if (explicitPaths !== undefined) return open({ paths: [...explicitPaths] });
     const albumId = this.route.snapshot.paramMap.get('albumId');
-    if (albumId && !this.selectionCount()) {
-      this.dialog.open(ExportEditorDialogComponent, { width: '420px', data: { albumId: +albumId } });
-      return;
-    }
+    if (albumId && !this.selectionCount()) return open({ albumId: +albumId });
     // Under view scope the dialog gets the filter, not a path list. The 10,000
     // ceiling (and its 412) applies either way: what this avoids is putting the
     // paths on the wire, not the cap.
-    this.dialog.open(ExportEditorDialogComponent, {
-      width: '420px',
-      data: this.viewScoped()
-        ? { filters: this.store.filterPayload(), exclude: [...this.excludedPaths()], count: this.selectionCount() }
-        : { paths: [...this.selectedPaths()] },
-    });
+    open(this.viewScoped()
+      ? { filters: this.store.filterPayload(), exclude: [...this.excludedPaths()], count: this.selectionCount() }
+      : { paths: [...this.selectedPaths()] });
   }
 
   async openCaptureDateDialog(): Promise<void> {
@@ -439,11 +452,11 @@ export class GallerySelectionActions {
     if (!viewScoped && !data.paths.length) return;
     const liveness = this.staleness.create(this.destroyRef, { track: 'status' });
     try {
-      const loadedAction = await this.loadAction(() => import('../photo-detail/capture-date-dialog.component'), liveness.current);
-      if (!loadedAction) return;
-      const { CaptureDateDialogComponent } = loadedAction;
-      if (!liveness.current()) return;
-      this.dialog.open(CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
+      await openHoldingKeys(async () => {
+        const loaded = await this.loadAction(() => import('../photo-detail/capture-date-dialog.component'), liveness.current);
+        if (!loaded || !liveness.current()) return undefined;
+        return this.dialog.open(loaded.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
+      });
     } finally { liveness.dispose(); }
   }
 
@@ -462,29 +475,28 @@ export class GallerySelectionActions {
       if (current() && selectionIdentity() === originalSelection) this.store.clearSelection();
     };
     try {
-      const loadedAction = await this.loadAction(() => import('../photo-detail/gps-edit-dialog.component'), current);
-      if (!loadedAction) return;
-      const { GpsEditDialogComponent } = loadedAction;
-      if (!current()) return;
-      this.dialog.open(GpsEditDialogComponent, {
-        width: '95vw', maxWidth: '640px',
-        data: { path: '', filename: this.i18n.t(I18N.photo_detail.gps.batch_title), lat: null, lng: null, batch, onBatchApplied },
+      await openHoldingKeys(async () => {
+        const loaded = await this.loadAction(() => import('../photo-detail/gps-edit-dialog.component'), current);
+        if (!loaded || !current()) return undefined;
+        return this.dialog.open(loaded.GpsEditDialogComponent, {
+          width: '95vw', maxWidth: '640px',
+          data: { path: '', filename: this.i18n.t(I18N.photo_detail.gps.batch_title), lat: null, lng: null, batch, onBatchApplied },
+        });
       });
     } finally { dispose(); }
   }
 
   /** Open a captured manual-tag plan and refresh affected collection rows after writes. */
-  async openManualTagsDialog(): Promise<void> {
-    if (!this.auth.isEdition() || !this.selectionCount()) return;
+  async openManualTagsDialog(explicitPaths?: string[]): Promise<void> {
+    if (!this.auth.isEdition() || !explicitPaths && !this.selectionCount()) return;
     const owner = this.auth.identity();
-    const viewScoped = this.viewScoped();
+    const viewScoped = !explicitPaths && this.viewScoped();
     const target = this.captureSelectionContext();
     const token = this.auth.token;
     const liveness = this.staleness.create(this.destroyRef, { track: 'status' });
     try {
-      const paths = await this.resolveSelectionPaths(null);
-      if (!paths?.length || !liveness.current() || !target.current() || this.auth.token !== token) return;
-      const selected = new Set(paths);
+      const allowed = () => liveness.current() && target.current() && this.auth.token === token;
+      let paths: string[] = [];
       const repaired = new WeakSet<ManualTagsDialogResult>();
       const repair = async (result: ManualTagsDialogResult): Promise<void> => {
         if (this.auth.identity() !== owner || repaired.has(result) || !result.confirmedCount && !result.albumTagChanged && !result.uncertain) return;
@@ -497,22 +509,25 @@ export class GallerySelectionActions {
         void this.store.reloadTagOptions();
         await this.store.refreshPaths(membershipMayChange ? null : paths);
       };
-      const data: ManualTagsDialogData = {
-        paths,
-        fromWholeView: viewScoped,
-        count: paths.length,
-        observation: observeManualTags(this.store.photos().filter(photo => selected.has(photo.path))),
-        albumTags: this.store.albumTags().map(tag => tag.value),
-        onSettled: result => { void repair(result); },
-      };
-      const loadedAction = await this.loadAction(() => import('./manual-tags-dialog.component'), liveness.current);
-      if (!loadedAction) return;
-      const { ManualTagsDialogComponent } = loadedAction;
-      if (!liveness.current() || !target.current() || this.auth.token !== token) return;
-      const ref = this.dialog.open<InstanceType<typeof ManualTagsDialogComponent>, ManualTagsDialogData, ManualTagsDialogResult>(ManualTagsDialogComponent, {
-        width: '95vw', maxWidth: '600px', closeOnNavigation: false, data,
+      const ref = await openHoldingKeys(async () => {
+        paths = explicitPaths ?? await this.resolveSelectionPaths(null) ?? [];
+        if (!paths.length || !allowed()) return undefined;
+        const loaded = await this.loadAction(() => import('./manual-tags-dialog.component'), liveness.current);
+        if (!loaded || !allowed()) return undefined;
+        const selected = new Set(paths);
+        return this.dialog.open<InstanceType<typeof loaded.ManualTagsDialogComponent>, ManualTagsDialogData, ManualTagsDialogResult>(loaded.ManualTagsDialogComponent, {
+          width: '95vw', maxWidth: '600px', closeOnNavigation: false,
+          data: {
+            paths,
+            fromWholeView: viewScoped,
+            count: paths.length,
+            observation: observeManualTags(this.store.photos().filter(photo => selected.has(photo.path))),
+            albumTags: this.store.albumTags().map(tag => tag.value),
+            onSettled: result => { void repair(result); },
+          },
+        });
       });
-      const written = await firstValueFrom(ref.afterClosed());
+      const written = ref && await firstValueFrom(ref.afterClosed());
       // An accepted operation can finish after navigation parked this gallery.
       // Queue its repair debt for the same principal; never restore old selection.
       if (!written || this.auth.identity() !== owner || !written.confirmedCount && !written.albumTagChanged && !written.uncertain) return;
@@ -539,24 +554,25 @@ export class GallerySelectionActions {
     try {
       // Taken before the dialog: the reload after a cull may drop these rows.
       const culled = explicit ? this.store.photos().filter(p => paths.includes(p.path)) : [];
-      const loadedAction = await this.loadAction(() => import('./cull-dialog.component'), current);
-      if (!loadedAction) return;
-      const { CullDialogComponent, CULL_DIALOG_SIZE } = loadedAction;
-      if (!current()) return;
-      const ref = this.dialog.open(CullDialogComponent, {
-        closeOnNavigation: false,
-        ...CULL_DIALOG_SIZE,
-        data: {
-          paths,
-          // Same trade as the export: the filter travels instead of the paths,
-          // and the server's 10,000 ceiling (412) applies to it just the same.
-          filters: viewScoped ? this.store.filterPayload() : null,
-          exclude: viewScoped ? [...this.excludedPaths()] : [],
-          count: explicit ? paths.length : this.selectionCount(),
-          trashAvailable: this.store.config()?.cull?.trash_available ?? false,
-          allowTrash: this.store.config()?.cull?.allow_trash ?? false,
-        },
+      const ref = await openHoldingKeys(async () => {
+        const loaded = await this.loadAction(() => import('./cull-dialog.component'), current);
+        if (!loaded || !current()) return undefined;
+        return this.dialog.open(loaded.CullDialogComponent, {
+          closeOnNavigation: false,
+          ...loaded.CULL_DIALOG_SIZE,
+          data: {
+            paths,
+            // Same trade as the export: the filter travels instead of the paths,
+            // and the server's 10,000 ceiling (412) applies to it just the same.
+            filters: viewScoped ? this.store.filterPayload() : null,
+            exclude: viewScoped ? [...this.excludedPaths()] : [],
+            count: explicit ? paths.length : this.selectionCount(),
+            trashAvailable: this.store.config()?.cull?.trash_available ?? false,
+            allowTrash: this.store.config()?.cull?.allow_trash ?? false,
+          },
+        });
       });
+      if (!ref) return;
       // Read before closing: the dialog's instance is released when it closes.
       const dialog = ref.componentInstance;
       const applied = await firstValueFrom(ref.afterClosed());
@@ -626,24 +642,24 @@ export class GallerySelectionActions {
     if (lone && !loaded.length) return;
     const hasSiblings = loaded.some(p =>
       !!p.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(p.sequence_kind));
-    const loadedAction = await this.loadAction(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'));
-    if (!loadedAction) return;
-    const { PhotoDeleteDialogComponent } = loadedAction;
-    const ref = this.dialog.open(PhotoDeleteDialogComponent, {
-      ...(lone ? { width: '95vw', maxWidth: '28rem' } : { width: '32rem' }),
-      data: {
-        surface: lone ? 'photo_detail' : 'bulk',
-        paths,
-        count: paths.length,
-        hasCompanion: true,
-        hasSiblings,
-        // No per-path lead signal client-side for a bulk selection -- the
-        // response's own `refused_bracket_lead` is what the partial-result
-        // toast below reports instead.
-        hasBracketLead: lone && loaded[0].sequence_kind === 'bracket' && loaded[0].sequence_ev_offset === 0,
-      },
+    const ref = await openHoldingKeys(async () => {
+      const loadedAction = await this.loadAction(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'));
+      return loadedAction && this.dialog.open(loadedAction.PhotoDeleteDialogComponent, {
+        ...(lone ? { width: '95vw', maxWidth: '28rem' } : { width: '32rem' }),
+        data: {
+          surface: lone ? 'photo_detail' : 'bulk',
+          paths,
+          count: paths.length,
+          hasCompanion: true,
+          hasSiblings,
+          // No per-path lead signal client-side for a bulk selection -- the
+          // response's own `refused_bracket_lead` is what the partial-result
+          // toast below reports instead.
+          hasBracketLead: lone && loaded[0].sequence_kind === 'bracket' && loaded[0].sequence_ev_offset === 0,
+        },
+      });
     });
-    const result = await firstValueFrom(ref.afterClosed());
+    const result = ref && await firstValueFrom(ref.afterClosed());
     if (!result) return;
     const res = await this.photoActions.deletePhotos(paths, result);
     if (!res) return;

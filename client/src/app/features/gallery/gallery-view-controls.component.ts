@@ -9,12 +9,14 @@ import { MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 import { MatRippleModule } from '@angular/material/core';
 import { MatTooltip, MatTooltipModule } from '@angular/material/tooltip';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
+import { ShortcutHintPipe } from '../../shared/pipes/shortcut-hint.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { SortOptionIconPipe } from '../../shared/pipes/sort-option-icon.pipe';
 import { SortGroupIconPipe, SortGroupKeyPipe } from '../../shared/pipes/sort-group-key.pipe';
 import { useDesktopSignal, useHoverCapableSignal, DETAILS_RAIL_MIN_WIDTH_PX } from '../../shared/utils/media-query';
 import { GalleryFilters, GalleryStore } from './gallery.store';
 import { TILE_FITS, GalleryMode, PanelActivation, TooltipMode, inAlbum } from './gallery-filters.util';
+import { isTooltipPlaceAvailable, TOOLTIP_PLACE_LABELS } from './tooltip-place.util';
 import { closeOverlayDirectives } from '../../shared/utils/overlays';
 import { sortLabelKey, sortOptionLabelKey } from '../../shared/utils/sort-label';
 import { AuthService } from '../../core/services/auth.service';
@@ -25,7 +27,7 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
 @Component({
   selector: 'app-gallery-view-controls',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [NgTemplateOutlet, MatBadgeModule, MatCheckboxModule, MatButtonModule, MatRippleModule, MatIconModule, MatMenuModule, MatTooltipModule, TranslatePipe, SortOptionIconPipe, SortGroupKeyPipe, SortGroupIconPipe],
+  imports: [NgTemplateOutlet, MatBadgeModule, MatCheckboxModule, MatButtonModule, MatRippleModule, MatIconModule, MatMenuModule, MatTooltipModule, ShortcutHintPipe, TranslatePipe, SortOptionIconPipe, SortGroupKeyPipe, SortGroupIconPipe],
   host: { class: 'flex flex-wrap items-center gap-1' },
   template: `
     <ng-template #displayControls>
@@ -35,13 +37,13 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
     }
     @if (!portDisplay()) { <ng-container [ngTemplateOutlet]="layoutControls" [ngTemplateOutletContext]="{ $implicit: secondaryLayouts }" /> }
     @if (portDisplay()) {
-      <ng-container [ngTemplateOutlet]="choiceRow" [ngTemplateOutletContext]="{ id: 'tooltip-mode', icon: tooltipIcon(), label: I18N.gallery.tooltip_mode.label, value: tooltipModeLabel(), menu: tooltipModeMenu, tip: I18N.gallery.display_tips.tooltip_mode }" />
+      <ng-container [ngTemplateOutlet]="choiceRow" [ngTemplateOutletContext]="{ id: 'tooltip-mode', icon: tooltipIcon(), label: I18N.gallery.tooltip_mode.label, value: tooltipModeLabel(), menu: tooltipModeMenu, tip: I18N.gallery.display_tips.tooltip_mode, shortcut: 'tooltipPlace' }" />
       @if (store.galleryMode() === 'grid' && store.filters().hide_details) {
         <ng-container [ngTemplateOutlet]="choiceRow" [ngTemplateOutletContext]="{ id: 'tile-fit', icon: 'aspect_ratio', label: I18N.gallery.tile_fit.label, value: tileFitLabel(), menu: tileFitMenu, tip: I18N.gallery.display_tips.tile_fit }" />
       }
     } @else {
       <button mat-button class="!min-h-11 !min-w-11 !w-11 !px-2 @[1120px]:!w-auto @[1120px]:!px-4"
-              [matMenuTriggerFor]="tooltipModeMenu" [matTooltip]="I18N.gallery.tooltip_mode.label | translate"
+              [matMenuTriggerFor]="tooltipModeMenu" [matTooltip]="I18N.gallery.tooltip_mode.label | translate | shortcutHint:'tooltipPlace'"
               [attr.aria-label]="I18N.gallery.tooltip_mode.label | translate">
         <mat-icon class="!m-0 @[1120px]:!mr-2">{{ tooltipIcon() }}</mat-icon>
         <span class="hidden @[1120px]:inline">{{ I18N.gallery.tooltip_mode.label | translate }}</span>
@@ -55,8 +57,8 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
         </button>
       }
     }
-    <ng-template #choiceRow let-id="id" let-icon="icon" let-label="label" let-value="value" let-menu="menu" let-tip="tip">
-      <button type="button" matRipple [attr.data-choice]="id" aria-haspopup="menu" [matMenuTriggerFor]="menu" [matTooltip]="tip | translate"
+    <ng-template #choiceRow let-id="id" let-icon="icon" let-label="label" let-value="value" let-menu="menu" let-tip="tip" let-shortcut="shortcut">
+      <button type="button" matRipple [attr.data-choice]="id" aria-haspopup="menu" [matMenuTriggerFor]="menu" [matTooltip]="tip | translate | shortcutHint:shortcut"
               class="flex w-full min-h-10 items-center gap-3 rounded-md px-2 py-1 text-left hover:bg-[var(--mat-sys-surface-container-high)] focus-visible:outline-2 focus-visible:outline-[var(--mat-sys-primary)]"
               [attr.aria-label]="I18N.gallery.sidebar.review.value_aria | translate:{ label: (label | translate), value: (value | translate) }">
         <mat-icon class="!text-xl !w-5 !h-5 !leading-5 shrink-0 opacity-80">{{ icon }}</mat-icon>
@@ -87,7 +89,7 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
     <mat-menu #tooltipModeMenu="matMenu">
       @for (mode of tooltipModes(); track mode.id) {
         <button mat-menu-item role="menuitemradio"
-                [disabled]="mode.id === 'hover' && (!canUseHoverTooltips() || !canHoverAtAll()) && store.filters().tooltip_mode !== 'hover'"
+                [disabled]="mode.disabled"
                 [attr.aria-checked]="store.filters().tooltip_mode === mode.id"
                 (click)="setPresentationFilter('tooltip_mode', mode.id)">
           <mat-icon aria-hidden="true">{{ mode.icon }}</mat-icon>
@@ -141,7 +143,7 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
       @if (!pinned()) {
         <button mat-button class="!min-h-11 !min-w-11 !px-2 !text-[var(--mat-sys-on-surface)]" [class.!bg-[var(--mat-sys-secondary-container)]]="store.filterDrawerOpen()" (click)="toggleFilters()"
                 [matBadge]="store.activeFilterCount() || null" matBadgeColor="primary" matBadgeSize="medium"
-                [matTooltip]="I18N.gallery.filters | translate"
+                [matTooltip]="I18N.gallery.filters | translate | shortcutHint:'toggleSidebar'"
                 [attr.aria-label]="store.activeFilterCount() ? (I18N.gallery.sidebar.tabs.active_count | translate:{ label: (I18N.gallery.filters | translate), count: store.activeFilterCount() }) : (I18N.gallery.filters | translate)"
                 [attr.aria-expanded]="store.filterDrawerOpen()">
           <mat-icon>filter_alt</mat-icon>
@@ -240,20 +242,22 @@ export class GalleryViewControlsComponent {
   protected readonly canUseHoverTooltips = this.tooltipCapable.isDesktop;
   protected readonly canHoverAtAll = this.hoverCapable.isHoverCapable;
   protected readonly tooltipModes = computed(() => {
-    const modes: { id: TooltipMode; label: string; icon: string }[] = [
-      { id: 'hover', label: I18N.gallery.tooltip_mode.hover, icon: 'chat_bubble_outline' },
-      { id: 'click', label: I18N.gallery.tooltip_mode.click, icon: 'touch_app' },
-      { id: 'panel', label: I18N.gallery.tooltip_mode.panel, icon: 'view_sidebar' },
-      { id: 'off', label: I18N.gallery.tooltip_mode.off, icon: 'visibility_off' },
+    const room = { hover: this.canUseHoverTooltips() && this.canHoverAtAll(), panel: this.canDockDetails() };
+    const modes: { id: TooltipMode; icon: string }[] = [
+      { id: 'hover', icon: 'chat_bubble_outline' },
+      { id: 'click', icon: 'touch_app' },
+      { id: 'panel', icon: 'view_sidebar' },
+      { id: 'off', icon: 'visibility_off' },
     ];
-    return modes.filter(mode => mode.id !== 'panel' || this.canDockDetails());
+    // The panel goes where it cannot dock; Hover stays, greyed out unless it is the current choice.
+    return modes
+      .map(mode => ({ ...mode, label: TOOLTIP_PLACE_LABELS[mode.id], available: isTooltipPlaceAvailable(mode.id, room) }))
+      .filter(mode => mode.id !== 'panel' || mode.available)
+      .map(mode => ({ ...mode, disabled: !mode.available && this.store.filters().tooltip_mode !== mode.id }));
   });
   private readonly tooltipModeIcons: Record<TooltipMode, string> = { hover: 'chat_bubble_outline', click: 'touch_app', panel: 'view_sidebar', off: 'visibility_off' };
   protected readonly tooltipIcon = computed(() => this.tooltipModeIcons[this.store.filters().tooltip_mode] ?? 'chat_bubble_outline');
-  private readonly tooltipModeLabels: Record<TooltipMode, string> = {
-    hover: I18N.gallery.tooltip_mode.hover, click: I18N.gallery.tooltip_mode.click, panel: I18N.gallery.tooltip_mode.panel, off: I18N.gallery.tooltip_mode.off,
-  };
-  protected readonly tooltipModeLabel = computed(() => this.tooltipModeLabels[this.store.filters().tooltip_mode] ?? I18N.gallery.tooltip_mode.off);
+  protected readonly tooltipModeLabel = computed(() => TOOLTIP_PLACE_LABELS[this.store.filters().tooltip_mode] ?? I18N.gallery.tooltip_mode.off);
   protected readonly tileFitLabel = computed(() => this.store.filters().tile_fit === 'natural' ? I18N.gallery.tile_fit.natural : I18N.gallery.tile_fit.square);
   protected readonly panelActivationModes: { id: PanelActivation; label: string; icon: string }[] = [
     { id: 'hover', label: I18N.gallery.panel_activation.hover, icon: 'chat_bubble_outline' },

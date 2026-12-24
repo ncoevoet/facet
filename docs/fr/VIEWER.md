@@ -399,7 +399,7 @@ L’indicateur de position sur l’image identifie la collection. Les sections r
 
 Sur téléphone, le nom du fichier occupe sa propre ligne pleine largeur, sur deux lignes au maximum. Les noms très longs gardent leur début et leur fin distinctive. L’indicateur étroit conserve le type d’image visible ; les dimensions qui ne tiennent pas restent accessibles aux lecteurs d’écran. Les textes de chargement et d’erreur restent visibles. Favori, zoom et icônes d’en-tête offrent des cibles d’au moins 44 pixels avec un pointeur grossier.
 
-La page d’une photo zoome jusqu’à 400 % des pixels réels de la photo (au moins 5× la taille ajustée). Le bouton **1:1** à côté d’**Ajuster**, un double-clic ou `Z` affiche les pixels réels, un pixel de l’image pour un pixel de l’écran, et le bouton reste allumé tant qu’ils sont affichés, sauf à la vue ajustée ; un double-clic zoome à l’endroit visé, et un second double-clic ou `Z` revient à la vue ajustée. La molette et le pincement zooment autour du curseur ou de vos doigts. Dans une direction où la photo est plus petite que le panneau, elle reste centrée jusqu’à être assez grande pour atteindre ce point. Une photo que la vue ajustée montre déjà en taille réelle passe à 2×. Si vous avez attribué `Z` à une autre action dans **Personnaliser les raccourcis**, cette action la garde.
+La page d’une photo zoome jusqu’à 400 % des pixels réels de la photo (au moins 5× la taille ajustée). Le bouton **1:1** à côté d’**Ajuster**, un double-clic ou `Z` affiche les pixels réels, un pixel de l’image pour un pixel de l’écran, et le bouton reste allumé tant qu’ils sont affichés, sauf à la vue ajustée ; un double-clic zoome à l’endroit visé, et un second double-clic ou `Z` revient à la vue ajustée. La molette et le pincement zooment autour du curseur ou de vos doigts. Dans une direction où la photo est plus petite que le panneau, elle reste centrée jusqu’à être assez grande pour atteindre ce point. Une photo que la vue ajustée montre déjà en taille réelle passe à 2×. Vous pouvez changer la touche dans **Personnaliser les raccourcis**.
 
 Focalisez l’image : +/− zoome, les flèches déplacent l’image agrandie et Début l’ajuste. À la taille ajustée, la page montre un rendu jusqu’à 1920 px ; l’image en taille réelle se charge au zoom, ou tout de suite sur un écran qui peut afficher plus de pixels et pour un GIF, WebP ou AVIF, qui peut être animé. Sur un écran HDR, l’image en taille réelle d’un JPEG remplace le rendu dès qu’elle est chargée. À la taille ajustée, les flèches reprennent la navigation ; Tab quitte l’image. Un seul nom d’image est annoncé lors des changements de rendu. Les miniatures de pile marquent le membre actif et utilisent le nom du fichier, sans chemin serveur. La collection n’a qu’un arrêt Tab ; `↑`/`↓`, Début et Fin ouvrent la photo atteinte. Sur téléphone, le début et la fin distinctive des noms longs restent visibles. Les commandes de révision viennent en premier ; la date de prise de vue et la catégorie les suivent, avec une mention explicite de date manquante. **Analyse** dans l’en-tête et **Pourquoi ce score ?** sur la ligne du score IA ouvrent tous deux l’explication du score. Les étiquettes longues passent à la ligne. Les petits indicateurs gardent le type d’image ; les dimensions masquées restent accessibles aux lecteurs d’écran.
 
@@ -1292,6 +1292,8 @@ Les raccourcis à touche unique sont inactifs quand le focus est dans un champ d
 | Touche | Action |
 |-----|--------|
 | `←` `→` `↑` `↓` | Déplace le repère de photo courante entre les cartes (colonnes de la grille et rangées de la mosaïque) |
+| `Shift` + `←` `→` `↑` `↓` | Étend ou réduit la sélection jusqu'à la photo atteinte ; les photos déjà sélectionnées le restent |
+| `PageUp` / `PageDown` | Monte ou descend d'un écran de photos, dans la même colonne ; avec `Shift`, étend la sélection |
 | `Enter` | Ouvre la photo ciblée |
 | `Space` | Sélectionne / désélectionne la photo ciblée |
 | `Ctrl+A` / `Cmd+A` | Tout sélectionner — toute la vue filtrée à partir d'une sélection vide, sinon les photos chargées |
@@ -1306,19 +1308,40 @@ Les raccourcis à touche unique sont inactifs quand le focus est dans un champ d
 | `/` | Place le focus dans la recherche de la collection ; l’affiche d’abord sur un écran étroit |
 | `S` | Ouvre l'éditeur de piles pour la sélection explicite (mode édition ; réassignable, peut rester non assignée) |
 | `Ctrl+Maj+S` / `Cmd+Maj+S` | Empile aussitôt la sélection explicite non empilée dans l’ordre de sélection, la première photo servant de couverture (mode édition ; les membres de piles existantes ouvrent l’éditeur) |
+| `A` | Ajoute la sélection, ou la photo ciblée quand rien n'est sélectionné, à un album : tapez pour le trouver, `Enter` ajoute (mode édition) |
+| `L` | Modifie les tags manuels de la sélection, ou de la photo ciblée quand rien n'est sélectionné (mode édition) |
 | `Ctrl+Z` / `Cmd+Z` | Annule la dernière modification : actionne la barre de notification [Annuler](#annuler) tant qu’elle est affichée ou annule une décision de tri dont le compte à rebours est en cours, sauf si vous avez noté, marqué ou empilé des photos depuis ; sinon, restaure la modification la plus récente de l’[Historique des modifications](#historique-des-modifications) qui peut encore l’être (toutes les pages ; l’historique en mode édition uniquement ; pas dans les champs de texte ni les dialogues) |
 | `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Rétablit la dernière modification annulée depuis l’[Historique des modifications](#historique-des-modifications) (toutes les pages, mode édition ; pas dans les champs de texte ni les dialogues) |
 | `B` | Affiche / masque la barre latérale de filtres |
 | `V` | Parcourt les dispositions grille, mosaïque et liste |
-| `?` | Affiche la référence des raccourcis clavier (sur chaque page ; aussi dans menu utilisateur → Aide) |
+| `I` | Affiche / masque le panneau des détails de la photo, dans une fenêtre assez large |
+| `T` | Change l'endroit où s'ouvrent les détails : survol, clic, panneau latéral, désactivés |
+| `H` | Affiche une photo par rafale, ou toutes les vues |
+| `Shift+H` | Affiche toutes les photos masquées, ou les masque à nouveau |
+| `Ctrl+K` / `Cmd+K` | Recherche des actions et des pages (sur chaque page dotée du menu principal) |
+| `G`, puis `G` `P` `A` `M` `C` `S` | Va à la galerie, aux personnes, aux albums, à la carte, au tri ou aux statistiques (sur chaque page dotée du menu principal ; appuyez sur la deuxième lettre dans les 1,5 seconde) |
+| `?` | Affiche la référence des raccourcis clavier (sur chaque page, albums partagés compris ; aussi dans menu utilisateur → Aide) |
 
 **Avancer après enregistrement**, dans les options d’affichage, est désactivé par défaut. Activez-le pour passer à la photo suivante après l’enregistrement réussi d’une note ou d’un raccourci de conservation ou de rejet. Ce choix vaut pour la session en cours ; changer de photo, de collection ou de compte pendant l’enregistrement empêche l’avancement automatique.
 
-**Réassigner les touches.** `K`, `F`, `X`, `/`, `B`, `V` et `S` sont les valeurs par défaut. Menu utilisateur → **Personnaliser les raccourcis** vous permet de cliquer sur une action et d'appuyer sur une nouvelle touche (`Esc` ou `Tab` annule). Les chiffres, `Space` et `?` sont réservés, et une touche déjà utilisée par une autre action de la même page est refusée. **Tout réinitialiser** restaure les valeurs par défaut. L'association est enregistrée par navigateur (`localStorage`). La page de photo utilise les mêmes touches, et la référence `?` montre toujours les touches en vigueur.
+**Réassigner les touches.** Menu utilisateur → **Personnaliser les raccourcis** présente les actions par groupe. Cliquez sur une action et appuyez sur une nouvelle touche (`Esc` ou `Tab` annule). Les chiffres, `Space` et `?` sont réservés, et une touche déjà utilisée par une autre action de la même page est refusée. Une action affichée avec `Shift` le garde : seule sa lettre change. Les touches nommées, les combinaisons avec `Ctrl` / `Cmd` et les lettres après `G` ne peuvent pas être changées. Si une mise à jour apporte une action dont vous utilisez déjà la touche, votre choix reste et la nouvelle action commence *Non attribué*. **Tout réinitialiser** restaure les valeurs par défaut. L'association est enregistrée par navigateur (`localStorage`). Les infobulles, la recherche d'actions et la référence `?` montrent toujours les touches en vigueur.
 
-**Photo courante.** La photo sur laquelle agissent les touches de note, de favori et de rejet a un contour de 4 px ; les autres cartes conservent leur luminosité normale. Rien n'est marqué tant que vous ne vous placez pas sur une photo. Cliquer sur une photo y déplace le repère. Revenir d'une photo laisse le repère sur la dernière consultée. L'indication de carte ciblée n'apparaît qu'en mode édition avec `viewer.features.show_rating_controls` activé.
+**Rechercher des actions et des pages.** `Ctrl+K` (`Cmd+K` sur Mac) ouvre la liste de ce que vous pouvez faire maintenant : les actions de la page ouverte, celles des photos sélectionnées et les pages du menu, chacune avec sa touche. Tapez un ou plusieurs mots, choisissez avec `↑` `↓` et appuyez sur `Enter`. Les actions impossibles pour l'instant n'y figurent pas : en lecture seule, aucune ne modifie les photos.
+
+**Albums partagés, chambre noire et diaporamas.** Un album partagé n'a pas de menu principal : `Ctrl+K` et `G` n'y font rien, et la référence `?` n'y liste que les touches qui fonctionnent. La chambre noire du tri et un diaporama ont leurs propres touches ; `Ctrl+K`, `G` suivi d'une lettre et `?` n'y fonctionnent donc pas : dans la chambre noire, `G` affiche la grille de composition et `S` empile le groupe. La référence `?` liste ces touches sous *Chambre noire* et *Diaporama*.
+
+**Photo courante.** La photo sur laquelle agissent les touches de note, de favori et de rejet a un contour de 4 px ; les autres cartes conservent leur luminosité normale. Rien n'est marqué tant que vous ne vous placez pas sur une photo. Cliquer sur une photo y déplace le repère. Quand une touche change ce que montre la grille, comme `H`, le repère reste sur sa photo, ou passe à la plus proche si elle n'est plus affichée. Revenir d'une photo laisse le repère sur la dernière consultée. L'indication de carte ciblée n'apparaît qu'en mode édition avec `viewer.features.show_rating_controls` activé.
 
 **Sur la page de photo**, `1`–`5`, la touche de favori et la touche de rejet (`F` et `X` par défaut ; `0` rejette aussi) agissent sur la photo ouverte, en mode édition avec `viewer.features.show_rating_controls` activé. Les notes et favoris restent sur la photo actuelle. Conserver/Rejeter dans une file de révision de la galerie actualise la file et ouvre la prochaine photo disponible, ou revient à la galerie s’il n’en reste aucune. Les photos de la chronologie n’avancent pas ainsi. Utilisez `←` `→` pour naviguer manuellement (hors chronologie, ils parcourent d’abord le groupe ou la pile de la photo ouverte), ou `↑` `↓` sur grand écran. La référence `?` les liste sous *Vue photo*.
+
+| Touche sur la page de photo | Action |
+|-----|--------|
+| `[` / `]` | Photo précédente / suivante du groupe de la photo ouverte, ou de sa pile ; s'arrête aux deux bouts |
+| `O` | Passe d'une retouche IA à l'original, et inversement |
+| `Z` | Zoome aux pixels réels, ou revient à la vue ajustée |
+| `+` / `-` | Zoome / dézoome |
+| `Shift+F` | Change l'affichage des cadres de visage : au survol, toujours, désactivés |
+| `Backspace` | Revient en arrière |
 
 Utilisez **Copier l’image** pour copier un rendu PNG à coller dans une autre application. Les pixels sont copiés, pas le fichier original ni ses métadonnées ; utilisez Télécharger pour obtenir l’original. Quand le RAW est affiché, c’est le rendu du RAW qui est copié. Le presse-papiers nécessite un navigateur compatible et une connexion sécurisée.
 

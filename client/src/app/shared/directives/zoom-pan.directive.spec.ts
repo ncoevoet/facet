@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
 import { Size, fitFactor } from './zoom-math';
 import { ZoomPanDirective } from './zoom-pan.directive';
 
@@ -164,6 +165,30 @@ describe('ZoomPanDirective', () => {
     }
     fixture.detectChanges();
     expect(img.style.transform).toBe('scale(1.15) translate(0px, 0px)');
+  });
+
+  it('leaves a zoom key the user gave to another photo action to the page, and zooms on the keys chosen for it', () => {
+    const keymap = TestBed.inject(KeyboardMappingService);
+    const key = (value: string) => {
+      const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true });
+      panel.dispatchEvent(event); fixture.detectChanges(); return event;
+    };
+    try {
+      keymap.setKey('zoomIn', 'm');
+      keymap.setKey('favourite', '+');
+      const seenByPage: string[] = [];
+      const page = (event: KeyboardEvent) => seenByPage.push(event.key);
+      document.body.append(fixture.nativeElement);
+      document.addEventListener('keydown', page);
+      expect(key('+').defaultPrevented).toBe(false);
+      document.removeEventListener('keydown', page);
+      expect(seenByPage).toEqual(['+']);
+      expect(img.style.transform).toBe('');
+      key('m');
+      expect(img.style.transform).toBe('scale(1.25) translate(0px, 0px)');
+      key('-');
+      expect(img.style.transform).toBe('');
+    } finally { keymap.resetAll(); }
   });
 
   it('reaches every zoomed edge using the fitted aspect ratio and reclamps on zoom-out', () => {

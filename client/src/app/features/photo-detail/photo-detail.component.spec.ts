@@ -27,6 +27,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { UndoService } from '../../core/services/undo.service';
 import { I18N } from '../../core/i18n/keys';
+import { PageCommandsService } from '../../core/services/page-commands.service';
 import { KeyboardMappingService, KEYMAP_STORAGE_KEY } from '../../core/services/keyboard-mapping.service';
 import { PHOTO_READOUT_KEY, PhotoReadoutPreferences } from '../../core/services/photo-readout-preferences.service';
 import { AssistantChangesService, AssistantChangeBatch } from '../../core/agent/assistant-changes.service';
@@ -661,7 +662,7 @@ describe('PhotoDetailComponent', () => {
       component.photo.set({ ...samplePhoto });
       const reviewPhoto = vi.spyOn(component, 'reviewPhoto').mockResolvedValue(undefined);
       const event = new KeyboardEvent('keydown', { cancelable: true, key: 'k' });
-      component.onReviewKey(event);
+      component.onPageKey(event);
       expect(event.defaultPrevented).toBe(false);
       expect(reviewPhoto).not.toHaveBeenCalled();
     });
@@ -1078,7 +1079,7 @@ describe('PhotoDetailComponent', () => {
     const event = new KeyboardEvent('keydown', { key, cancelable: true });
     const button = document.createElement('button');
     Object.defineProperty(event, 'target', { value: button });
-    component.onReviewKey(event);
+    component.onPageKey(event);
     expect(event.defaultPrevented).toBe(false);
     expect(mockApi.post).not.toHaveBeenCalled();
     expect(mockRouter.navigate).not.toHaveBeenCalled();
@@ -1599,11 +1600,12 @@ describe('PhotoDetailComponent', () => {
       const button = (page.fixture.nativeElement as HTMLElement).querySelector('[data-rendition-actual]')!;
       expect(button.getAttribute('aria-current')).toBeNull();
       const scale = () => page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective).scale();
-      const pressZ = () => {
-        const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true });
+      const press = (init: KeyboardEventInit) => {
+        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
         document.dispatchEvent(event); page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
         return event;
       };
+      const pressZ = () => press({ key: 'z' });
       (page.fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-rendition-actual]')!.click();
       page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
       expect(scale()).toBeGreaterThan(1);
@@ -1615,12 +1617,21 @@ describe('PhotoDetailComponent', () => {
       pressZ();
       expect(scale()).toBeGreaterThan(1);
       const keymap = TestBed.inject(KeyboardMappingService);
-      keymap.setKey('favourite', 'z');
+      expect(keymap.setKey('zoomActual', 'j')).toBeNull();
       try {
         const zoomed = scale();
         pressZ();
         expect(scale()).toBe(zoomed);
+        press({ key: 'j' });
+        expect(scale()).toBe(1);
       } finally { keymap.resetAll(); }
+      // Holding + or - keeps zooming; the Shift some keyboards need for + changes nothing.
+      expect(press({ key: '+', shiftKey: true }).defaultPrevented).toBe(true);
+      expect(scale()).toBe(1.25);
+      press({ key: '+', repeat: true });
+      expect(scale()).toBe(1.5);
+      press({ key: '-' });
+      expect(scale()).toBe(1.25);
     });
 
     function atOneToOne() {
@@ -2495,6 +2506,123 @@ describe('PhotoDetailComponent', () => {
       component.goBack(new KeyboardEvent('keydown', { key: 'Escape' }));
       expect(mockLocation.back).toHaveBeenCalledTimes(1);
     });
+
+    it('goes back on Backspace, but not while it deletes text or is held down', () => {
+      history.replaceState({ photo: samplePhoto }, '', location.href);
+      const view = renderDetail();
+      view.detectChanges();
+      const field = document.createElement('textarea');
+      document.body.append(field);
+      const press = (target: EventTarget, init: KeyboardEventInit = {}) =>
+        target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true, ...init }));
+      try {
+        expect(press(field)).toBe(true);
+        press(document, { repeat: true });
+        press(document, { ctrlKey: true });
+        expect(mockLocation.back).not.toHaveBeenCalled();
+        expect(press(document)).toBe(false);
+        expect(mockLocation.back).toHaveBeenCalledTimes(1);
+      } finally { field.remove(); view.destroy(); }
+    });
+  });
+
+  describe('page keys', () => {
+    const member = (path: string, ai_edit_of: string | null = null, is_blink = false) => ({ path, ev_offset: null, is_lead: false, is_blink, ai_edit_of });
+    const none = { kind: null, group_id: null, count: 0, ev_span: null, members: [] };
+    let opened: MockInstance;
+
+    /** Opens `photo` with `set` as the reply to its set request. */
+    async function open(photo: ReturnType<typeof makePhoto>, set: unknown) {
+      mockApi.get.mockImplementation((url: string) => of(url === '/photo/set' ? set : {}));
+      createComponent();
+      component.photo.set(photo);
+      TestBed.tick();
+      await vi.waitFor(() => expect(component.photoSet()).toEqual(set));
+      opened = vi.spyOn(component, 'openSetMember').mockResolvedValue(undefined);
+    }
+    function press(key: string, init: KeyboardEventInit = {}) {
+      const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
+      component.onPageKey(event);
+      return event;
+    }
+
+    it('steps through the set in the order of its strip and stops at both ends', async () => {
+      const set = { kind: 'burst', group_id: 7, count: 4, ev_span: null, members: [member('/blink.jpg', null, true), member('/a.jpg'), member('/b.jpg'), member('/edit.jpg', '/a.jpg')] };
+      await open(makePhoto({ path: '/a.jpg', burst_group_id: 7 }), set);
+      expect(press('[').defaultPrevented).toBe(false);
+      expect(press(']').defaultPrevented).toBe(true);
+      expect(opened).toHaveBeenCalledExactlyOnceWith('/b.jpg');
+      // The gallery listing several frames of the set gives the arrows to the collection, never these keys.
+      component.store.photos.set([makePhoto({ path: '/a.jpg', burst_group_id: 7 }), makePhoto({ path: '/b.jpg', burst_group_id: 7 })]);
+      press(']');
+      expect(opened).toHaveBeenCalledTimes(2);
+
+      await open(makePhoto({ path: '/blink.jpg', burst_group_id: 7 }), set);
+      expect(press(']').defaultPrevented).toBe(false);
+      press('[');
+      expect(opened).toHaveBeenCalledExactlyOnceWith('/edit.jpg');
+    });
+
+    it('answers [ typed with AltGr, and does nothing outside a set or while a dialog is open', async () => {
+      const set = { kind: 'bracket', group_id: 1, count: 2, ev_span: 2, members: [member('/a.jpg'), member('/b.jpg')] };
+      await open(makePhoto({ path: '/b.jpg' }), set);
+      expect(press('[', { ctrlKey: true, altKey: true, modifierAltGraph: true }).defaultPrevented).toBe(true);
+      expect(opened).toHaveBeenCalledExactlyOnceWith('/a.jpg');
+      mockDialog.openDialogs.push({});
+      expect(press('[').defaultPrevented).toBe(false);
+      mockDialog.openDialogs.pop();
+      await open(makePhoto({ path: '/b.jpg' }), none);
+      expect(press('[').defaultPrevented).toBe(false);
+      expect(opened).not.toHaveBeenCalled();
+    });
+
+    it('switches between an AI edit and its original with O, and leaves other photos alone', async () => {
+      const set = { kind: 'burst', group_id: 7, count: 2, ev_span: null, members: [member('/a.jpg'), member('/edit.jpg', '/a.jpg')] };
+      await open(makePhoto({ path: '/a.jpg', burst_group_id: 7 }), set);
+      expect(press('o').defaultPrevented).toBe(true);
+      expect(opened).toHaveBeenCalledExactlyOnceWith('/edit.jpg');
+      await open(makePhoto({ path: '/edit.jpg', ai_edit_of: '/a.jpg' }), none);
+      press('O', { shiftKey: false });
+      expect(opened).toHaveBeenCalledExactlyOnceWith('/a.jpg');
+      await open(makePhoto({ path: '/plain.jpg' }), none);
+      expect(press('o').defaultPrevented).toBe(false);
+      expect(opened).not.toHaveBeenCalled();
+    });
+
+    it('cycles the face boxes with Shift+F and keeps F for the favorite', async () => {
+      await open(makePhoto({ path: '/a.jpg' }), none);
+      component.store.config.set({ features: { show_rating_controls: true } });
+      const favorite = vi.spyOn(component, 'toggleFavorite').mockResolvedValue(undefined);
+      component.faceBoxMode.set('hover');
+      press('F', { shiftKey: true });
+      expect(component.faceBoxMode()).toBe('always');
+      expect(favorite).not.toHaveBeenCalled();
+      press('f');
+      expect(component.faceBoxMode()).toBe('always');
+      expect(favorite).toHaveBeenCalledExactlyOnceWith('/a.jpg');
+    });
+
+    it('hands the command palette what the open photo can do now, and takes it back when it closes', async () => {
+      const set = { kind: 'bracket', group_id: 1, count: 2, ev_span: 2, members: [member('/a.jpg'), member('/b.jpg')] };
+      const photo = makePhoto({ path: '/a.jpg' });
+      mockApi.get.mockImplementation((url: string) => of(url === '/photo/set' ? set : url === '/photo' ? photo : {}));
+      const view = renderDetail();
+      const page = view.componentInstance as any;
+      const commands = () => TestBed.inject(PageCommandsService).commands();
+      const labels = () => commands().map(command => command.labelKey);
+      page.photo.set(photo);
+      view.detectChanges();
+      await vi.waitFor(() => expect(page.photoSet()).toEqual(set));
+      expect(labels()).toEqual(expect.arrayContaining(['shortcuts.set_next', 'shortcuts.actual_pixels', 'shortcuts.face_boxes', 'photo_detail.back', 'review.shortcut']));
+      expect(labels()).not.toContain('shortcuts.set_previous');
+      expect(labels()).not.toContain('shortcuts.swap_edit');
+      expect(labels()).not.toContain('shortcuts.favorite');
+      expect(commands().find(command => command.labelKey === 'shortcuts.face_boxes')?.keys).toEqual(['Shift', 'F']);
+      mockAuth.isEdition.set(false);
+      expect(labels()).not.toContain('review.shortcut');
+      view.destroy();
+      expect(commands()).toEqual([]);
+    });
   });
 
   describe('download', () => {
@@ -3033,8 +3161,8 @@ describe('PhotoDetailComponent', () => {
     });
 
     it('toggles the favourite with a remapped key and retires the default F', () => {
-      TestBed.inject(KeyboardMappingService).setKey('favourite', 'z');
-      expect(press({ key: 'z' }).defaultPrevented).toBe(true);
+      TestBed.inject(KeyboardMappingService).setKey('favourite', 'j');
+      expect(press({ key: 'j' }).defaultPrevented).toBe(true);
       expect(toggleFavorite).toHaveBeenCalledExactlyOnceWith('/photos/test.jpg');
       press({ key: 'f' });
       expect(toggleFavorite).toHaveBeenCalledExactlyOnceWith('/photos/test.jpg');
@@ -3049,7 +3177,7 @@ describe('PhotoDetailComponent', () => {
 
       function pressKeep(key: string): KeyboardEvent {
         const event = new KeyboardEvent('keydown', { cancelable: true, key });
-        component.onReviewKey(event);
+        component.onPageKey(event);
         return event;
       }
 
@@ -3122,6 +3250,9 @@ describe('PhotoDetailComponent', () => {
         expect(toggleRejected).not.toHaveBeenCalled();
         if (control === 'menu') trigger.closeMenu();
         else select.close();
+        host.detectChanges();
+        // It keeps the keys until it has faded out.
+        await vi.waitFor(() => expect(document.querySelector('.cdk-overlay-container :is([role="menu"], [role="listbox"])')).toBeNull());
         press({ key: 'f' });
         expect(toggleFavorite).toHaveBeenCalledExactlyOnceWith('/photos/test.jpg');
       } finally {

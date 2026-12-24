@@ -399,7 +399,7 @@ L’indicatore di posizione sull’immagine identifica la raccolta. Le sezioni e
 
 Sul telefono il nome ha una riga a larghezza piena, con al massimo due righe di testo. I nomi molto lunghi conservano inizio e suffisso distintivo. Le letture strette mantengono visibile il tipo di immagine; le dimensioni che non entrano restano disponibili agli screen reader. Caricamento ed errori restano visibili. Preferiti, zoom e icone dell’intestazione hanno bersagli di almeno 44 pixel con puntatori grossolani.
 
-La pagina di una foto ingrandisce fino al 400% dei pixel reali della foto (almeno 5× la dimensione adattata). Il pulsante **1:1** accanto ad **Adatta**, un doppio clic o `Z` mostra i pixel reali, un pixel dell’immagine per ogni pixel dello schermo, e il pulsante resta illuminato finché sono visibili, tranne che con Adatta; un doppio clic ingrandisce nel punto indicato, e un secondo doppio clic o `Z` torna ad Adatta. La rotellina e il pizzico ingrandiscono intorno al cursore o alle dita. In una direzione in cui la foto è più piccola del riquadro, resta centrata finché è abbastanza grande da raggiungere quel punto. Una foto che Adatta mostra già a dimensione piena passa invece a 2×. Se hai assegnato `Z` a un’altra azione in **Personalizza le scorciatoie**, il tasto resta a quell’azione.
+La pagina di una foto ingrandisce fino al 400% dei pixel reali della foto (almeno 5× la dimensione adattata). Il pulsante **1:1** accanto ad **Adatta**, un doppio clic o `Z` mostra i pixel reali, un pixel dell’immagine per ogni pixel dello schermo, e il pulsante resta illuminato finché sono visibili, tranne che con Adatta; un doppio clic ingrandisce nel punto indicato, e un secondo doppio clic o `Z` torna ad Adatta. La rotellina e il pizzico ingrandiscono intorno al cursore o alle dita. In una direzione in cui la foto è più piccola del riquadro, resta centrata finché è abbastanza grande da raggiungere quel punto. Una foto che Adatta mostra già a dimensione piena passa invece a 2×. Puoi cambiare il tasto in **Personalizza le scorciatoie**.
 
 Metti a fuoco l’immagine: +/− regola lo zoom, le frecce spostano l’immagine ingrandita e Home la adatta. Quando è adattata, la pagina mostra un rendering fino a 1920 px; l’immagine a piena risoluzione si carica ingrandendo, o subito su uno schermo che può mostrare più pixel e per un GIF, WebP o AVIF, che può essere animato. Su uno schermo HDR, l’immagine a piena risoluzione di un JPEG sostituisce il rendering appena è caricata. Quando è adattata, le frecce riprendono la navigazione; Tab esce dall’immagine. Viene annunciato un solo nome durante i cambi di resa. Le miniature della pila evidenziano il membro attivo e usano nomi di file anziché percorsi del server. La raccolta ha un solo arresto Tab; `↑`/`↓`, Home e Fine aprono la foto raggiunta. Sul telefono restano visibili l’inizio e il suffisso distintivo dei nomi lunghi. I controlli di revisione vengono per primi; data di scatto e categoria li seguono, con un’etichetta esplicita per la data mancante. **Analisi** nell’intestazione e **Perché questo punteggio?** sulla riga del punteggio IA aprono entrambi la spiegazione del punteggio. I tag lunghi vanno a capo nel pannello. Le letture compatte mantengono il tipo di immagine; le dimensioni nascoste restano disponibili agli screen reader.
 
@@ -1292,6 +1292,8 @@ Le scorciatoie a tasto singolo sono inattive mentre il fuoco è in un campo di t
 | Tasto | Azione |
 |-----|--------|
 | `←` `→` `↑` `↓` | Sposta il segnaposto della foto corrente tra le schede (colonne della griglia e righe del mosaico) |
+| `Shift` + `←` `→` `↑` `↓` | Estende o riduce la selezione fino alla foto raggiunta; le foto già selezionate lo restano |
+| `PageUp` / `PageDown` | Sale o scende di una schermata di foto, nella stessa colonna; con `Shift`, estende la selezione |
 | `Enter` | Apre la foto a fuoco |
 | `Space` | Seleziona / deseleziona la foto a fuoco |
 | `Ctrl+A` / `Cmd+A` | Seleziona tutto — l'intera vista filtrata da una selezione vuota, altrimenti le foto caricate |
@@ -1306,19 +1308,40 @@ Le scorciatoie a tasto singolo sono inattive mentre il fuoco è in un campo di t
 | `/` | Porta il focus sulla ricerca della raccolta; la mostra prima sugli schermi stretti |
 | `S` | Apre l'editor delle pile per la selezione esplicita (modalità di modifica; rimappabile, può restare non assegnato) |
 | `Ctrl+Maiusc+S` / `Cmd+Maiusc+S` | Impila subito la selezione esplicita non impilata nell’ordine di selezione, con la prima foto come copertina (modalità di modifica; i membri di pile esistenti aprono l’editor) |
+| `A` | Aggiunge la selezione, o la foto a fuoco se nulla è selezionato, a un album: digita per trovarlo, `Enter` aggiunge (modalità di modifica) |
+| `L` | Modifica i tag manuali della selezione, o della foto a fuoco se nulla è selezionato (modalità di modifica) |
 | `Ctrl+Z` / `Cmd+Z` | Annulla l'ultima modifica: preme la snackbar [Annulla](#annulla) finché è visibile o annulla una decisione di selezione con il conto alla rovescia in corso, a meno che dopo non siano state valutate, contrassegnate o impilate foto; altrimenti ripristina la modifica più recente della [Cronologia delle modifiche](#cronologia-delle-modifiche) che si può ancora ripristinare (ogni pagina; la cronologia solo in modalità di modifica; non nei campi di testo o nelle finestre di dialogo) |
 | `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Ripete l'ultima modifica annullata dalla [Cronologia delle modifiche](#cronologia-delle-modifiche) (ogni pagina, modalità di modifica; non nei campi di testo o nelle finestre di dialogo) |
 | `B` | Mostra / nasconde la barra laterale dei filtri |
 | `V` | Alterna i layout a griglia, mosaico ed elenco |
-| `?` | Mostra il riferimento delle scorciatoie da tastiera (ogni pagina; anche nel menu utente → Aiuto) |
+| `I` | Mostra / nasconde il pannello dei dettagli della foto, se la finestra è abbastanza larga |
+| `T` | Cambia dove si aprono i dettagli della foto: hover, clic, pannello laterale, disattivati |
+| `H` | Mostra una foto per raffica, o tutti gli scatti |
+| `Shift+H` | Mostra tutte le foto nascoste, o le nasconde di nuovo |
+| `Ctrl+K` / `Cmd+K` | Cerca azioni e pagine (ogni pagina con il menu principale) |
+| `G`, poi `G` `P` `A` `M` `C` `S` | Va alla galleria, alle persone, agli album, alla mappa, alla selezione o alle statistiche (ogni pagina con il menu principale; premi la seconda lettera entro 1,5 secondi) |
+| `?` | Mostra il riferimento delle scorciatoie da tastiera (ogni pagina, album condivisi compresi; anche nel menu utente → Aiuto) |
 
 **Avanza dopo il salvataggio**, nei controlli della vista, è disattivato per impostazione predefinita. Attivalo per passare alla foto successiva dopo il salvataggio riuscito di una valutazione o dei comandi da tastiera per conservare o rifiutare. Vale per la sessione corrente; cambiare foto, raccolta o account durante il salvataggio impedisce l’avanzamento automatico.
 
-**Rimappare i tasti.** `K`, `F`, `X`, `/`, `B`, `V` e `S` sono valori predefiniti. Menu utente → **Personalizza le scorciatoie** permette di cliccare un'azione e premere un nuovo tasto (`Esc` o `Tab` annulla). Cifre, `Space` e `?` sono riservati, e un tasto già usato da un'altra azione nella stessa pagina viene rifiutato. **Ripristina tutto** ripristina i valori predefiniti. La mappatura è memorizzata per browser (`localStorage`). La pagina della foto usa gli stessi tasti, e il riferimento `?` mostra sempre i tasti in vigore.
+**Rimappare i tasti.** Menu utente → **Personalizza le scorciatoie** elenca le azioni per gruppo. Clicca un'azione e premi un nuovo tasto (`Esc` o `Tab` annulla). Cifre, `Space` e `?` sono riservati, e un tasto già usato da un'altra azione nella stessa pagina viene rifiutato. Un'azione mostrata con `Shift` lo mantiene: cambia solo la lettera. I tasti con un nome, le combinazioni con `Ctrl` / `Cmd` e le lettere dopo `G` non si possono cambiare. Se un aggiornamento porta un'azione il cui tasto usi già, la tua scelta resta e la nuova azione parte come *Non assegnato*. **Ripristina tutto** ripristina i valori predefiniti. La mappatura è memorizzata per browser (`localStorage`). I suggerimenti dei pulsanti, la ricerca delle azioni e il riferimento `?` mostrano sempre i tasti in vigore.
 
-**Foto corrente.** La foto su cui agiscono i tasti di valutazione, preferito e rifiuto ha un contorno di 4px; le altre schede mantengono la luminosità normale. Nulla è segnato finché non ti sposti su una foto. Cliccare una foto sposta il segnaposto su di essa. Tornando da una foto, il segnaposto resta sull'ultima visualizzata. Il suggerimento della scheda a fuoco compare solo in modalità di modifica con `viewer.features.show_rating_controls` attivo.
+**Cercare azioni e pagine.** `Ctrl+K` (`Cmd+K` su Mac) apre l'elenco di ciò che puoi fare ora: le azioni della pagina aperta, quelle per le foto selezionate e le pagine del menu, ognuna con il suo tasto. Digita una o più parole, scegli con `↑` `↓` e premi `Enter`. Le azioni non possibili al momento non compaiono: in sola lettura non ce n'è nessuna che modifichi le foto.
+
+**Album condivisi, camera oscura e presentazioni.** Un album condiviso non ha il menu principale: lì `Ctrl+K` e `G` non fanno nulla, e il riferimento `?` elenca solo i tasti che funzionano. La camera oscura della selezione e una presentazione hanno tasti propri, quindi `Ctrl+K`, `G` seguito da una lettera e `?` non vi funzionano: nella camera oscura `G` mostra la griglia di composizione e `S` impila il gruppo. Il riferimento `?` elenca questi tasti sotto *Camera oscura* e *Presentazione*.
+
+**Foto corrente.** La foto su cui agiscono i tasti di valutazione, preferito e rifiuto ha un contorno di 4px; le altre schede mantengono la luminosità normale. Nulla è segnato finché non ti sposti su una foto. Cliccare una foto sposta il segnaposto su di essa. Quando un tasto cambia ciò che la griglia mostra, come `H`, il segnaposto resta sulla sua foto, o passa alla più vicina se quella non è più visibile. Tornando da una foto, il segnaposto resta sull'ultima visualizzata. Il suggerimento della scheda a fuoco compare solo in modalità di modifica con `viewer.features.show_rating_controls` attivo.
 
 **Nella pagina della foto**, `1`–`5`, il tasto preferito e il tasto rifiuta (`F` e `X` per impostazione predefinita; anche `0` rifiuta) agiscono sulla foto aperta, in modalità di modifica con `viewer.features.show_rating_controls` attivo. Valutazioni e preferiti mantengono la foto attuale. Conserva/Rifiuta in una coda di revisione della galleria aggiorna la coda e apre la prossima foto disponibile, oppure torna alla galleria se non ne restano. Le foto della cronologia non avanzano in questo modo. Usa `←` `→` per navigare manualmente (fuori dalla Cronologia scorrono prima il gruppo o la pila della foto aperta), oppure `↑` `↓` sugli schermi larghi. Il riferimento `?` li elenca sotto *Photo view*.
+
+| Tasto nella pagina della foto | Azione |
+|-----|--------|
+| `[` / `]` | Foto precedente / successiva del gruppo della foto aperta, o della sua pila; si ferma alle due estremità |
+| `O` | Passa da una modifica IA al suo originale, e viceversa |
+| `Z` | Ingrandisce ai pixel reali, o torna ad Adatta |
+| `+` / `-` | Ingrandisce / riduce |
+| `Shift+F` | Cambia i riquadri dei volti: al passaggio del mouse, sempre, disattivati |
+| `Backspace` | Torna indietro |
 
 Usa **Copia immagine** per copiare una versione PNG da incollare in un’altra app. Vengono copiati i pixel, non il file originale o i suoi metadati; usa Scarica per l’originale. Mentre è mostrato il RAW, viene copiata la versione del RAW. Gli appunti richiedono un browser compatibile e una connessione sicura.
 

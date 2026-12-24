@@ -74,13 +74,17 @@ PHOTOS = {
                ('IMG_0902.jpg', '#343a40', 4.0, 1, None)],
     # 14, 17 photo page edits (rating, favourite): a single photo.
     'edit': [('IMG_0600.jpg', '#495057', 5.5, 1, None)],
+    # 36 keyboard: one exposure bracket of three frames (EXTRA), stepped through on the photo page.
+    'bracket': [('IMG_1000.jpg', '#212529', 4.0, 1, None),
+                ('IMG_1001.jpg', '#868e96', 5.0, 1, None),
+                ('IMG_1002.jpg', '#dee2e6', 4.5, 1, None)],
 }
 DATE = {'burst': '2026:01:10 10:00:', 'reuse': '2026:01:11 10:00:', 'lead': '2026:01:12 10:00:',
         'review': '2026:01:13 10:00:', 'filter': '2026:02:14 10:00:', 'cull': '2026:03:15 10:00:',
         'edit': '2026:04:16 10:00:', 'trash': '2026:05:17 10:00:',
-        'people': '2026:06:18 10:00:', 'places': '2026:07:19 10:00:'}
+        'people': '2026:06:18 10:00:', 'places': '2026:07:19 10:00:', 'bracket': '2026:08:20 10:00:'}
 # Folders whose every photo is its own one-photo group (no burst), so Hide bursts folds nothing.
-SOLO = ('review', 'filter', 'edit', 'trash', 'people', 'places')
+SOLO = ('review', 'filter', 'edit', 'trash', 'people', 'places', 'bracket')
 # (folder, file name) -> extra photos columns. Only what a flow filters, sorts or searches on.
 EXTRA = {
     ('filter', 'IMG_0400.jpg'): {'camera_model': 'E2E Alpha', 'iso': 100, 'caption': 'a red kayak on a calm lake'},
@@ -90,6 +94,9 @@ EXTRA = {
     ('filter', 'IMG_0404.jpg'): {'camera_model': 'E2E Beta', 'iso': 1600, 'caption': 'a dark empty corridor'},
     ('places', 'IMG_0900.jpg'): {'gps_latitude': 48.8584, 'gps_longitude': 2.2945},
     ('places', 'IMG_0901.jpg'): {'gps_latitude': 40.6892, 'gps_longitude': -74.0445},
+    ('bracket', 'IMG_1000.jpg'): {'sequence_kind': 'bracket', 'sequence_group_id': 1, 'sequence_ev_offset': -2.0},
+    ('bracket', 'IMG_1001.jpg'): {'sequence_kind': 'bracket', 'sequence_group_id': 1, 'sequence_ev_offset': 0.0},
+    ('bracket', 'IMG_1002.jpg'): {'sequence_kind': 'bracket', 'sequence_group_id': 1, 'sequence_ev_offset': 2.0},
 }
 # 'people' faces: person key -> (name or None, [file names]). Two of them are the same person
 # (IMG_0800 + IMG_0801, named 'Ada E2E'); the other is an unnamed cluster (IMG_0802 + IMG_0803).

@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import type { Mock } from 'vitest';
 import { DefaultUrlSerializer, Router, TitleStrategy, provideRouter } from '@angular/router';
 import { Component, Provider, TemplateRef, signal, viewChild } from '@angular/core';
 import { NEVER, Subject, firstValueFrom, of } from 'rxjs';
@@ -23,7 +24,9 @@ import { MatTooltip } from '@angular/material/tooltip';
 
 import { KeyboardMappingService, KEYMAP_STORAGE_KEY } from './core/services/keyboard-mapping.service';
 import { PHOTO_READOUT_KEY, PhotoReadoutPreferences } from './core/services/photo-readout-preferences.service';
+import { PageCommand, PageCommandsService } from './core/services/page-commands.service';
 import { FEATURE_MARK } from './shared/pipes/mark-tone.pipe';
+import { underDialog } from '../testing/layer.fixture';
 
 @Component({ selector: 'app-navigation-fixture-page', template: '' })
 class NavigationFixturePage {}
@@ -57,9 +60,10 @@ function createApp(routerUrl = '/', extraProviders: Provider[] = []) {
     pinnedPaths: signal<string[] | null>(null),
     galleryMode: signal('grid'),
     showAllHidden: vi.fn(),
+    slideshowActive: signal(false),
   };
 
-  const mockRouter = { url: routerUrl, events: NEVER, navigate: vi.fn(), parseUrl: (url: string) => new DefaultUrlSerializer().parse(url) };
+  const mockRouter = { url: routerUrl, events: NEVER, navigate: vi.fn(), navigateByUrl: vi.fn(), parseUrl: (url: string) => new DefaultUrlSerializer().parse(url) };
 
   TestBed.configureTestingModule({
     providers: [
@@ -136,6 +140,191 @@ describe('App', () => {
       const reject = sections[0].rows.find(r => r.labelKey === I18N.shortcuts.reject)!;
       expect(reject.keys).toContain('R');
       expect(reject.keys).not.toContain('X');
+    });
+  });
+
+  describe('the keys of every page', () => {
+    const press = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+      document.body.dispatchEvent(event);
+      return event;
+    };
+    let edition: ReturnType<typeof signal<boolean>>;
+    let dialog: { open: ReturnType<typeof vi.fn>; openDialogs: unknown[] };
+    let page: Mock<(event: KeyboardEvent) => void>;
+    let stop: () => void;
+
+    /** The shell with its document listener, as Angular binds it once rendered. */
+    function shell(url = '/', features = { show_albums: true, show_map: false }) {
+      edition = signal(true);
+      dialog = { open: vi.fn(() => ({ afterClosed: () => of(undefined) })), openDialogs: [] };
+      const created = createApp(url, [
+        { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: () => true, isEdition: edition, isInstallAdmin: () => false, isMultiUser: () => false,
+          hasFeature: () => false, editionPasswordRequired: () => true, status: signal(null), loadStatus: () => Promise.resolve() } },
+        { provide: MatDialog, useValue: dialog },
+      ]);
+      (created.mockStore.config as unknown as { set(value: unknown): void }).set({ features });
+      const onKey = (event: KeyboardEvent) => (created.app as unknown as { onGlobalKeydown(event: KeyboardEvent): void }).onGlobalKeydown(event);
+      page = vi.fn<(event: KeyboardEvent) => void>();
+      document.addEventListener('keydown', page);
+      document.addEventListener('keydown', onKey);
+      stop = () => { document.removeEventListener('keydown', onKey); document.removeEventListener('keydown', page); };
+      return created;
+    }
+
+    afterEach(() => {
+      stop();
+      vi.useRealTimers();
+      document.body.replaceChildren();
+      TestBed.inject(KeyboardMappingService).resetAll();
+      localStorage.removeItem(KEYMAP_STORAGE_KEY);
+    });
+
+    it.each([['g', '/'], ['p', '/persons'], ['a', '/albums'], ['c', '/culling'], ['s', '/stats']])('G then %s goes to %s, and the page never sees the letter', (letter, path) => {
+      const { mockRouter } = shell();
+      expect(press({ key: 'g' }).defaultPrevented).toBe(true);
+      page.mockClear();
+      expect(press({ key: letter }).defaultPrevented).toBe(true);
+      expect(mockRouter.navigateByUrl).toHaveBeenCalledExactlyOnceWith(path);
+      expect(page).not.toHaveBeenCalled();
+      press({ key: letter });
+      expect(page).toHaveBeenCalledOnce();
+    });
+
+    it('swallows a letter without a page, or whose page the user may not open', () => {
+      const { mockRouter } = shell();
+      edition.set(false);
+      for (const letter of ['x', 'm', 'c']) {
+        press({ key: 'g' });
+        page.mockClear();
+        press({ key: letter });
+        expect(page).not.toHaveBeenCalled();
+      }
+      expect(mockRouter.navigateByUrl).not.toHaveBeenCalled();
+    });
+
+    it('forgets G after a second and a half', () => {
+      vi.useFakeTimers();
+      const { mockRouter } = shell();
+      press({ key: 'g' });
+      vi.advanceTimersByTime(1499);
+      press({ key: 'p' });
+      expect(mockRouter.navigateByUrl).toHaveBeenCalledOnce();
+      press({ key: 'g' });
+      vi.advanceTimersByTime(1500);
+      page.mockClear();
+      press({ key: 'p' });
+      expect(mockRouter.navigateByUrl).toHaveBeenCalledOnce();
+      expect(page).toHaveBeenCalledOnce();
+    });
+
+    it('leaves the second key to a text field or a chord, and waits through Shift and a held G', () => {
+      const { mockRouter } = shell();
+      press({ key: 'g' });
+      const field = document.createElement('input');
+      document.body.append(field);
+      const typed = new KeyboardEvent('keydown', { key: 'p', bubbles: true, cancelable: true });
+      field.dispatchEvent(typed);
+      expect(typed.defaultPrevented).toBe(false);
+      press({ key: 'g' });
+      expect(press({ key: 'p', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(mockRouter.navigateByUrl).not.toHaveBeenCalled();
+      press({ key: 'g' });
+      press({ key: 'g', repeat: true });
+      press({ key: 'Shift' });
+      press({ key: 'P', shiftKey: true });
+      expect(mockRouter.navigateByUrl).toHaveBeenCalledExactlyOnceWith('/persons');
+    });
+
+    it.each([
+      ['in the darkroom', () => { document.body.innerHTML = '<div role="dialog" aria-modal="true" data-undo-surface></div>'; }],
+      ['in a dialog', () => { document.body.innerHTML = '<mat-dialog-container></mat-dialog-container>'; }],
+      ['during the slideshow', (created: ReturnType<typeof createApp>) => created.mockStore.slideshowActive.set(true)],
+    ])('G and Ctrl+K do nothing %s', (_name, arrange) => {
+      const created = shell();
+      arrange(created);
+      expect(press({ key: 'g' }).defaultPrevented).toBe(false);
+      press({ key: 'p' });
+      expect(press({ key: 'k', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(created.mockRouter.navigateByUrl).not.toHaveBeenCalled();
+      expect(dialog.open).not.toHaveBeenCalled();
+    });
+
+    it('stays out of a shared album, which has no menu', () => {
+      const { mockRouter } = shell('/shared/album/3?token=t');
+      press({ key: 'g' });
+      press({ key: 'p' });
+      expect(press({ key: 'k', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(mockRouter.navigateByUrl).not.toHaveBeenCalled();
+    });
+
+    const palette = async (init: KeyboardEventInit = { key: 'k', ctrlKey: true }) => {
+      expect(press(init).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(dialog.open).toHaveBeenCalled());
+      return dialog.open.mock.calls[0][1].data as PageCommand[];
+    };
+
+    it.each([{ ctrlKey: true }, { metaKey: true }])('Ctrl/Cmd+K lists the page\'s actions, the menu\'s pages with their keys, then the rest (%o)', async modifier => {
+      shell();
+      const run = vi.fn();
+      TestBed.inject(PageCommandsService).provide(() => [{ labelKey: 'page.action', keys: ['B'], run }]);
+      TestBed.inject(KeyboardMappingService).setKey('goTo', 'q');
+      const listed = await palette({ key: 'k', ...modifier });
+      expect(listed.map(command => [command.labelKey, command.keys.join(' ')])).toEqual([
+        ['page.action', 'B'],
+        [I18N.nav.gallery, 'Q G'], [I18N.nav.albums, 'Q A'], [I18N.nav.persons, 'Q P'], [I18N.nav.culling, 'Q C'], [I18N.nav.stats, 'Q S'], [I18N.nav.compare, ''],
+        [I18N.shortcuts.undo, '⌘/Ctrl Z'], [I18N.shortcuts.redo, '⌘/Ctrl Shift Z'], [I18N.shortcuts.show_help, '?'],
+      ]);
+    });
+
+    it('lists neither a write nor an editing page in read-only mode', async () => {
+      shell();
+      edition.set(false);
+      const listed = await palette();
+      expect(listed.map(command => command.labelKey)).toEqual([I18N.nav.gallery, I18N.nav.albums, I18N.nav.persons, I18N.nav.stats, I18N.shortcuts.show_help]);
+    });
+
+    it('? opens the reference, unless something is open over the page or a field has the focus', async () => {
+      shell();
+      const input = document.body.appendChild(document.createElement('input'));
+      underDialog(() => press({ key: '?', shiftKey: true }));
+      const slideshow = document.body.appendChild(document.createElement('div'));
+      slideshow.setAttribute('role', 'dialog');
+      slideshow.setAttribute('aria-modal', 'true');
+      press({ key: '?', shiftKey: true });
+      slideshow.remove();
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+      await new Promise(resolve => { setTimeout(resolve); });
+      expect(dialog.open).not.toHaveBeenCalled();
+      expect(press({ key: '?', shiftKey: true }).defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(dialog.open).toHaveBeenCalledOnce());
+    });
+
+    it.each([['/shared/album/3?token=t', true], ['/', false]])('at %s the reference knows whether it is a shared album (%s)', async (url, shared) => {
+      shell(url);
+      press({ key: '?', shiftKey: true });
+      await vi.waitFor(() => expect(dialog.open).toHaveBeenCalledOnce());
+      expect(dialog.open.mock.calls[0][1].data).toEqual({ shared });
+    });
+
+    it('keeps the letters typed before the palette is there from the page', async () => {
+      shell();
+      press({ key: 'k', ctrlKey: true });
+      page.mockClear();
+      press({ key: 'x' });
+      expect(page).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(dialog.open).toHaveBeenCalled());
+    });
+
+    it('runs the chosen line only once the dialog is closed', async () => {
+      const { mockRouter } = shell();
+      const closed = new Subject<PageCommand>();
+      dialog.open.mockReturnValue({ afterClosed: () => closed });
+      const listed = await palette();
+      expect(mockRouter.navigateByUrl).not.toHaveBeenCalled();
+      closed.next(listed.find(command => command.labelKey === I18N.nav.persons)!);
+      closed.complete();
+      await vi.waitFor(() => expect(mockRouter.navigateByUrl).toHaveBeenCalledExactlyOnceWith('/persons'));
     });
   });
 

@@ -6,6 +6,7 @@ import { PageContextService } from '../../core/agent/page-context.service';
 import { I18nService } from '../../core/services/i18n.service';
 import type { Photo } from '../../shared/models/photo.model';
 import { makePhoto } from '../../../testing/photo.fixture';
+import { underDialog } from '../../../testing/layer.fixture';
 
 /** Landscape photo (width > height) -- always its own single-photo slide. */
 const landscape = (path: string): Photo => makePhoto({ path, filename: path, image_width: 1920, image_height: 1080 });
@@ -536,6 +537,17 @@ describe('SlideshowComponent', () => {
       expect(component.isPlaying()).toBe(true);
       handler(new KeyboardEvent('keydown', { key: ' ' }));
       expect(component.isPlaying()).toBe(false);
+    });
+
+    it('leaves its keys to a dialog open over it', () => {
+      mount();
+      const closed = vi.fn(); component.closed.subscribe(closed);
+      underDialog(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      });
+      expect(component.isPlaying()).toBe(true);
+      expect(closed).not.toHaveBeenCalled();
     });
 
     it('Escape key closes the slideshow', () => {

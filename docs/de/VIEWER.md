@@ -400,7 +400,7 @@ Auf dem Handy erhält der Dateiname eine eigene Zeile über die gesamte Breite m
 
 Beim Vergrößern eines Vergleichsbilds zeigt eine kleine Übersicht das ganze Foto mit einem roten Rahmen um den sichtbaren Bereich. Der Rahmen folgt Schwenken und Zoomen, auch bei gekoppelten Ansichten, und verschwindet bei „Einpassen“.
 
-Die Fotoseite zoomt bis auf 400 % der tatsächlichen Pixel des Fotos (mindestens das 5-Fache der eingepassten Größe). Die Schaltfläche **1:1** neben **Einpassen**, ein Doppelklick oder `Z` zeigt die tatsächlichen Pixel, ein Bildpixel pro Bildschirmpixel, und die Schaltfläche leuchtet, solange sie angezeigt werden, außer bei „Einpassen“; ein Doppelklick zoomt dorthin, wohin Sie zeigen, und ein zweiter Doppelklick oder `Z` kehrt zu „Einpassen“ zurück. Mausrad und Fingerzoom zoomen um den Mauszeiger bzw. Ihre Finger. In einer Richtung, in der das Foto kleiner als die Fläche ist, bleibt es zentriert, bis es groß genug ist, um diese Stelle zu erreichen. Ein Foto, das „Einpassen“ schon in voller Größe zeigt, geht stattdessen auf 2×. Wenn Sie `Z` unter **Tastenkürzel anpassen** einer anderen Aktion zugewiesen haben, behält diese Aktion die Taste.
+Die Fotoseite zoomt bis auf 400 % der tatsächlichen Pixel des Fotos (mindestens das 5-Fache der eingepassten Größe). Die Schaltfläche **1:1** neben **Einpassen**, ein Doppelklick oder `Z` zeigt die tatsächlichen Pixel, ein Bildpixel pro Bildschirmpixel, und die Schaltfläche leuchtet, solange sie angezeigt werden, außer bei „Einpassen“; ein Doppelklick zoomt dorthin, wohin Sie zeigen, und ein zweiter Doppelklick oder `Z` kehrt zu „Einpassen“ zurück. Mausrad und Fingerzoom zoomen um den Mauszeiger bzw. Ihre Finger. In einer Richtung, in der das Foto kleiner als die Fläche ist, bleibt es zentriert, bis es groß genug ist, um diese Stelle zu erreichen. Ein Foto, das „Einpassen“ schon in voller Größe zeigt, geht stattdessen auf 2×. Die Taste lässt sich unter **Tastenkürzel anpassen** ändern.
 
 Fokussieren Sie die Bildfläche: +/− zoomt, Pfeiltasten verschieben das vergrößerte Bild und Pos1 passt es ein. Eingepasst zeigt die Seite ein Rendering mit bis zu 1920 px; das Bild in voller Größe lädt beim Zoomen, oder sofort auf einem Bildschirm, der mehr Pixel zeigen kann, und bei GIF, WebP oder AVIF, die animiert sein können. Auf einem HDR-Bildschirm ersetzt bei einem JPEG das Bild in voller Größe das Rendering, sobald es geladen ist. Bei eingepasstem Bild wechseln die Pfeile wieder das Foto; Tab verlässt die Bildfläche. Beim Wechsel der Darstellung wird nur ein Bildname vorgelesen. Stapelminiaturen markieren das aktive Mitglied und nennen Dateinamen statt Serverpfaden. Die Sammlungsminiaturen haben einen Tab-Stopp; `↑`/`↓`, Pos1 und Ende öffnen das erreichte Foto. Auf dem Handy bleiben Anfang und unterscheidendes Ende langer Dateinamen sichtbar. Die Prüfelemente stehen zuerst; Aufnahmedatum und Kategorie folgen, fehlende Daten werden benannt. **Analyse** in der Kopfzeile und **Warum diese Bewertung?** in der KI-Bewertungszeile öffnen beide die Bewertungserklärung. Lange Tags umbrechen im Panel. Kleine Bildanzeigen behalten die Quellenbezeichnung; nicht sichtbare Abmessungen bleiben für Screenreader verfügbar.
 
@@ -1293,6 +1293,8 @@ Einzeltasten-Kürzel sind inaktiv, solange der Fokus in einem Textfeld, Menü od
 | Taste | Aktion |
 |-----|--------|
 | `←` `→` `↑` `↓` | Die Markierung des aktuellen Fotos zwischen Fotokarten bewegen (Rasterspalten und Mosaikzeilen) |
+| `Shift` + `←` `→` `↑` `↓` | Die Auswahl bis zum erreichten Foto erweitern oder verkleinern; vorher ausgewählte Fotos bleiben ausgewählt |
+| `PageUp` / `PageDown` | Um einen Bildschirm voll Fotos nach oben oder unten gehen, in derselben Spalte; mit `Shift` die Auswahl erweitern |
 | `Enter` | Das fokussierte Foto öffnen |
 | `Space` | Das fokussierte Foto auswählen / abwählen |
 | `Ctrl+A` / `Cmd+A` | Alle auswählen — bei leerer Auswahl die ganze gefilterte Ansicht, sonst die geladenen Fotos |
@@ -1307,19 +1309,40 @@ Einzeltasten-Kürzel sind inaktiv, solange der Fokus in einem Textfeld, Menü od
 | `/` | Die Sammlungssuche fokussieren; auf schmalen Bildschirmen zuerst einblenden |
 | `S` | Den Stapel-Editor für die ausdrückliche Auswahl öffnen (Bearbeitungsmodus; umbelegbar, kann unbelegt bleiben) |
 | `Strg+Umschalt+S` / `Cmd+Umschalt+S` | Die ausdrückliche, ungestapelte Auswahl sofort in Auswahlreihenfolge stapeln, das erste Foto als Titelbild (Bearbeitungsmodus; vorhandene Stapelmitglieder öffnen den Editor) |
+| `A` | Die Auswahl, oder ohne Auswahl das fokussierte Foto, zu einem Album hinzufügen: zum Finden tippen, `Enter` fügt hinzu (Bearbeitungsmodus) |
+| `L` | Die manuellen Tags der Auswahl, oder ohne Auswahl des fokussierten Fotos, bearbeiten (Bearbeitungsmodus) |
 | `Strg+Z` / `Cmd+Z` | Macht die letzte Änderung rückgängig: löst die [Rückgängig](#rückgängig)-Snackbar aus, solange sie angezeigt wird, oder bricht eine Aussortier-Entscheidung im Countdown ab, sofern danach keine Fotos bewertet, markiert oder gestapelt wurden; sonst wird die neueste Änderung im [Änderungsverlauf](#änderungsverlauf) wiederhergestellt, bei der das noch möglich ist (jede Seite; der Verlauf nur im Bearbeitungsmodus; nicht in Textfeldern oder Dialogen) |
 | `Strg+Umschalt+Z` / `Cmd+Umschalt+Z` | Stellt die zuletzt aus dem [Änderungsverlauf](#änderungsverlauf) rückgängig gemachte Änderung wieder her (jede Seite, Bearbeitungsmodus; nicht in Textfeldern oder Dialogen) |
 | `B` | Die Filter-Seitenleiste ein-/ausblenden |
 | `V` | Zwischen Raster, Mosaik und Liste wechseln |
-| `?` | Die Tastenkürzel-Referenz anzeigen (auf jeder Seite; auch unter Benutzermenü → Hilfe) |
+| `I` | Den Bereich mit den Fotodetails ein-/ausblenden, wenn das Fenster breit genug ist |
+| `T` | Ändern, wo die Fotodetails erscheinen: Hover, Klick, Seitenleiste, aus |
+| `H` | Ein Foto pro Serie zeigen, oder alle Aufnahmen |
+| `Shift+H` | Alle ausgeblendeten Fotos zeigen, oder wieder ausblenden |
+| `Strg+K` / `Cmd+K` | Aktionen und Seiten suchen (auf jeder Seite mit dem Hauptmenü) |
+| `G`, dann `G` `P` `A` `M` `C` `S` | Zur Galerie, zu den Personen, den Alben, der Karte, der Auswahl oder den Statistiken gehen (auf jeder Seite mit dem Hauptmenü; den zweiten Buchstaben innerhalb von 1,5 Sekunden drücken) |
+| `?` | Die Tastenkürzel-Referenz anzeigen (auf jeder Seite, auch in geteilten Alben; außerdem unter Benutzermenü → Hilfe) |
 
 **Nach dem Speichern weiter** ist in den Ansichtsoptionen standardmäßig ausgeschaltet. Aktivieren Sie es, um nach einer erfolgreich gespeicherten Bewertung, Behalten- oder Ablehnen-Tastenkombination zum nächsten Foto zu wechseln. Die Einstellung gilt für die aktuelle Sitzung; ein Wechsel von Foto, Sammlung oder Konto während des Speicherns verhindert das automatische Weiterspringen.
 
-**Tasten umbelegen.** `K`, `F`, `X`, `/`, `B`, `V` und `S` sind Standardwerte. Unter Benutzermenü → **Tastenkürzel anpassen** klicken Sie eine Aktion an und drücken eine neue Taste (`Esc` oder `Tab` bricht ab). Ziffern, `Space` und `?` sind reserviert, und eine Taste, die eine andere Aktion auf derselben Seite schon belegt, wird abgelehnt. **Alle zurücksetzen** stellt die Standardwerte wieder her. Die Belegung wird pro Browser gespeichert (`localStorage`). Die Fotoseite verwendet dieselben Tasten, und die Referenz unter `?` zeigt immer die geltenden Tasten.
+**Tasten umbelegen.** Benutzermenü → **Tastenkürzel anpassen** listet die Aktionen nach Gruppen. Klicken Sie eine Aktion an und drücken Sie eine neue Taste (`Esc` oder `Tab` bricht ab). Ziffern, `Space` und `?` sind reserviert, und eine Taste, die eine andere Aktion auf derselben Seite schon belegt, wird abgelehnt. Eine Aktion mit `Shift` behält es: Nur ihr Buchstabe ändert sich. Benannte Tasten, Kombinationen mit `Strg` / `Cmd` und die Buchstaben nach `G` sind fest. Bringt ein Update eine Aktion mit, deren Taste Sie schon verwenden, bleibt Ihre Wahl und die neue Aktion beginnt als *Nicht zugewiesen*. **Alle zurücksetzen** stellt die Standardwerte wieder her. Die Belegung wird pro Browser gespeichert (`localStorage`). Tooltips, die Aktionssuche und die Referenz unter `?` zeigen immer die geltenden Tasten.
 
-**Aktuelles Foto.** Das Foto, auf das die Tasten für Bewertung, Favorit und Ablehnung wirken, hat eine 4px-Kontur; andere Karten behalten ihre normale Helligkeit. Nichts ist markiert, bis Sie sich auf ein Foto bewegen. Ein Klick auf ein Foto verschiebt die Markierung darauf. Die Rückkehr von einem Foto lässt die Markierung auf dem zuletzt betrachteten. Der Hinweis zur fokussierten Karte erscheint nur im Bearbeitungsmodus bei aktivem `viewer.features.show_rating_controls`.
+**Aktionen und Seiten suchen.** `Strg+K` (`Cmd+K` auf dem Mac) öffnet eine Liste dessen, was Sie gerade tun können: die Aktionen der geöffneten Seite, die für die ausgewählten Fotos und die Seiten des Menüs, jeweils mit ihrer Taste. Tippen Sie ein oder mehrere Wörter, wählen Sie mit `↑` `↓` und drücken Sie `Enter`. Was gerade nicht möglich ist, fehlt in der Liste; im Nur-Lese-Modus steht dort also nichts, was Fotos ändert.
+
+**Geteilte Alben, Dunkelkammer und Diashows.** Ein geteiltes Album hat kein Hauptmenü: `Strg+K` und `G` bewirken dort nichts, und die Referenz unter `?` listet nur die Tasten, die funktionieren. Die Dunkelkammer der Aussortierung und eine Diashow haben eigene Tasten; `Strg+K`, `G` mit einem Buchstaben und `?` funktionieren dort daher nicht: In der Dunkelkammer zeigt `G` das Kompositionsraster und `S` stapelt die Gruppe. Die Referenz unter `?` listet diese Tasten unter *Dunkelkammer* und *Diashow*.
+
+**Aktuelles Foto.** Das Foto, auf das die Tasten für Bewertung, Favorit und Ablehnung wirken, hat eine 4px-Kontur; andere Karten behalten ihre normale Helligkeit. Nichts ist markiert, bis Sie sich auf ein Foto bewegen. Ein Klick auf ein Foto verschiebt die Markierung darauf. Ändert eine Taste wie `H`, was das Raster zeigt, bleibt die Markierung auf ihrem Foto oder geht zum nächstgelegenen, wenn es nicht mehr zu sehen ist. Die Rückkehr von einem Foto lässt die Markierung auf dem zuletzt betrachteten. Der Hinweis zur fokussierten Karte erscheint nur im Bearbeitungsmodus bei aktivem `viewer.features.show_rating_controls`.
 
 **Auf der Fotoseite** wirken `1`–`5`, die Favoriten-Taste und die Ablehnen-Taste (standardmäßig `F` und `X`; `0` lehnt ebenfalls ab) auf das geöffnete Foto, im Bearbeitungsmodus bei aktivem `viewer.features.show_rating_controls`. Bewertungen und Favoriten bleiben beim aktuellen Foto. Behalten/Ablehnen in einer Prüfwarteschlange der Galerie aktualisiert diese und öffnet das nächste verfügbare Foto oder kehrt zur Galerie zurück, wenn keines mehr übrig ist. Fotos aus der Zeitleiste wechseln so nicht weiter. Mit `←` `→` navigieren Sie manuell (außerhalb der Zeitleiste durchlaufen sie zuerst die Gruppe oder den Stapel des geöffneten Fotos), auf breiten Bildschirmen auch mit `↑` `↓`. Die Referenz unter `?` listet sie unter *Fotoansicht*.
+
+| Taste auf der Fotoseite | Aktion |
+|-----|--------|
+| `[` / `]` | Voriges / nächstes Foto in der Gruppe des geöffneten Fotos, oder in seinem Stapel; hält an beiden Enden an |
+| `O` | Zwischen einer KI-Bearbeitung und ihrem Original wechseln |
+| `Z` | Auf tatsächliche Pixel zoomen, oder zurück zu Einpassen |
+| `+` / `-` | Hinein- / herauszoomen |
+| `Shift+F` | Die Gesichtsrahmen umschalten: beim Darüberfahren, immer, aus |
+| `Backspace` | Zurückgehen |
 
 Mit **Bild kopieren** kopieren Sie eine PNG-Darstellung zum Einfügen in eine andere App. Kopiert werden Bildpunkte, nicht die Originaldatei oder ihre Metadaten; für das Original verwenden Sie Herunterladen. Während das RAW angezeigt wird, wird die RAW-Darstellung kopiert. Die Zwischenablage erfordert einen unterstützten Browser und eine sichere Verbindung.
 

@@ -3930,8 +3930,25 @@ export interface I18nKeys {
     readonly undo: "shortcuts.undo";
     readonly redo: "shortcuts.redo";
     readonly unassigned: "shortcuts.unassigned";
-    readonly stack_hint: "shortcuts.stack_hint";
     readonly keymap_title: "shortcuts.keymap_title";
+    readonly group_select: "shortcuts.group_select";
+    readonly details_panel: "shortcuts.details_panel";
+    readonly tooltip_place: "shortcuts.tooltip_place";
+    readonly hide_bursts: "shortcuts.hide_bursts";
+    readonly show_hidden: "shortcuts.show_hidden";
+    readonly face_boxes: "shortcuts.face_boxes";
+    readonly swap_edit: "shortcuts.swap_edit";
+    readonly set_previous: "shortcuts.set_previous";
+    readonly set_next: "shortcuts.set_next";
+    readonly go_to: "shortcuts.go_to";
+    readonly extend_selection: "shortcuts.extend_selection";
+    readonly page_move: "shortcuts.page_move";
+    readonly palette: "shortcuts.palette";
+    readonly palette_empty: "shortcuts.palette_empty";
+    readonly results: "shortcuts.results";
+    readonly results_plural: "shortcuts.results_plural";
+    readonly global_note: "shortcuts.global_note";
+    readonly with_key: "shortcuts.with_key";
   };
   readonly pwa: {
     readonly update_available: "pwa.update_available";
@@ -8074,8 +8091,25 @@ actual_pixels
 undo
 redo
 unassigned
-stack_hint
-keymap_title}
+keymap_title
+group_select
+details_panel
+tooltip_place
+hide_bursts
+show_hidden
+face_boxes
+swap_edit
+set_previous
+set_next
+go_to
+extend_selection
+page_move
+palette
+palette_empty
+results
+results_plural
+global_note
+with_key}
 pwa{update_available
 reload}
 moments{uncertain}

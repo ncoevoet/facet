@@ -2,6 +2,7 @@ import { injectLazyAction } from '../../core/services/lazy-action';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
 import { closeDetailsOnEscape, closeOverlayDirectives } from '../../shared/utils/overlays';
 import { GallerySelectionActions, refreshBlockedReason } from './gallery-selection-actions';
+import { selectionCommands } from './gallery-selection-commands';
 import { GalleryVisitPositions, GalleryHistoryPosition } from './gallery-visit-positions.service';
 import { TagNavigation } from '../../shared/models/tag-navigation';
 import { refineTagQuery } from './tag-query.util';
@@ -22,6 +23,7 @@ import {
   OnDestroy,
   viewChild,
   viewChildren,
+  afterEveryRender,
   afterNextRender,
   effect,
   untracked,
@@ -54,8 +56,11 @@ import { ComparisonSessionService } from './comparison-session.service';
 import { GalleryStore, HiddenFilterFlags, REVIEW_RESUME_NAVIGATION } from './gallery.store';
 import { NoticeDismissals, NoticeKind, readNoticeDismissals, saveNoticeDismissals, withDismissal } from './notice-dismiss.util';
 import { Photo } from '../../shared/models/photo.model';
-import { isImeOrRepeat, isPageShortcutBlocked, isShortcutContextBlocked, isTypingContext } from '../../shared/utils/keyboard';
+import { chordLetter, isCommandChord, isImeOrRepeat, isPageShortcutBlocked, isShortcutContextBlocked } from '../../shared/utils/keyboard';
 import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
+import {
+  PageAction, PageActions, PageCommand, pageCommands, PageCommandsService, runPageAction,
+} from '../../core/services/page-commands.service';
 import { GALLERY_REVISIT, PHOTO_PATH } from '../../core/gallery-reuse.strategy';
 import { SequenceKindIconPipe } from '../../shared/pipes/sequence-kind.pipe';
 import { IsSelectedPipe, isPathSelected } from '../../shared/pipes/selection.pipe';
@@ -66,7 +71,9 @@ import { ScanService } from '../../core/services/scan.service';
 import { useDesktopSignal, DETAILS_RAIL_MIN_WIDTH_PX, LG_BREAKPOINT_PX } from '../../shared/utils/media-query';
 import { privateImageSessionKey } from '../../shared/utils/private-image-session';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
+import { ShortcutHintPipe } from '../../shared/pipes/shortcut-hint.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { STACK_MAX_MEMBERS, STACK_MIN_MEMBERS } from './stack-limits';
 import { PhotoStackService } from '../../core/services/photo-stack.service';
@@ -77,16 +84,17 @@ import { CardActionsService } from './card-actions.service';
 import { LazySlideshowComponent } from './lazy-slideshow.component';
 import { GalleryFilterSidebarComponent } from './gallery-filter-sidebar.component';
 import { GalleryPhotoMenuComponent, PhotoMenuAction, PhotoMenuActionEvent, isSheetAction } from './gallery-photo-menu.component';
-import type { SheetAction } from './gallery-actions-sheet.component';
+import type { GalleryActionsSheetData, SheetAction } from './gallery-actions-sheet.component';
 import { PhotoCardComponent } from '../../shared/components/photo-card/photo-card.component';
 import { PhotoSkeletonComponent } from '../../shared/components/photo-skeleton/photo-skeleton.component';
 import {
   GalleryRow, aspectOf, buildGridRows, buildMosaicRows, buildListRows, metadataRowHeight,
-  gridColumnCount, totalRowsHeight, windowRange, MOBILE_MIN_COLUMNS, MOBILE_DETAILS_MIN_COLUMNS,
+  gridColumnCount, rowOneScreenAway, totalRowsHeight, windowRange, MOBILE_MIN_COLUMNS, MOBILE_DETAILS_MIN_COLUMNS,
 } from './gallery-rows.util';
 import { FirstScanHintComponent } from './first-scan-hint.component';
 import { noticeLiftPx } from './selection-bar-layout.util';
 import { GalleryFilters, applyQueryParams, applySavedAlbumFilters, loadDisplayOptionsFromStorage, nextGalleryMode, inAlbum, resolveAlbumId } from './gallery-filters.util';
+import { nextTooltipPlace, TOOLTIP_PLACE_LABELS } from './tooltip-place.util';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
@@ -132,6 +140,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
     MatTooltipModule,
     MatBottomSheetModule,
     PluralKeyPipe,
+    ShortcutHintPipe,
     TranslatePipe,
     SequenceKindIconPipe,
     IsSelectedPipe,
@@ -962,7 +971,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
               <mat-divider />
               @if (auth.isEdition()) {
                 <button mat-menu-item data-create-stack disabledInteractive [disabled]="!canCreateStack()" (click)="createStack()"
-                        [matTooltip]="(canCreateStack() ? (stackShortcut() ? I18N.shortcuts.stack_hint : I18N.stacks.create) : I18N.stacks.explicit_only) | translate:{ key: stackShortcut() }"
+                        [matTooltip]="canCreateStack() ? (I18N.stacks.create | translate | shortcutHint:'stack') : (I18N.stacks.explicit_only | translate)"
                         matTooltipPosition="right"><mat-icon>photo_library</mat-icon><span>{{ I18N.stacks.create | translate }}</span></button>
               }
               <button mat-menu-item (click)="selectionActions.copyPaths()"><mat-icon>content_copy</mat-icon><span>{{ I18N.gallery.selection.copy_filenames | translate }}</span></button>
@@ -1076,11 +1085,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'block h-full',
-    '(focusin)': 'saveCurrentHistoryPosition()',
-    // meta.a is Cmd+A: macOS's select-all, the key a Mac user actually presses.
-    // control.a keeps working on Windows/Linux (and on macOS for Ctrl+A).
-    '(document:keydown.control.a)': 'onSelectAllShortcut($event)',
-    '(document:keydown.meta.a)': 'onSelectAllShortcut($event)',
+    '(focusin)': 'onFocusIn()',
     '(document:keydown)': 'onGalleryShortcut($event)',
   },
 })
@@ -1099,6 +1104,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   protected readonly cardActions = this.cardActionsService.config;
   protected readonly scan = inject(ScanService);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly undoService = inject(UndoService);
   private readonly bottomSheet = inject(MatBottomSheet);
   private readonly i18n = inject(I18nService);
   private readonly dialog = inject(MatDialog);
@@ -1121,6 +1127,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private readonly outlet = inject(RouterOutlet, { optional: true });
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly ngZone = inject(NgZone);
+  private readonly commands = inject(PageCommandsService);
+  private releaseCommands: (() => void) | null = null;
   private parked = false;
   /** An assistant change arrived while parked: check the album on return. */
   private albumCheckDue = false;
@@ -1424,9 +1432,45 @@ export class GalleryComponent implements OnInit, OnDestroy {
    */
   private readonly railOpen = signal(false);
 
+  /** The details key closed the rail: no photo opens it again until that key does, or another place is chosen. */
+  private readonly railHeldShut = signal(false);
+
   /** A photo enters the rail: hovered, clicked, or under the keyboard cursor. */
   private openRail(): void {
-    if (this.panelMode()) this.railOpen.set(true);
+    if (this.panelMode() && !this.railHeldShut()) this.railOpen.set(true);
+  }
+
+  /** The details key: closes the rail, or docks the details and opens it. The held photo and the selection stay. */
+  private toggleDetailsRail(): void {
+    if (this.detailsRailVisible()) {
+      const focusInside = !!this.document.activeElement?.closest('[data-details-rail]');
+      this.railHeldShut.set(true);
+      this.railOpen.set(false);
+      if (focusInside) this.focusAfterRail(this.railPhotoIndex());
+      return;
+    }
+    const open = () => {
+      this.railHeldShut.set(false);
+      this.railOpen.set(true);
+      // The filters win the shared drawer while they are open.
+      if (!this.detailsRailVisible()) this.store.setFilterDrawerOpen(false);
+    };
+    if (this.tooltipMode() === 'panel') {
+      open();
+      return;
+    }
+    void this.store.updateFilter('tooltip_mode', 'panel');
+    // Changing the place drops the held photo and the rail with it: open once that has run.
+    afterNextRender(open, { injector: this.injector });
+  }
+
+  private cycleTooltipPlace(): void {
+    const place = nextTooltipPlace(this.tooltipMode(), {
+      hover: this.isDesktop() && !this.isTouchDevice(), panel: this.railWide.isDesktop(),
+    });
+    void this.store.updateFilter('tooltip_mode', place);
+    // A message would take the place of an Undo still on offer.
+    if (!this.undoService.isShowing()) this.snackBar.open(`${this.i18n.t(I18N.gallery.tooltip_mode.details)}: ${this.i18n.t(TOOLTIP_PLACE_LABELS[place])}`, '', { duration: 2000 });
   }
 
   /** A view or collection reset drops the hovered photo; the rail closes with it unless the keyboard cursor still holds one. */
@@ -2150,6 +2194,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     effect(() => {
       this.tooltipMode(); // track dependency
       this.panelMode(); // the rail breakpoint flips panel mode without a mode change
+      this.railHeldShut.set(false);
       untracked(() => this.dropHeldPhoto());
     });
   }
@@ -2410,6 +2455,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.pageHelp.setDescription(active ? I18N.gallery.help : null);
     this.viewControls()?.setActive(active);
     this.criteria()?.setActive(active);
+    this.releaseCommands?.();
+    this.releaseCommands = active ? this.commands.provide(this.paletteCommands) : null;
   }
 
   private refreshSideData(): void {
@@ -2714,18 +2761,6 @@ export class GalleryComponent implements OnInit, OnDestroy {
     })) this.comparisonSession.clear();
   }
 
-  /** Ctrl+A selects all loaded photos unless focus is in an input or a dialog is open. */
-  protected onSelectAllShortcut(event: Event): void {
-    if (this.parked) return;
-    const target = event.target as HTMLElement | null;
-    if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-    if (target?.isContentEditable) return;
-    if (document.querySelector('mat-dialog-container, mat-bottom-sheet-container, [role="dialog"][aria-modal="true"]')) return;
-    if (!this.store.photos().length) return;
-    event.preventDefault();
-    this.selectAll();
-  }
-
   /**
    * "Keep top N%": ask the server for the bottom (100-N)% of the current view by
    * the current sort, select them, and let the user reject via the selection bar.
@@ -2828,7 +2863,6 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   protected readonly canCreateStack = computed(() => this.auth.isEdition() && !this.viewScoped() && this.selectionCount() >= STACK_MIN_MEMBERS && this.selectionCount() <= STACK_MAX_MEMBERS);
 
-  protected readonly stackShortcut = computed(() => this.keymap.keymap().stack.toUpperCase());
   private stackOpening = false;
 
   protected async quickStack(): Promise<void> {
@@ -2904,23 +2938,27 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const loadedAction = await this.loadAction(() => import('./gallery-actions-sheet.component'));
     if (!loadedAction) return;
     const { GalleryActionsSheetComponent } = loadedAction;
-    const ref = this.bottomSheet.open(GalleryActionsSheetComponent, {
-      data: {
-        count: this.selectionCount(),
-        isEdition: this.auth.isEdition(),
-        showAlbums: !!this.store.config()?.features?.show_albums,
-        albums: this.albumOptions(),
-        downloadProfiles: this.auth.downloadProfiles(),
-        canCompare: this.canCompareSelection(),
-        canStack: this.canCreateStack(),
-        canSelectAll: !this.allLoadedSelected(),
-        viewScoped: this.viewScoped(),
-        trashAvailable: this.store.config()?.cull?.trash_available ?? false,
-      },
-    });
+    const ref = this.bottomSheet.open(GalleryActionsSheetComponent, { data: this.selectionActionsData() });
     const action = await firstValueFrom(ref.afterDismissed());
     if (!action) return;
     await this.runSelectionAction(action);
+  }
+
+  /** What the selection allows now, for the mobile sheet and the command palette. */
+  private selectionActionsData(): GalleryActionsSheetData {
+    return {
+      count: this.selectionCount(),
+      isEdition: this.auth.isEdition(),
+      showAlbums: !!this.store.config()?.features?.show_albums,
+      albums: this.albumOptions(),
+      downloadProfiles: this.auth.downloadProfiles(),
+      canCompare: this.canCompareSelection(),
+      canStack: this.canCreateStack(),
+      canSelectAll: !this.allLoadedSelected(),
+      viewScoped: this.viewScoped(),
+      downloading: this.selectionActions.downloading(),
+      trashAvailable: this.store.config()?.cull?.trash_available ?? false,
+    };
   }
 
   /** Runs one bulk action on the current selection. Shared by the mobile
@@ -3161,43 +3199,89 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (value !== this.store.filters().search) this.store.updateFilter('search', value);
   }
 
-  /** Focuses the search (the toolbar's, else the sidebar's), toggles the
-   *  filter sidebar, switches grid/mosaic, or opens the selected-photo stack
-   *  editor. The keys come from the user's key mapping
-   *  (the keyboard settings dialog); typing contexts and open dialogs bow
-   *  out, matching the select-all shortcut's guards, and so does the
-   *  slideshow: it is an inline overlay, not a MatDialog, so the dialog
-   *  query below cannot see it. */
+  /** What the keys of the gallery do, whatever has the focus. The keys themselves come from the user's
+   *  key mapping (the keyboard settings dialog). A pinned list hides the filters, so it has no key for them either. */
+  private readonly viewActions: PageActions = {
+    focusSearch: { enabled: () => !!this.toolbarSearch(), run: () => this.focusCollectionSearch() },
+    toggleSidebar: { enabled: () => !this.pinned(), run: () => this.store.setFilterDrawerOpen(!this.store.filterDrawerOpen()) },
+    swapLayout: { enabled: () => true, run: () => this.store.setGalleryMode(nextGalleryMode(this.effectiveGalleryMode())) },
+    detailsPanel: { enabled: () => this.railWide.isDesktop(), run: () => this.toggleDetailsRail() },
+    tooltipPlace: { enabled: () => true, run: () => this.cycleTooltipPlace() },
+    hideBursts: {
+      enabled: () => !this.pinned(),
+      run: () => void this.store.updateFilter('hide_bursts', !this.store.filters().hide_bursts),
+    },
+    showHidden: {
+      enabled: () => !this.pinned() && (this.canRestoreHidden() || this.showHiddenBanner()),
+      run: () => this.toggleHiddenPhotos(),
+    },
+    stack: { enabled: () => this.canCreateStack(), run: () => void this.createStack() },
+    addToAlbum: {
+      enabled: () => this.canActOnTarget() && !!this.store.config()?.features?.show_albums,
+      run: () => void this.selectionActions.pickAlbumAndAdd(this.targetPaths()),
+    },
+    manualTags: {
+      enabled: () => this.canActOnTarget(),
+      run: () => void this.selectionActions.openManualTagsDialog(this.targetPaths()),
+    },
+  };
+
+  /** What only the grid's own key handler runs, on the focused card, or what has a chord of its own. The
+   *  command palette offers it next to `viewActions`. */
+  private readonly gridActions: PageActions = {
+    favourite: this.cardAction(() => this.canDecide(), index => this.decideOnCard('favourite', this.store.photos(), index)),
+    reject: this.cardAction(() => this.canDecide(), index => this.decideOnCard('reject', this.store.photos(), index)),
+    keep: this.cardAction(() => this.canDecide(), index => this.decideOnCard('keep', this.store.photos(), index)),
+    openPhoto: this.cardAction(() => true, index => this.downloadPhoto(this.store.photos()[index])),
+    selectAll: { enabled: () => !!this.store.photos().length && !this.allLoadedSelected(), run: () => this.selectAll() },
+    clearSelection: { enabled: () => this.selectionCount() > 0, run: () => this.clearSelection() },
+    quickStack: { enabled: () => this.canCreateStack(), run: () => void this.quickStack() },
+  };
+
+  private cardAction(allowed: () => boolean, run: (index: number) => void): PageAction {
+    return { enabled: () => this.hasActivePhoto() && allowed(), run: () => run(this.activeIndex()) };
+  }
+
+  /** The gallery's part of the command palette. */
+  private readonly paletteCommands = (): PageCommand[] => [
+    ...pageCommands(this.keymap.keymap(), { ...this.viewActions, ...this.gridActions }),
+    ...selectionCommands(this.selectionActionsData()).map(({ labelKey, icon, detail, action }) => ({
+      labelKey, icon, keys: [],
+      detail: [detail, this.i18n.t(I18N.gallery.selection.count, { count: this.selectionCount() })].filter(Boolean).join(' · '),
+      run: () => void this.runSelectionAction(action),
+    })),
+  ];
+
+  private canActOnTarget(): boolean {
+    return this.auth.isEdition() && (this.selectionCount() > 0 || this.hasActivePhoto());
+  }
+
+  /** The focused card for a command on the selection when nothing is selected; undefined for the selection itself. */
+  private targetPaths(): string[] | undefined {
+    return this.selectionCount() ? undefined : [this.store.photos()[this.activeIndex()].path];
+  }
+
+  private toggleHiddenPhotos(): void {
+    if (this.canRestoreHidden()) this.store.restoreHidden();
+    else if (this.setScopeKind()) this.showWholeSet();
+    else this.store.showAllHidden();
+  }
+
+  /** Typing contexts and open dialogs keep their keys, matching the select-all shortcut's guards, and so
+   *  does the slideshow: it is an inline overlay, not a MatDialog, so the dialog query cannot see it. */
   protected onGalleryShortcut(event: KeyboardEvent): void {
     if (this.parked || this.store.slideshowActive() || event.defaultPrevented) return;
-    // Either Cmd or Ctrl, like select-all; never both.
-    const quickChord = event.key.toLowerCase() === 's' && event.shiftKey && !event.altKey && event.ctrlKey !== event.metaKey;
-    if (quickChord && !isImeOrRepeat(event) && !isShortcutContextBlocked(event) && this.canOpenStackFlow()) {
-      event.preventDefault(); void this.quickStack(); return;
+    // Either Cmd or Ctrl (macOS takes both for select-all), never both at once.
+    if (event.ctrlKey !== event.metaKey && !event.altKey && !isShortcutContextBlocked(event)) {
+      const letter = chordLetter(event);
+      if (letter === 'a' && !event.shiftKey && this.store.photos().length) {
+        event.preventDefault(); this.selectAll(); return;
+      }
+      if (letter === 's' && event.shiftKey && !isImeOrRepeat(event) && this.canOpenStackFlow()) {
+        event.preventDefault(); void this.quickStack(); return;
+      }
     }
-    if (isPageShortcutBlocked(event)) return;
-
-    if (this.keymap.matches(event, 'stack')) {
-      if (event.repeat || event.isComposing || event.keyCode === 229 || !this.canCreateStack()) return;
-      event.preventDefault();
-      void this.createStack();
-      return;
-    }
-    if (this.keymap.matches(event, 'focusSearch')) {
-      if (!this.toolbarSearch()) return;
-      event.preventDefault();
-      this.focusCollectionSearch();
-      return;
-    }
-    if (this.keymap.matches(event, 'toggleSidebar')) {
-      event.preventDefault();
-      this.store.setFilterDrawerOpen(!this.store.filterDrawerOpen());
-      return;
-    }
-    if (this.keymap.matches(event, 'swapLayout')) {
-      event.preventDefault();
-      this.store.setGalleryMode(nextGalleryMode(this.effectiveGalleryMode()));
-    }
+    if (!isPageShortcutBlocked(event)) runPageAction(event, this.keymap, this.viewActions);
   }
 
   protected focusCollectionSearch(): void {
@@ -3311,6 +3395,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *  -1 -- or any index past the end -- clears both. */
   private setCursor(index: number): void {
     this.cursorRevision++;
+    this.keyboardRange = null;
     const path = this.store.photos()[index]?.path ?? null;
     this.activeIndex.set(index);
     this.activePath.set(path);
@@ -3356,6 +3441,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
         previous = pin;
         if (first || !changed) return;
         this.setCursor(-1);
+        this.focusedCard = null;
         this.dropHeldPhoto();
       });
     });
@@ -3379,6 +3465,62 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const next = event.relatedTarget as HTMLElement | null;
     if (next?.closest('[role="grid"], [data-photo-collection], [data-collection-header], [data-selection-bar], [data-details-rail], .cdk-overlay-container')) return;
     this.setCursor(-1);
+  }
+
+  /** The card that has the focus, as the last render left it, with the list and the rows it stood in. */
+  private focusedCard: { index: number; marked: boolean; photos: Photo[]; rows: GalleryRow[] } | null = null;
+  /** The list and the rows on screen: the signals may already hold the next ones when a card takes the focus. */
+  private drawn: { photos: Photo[]; rows: GalleryRow[] } = { photos: [], rows: [] };
+
+  protected onFocusIn(): void {
+    this.noteFocusedCard();
+    this.saveCurrentHistoryPosition();
+  }
+
+  private noteFocusedCard(): boolean {
+    const card = this.document.activeElement?.closest<HTMLElement>('[data-pidx]');
+    const index = Number(card?.dataset['pidx']);
+    if (!this.drawn.photos[index] || !this.noticeHost()?.nativeElement.contains(card!)) return false;
+    this.focusedCard = { index, marked: this.activeIndex() === index, ...this.drawn };
+    return true;
+  }
+
+  /** Drawing the grid again (another filter, layout or width) takes the focused card out of the page, and the
+   *  keyboard with it. The focus goes back to the same photo, or to the nearest one left when that photo is
+   *  hidden now. It does not when the rows are the same: then the card was scrolled away, or left with the mouse. */
+  private readonly keepsCardFocus = afterEveryRender(() => {
+    this.drawn = { photos: this.store.photos(), rows: this.rowsModel() };
+    if (this.noteFocusedCard() || !this.focusedCard) return;
+    const card = this.focusedCard;
+    const dropped = this.document.activeElement === this.document.body
+      && (card.photos !== this.drawn.photos || card.rows !== this.drawn.rows);
+    if (dropped && !this.parked && this.store.loading()) return;
+    this.focusedCard = null;
+    if (!dropped || this.parked) return;
+    // Not within the render: the focus has listeners, and what they change is drawn by the next one.
+    queueMicrotask(() => {
+      const next = this.nearestLeft(card.photos, card.index);
+      if (next < 0 || this.destroyRef.destroyed || this.document.activeElement !== this.document.body) return;
+      if (card.marked) this.setCursor(next);
+      this.focusCard(next);
+    });
+  });
+
+  /** Where the photo that was at `index` of `before` is now. When it is hidden: where the frame left of its
+   *  burst is, else the photo that stood nearest to it, else the last one. -1 in an empty view. */
+  private nearestLeft(before: Photo[], index: number): number {
+    const photos = this.store.photos();
+    const at = new Map(photos.map((photo, position) => [photo.path, position]));
+    const same = at.get(before[index].path);
+    if (same !== undefined) return same;
+    const burst = before[index].burst_group_id ?? null;
+    const lead = burst === null ? -1 : photos.findIndex(photo => photo.burst_group_id === burst);
+    if (lead >= 0) return lead;
+    for (let distance = 1; distance < before.length; distance++) {
+      const near = at.get(before[index + distance]?.path) ?? at.get(before[index - distance]?.path);
+      if (near !== undefined) return near;
+    }
+    return Math.min(index, photos.length - 1);
   }
 
   /** Whether the cursor is actually standing on a photo that is on screen.
@@ -3472,6 +3614,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
     return gridColumnCount(width, this.cardWidth(), GalleryComponent.ROW_GAP, this.isDesktop(), this.effectiveHideDetails() ? MOBILE_MIN_COLUMNS : MOBILE_DETAILS_MIN_COLUMNS);
   }
 
+  /** The photo in the column of `index` in another row, or in that row's last column when it is shorter. */
+  private sameColumn(index: number, from: GalleryRow, to: GalleryRow): number {
+    return to.startIndex + Math.min(index - from.startIndex, to.photos.length - 1);
+  }
+
   /** Vertical step for the active index: grid = ±columns, mosaic = same offset in adjacent row. */
   private verticalTarget(index: number, dir: 1 | -1): number {
     const count = this.store.photos().length;
@@ -3485,8 +3632,45 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (rowIdx < 0) return index;
     const targetRow = rows[rowIdx + dir];
     if (!targetRow) return index;
-    const offset = index - rows[rowIdx].startIndex;
-    return targetRow.startIndex + Math.min(offset, targetRow.photos.length - 1);
+    return this.sameColumn(index, rows[rowIdx], targetRow);
+  }
+
+  /** One screen of rows from the active index, in the same column. */
+  private pageTarget(index: number, dir: 1 | -1): number {
+    const rows = this.rowsModel();
+    const at = rows.findIndex(row => index < row.startIndex + row.photos.length);
+    if (at < 0) return this.verticalTarget(index, dir);
+    const gap = GalleryComponent.ROW_GAP;
+    const room = (this.viewportH() || 900) - this.collectionHeaderHeight();
+    let to: number;
+    if (this.effectiveGalleryMode() === 'grid' && !this.effectiveHideDetails()) {
+      // The model only estimates the text under these cards, so measure one.
+      const height = this.document.querySelector<HTMLElement>(`[data-pidx="${index}"]`)?.offsetHeight || rows[at].height;
+      const count = Math.max(1, Math.floor((room + gap) / (height + gap)));
+      to = Math.max(0, Math.min(rows.length - 1, at + dir * count));
+    } else to = rowOneScreenAway(rows, at, dir, room, gap);
+    // The end of what is loaded, not of the results: have the rest ready for the next press.
+    if (dir > 0 && to === rows.length - 1) this.onScrollReached();
+    return this.sameColumn(index, rows[at], rows[to]);
+  }
+
+  /** The run Shift+arrows is selecting: where it started, the selection it added to, and the one it left. */
+  private keyboardRange: { start: string; base: ReadonlySet<string>; selection: ReadonlySet<string> } | null = null;
+
+  /** Makes the selection reach from the start of the run to `to`, so that going back takes photos out again.
+   *  A whole-view selection already holds every photo. */
+  private extendSelection(from: number, to: number): GalleryComponent['keyboardRange'] {
+    if (this.viewScoped()) return null;
+    const photos = this.store.photos();
+    let range = this.keyboardRange;
+    // Anything else that changed the selection ended the run.
+    if (!range || range.selection !== this.selectedPaths() || this.indexOfPath(range.start) < 0) {
+      range = { start: photos[from].path, base: this.selectedPaths(), selection: this.selectedPaths() };
+    }
+    const start = this.indexOfPath(range.start);
+    const run = photos.slice(Math.min(start, to), Math.max(start, to) + 1);
+    this.store.restoreSelection([...range.base, ...run.map(photo => photo.path)]);
+    return { ...range, selection: this.selectedPaths() };
   }
 
   /** The photo index of the card an event came from (`data-pidx`), 0 when it came from none. */
@@ -3497,7 +3681,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   protected onGridKeydown(event: KeyboardEvent): void {
-    if (isTypingContext(event)) return;
+    // Focus stays on the card for a moment after a dialog opens: a key typed then is the dialog's.
+    if (isShortcutContextBlocked(event)) return;
     const photos = this.store.photos();
     if (!photos.length) return;
     const index = this.activeIndex() >= 0 ? this.activeIndex() : this.indexOfCard(event.target);
@@ -3510,6 +3695,12 @@ export class GalleryComponent implements OnInit, OnDestroy {
       case 'ArrowUp': next = this.verticalTarget(index, -1); break;
       case 'Home': next = 0; break;
       case 'End': next = photos.length - 1; break;
+      case 'PageDown':
+      case 'PageUp':
+        // With Ctrl or Cmd they switch browser tabs.
+        if (isCommandChord(event)) return;
+        next = this.pageTarget(index, event.key === 'PageDown' ? 1 : -1);
+        break;
       case 'Escape':
         // A click-opened tooltip — and the panel place's floating fallback where
         // the rail cannot dock — is the innermost layer: close it before touching the selection.
@@ -3529,31 +3720,44 @@ export class GalleryComponent implements OnInit, OnDestroy {
     }
 
     event.preventDefault();
+    const range = event.shiftKey ? this.extendSelection(index, next) : null;
     this.setCursor(next);
+    this.keyboardRange = range;
     this.focusCard(next);
   }
 
   /** Rate-and-advance shortcuts on the focused card: 1-5 set stars, the mapped
-   *  reject key (or 0) rejects (optional success-driven advance), the mapped favourite key
-   *  toggles favorite (stays put — a tag-like toggle), the mapped keep key
-   *  keeps (review queue). Edition-only and gated on the rating-controls
-   *  feature flag, mirroring the card's own template guards. */
+   *  reject key (or 0) rejects, the mapped favourite and keep keys. */
   private handleRatingKey(event: KeyboardEvent, photos: Photo[], index: number): void {
-    if (isPageShortcutBlocked(event) || isImeOrRepeat(event) || this.parked
-      || this.router.currentNavigation?.() || this.store.slideshowActive()) return;
-    if (!this.auth.isEdition() || !this.store.config()?.features?.show_rating_controls) return;
+    if (isPageShortcutBlocked(event) || isImeOrRepeat(event) || !photos[index] || !this.canDecide()) return;
+    const decision = event.key >= '1' && event.key <= '5' ? Number(event.key)
+      : this.keymap.matches(event, 'keep') ? 'keep'
+      : event.key === '0' || this.keymap.matches(event, 'reject') ? 'reject'
+      : this.keymap.matches(event, 'favourite') ? 'favourite' : null;
+    if (decision === null) return;
+    event.preventDefault();
+    this.decideOnCard(decision, photos, index);
+  }
+
+  /** Edition-only and gated on the rating-controls feature flag, mirroring the card's own template guards. */
+  private canDecide(): boolean {
+    return !this.parked && !this.router.currentNavigation?.() && !this.store.slideshowActive()
+      && this.auth.isEdition() && !!this.store.config()?.features?.show_rating_controls;
+  }
+
+  /** Writes a decision on one card. A star rating (a number), a keep and a reject can move on to the
+   *  next card once saved; a favorite stays put, as it is a tag-like toggle. */
+  private decideOnCard(decision: number | 'keep' | 'reject' | 'favourite', photos: Photo[], index: number): void {
     const photo = photos[index];
-    if (!photo) return;
-    let write: (() => Promise<unknown>) | null = null;
-    if (event.key >= '1' && event.key <= '5') {
-      write = () => this.store.setRating(photo.path, Number(event.key));
-    } else if (this.keymap.matches(event, 'keep')) {
+    let write: () => Promise<unknown>;
+    if (typeof decision === 'number') {
+      write = () => this.store.setRating(photo.path, decision);
+    } else if (decision === 'keep') {
       write = () => this.selectionActions.reviewSingle(photo.path, 'kept');
-    } else if (event.key === '0' || this.keymap.matches(event, 'reject')) {
+    } else if (decision === 'reject') {
       // On a card inside a multi-photo selection, reject the whole selection
       // (with Undo), the same rule the context menu uses to offer its bulk items.
       if (this.inMultiSelection(photo.path)) {
-        event.preventDefault();
         // One batch at a time: a second press while the first saves would snapshot
         // the already-rejected state, and its Undo would then restore nothing.
         if (this.keyboardDecisionPending) return;
@@ -3562,12 +3766,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
         return;
       }
       write = () => this.store.toggleRejected(photo.path);
-    } else if (this.keymap.matches(event, 'favourite')) {
-      event.preventDefault();
+    } else {
       if (!this.keyboardDecisionPending) void this.store.toggleFavorite(photo.path);
       return;
-    } else return;
-    event.preventDefault();
+    }
     if (this.keyboardDecisionPending || (this.store.loading() && !this.store.isPageAppending())) return;
     const token = this.auth.token;
     const query = () => JSON.stringify({ ...this.store.filters(), page: 1 });

@@ -20,6 +20,7 @@ import { CategoryLabelPipe } from '../../pipes/category-label.pipe';
 import { IsLensNamePipe } from '../../pipes/is-lens-name.pipe';
 import { PhotoDetailBase } from '../../directives/photo-detail-base.directive';
 import { i18nKeys } from '../../../core/i18n/keys';
+import { isShortcutContextBlocked } from '../../utils/keyboard';
 import { sharedAssetPhoto, type SharedAsset, sharedAlbumMediaUrl } from '../../utils/shared-album-media';
 
 @Component({
@@ -342,7 +343,11 @@ export class SharedPhotoDetailComponent extends PhotoDetailBase implements OnIni
         }
   }
 
-  @HostListener('document:keydown.escape')
+  @HostListener('document:keydown.escape', ['$event'])
+  protected onEscape(event: Event): void {
+    if (!event.defaultPrevented && !isShortcutContextBlocked(event)) this.goBack();
+  }
+
   protected goBack(): void {
     this.navigateBack();
   }

@@ -53,7 +53,7 @@ interface HelpDialogData { key?: string | null; note?: PageHelpNote | null; shor
                 @for (row of section.rows; track row.labelKey) {
                   <div class="flex items-center gap-2 text-xs">
                     <span class="flex gap-1">
-                      @for (k of row.keys; track k) {
+                      @for (k of row.keys; track $index) {
                         <kbd class="px-1.5 py-0.5 rounded border border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-high)] text-xs font-mono">{{ k }}</kbd>
                       } @empty {
                         {{ I18N.shortcuts.unassigned | translate }}

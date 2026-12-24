@@ -1,66 +1,38 @@
 import { I18N } from '../../core/i18n/keys';
-import { KeymapConfig } from '../../core/services/keyboard-mapping.service';
 import {
-  photoZoomKeyFree, REDO_SHORTCUT_ROW, shortcutAction, ShortcutActionId, UNDO_SHORTCUT_ROW,
+  actionKeys, FIXED_SHORTCUTS, fixedKeys, SHORTCUT_GROUPS, SHORTCUT_REGISTRY, ShortcutAction, ShortcutActionId, ShortcutKeys, ShortcutScope,
 } from '../../core/services/shortcut-registry';
 
-/** The gallery's and photo page's keyboard references. One builder per page
- *  feeds the `?` shortcuts dialog and, for the gallery, the help dialog the
- *  user menu opens on the gallery routes, so they can never list different
- *  keys — and both show the keys the user actually remapped, not the
- *  defaults. Remappable rows take their label from `SHORTCUT_REGISTRY`. */
-export interface ShortcutRow { keys: string[]; labelKey: string; }
+/** The keyboard references, one builder per page. They feed the `?` shortcuts
+ *  dialog and, for the gallery, the help dialog the user menu opens on the
+ *  gallery routes. Every row comes from the shortcut registry, so they can never
+ *  list different keys, and they show the keys the user actually remapped. */
+export interface ShortcutRow { keys: readonly string[]; labelKey: string; }
 
-export interface ShortcutSection { titleKey: string; rows: ShortcutRow[]; }
+export interface ShortcutSection { titleKey: string; rows: ShortcutRow[]; noteKey?: string; }
 
-const label = (key: string): string => key.toUpperCase();
-
-/** A remappable action's row: the user's key (none when unassigned), plus any
- *  fixed keys that do the same thing (`0` also rejects). */
-function remappable(map: KeymapConfig, id: ShortcutActionId, fixed: string[] = []): ShortcutRow {
-  return { keys: [...fixed, ...(map[id] ? [label(map[id])] : [])], labelKey: shortcutAction(id).labelKey };
+/** The rows live in all of `scopes`, group by group, the remappable ones of a group first. */
+function scopeRows(map: ShortcutKeys, ...scopes: ShortcutScope[]): ShortcutRow[] {
+  return SHORTCUT_GROUPS.flatMap(({ id: group }) => {
+    const here = (row: Pick<ShortcutAction, 'scopes' | 'group'>) => row.group === group && scopes.every(scope => row.scopes.includes(scope));
+    return [
+      ...SHORTCUT_REGISTRY.filter(here).map((action: ShortcutAction & { id: ShortcutActionId }) => (
+        { keys: [...(action.alsoKeys ?? []), ...actionKeys(map, action.id)], labelKey: action.labelKey })),
+      ...FIXED_SHORTCUTS.filter(here).map(row => row.after ? { keys: fixedKeys(map, row), labelKey: row.labelKey } : row),
+    ];
+  });
 }
 
-export function galleryShortcutSection(map: KeymapConfig): ShortcutSection {
-  return {
-    titleKey: I18N.shortcuts.section_gallery,
-    rows: [
-      { keys: ['←', '→', '↑', '↓'], labelKey: I18N.shortcuts.navigate },
-      { keys: ['Enter'], labelKey: I18N.shortcuts.open_detail },
-      { keys: ['Space'], labelKey: I18N.shortcuts.toggle_select },
-      { keys: ['Ctrl', 'A'], labelKey: I18N.shortcuts.select_all },
-      { keys: ['1', '–', '5'], labelKey: I18N.shortcuts.rate },
-      remappable(map, 'keep'),
-      remappable(map, 'reject', ['0']),
-      remappable(map, 'favourite'),
-      remappable(map, 'stack'),
-      { keys: ['⌘/Ctrl', 'Shift', 'S'], labelKey: I18N.shortcuts.quick_stack },
-      UNDO_SHORTCUT_ROW,
-      REDO_SHORTCUT_ROW,
-      { keys: ['Esc'], labelKey: I18N.shortcuts.clear_selection },
-      { keys: ['Shift', 'F10'], labelKey: I18N.shortcuts.context_menu },
-      remappable(map, 'focusSearch'),
-      remappable(map, 'toggleSidebar'),
-      remappable(map, 'swapLayout'),
-    ],
-  };
+export function galleryShortcutSection(map: ShortcutKeys): ShortcutSection {
+  return { titleKey: I18N.shortcuts.section_gallery, rows: scopeRows(map, 'gallery') };
 }
 
-export function photoShortcutSection(map: KeymapConfig): ShortcutSection {
-  return {
-    titleKey: I18N.shortcuts.section_detail,
-    rows: [
-      remappable(map, 'keep'),
-      { keys: ['↑', '↓'], labelKey: I18N.shortcuts.navigate },
-      { keys: ['←', '→'], labelKey: I18N.shortcuts.navigate_set },
-      { keys: ['1', '–', '5'], labelKey: I18N.shortcuts.rate },
-      remappable(map, 'reject', ['0']),
-      remappable(map, 'favourite'),
-      // Fixed, and given up when the user maps Z to one of the actions above.
-      ...(photoZoomKeyFree(map) ? [{ keys: ['Z'], labelKey: I18N.shortcuts.actual_pixels }] : []),
-      UNDO_SHORTCUT_ROW,
-      REDO_SHORTCUT_ROW,
-      { keys: ['Esc'], labelKey: I18N.shortcuts.close },
-    ],
-  };
+/** @param shared the photo page of a shared album, where few of the keys work */
+export function photoShortcutSection(map: ShortcutKeys, shared = false): ShortcutSection {
+  return { titleKey: I18N.shortcuts.section_detail, rows: shared ? scopeRows(map, 'photo', 'shared') : scopeRows(map, 'photo') };
+}
+
+export function globalShortcutSection(map: ShortcutKeys, shared = false): ShortcutSection {
+  return shared ? { titleKey: I18N.shortcuts.section_global, rows: scopeRows(map, 'global', 'shared') }
+    : { titleKey: I18N.shortcuts.section_global, rows: scopeRows(map, 'global'), noteKey: I18N.shortcuts.global_note };
 }

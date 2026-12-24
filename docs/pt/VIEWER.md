@@ -399,7 +399,7 @@ O indicador de posição na imagem identifica a coleção. As secções expansí
 
 No telefone, o nome ocupa uma linha de largura total, com até duas linhas de texto. Nomes muito longos mantêm o início e o sufixo distintivo. A leitura estreita mantém visível o tipo de imagem; dimensões sem espaço continuam disponíveis para leitores de ecrã. Carregamento e erros permanecem visíveis. Favoritos, zoom e ícones do cabeçalho têm alvos de pelo menos 44 píxeis com ponteiros grosseiros.
 
-A página de uma foto amplia até 400% dos píxeis reais da foto (pelo menos 5× o tamanho ajustado). O botão **1:1** ao lado de **Ajustar**, um duplo clique ou `Z` mostra os píxeis reais, um píxel da imagem por cada píxel do ecrã, e o botão fica aceso enquanto são mostrados, exceto em Ajustar; um duplo clique amplia onde aponta, e um segundo duplo clique ou `Z` volta a Ajustar. A roda e o gesto de pinça ampliam em torno do cursor ou dos dedos. Numa direção em que a foto é menor do que o painel, fica centrada até ser grande o suficiente para chegar a esse ponto. Uma foto que Ajustar já mostra em tamanho real passa antes para 2×. Se atribuiu `Z` a outra ação em **Personalizar atalhos**, essa ação mantém a tecla.
+A página de uma foto amplia até 400% dos píxeis reais da foto (pelo menos 5× o tamanho ajustado). O botão **1:1** ao lado de **Ajustar**, um duplo clique ou `Z` mostra os píxeis reais, um píxel da imagem por cada píxel do ecrã, e o botão fica aceso enquanto são mostrados, exceto em Ajustar; um duplo clique amplia onde aponta, e um segundo duplo clique ou `Z` volta a Ajustar. A roda e o gesto de pinça ampliam em torno do cursor ou dos dedos. Numa direção em que a foto é menor do que o painel, fica centrada até ser grande o suficiente para chegar a esse ponto. Uma foto que Ajustar já mostra em tamanho real passa antes para 2×. Você pode mudar a tecla em **Personalizar atalhos**.
 
 Foque a imagem: +/− amplia, as setas deslocam a imagem ampliada e Home ajusta-a. Ajustada, a página mostra uma renderização de até 1920 px; a imagem em tamanho real carrega ao ampliar, ou logo num ecrã que consegue mostrar mais píxeis e para um GIF, WebP ou AVIF, que pode ser animado. Num ecrã HDR, a imagem em tamanho real de um JPEG substitui a renderização assim que carrega. Depois de ajustar, as setas retomam a navegação; Tab sai da imagem. Só é anunciado um nome ao mudar a apresentação. As miniaturas da pilha assinalam o membro ativo e usam nomes de ficheiro, não caminhos do servidor. A coleção tem uma só paragem Tab; `↑`/`↓`, Home e End abrem a fotografia a que chegam. No telefone ficam visíveis o início e o sufixo distintivo dos nomes longos. Os controlos de revisão vêm primeiro; a data de captura e a categoria seguem-nos, com uma indicação explícita de data ausente. **Análise** no cabeçalho e **Por que esta pontuação?** na linha da pontuação de IA abrem ambos a explicação da pontuação. Etiquetas longas quebram dentro do painel. As leituras pequenas mantêm o tipo de imagem; dimensões ocultas continuam disponíveis para leitores de ecrã.
 
@@ -1290,6 +1290,8 @@ Os atalhos de uma tecla ficam inativos enquanto o foco está em um campo de text
 | Tecla | Ação |
 |-----|--------|
 | `←` `→` `↑` `↓` | Move o marcador de foto atual entre os cartões de foto (colunas da grade e linhas do mosaico) |
+| `Shift` + `←` `→` `↑` `↓` | Amplia ou reduz a seleção até a foto para a qual você se move; as fotos já selecionadas continuam selecionadas |
+| `PageUp` / `PageDown` | Sobe ou desce uma tela de fotos, na mesma coluna; com `Shift`, amplia a seleção |
 | `Enter` | Abre a foto em foco |
 | `Space` | Seleciona / desseleciona a foto em foco |
 | `Ctrl+A` / `Cmd+A` | Selecionar todas — toda a visualização filtrada a partir de uma seleção vazia, senão as fotos carregadas |
@@ -1304,19 +1306,40 @@ Os atalhos de uma tecla ficam inativos enquanto o foco está em um campo de text
 | `/` | Foca a busca da coleção; primeiro a exibe em telas estreitas |
 | `S` | Abre o editor de pilhas para a seleção explícita (modo de edição; remapeável, pode ficar sem atribuição) |
 | `Ctrl+Shift+S` / `Cmd+Shift+S` | Empilha de imediato a seleção explícita sem pilha pela ordem de seleção, com a primeira foto como capa (modo de edição; membros de pilhas existentes abrem o editor) |
+| `A` | Adiciona a seleção, ou a foto em foco quando nada está selecionado, a um álbum: digite para encontrá-lo, `Enter` adiciona (modo de edição) |
+| `L` | Edita as tags manuais da seleção, ou da foto em foco quando nada está selecionado (modo de edição) |
 | `Ctrl+Z` / `Cmd+Z` | Desfaz a última alteração: aciona a barra de aviso [Desfazer](#desfazer) enquanto estiver visível ou cancela uma decisão de seleção em contagem regressiva, exceto se depois tiver avaliado, marcado ou empilhado fotos; caso contrário, restaura a alteração mais recente do [Histórico de organização](#histórico-de-organização) que ainda pode ser restaurada (todas as páginas; o histórico só no modo de edição; não em campos de texto nem diálogos) |
 | `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Refaz a última alteração desfeita a partir do [Histórico de organização](#histórico-de-organização) (todas as páginas, modo de edição; não em campos de texto nem diálogos) |
 | `B` | Mostra / oculta a barra lateral de filtros |
 | `V` | Alterna entre grade, mosaico e lista |
-| `?` | Mostra a referência de atalhos de teclado (em todas as páginas; também no menu do usuário → Ajuda) |
+| `I` | Mostra / oculta o painel de detalhes da foto, se a janela for larga o bastante |
+| `T` | Muda onde os detalhes da foto abrem: ao passar o mouse, ao clicar, no painel lateral, desligado |
+| `H` | Mostra uma foto por rajada, ou todas as tomadas |
+| `Shift+H` | Mostra todas as fotos ocultas, ou as oculta de novo |
+| `Ctrl+K` / `Cmd+K` | Busca ações e páginas (em todas as páginas com o menu principal) |
+| `G`, depois `G` `P` `A` `M` `C` `S` | Vai para a galeria, as pessoas, os álbuns, o mapa, a seleção ou as estatísticas (em todas as páginas com o menu principal; pressione a segunda letra em até 1,5 segundo) |
+| `?` | Mostra a referência de atalhos de teclado (em todas as páginas, inclusive álbuns compartilhados; também no menu do usuário → Ajuda) |
 
 **Avançar após guardar**, nos controles de visualização, vem desativado. Ative-o para passar à próxima foto após salvar uma avaliação ou usar com sucesso os atalhos de manter ou rejeitar. A escolha vale para a sessão atual; mudar de foto, coleção ou conta durante o salvamento impede o avanço automático.
 
-**Remapear teclas.** `K`, `F`, `X`, `/`, `B`, `V` e `S` são padrões. Menu do usuário → **Personalizar atalhos** permite clicar em uma ação e pressionar uma nova tecla (`Esc` ou `Tab` cancela). Dígitos, `Space` e `?` são reservados, e uma tecla já usada por outra ação na mesma página é recusada. **Restaurar tudo** restaura os padrões. O mapeamento é salvo por navegador (`localStorage`). A página da foto usa as mesmas teclas, e a referência `?` sempre mostra as teclas em vigor.
+**Remapear teclas.** Menu do usuário → **Personalizar atalhos** lista as ações por grupo. Clique em uma ação e pressione uma nova tecla (`Esc` ou `Tab` cancela). Dígitos, `Space` e `?` são reservados, e uma tecla já usada por outra ação na mesma página é recusada. Uma ação mostrada com `Shift` o mantém: só a letra muda. Teclas com nome, combinações com `Ctrl` / `Cmd` e as letras depois de `G` não podem ser mudadas. Se uma atualização traz uma ação cuja tecla você já usa, sua escolha fica e a nova ação começa *Não atribuído*. **Restaurar tudo** restaura os padrões. O mapeamento é salvo por navegador (`localStorage`). As dicas dos botões, a busca de ações e a referência `?` sempre mostram as teclas em vigor.
 
-**Foto atual.** A foto sobre a qual agem as teclas de avaliação, favorito e rejeição tem um contorno de 4px; os outros cartões mantêm o brilho normal. Nada é marcado até você passar para uma foto. Clicar em uma foto leva o marcador até ela. Voltar de uma foto deixa o marcador na última que você viu. A dica do cartão em foco aparece apenas no modo de edição com `viewer.features.show_rating_controls` ligado.
+**Buscar ações e páginas.** `Ctrl+K` (`Cmd+K` no Mac) abre uma lista do que você pode fazer agora: as ações da página aberta, as das fotos selecionadas e as páginas do menu, cada uma com sua tecla. Digite uma ou mais palavras, escolha com `↑` `↓` e pressione `Enter`. As ações que não são possíveis agora ficam de fora: no modo somente leitura não há nenhuma que altere fotos.
+
+**Álbuns compartilhados, câmara escura e apresentações.** Um álbum compartilhado não tem menu principal: ali `Ctrl+K` e `G` não fazem nada, e a referência `?` lista apenas as teclas que funcionam. A câmara escura da seleção e uma apresentação de slides têm teclas próprias, por isso `Ctrl+K`, `G` seguido de uma letra e `?` não funcionam nelas: na câmara escura, `G` mostra a grade de composição e `S` empilha o grupo. A referência `?` lista essas teclas em *Câmara Escura* e *Apresentação de slides*.
+
+**Foto atual.** A foto sobre a qual agem as teclas de avaliação, favorito e rejeição tem um contorno de 4px; os outros cartões mantêm o brilho normal. Nada é marcado até você passar para uma foto. Clicar em uma foto leva o marcador até ela. Quando uma tecla muda o que a grade mostra, como `H`, o marcador fica na sua foto, ou passa para a mais próxima se ela não aparece mais. Voltar de uma foto deixa o marcador na última que você viu. A dica do cartão em foco aparece apenas no modo de edição com `viewer.features.show_rating_controls` ligado.
 
 **Na página da foto**, `1`–`5`, a tecla de favorito e a tecla de rejeição (`F` e `X` por padrão; `0` também rejeita) agem sobre a foto aberta, no modo de edição com `viewer.features.show_rating_controls` ligado. Avaliações e favoritos mantêm a foto atual. Manter/Rejeitar numa fila de revisão da galeria atualiza a fila e abre a próxima foto disponível, ou volta à galeria se não restar nenhuma. As fotos da linha do tempo não avançam assim. Use `←` `→` para navegar manualmente (fora da Linha do tempo, percorrem primeiro o grupo ou a pilha da foto aberta), ou `↑` `↓` em ecrãs largos. A referência `?` as lista em *Visão da foto*.
+
+| Tecla na página da foto | Ação |
+|-----|--------|
+| `[` / `]` | Foto anterior / seguinte do grupo da foto aberta, ou da sua pilha; para nas duas pontas |
+| `O` | Alterna entre uma edição com IA e o original |
+| `Z` | Amplia para píxeis reais, ou volta para Ajustar |
+| `+` / `-` | Aproxima / afasta |
+| `Shift+F` | Alterna as molduras dos rostos: ao passar o mouse, sempre, desligadas |
+| `Backspace` | Volta |
 
 Use **Copiar imagem** para copiar uma versão PNG e colá-la em outro aplicativo. São copiados os pixels, não o arquivo original ou seus metadados; use Baixar para obter o original. Enquanto o RAW é mostrado, é copiada a versão do RAW. A área de transferência exige um navegador compatível e uma conexão segura.
 

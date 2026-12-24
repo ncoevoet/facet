@@ -39,7 +39,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { PageHelpService } from '../../core/services/page-help.service';
 import { HeaderSlotService } from '../../core/services/header-slot.service';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
-import { isControlActivation, isTypingContext } from '../../shared/utils/keyboard';
+import { DARKROOM, isControlActivation, isLayerOpen, isTypingContext } from '../../shared/utils/keyboard';
 import { toIsoDateString } from '../../shared/utils/date-format';
 import { MOBILE_DOCKED_BAR_ROW, TOUCH_ICON_BUTTON, TOUCH_TEXT_BUTTON, XL_LABEL_BUTTON } from '../../shared/utils/mobile-bar';
 import { CULL_DATE_PRESETS, presetRange, type CullDatePresetId } from './culling-date-range';
@@ -2922,7 +2922,7 @@ export class BurstCullingComponent implements OnDestroy {
       else if (event.key.toLowerCase() === 'g') this.onGridKey(event);
       else if (event.key.toLowerCase() === 'f') this.onFullscreenToggle(event);
     }
-    if (event.key === 'Escape') this.closeLightbox();
+    if (event.key === 'Escape' && !isLayerOpen(DARKROOM)) this.closeLightbox();
   }
 
   private groupRow(key: string): HTMLElement | undefined {
@@ -3147,9 +3147,10 @@ export class BurstCullingComponent implements OnDestroy {
     this.focusPhotoInLightbox(this.clampIndex(this.effectiveLightboxIndex() + delta, group.photos.length));
   }
 
-  private shortcutsBlocked(event: Event): boolean {
+  /** `own` is the modal workspace whose key this is; whatever opens over it has the keys instead. */
+  private shortcutsBlocked(event: Event, own = DARKROOM): boolean {
     const key = event as KeyboardEvent;
-    if (event.defaultPrevented || this.dialog.openDialogs.length > 0 || isTypingContext(event)
+    if (event.defaultPrevented || isLayerOpen(own) || isTypingContext(event)
       || key.ctrlKey || key.metaKey || key.altKey) return true;
     if (!this.stacksMode()) return false;
     return this.pageNavigating || this.cull.stackBusy() || isTypingContext(event) || key.shiftKey || key.ctrlKey || key.metaKey || key.altKey
@@ -3508,7 +3509,7 @@ export class BurstCullingComponent implements OnDestroy {
 
   @HostListener('document:keydown.escape', ['$event'])
   protected onEscape(event: Event): void {
-    if (this.shortcutsBlocked(event)) return;
+    if (this.shortcutsBlocked(event, `${DARKROOM}, [aria-labelledby="autoCullTitle"]`)) return;
     if (this.cull.autoCullPreview()) {
       event.preventDefault();
       this.cull.cancelAutoCull();

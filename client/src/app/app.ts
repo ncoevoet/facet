@@ -47,6 +47,11 @@ import { CULLING_SHORTCUT_SECTIONS, STACK_SHORTCUT_SECTIONS, MANUAL_STACK_SHORTC
 import { galleryShortcutSection, ShortcutSection } from './features/gallery/gallery-shortcuts';
 import { KeyboardMappingDialogComponent } from './shared/components/keyboard-mapping-dialog/keyboard-mapping-dialog.component';
 import { KeyboardMappingService } from './core/services/keyboard-mapping.service';
+import { PageCommand, pageCommands, PageCommandsService, runPageAction } from './core/services/page-commands.service';
+import { GO_TO_PAGES, goToKeys } from './core/services/shortcut-registry';
+import { UndoService } from './core/services/undo.service';
+import { openHoldingKeys } from './shared/utils/held-keys';
+import { isImeOrRepeat, isPageShortcutBlocked, isPaletteChord, isShortcutContextBlocked, takeNextKey } from './shared/utils/keyboard';
 import { HistoryUndoService } from './core/services/history-undo.service';
 import { AssistantActivityChipComponent } from './features/agent/assistant-activity-chip.component';
 import { CONNECT_ASSISTANT_DIALOG_ID } from './core/agent/page-context.service';
@@ -57,6 +62,9 @@ import { I18N, i18nKeys } from './core/i18n/keys';
 import { I18nTitleStrategy } from './core/i18n-title.strategy';
 import { HANDLE_SERVER_ERROR_LOCALLY } from './core/utils/http-error-context';
 import { MOBILE_BAR_BUTTON, MOBILE_BAR_ROW } from './shared/utils/mobile-bar';
+
+/** How long `G` waits for the letter of a page. */
+const GO_TO_WAIT_MS = 1500;
 
 /** When the "a newer Facet is out" notice was last shown, so it stays weekly. */
 const RELEASE_NOTICE_KEY = 'facet_release_notice_shown';
@@ -120,6 +128,8 @@ export class App implements OnInit {
   protected readonly photoReadout = inject(PhotoReadoutPreferences);
   protected readonly pageHelp = inject(PageHelpService);
   private readonly keymap = inject(KeyboardMappingService);
+  private readonly pageCommands = inject(PageCommandsService);
+  private readonly undo = inject(UndoService);
 
   /** Read-only Immich status for whoever may administer the installation. */
   protected async openImmichDiagnostics(): Promise<void> {
@@ -137,7 +147,7 @@ export class App implements OnInit {
   /** The keyboard settings dialog: reassign the primary key of the gallery
    *  and photo-page actions. Reachable from every route, like Help. */
   protected openKeymapDialog(): void {
-    this.dialog.open(KeyboardMappingDialogComponent, { width: '26rem', autoFocus: false });
+    this.dialog.open(KeyboardMappingDialogComponent, { width: '30rem', autoFocus: false });
   }
 
   /** The menu's Help entry opens a modal with the current page's help text
@@ -289,21 +299,72 @@ export class App implements OnInit {
   protected readonly mobilePersonsBarVisible = computed(() => this.isPersonsRoute() && !this.personsFilters.selectedIds().size);
 
 
-  /** Open the keyboard shortcuts reference with '?' unless typing in a field. */
+  /** The keys live on every page: Ctrl/Cmd+K opens the command palette, `G` waits for the letter of a
+   *  page, and '?' opens the keyboard shortcuts reference unless typing in a field. */
   protected onGlobalKeydown(event: KeyboardEvent): void {
-    if (event.key !== '?') return;
-    const target = event.target as HTMLElement | null;
-    if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-    if (target?.isContentEditable) return;
-    if (document.querySelector('mat-dialog-container')) return;
+    if (isPaletteChord(event)) {
+      if (!this.hasShell() || isImeOrRepeat(event) || isShortcutContextBlocked(event)) return;
+      event.preventDefault();
+      void this.openCommandPalette();
+      return;
+    }
+    if (!event.defaultPrevented && !isPageShortcutBlocked(event)
+      && runPageAction(event, this.keymap, { goTo: { enabled: () => this.hasShell(), run: () => this.awaitPageLetter() } })) return;
+    if (event.key !== '?' || event.defaultPrevented || isPageShortcutBlocked(event)) return;
     event.preventDefault();
     this.openShortcutsDialog();
   }
 
+  /** Whether the app's menu is there to jump from: not on the login page, in a shared album or under a slideshow. */
+  private hasShell(): boolean {
+    return this.auth.isAuthenticated() && !this.isSharedRoute() && !this.store.slideshowActive() && !this.memoriesActive();
+  }
+
+  private stopAwaitingPageLetter: (() => void) | null = null;
+
+  /** `G` was pressed: the next key names a page of the menu, or nothing. */
+  private awaitPageLetter(): void {
+    this.stopAwaitingPageLetter?.();
+    this.stopAwaitingPageLetter = takeNextKey(GO_TO_WAIT_MS, event => {
+      const page = GO_TO_PAGES.find(({ letter }) => letter === event.key.toLowerCase());
+      if (page && this.navigationDestinations().some(({ path }) => path === page.path)) void this.router.navigateByUrl(page.path);
+    });
+  }
+
+  private async openCommandPalette(): Promise<void> {
+    const ref = await openHoldingKeys(async () => {
+      const loaded = await this.loadAction(() => import('./shared/components/command-palette/command-palette-dialog.component'));
+      if (!loaded || this.dialog.openDialogs.length) return undefined;
+      return this.dialog.open<InstanceType<typeof loaded.CommandPaletteDialogComponent>, PageCommand[], PageCommand>(loaded.CommandPaletteDialogComponent, {
+        data: this.paletteLines(), width: '95vw', maxWidth: '600px', position: { top: '10vh' }, ariaLabel: this.i18n.t(I18N.shortcuts.palette),
+      });
+    });
+    const command = ref && await firstValueFrom(ref.afterClosed());
+    command?.run();
+  }
+
+  /** The palette lists what can run at the moment it opens: the actions of the page, the pages of the
+   *  menu, then what works everywhere. */
+  private paletteLines(): PageCommand[] {
+    const map = this.keymap.keymap();
+    const edition = () => this.auth.isEdition();
+    return [
+      ...this.pageCommands.commands(),
+      ...this.navigationDestinations().map(({ path, label, icon }) => ({
+        labelKey: label, icon, keys: goToKeys(map, path), run: () => void this.router.navigateByUrl(path),
+      })),
+      ...pageCommands(map, {
+        undo: { enabled: edition, run: () => this.undo.step('undo') },
+        redo: { enabled: edition, run: () => this.undo.step('redo') },
+        help: { enabled: () => true, run: () => this.openShortcutsDialog() },
+      }),
+    ];
+  }
+
   protected openShortcutsDialog(): void {
-    this.loadAction(() => import('./shared/components/shortcuts-dialog/shortcuts-dialog.component')).then(m => {
-      if (!m) return;
-      this.dialog.open(m.ShortcutsDialogComponent, { autoFocus: false });
+    void openHoldingKeys(async () => {
+      const loaded = await this.loadAction(() => import('./shared/components/shortcuts-dialog/shortcuts-dialog.component'));
+      return loaded && this.dialog.open(loaded.ShortcutsDialogComponent, { autoFocus: false, data: { shared: this.isSharedRoute() } });
     });
   }
 
@@ -349,6 +410,7 @@ export class App implements OnInit {
   constructor() {
     // Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z fall back to the organization history on every page.
     inject(HistoryUndoService).connect();
+    this.destroyRef.onDestroy(() => this.stopAwaitingPageLetter?.());
     afterRenderEffect(() => {
       if (this.mobileAlbumsSearchOpen()) this.mobileAlbumsSearchInput()?.nativeElement.focus();
       else if (this.restoreAlbumsSearchFocus()) {

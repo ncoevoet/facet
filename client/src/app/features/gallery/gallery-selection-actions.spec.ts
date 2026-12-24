@@ -18,6 +18,9 @@ import { GallerySelectionActions } from './gallery-selection-actions';
 
 describe('GallerySelectionActions', () => {
   const selected = signal(new Set<string>());
+  const wholeView = signal(false);
+  const pathsInView = vi.fn<() => Promise<string[] | null>>();
+  const countInView = vi.fn<() => Promise<number | null>>();
   const dialog = { open: vi.fn() };
   const snackBar = { open: vi.fn() };
   const refreshPaths = vi.fn(async () => undefined);
@@ -29,18 +32,23 @@ describe('GallerySelectionActions', () => {
 
   beforeEach(() => {
     selected.set(new Set());
+    wholeView.set(false);
     dialog.open.mockReset();
     snackBar.open.mockReset();
     refreshPaths.mockClear();
     reloadTagOptions.mockClear();
     record.mockClear();
+    pathsInView.mockReset();
+    countInView.mockReset();
     filters.set({});
     albumId = null;
     const store = {
       selectedPaths: selected,
       excludedPaths: signal(new Set<string>()),
-      viewScopeSelected: signal(false),
-      selectionCount: () => selected().size,
+      viewScopeSelected: wholeView,
+      pathsInView, countInView,
+      config: () => null,
+      selectionCount: () => wholeView() ? 5 : selected().size,
       photos: () => [],
       filters,
       filterPayload: () => ({}),
@@ -85,6 +93,106 @@ describe('GallerySelectionActions', () => {
     });
   });
 
+  describe('pickAlbumAndAdd', () => {
+    const closeWith = (picked: unknown) => dialog.open.mockReturnValue({ afterClosed: () => of(picked) });
+
+    it.each([[undefined], [['/b.jpg']]])('adds the selection, or the given photo, to the picked album (%s)', async paths => {
+      selected.set(new Set(['/a.jpg']));
+      const add = vi.spyOn(actions, 'addToAlbum').mockResolvedValue(undefined);
+      closeWith(7);
+      await actions.pickAlbumAndAdd(paths);
+      expect(add).toHaveBeenCalledExactlyOnceWith(7, paths);
+    });
+
+    it('goes on to the new album dialog', async () => {
+      const create = vi.spyOn(actions, 'createAlbumAndAdd').mockResolvedValue(undefined);
+      closeWith('create');
+      await actions.pickAlbumAndAdd(['/b.jpg']);
+      expect(create).toHaveBeenCalledExactlyOnceWith(['/b.jpg']);
+    });
+
+    it('adds nothing when it is dismissed, or when the selection changed meanwhile', async () => {
+      const add = vi.spyOn(actions, 'addToAlbum').mockResolvedValue(undefined);
+      closeWith(undefined);
+      await actions.pickAlbumAndAdd(['/b.jpg']);
+      dialog.open.mockReturnValue({ afterClosed: () => { selected.set(new Set(['/c.jpg'])); return of(7); } });
+      await actions.pickAlbumAndAdd();
+      expect(add).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    ['the album picker', () => actions.pickAlbumAndAdd(['/b.jpg'])],
+    ['the tag editor', () => actions.openManualTagsDialog(['/b.jpg'])],
+    ['the capture date', () => { selected.set(new Set(['/b.jpg'])); return actions.openCaptureDateDialog(); }],
+    ['the location', () => { selected.set(new Set(['/b.jpg'])); return actions.openBatchGpsDialog(); }],
+    ['the cull', () => actions.openCullDialog(['/b.jpg'])],
+    ['the deletion', () => actions.deleteSelected(['/b.jpg', '/c.jpg'])],
+  ])('keeps the letters typed before %s is there from the page', async (_name, open) => {
+    dialog.open.mockReturnValue({ afterClosed: () => of(undefined), componentInstance: { decisionsChanged: () => false } });
+    const page = vi.fn();
+    const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true }));
+    document.addEventListener('keydown', page);
+    try {
+      const opened = open();
+      press();
+      expect(page).not.toHaveBeenCalled();
+      await opened;
+      expect(dialog.open).toHaveBeenCalledOnce();
+      press();
+      expect(page).toHaveBeenCalledOnce();
+    } finally { document.removeEventListener('keydown', page); }
+  });
+
+  describe('on the whole view', () => {
+    let answer: (value: never) => void;
+    const late = () => new Promise<never>(resolve => { answer = resolve; });
+    const page = vi.fn();
+    const press = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }));
+
+    beforeEach(() => {
+      wholeView.set(true);
+      page.mockReset();
+      dialog.open.mockReturnValue({ afterClosed: () => of(undefined) });
+      document.addEventListener('keydown', page);
+    });
+    afterEach(() => document.removeEventListener('keydown', page));
+
+    it('opens the tag editor once while the paths are on their way, and keeps the keys typed meanwhile', async () => {
+      pathsInView.mockImplementation(late);
+      const first = actions.openManualTagsDialog();
+      const second = actions.openManualTagsDialog();
+      const album = actions.pickAlbumAndAdd();
+      press();
+      answer(['/a.jpg', '/b.jpg'] as never);
+      await Promise.all([first, second, album]);
+      expect(page).not.toHaveBeenCalled();
+      expect(pathsInView).toHaveBeenCalledOnce();
+      expect(dialog.open).toHaveBeenCalledOnce();
+    });
+
+    it('asks once before a batch action while the count is on its way', async () => {
+      countInView.mockImplementation(late);
+      const asked = [actions.copyPaths(), actions.copyPaths()];
+      press();
+      answer(5 as never);
+      await Promise.all(asked);
+      expect(page).not.toHaveBeenCalled();
+      expect(countInView).toHaveBeenCalledOnce();
+      expect(dialog.open).toHaveBeenCalledOnce();
+    });
+
+    it('takes another action once the first one has failed', async () => {
+      pathsInView.mockResolvedValue(null);
+      await actions.openManualTagsDialog();
+      expect(dialog.open).not.toHaveBeenCalled();
+      press();
+      expect(page).toHaveBeenCalledOnce();
+      await actions.pickAlbumAndAdd();
+      expect(dialog.open).toHaveBeenCalledOnce();
+    });
+  });
+
   describe('openManualTagsDialog', () => {
     const run = async (confirmedCount: number, uncertain = false, albumTagChanged = false, action = 'add') => {
       selected.set(new Set(['/a.jpg']));
@@ -126,6 +234,13 @@ describe('GallerySelectionActions', () => {
       filters.set({ [key]: 'club/fair/opening' });
       await run(1);
       expect(refreshPaths).toHaveBeenLastCalledWith(null);
+    });
+
+    it('opens on the given photo, and leaves the selection out of it', async () => {
+      selected.set(new Set(['/a.jpg']));
+      dialog.open.mockReturnValue({ afterClosed: () => of(undefined) });
+      await actions.openManualTagsDialog(['/b.jpg']);
+      expect(dialog.open.mock.calls.at(-1)![1].data).toMatchObject({ paths: ['/b.jpg'], count: 1, fromWholeView: false });
     });
 
     it('stays silent when nothing was confirmed', async () => {

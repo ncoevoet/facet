@@ -5,6 +5,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { SharedAlbumMediaScope } from '../../shared/utils/shared-album-media';
 import { Photo } from '../../shared/models/photo.model';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
+import { isLayerOpen } from '../../shared/utils/keyboard';
 import { i18nKeys } from '../../core/i18n/keys';
 import { SlideshowComponent } from './slideshow.component';
 
@@ -56,7 +57,7 @@ export class LazySlideshowComponent {
 
   /** Once loaded, the slideshow handles Escape itself. */
   protected closeBeforeLoaded(): void {
-    if (!this.slideshow()) this.closed.emit();
+    if (!this.slideshow() && !isLayerOpen()) this.closed.emit();
   }
 
   /** Angular keeps a failed `@defer` download failed for the life of the page: only a reload retries it. */

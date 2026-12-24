@@ -26,6 +26,7 @@ import { SyncedZoomComponent, LoadedSources, SHARP_PRELOAD_DEBOUNCE_MS } from '.
 import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { LoupeDirective } from '../../shared/directives/loupe.directive';
 import { SwipeDecisionDirective, SWIPE_SETTLE_MS } from '../../shared/directives/swipe-decision.directive';
+import { underDialog } from '../../../testing/layer.fixture';
 
 let changes$ = new Subject<AssistantChangeBatch>();
 let reverted$ = new Subject<string[]>();
@@ -4244,6 +4245,42 @@ describe('BurstCullingComponent modals (rendered)', () => {
     expect(ref.getState()).not.toBe(0);
     expect(component.lightboxGroup()).toBe(group);
     ref.close();
+  });
+
+  it('leaves every key to a dialog that has not taken the focus yet', () => {
+    openDarkroom();
+    const group = component.lightboxGroup();
+    const selections = new Map(store.selectionsMap());
+    const darkroom = document.querySelector('[data-undo-surface]')!;
+    underDialog(() => {
+      for (const target of [darkroom, document.body]) {
+        for (const key of ['ArrowUp', 'ArrowDown', 'ArrowRight', ' ', 'Enter', 'z', 'p', 'g', 's', 'Escape']) {
+          target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        }
+      }
+    });
+    expect(component.lightboxGroup()).toBe(group);
+    expect(component.lightboxIndex()).toBe(0);
+    expect(store.selectionsMap()).toEqual(selections);
+    expect(store.confirmedGroups().size).toBe(0);
+  });
+
+  it('leaves the keys to an open menu, wherever the focus is', () => {
+    openDarkroom();
+    const selections = new Map(store.selectionsMap());
+    const overlay = document.body.appendChild(document.createElement('div'));
+    overlay.className = 'cdk-overlay-container';
+    overlay.innerHTML = '<div role="menu"></div>';
+    try {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+      expect(store.selectionsMap()).toEqual(selections);
+    } finally { overlay.remove(); }
+  });
+
+  it('closes the auto-cull preview on Escape although nothing in it has the focus', () => {
+    openAutoCullDialog();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(store.autoCullPreview()).toBeNull();
   });
 
   const autoCullDialog = () =>

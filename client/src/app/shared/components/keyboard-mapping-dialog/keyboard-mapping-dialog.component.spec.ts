@@ -4,6 +4,7 @@ import { MatDialog, MatDialogState } from '@angular/material/dialog';
 import { I18nService } from '../../../core/services/i18n.service';
 import { I18N } from '../../../core/i18n/keys';
 import { DEFAULT_KEYMAP, KeyboardMappingService, KEYMAP_STORAGE_KEY } from '../../../core/services/keyboard-mapping.service';
+import { FIXED_SHORTCUTS, SHORTCUT_REGISTRY } from '../../../core/services/shortcut-registry';
 import { KeyboardMappingDialogComponent } from './keyboard-mapping-dialog.component';
 
 describe('KeyboardMappingDialogComponent', () => {
@@ -42,7 +43,7 @@ describe('KeyboardMappingDialogComponent', () => {
   it('lists every remappable action with its current key', () => {
     const root = render();
     const buttons = actionButtons(root);
-    expect(buttons.length).toBe(7);
+    expect(buttons.map(button => button.dataset['keymapRow'])).toEqual(SHORTCUT_REGISTRY.map(action => action.id));
     // Each row reads label + key cap together.
     expect(buttons[0].textContent!.trim().endsWith(DEFAULT_KEYMAP.favourite.toUpperCase())).toBe(true);
     expect(buttons[2].textContent!.trim().endsWith(DEFAULT_KEYMAP.keep.toUpperCase())).toBe(true);
@@ -57,8 +58,8 @@ describe('KeyboardMappingDialogComponent', () => {
     const button = actionButtons(root).find(row => row.querySelector('span')?.textContent?.trim() === I18N.shortcuts.stack)!;
     expect(button.querySelector('kbd')!.textContent!.trim()).toBe(I18N.shortcuts.unassigned);
     expect(button.querySelector('span')!.textContent).toContain(I18N.shortcuts.stack);
-    button.click(); press('g');
-    expect(button.querySelector('kbd')!.textContent!.trim()).toBe('G');
+    button.click(); press('q');
+    expect(button.querySelector('kbd')!.textContent!.trim()).toBe('Q');
     expect(service.keymap().focusSearch).toBe('s');
   });
 
@@ -68,10 +69,10 @@ describe('KeyboardMappingDialogComponent', () => {
     actionButtons(root)[0].click();
     fixture.detectChanges();
     expect(actionButtons(root)[0].textContent).toContain(I18N.shortcuts.press_key);
-    press('z');
-    expect(actionButtons(root)[0].textContent!.trim().endsWith('Z')).toBe(true);
-    expect(service.keymap().favourite).toBe('z');
-    expect(JSON.parse(localStorage.getItem(KEYMAP_STORAGE_KEY)!).favourite).toBe('z');
+    press('q');
+    expect(actionButtons(root)[0].textContent!.trim().endsWith('Q')).toBe(true);
+    expect(service.keymap().favourite).toBe('q');
+    expect(JSON.parse(localStorage.getItem(KEYMAP_STORAGE_KEY)!).favourite).toBe('q');
   });
 
   it('stores an uppercase keystroke lowercased', () => {
@@ -97,8 +98,37 @@ describe('KeyboardMappingDialogComponent', () => {
     press('ArrowLeft');
     press('c', { ctrlKey: true });
     expect(actionButtons(root)[0].textContent).toContain(I18N.shortcuts.press_key);
-    press('g');
-    expect(actionButtons(root)[0].textContent!.trim().endsWith('G')).toBe(true);
+    press('q');
+    expect(actionButtons(root)[0].textContent!.trim().endsWith('Q')).toBe(true);
+  });
+
+  it('captures a character typed with AltGr, which Windows reports as Ctrl+Alt', () => {
+    const root = render();
+    actionButtons(root)[0].click();
+    press('{', { ctrlKey: true, altKey: true, modifierAltGraph: true });
+    expect(TestBed.inject(KeyboardMappingService).keymap().favourite).toBe('{');
+  });
+
+  it('shows the Shift of an action that needs it and keeps it on a new letter', () => {
+    const root = render();
+    const row = () => root.querySelector<HTMLButtonElement>('button[data-keymap-row="showHidden"]')!;
+    expect(row().querySelector('kbd')!.textContent!.trim()).toBe('Shift+H');
+    row().click();
+    press('q');
+    expect(row().querySelector('kbd')!.textContent!.trim()).toBe('Shift+Q');
+  });
+
+  it('lists the keys that cannot be changed as plain rows, following the go-to key', () => {
+    const root = render();
+    const rows = () => Array.from(root.querySelectorAll<HTMLElement>('[data-keymap-fixed]'));
+    expect(rows().length).toBe(FIXED_SHORTCUTS.length);
+    expect(rows().some(row => row.querySelector('button'))).toBe(false);
+    const persons = () => rows().find(row => row.textContent!.includes(I18N.nav.persons))!;
+    const keys = () => Array.from(persons().querySelectorAll('kbd'), kbd => kbd.textContent!.trim());
+    expect(keys()).toEqual(['G', 'P']);
+    TestBed.inject(KeyboardMappingService).setKey('goTo', 'q');
+    fixture.detectChanges();
+    expect(keys()).toEqual(['Q', 'P']);
   });
 
   it.each(['3', '0', '9', ' ', '?'])('refuses the reserved key %j with an announced message and keeps the old binding', key => {
@@ -164,7 +194,7 @@ describe('KeyboardMappingDialogComponent', () => {
     const root = render();
     const service = TestBed.inject(KeyboardMappingService);
     actionButtons(root)[0].click();
-    press('z');
+    press('q');
     root.querySelector<HTMLButtonElement>('button[mat-button]')!.click();
     fixture.detectChanges();
     expect(service.keymap()).toEqual(DEFAULT_KEYMAP);

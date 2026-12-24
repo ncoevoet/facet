@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { DEFAULT_KEYMAP, KeyboardMappingService, KEYMAP_STORAGE_KEY } from './keyboard-mapping.service';
+import { isPageShortcutBlocked } from '../../shared/utils/keyboard';
 
 describe('KeyboardMappingService', () => {
   const stored = (): unknown => JSON.parse(localStorage.getItem(KEYMAP_STORAGE_KEY)!);
@@ -23,16 +24,40 @@ describe('KeyboardMappingService', () => {
     expect(service.keymap()).toEqual({ ...saved, stack: '' });
     expect(service.matches(new KeyboardEvent('keydown', { key: 's' }), 'stack')).toBe(false);
     expect(service.setKey('stack', 's')).toBe('in_use');
-    expect(service.setKey('stack', 'g')).toBeNull();
-    expect(stored()).toEqual({ ...saved, stack: 'g' });
+    expect(service.setKey('stack', 'q')).toBeNull();
+    expect(stored()).toEqual({ ...saved, stack: 'q' });
   });
 
   it('keeps an explicitly unassigned Stack action after another preference is saved', () => {
     localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify({ ...DEFAULT_KEYMAP, stack: '', focusSearch: 's' }));
     const service = TestBed.inject(KeyboardMappingService);
     expect(service.keymap().stack).toBe('');
-    service.setKey('focusSearch', 'g');
-    expect(stored()).toEqual({ ...DEFAULT_KEYMAP, stack: '', focusSearch: 'g' });
+    service.setKey('focusSearch', 'q');
+    expect(stored()).toEqual({ ...DEFAULT_KEYMAP, stack: '', focusSearch: 'q' });
+  });
+
+  /** What 1.34.0 saved: the seven actions it knew, and nothing else. */
+  const V1_34 = { favourite: 'f', reject: 'x', keep: 'k', focusSearch: '/', toggleSidebar: 'b', swapLayout: 'v', stack: 's' };
+
+  it('loads a map saved by 1.34.0 unchanged and gives the new actions their default keys', () => {
+    const saved = { ...V1_34, reject: 'r', keep: 'j' };
+    localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify(saved));
+    expect(TestBed.inject(KeyboardMappingService).keymap()).toEqual({ ...DEFAULT_KEYMAP, ...saved });
+  });
+
+  it.each([
+    ['i', 'detailsPanel'], ['t', 'tooltipPlace'], ['h', 'hideBursts'], ['a', 'addToAlbum'], ['l', 'manualTags'],
+    ['g', 'goTo'], ['z', 'zoomActual'], ['+', 'zoomIn'], ['-', 'zoomOut'], ['[', 'setPrevious'], [']', 'setNext'], ['o', 'swapEdit'],
+  ] as const)('leaves an older favourite on %s in place and the new %s action unassigned', (key, added) => {
+    localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify({ ...V1_34, favourite: key }));
+    const service = TestBed.inject(KeyboardMappingService);
+    expect(service.keymap()).toEqual({ ...DEFAULT_KEYMAP, favourite: key, [added]: '' });
+    expect(service.matches(new KeyboardEvent('keydown', { key }), added)).toBe(false);
+  });
+
+  it('keeps a gallery-only key that a new photo-page action uses, as the two are never live together', () => {
+    localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify({ ...V1_34, stack: 'o' }));
+    expect(TestBed.inject(KeyboardMappingService).keymap()).toEqual({ ...DEFAULT_KEYMAP, stack: 'o' });
   });
 
   it('lowercases a captured key and persists it per browser', () => {
@@ -45,8 +70,8 @@ describe('KeyboardMappingService', () => {
   it('updates the live signal the page handlers read', () => {
     const service = TestBed.inject(KeyboardMappingService);
     const before = service.keymap().favourite;
-    service.setKey('favourite', 'z');
-    expect(service.keymap().favourite).toBe('z');
+    service.setKey('favourite', 'q');
+    expect(service.keymap().favourite).toBe('q');
     expect(before).toBe(DEFAULT_KEYMAP.favourite);
   });
 
@@ -96,9 +121,9 @@ describe('KeyboardMappingService', () => {
     expect(TestBed.inject(KeyboardMappingService).keymap()).toEqual({ ...DEFAULT_KEYMAP, keep: 'j' });
   });
 
-  it('falls back to every default when a fallen-back key is held by another saved action', () => {
-    localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify({ ...DEFAULT_KEYMAP, favourite: '7', reject: 'f' }));
-    expect(TestBed.inject(KeyboardMappingService).keymap()).toEqual(DEFAULT_KEYMAP);
+  it('leaves an action unassigned when its default is held by another saved action, and resets nothing', () => {
+    localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify({ ...DEFAULT_KEYMAP, favourite: '7', reject: 'f', keep: 'j' }));
+    expect(TestBed.inject(KeyboardMappingService).keymap()).toEqual({ ...DEFAULT_KEYMAP, favourite: '', reject: 'f', keep: 'j' });
   });
 
   it('resetAll restores every default and persists them', () => {
@@ -114,5 +139,38 @@ describe('KeyboardMappingService', () => {
     service.setKey('reject', 'r');
     expect(service.matches(new KeyboardEvent('keydown', { key: 'R' }), 'reject')).toBe(true);
     expect(service.matches(new KeyboardEvent('keydown', { key: 'x' }), 'reject')).toBe(false);
+  });
+
+  it('compares Shift for letters, so H and Shift+H are two shortcuts', () => {
+    const service = TestBed.inject(KeyboardMappingService);
+    const plain = new KeyboardEvent('keydown', { key: 'h' });
+    const shifted = new KeyboardEvent('keydown', { key: 'H', shiftKey: true });
+    expect([service.matches(plain, 'hideBursts'), service.matches(plain, 'showHidden')]).toEqual([true, false]);
+    expect([service.matches(shifted, 'hideBursts'), service.matches(shifted, 'showHidden')]).toEqual([false, true]);
+    // No action is on Shift+S, so Shift does not get in the way of S.
+    expect(service.matches(new KeyboardEvent('keydown', { key: 'S', shiftKey: true }), 'stack')).toBe(true);
+    // Caps Lock writes a capital without Shift.
+    expect(service.matches(new KeyboardEvent('keydown', { key: 'H' }), 'hideBursts')).toBe(true);
+  });
+
+  it('gives a Shift action a key of its own: free beside the plain letter, refused beside another Shift action', () => {
+    const service = TestBed.inject(KeyboardMappingService);
+    expect(service.setKey('showHidden', 'b')).toBeNull();
+    expect(service.matches(new KeyboardEvent('keydown', { key: 'B', shiftKey: true }), 'showHidden')).toBe(true);
+    expect(service.matches(new KeyboardEvent('keydown', { key: 'B', shiftKey: true }), 'toggleSidebar')).toBe(false);
+    // Shift is not compared for a character that is not a letter, so there the two would fire together.
+    expect(service.setKey('showHidden', '/')).toBe('in_use');
+  });
+
+  it.each([
+    ['/', 'focusSearch', { shiftKey: true }],
+    ['+', 'zoomIn', {}],
+    ['+', 'zoomIn', { shiftKey: true }],
+    ['[', 'setPrevious', { ctrlKey: true, altKey: true, modifierAltGraph: true }],
+    [']', 'setNext', { ctrlKey: true, altKey: true, modifierAltGraph: true }],
+  ] as const)('reads %s as an AZERTY keyboard sends it', (key, action, modifiers) => {
+    const event = new KeyboardEvent('keydown', { key, ...modifiers });
+    expect(isPageShortcutBlocked(event)).toBe(false);
+    expect(TestBed.inject(KeyboardMappingService).matches(event, action)).toBe(true);
   });
 });

@@ -23,6 +23,7 @@ import { SharedAlbumMediaScope } from '../../shared/utils/shared-album-media';
 import { Photo } from '../../shared/models/photo.model';
 import { ImageUrlPipe, imageUrl, thumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
+import { isLayerOpen } from '../../shared/utils/keyboard';
 import { i18nKeys } from '../../core/i18n/keys';
 
 interface Slide {
@@ -72,6 +73,7 @@ function storedDuration(): number {
       [class.cursor-none]="!controlsVisible()"
       role="dialog"
       aria-modal="true"
+      data-slideshow
       tabindex="-1"
       cdkTrapFocus
       (mousemove)="showControls()"
@@ -913,6 +915,7 @@ export class SlideshowComponent implements OnDestroy {
   }
 
   private onKeyDown(e: KeyboardEvent): void {
+    if (isLayerOpen('[data-slideshow]')) return;
     switch (e.key) {
       case ' ':
         e.preventDefault();

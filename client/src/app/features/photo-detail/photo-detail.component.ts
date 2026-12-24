@@ -48,6 +48,7 @@ import { IsLensNamePipe } from '../../shared/pipes/is-lens-name.pipe';
 import { ShutterSpeedPipe } from '../../shared/pipes/shutter-speed.pipe';
 import { CaptureDatePipe } from '../../shared/pipes/capture-date.pipe';
 import { RenditionReadoutComponent } from '../../shared/components/rendition-readout/rendition-readout.component';
+import { ShortcutHintPipe } from '../../shared/pipes/shortcut-hint.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { FaceFallbackDirective } from '../../shared/directives/face-fallback.directive';
@@ -78,7 +79,7 @@ import { I18N, i18nKeys } from '../../core/i18n/keys';
 import { isPageShortcutBlocked } from '../../shared/utils/keyboard';
 import { privateImageSessionKey } from '../../shared/utils/private-image-session';
 import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
-import { photoZoomKeyFree } from '../../core/services/shortcut-registry';
+import { PageActions, pageCommands, PageCommandsService, runPageAction } from '../../core/services/page-commands.service';
 import type { CategoryOverrideResult } from './category-override-dialog.component';
 import { StackNavigatorComponent } from './stack-navigator.component';
 import { PhotoStackService } from '../../core/services/photo-stack.service';
@@ -140,6 +141,7 @@ function inDetectedSet(photo: Photo): boolean {
     MatSnackBarModule,
     FixedPipe, ShutterSpeedPipe, MatExpansionModule,
     CaptureDatePipe, RenditionReadoutComponent,
+    ShortcutHintPipe,
     TranslatePipe,
     ThumbnailUrlPipe,
     PersonThumbnailUrlPipe, FaceFallbackDirective,
@@ -155,7 +157,7 @@ function inDetectedSet(photo: Photo): boolean {
     @if (photo(); as p) {
       <!-- Header bar -->
       <div data-photo-detail-header class="@container flex max-md:flex-wrap shrink-0 items-center gap-2 px-2 py-1 border-b border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)]">
-        <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11" (click)="goBack()" [matTooltip]="I18N.photo_detail.back | translate" [attr.aria-label]="I18N.photo_detail.back | translate">
+        <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11" (click)="goBack()" [matTooltip]="I18N.photo_detail.back | translate | shortcutHint:'back'" [attr.aria-label]="I18N.photo_detail.back | translate">
           <mat-icon>arrow_back</mat-icon>
         </button>
         <h1 class="m-0 min-w-0 flex-1 truncate text-base font-medium leading-6 max-md:whitespace-normal max-md:[overflow-wrap:anywhere] max-md:line-clamp-2 max-md:order-last max-md:basis-full" [title]="p.filename"><span class="md:hidden" aria-hidden="true">{{ p.filename | filename:64 }}</span><span class="max-md:sr-only">{{ p.filename }}</span></h1>
@@ -201,7 +203,7 @@ function inDetectedSet(photo: Photo): boolean {
 
         <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="cycleFaceBoxMode()"
           data-face-box-mode
-          [matTooltip]="faceBoxModeLabel() | translate"
+          [matTooltip]="faceBoxModeLabel() | translate | shortcutHint:'faceBoxes'"
           [attr.aria-label]="faceBoxModeLabel() | translate">
           <mat-icon>{{ faceBoxModeIcon() }}</mat-icon>
         </button>
@@ -443,7 +445,7 @@ function inDetectedSet(photo: Photo): boolean {
             ? 'flex shrink-0 items-center gap-1 border-t border-[var(--facet-image-rule)] bg-[var(--facet-image-chrome)] px-4 py-1 text-[var(--facet-image-ink)] cursor-auto'
             : 'absolute bottom-2 right-2 z-10 w-52 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
             role="presentation" (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
-            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale()" [showActualPixels]="true" [atActualPixels]="zoom.atActualPixels()" (actualPixels)="zoom.showActualPixels()" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
+            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale()" [showActualPixels]="true" [keyHints]="true" [atActualPixels]="zoom.atActualPixels()" (actualPixels)="zoom.showActualPixels()" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
             @if (readoutPreferences.visible()) {
               <app-context-help [label]="I18N.gallery.compare.rendition.sources" [keys]="[I18N.photo_detail.rendition.note]" [iconOnly]="true" />
             }
@@ -487,7 +489,7 @@ function inDetectedSet(photo: Photo): boolean {
                   }
                 </div>
                 <button mat-icon-button class="ml-auto max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11" (click)="toggleFavorite(p.path)"
-                  [matTooltip]="(p.is_favorite ? I18N.rating.remove_favorite : I18N.rating.add_favorite) | translate"
+                  [matTooltip]="(p.is_favorite ? I18N.rating.remove_favorite : I18N.rating.add_favorite) | translate | shortcutHint:'favourite'"
                   [attr.aria-label]="I18N.rating.favorite | translate" [attr.aria-pressed]="!!p.is_favorite">
                   <mat-icon class="!text-[var(--facet-favorite)]">{{ p.is_favorite ? 'favorite' : 'favorite_border' }}</mat-icon>
                 </button>
@@ -1297,6 +1299,9 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     });
     this.assistantChanges.batch$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(batch => void this.refreshAfterAssistant(batch));
     this.store.organizationRestored$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => void this.refreshAfterRestore());
+    const back = { enabled: () => true, run: () => this.goBack() };
+    this.destroyRef.onDestroy(inject(PageCommandsService).provide(
+      () => pageCommands(this.keymap.keymap(), { ...this.ratingActions, ...this.pageActions, back })));
   }
 
   /** An Organization history restore may have rewritten this photo; a newer local edit wins over the reply. */
@@ -1431,9 +1436,11 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     return event.defaultPrevented || isPageShortcutBlocked(event as KeyboardEvent) || this.store.slideshowActive();
   }
 
+  /** Backspace held down to empty a field that then closed must not leave the page, so a repeat is ignored. */
   @HostListener('document:keydown.escape', ['$event'])
+  @HostListener('document:keydown.backspace', ['$event'])
   protected goBack(event?: Event): void {
-    if (event && this.shortcutBlocked(event)) return;
+    if (event && (this.shortcutBlocked(event) || (event as KeyboardEvent).repeat)) return;
     event?.preventDefault();
     if (this.openedFromGallery) this.location.back();
     else void this.router.navigate(['/'], { queryParams: this.store.readGallerySessionQuery() ?? undefined, replaceUrl: true });
@@ -1491,31 +1498,55 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
    *  first. No auto-advance: a single-photo view has no "next" contract with
    *  the filters it came from. */
   protected onRatingShortcut(event: KeyboardEvent): void {
-    if (isPageShortcutBlocked(event)) return;
-    if (!this.canReview() || !this.store.config()?.features?.show_rating_controls) return;
-    const p = this.photo();
-    if (!p) return;
+    if (isPageShortcutBlocked(event) || !this.canRate()) return;
+    const path = this.photo()!.path;
     if (event.key >= '1' && event.key <= '5') {
       event.preventDefault();
-      void this.setRating(p.path, Number(event.key));
-    } else if (this.keymap.matches(event, 'favourite')) {
+      void this.setRating(path, Number(event.key));
+    } else if (event.key === '0') {
       event.preventDefault();
-      void this.toggleFavorite(p.path);
-    } else if (event.key === '0' || this.keymap.matches(event, 'reject')) {
-      event.preventDefault();
-      void this.toggleRejected(p.path);
-    }
+      void this.toggleRejected(path);
+    } else runPageAction(event, this.keymap, this.ratingActions);
   }
 
-  /** Z switches between Fit and actual pixels, unless the user gave Z to a review action. */
-  @HostListener('document:keydown.z', ['$event'])
-  protected onZoomKey(event: Event): void {
-    const key = event as KeyboardEvent;
-    if (this.shortcutBlocked(key) || key.repeat || this.dialog.openDialogs.length
-      || !photoZoomKeyFree(this.keymap.keymap())) return;
-    key.preventDefault();
-    this.zoomPan()?.toggleActualPixels();
+  private canRate(): boolean {
+    return !!this.photo() && this.canReview() && !!this.store.config()?.features?.show_rating_controls;
   }
+
+  private readonly ratingActions: PageActions = {
+    favourite: { enabled: () => this.canRate(), run: () => void this.toggleFavorite(this.photo()!.path) },
+    reject: { enabled: () => this.canRate(), run: () => void this.toggleRejected(this.photo()!.path) },
+  };
+
+  /** What the remaining keys do. The command palette lists these, `ratingActions` and Back. */
+  private readonly pageActions: PageActions = {
+    keep: { enabled: () => !!this.photo() && this.canReview() && this.canDecide(), run: () => void this.reviewPhoto('kept') },
+    zoomActual: { enabled: () => !!this.zoomPan(), run: () => this.zoomPan()!.toggleActualPixels() },
+    zoomIn: { enabled: () => !!this.zoomPan(), run: () => this.zoomPan()!.zoomStep(1), repeats: true },
+    zoomOut: { enabled: () => !!this.zoomPan(), run: () => this.zoomPan()!.zoomStep(-1), repeats: true },
+    faceBoxes: { enabled: () => !!this.photo(), run: () => this.cycleFaceBoxMode() },
+    swapEdit: { enabled: () => !!this.editPartner(), run: () => void this.openSetMember(this.editPartner()!) },
+    setPrevious: { enabled: () => !!this.setNeighbour(-1), run: () => void this.openSetMember(this.setNeighbour(-1)!) },
+    setNext: { enabled: () => !!this.setNeighbour(1), run: () => void this.openSetMember(this.setNeighbour(1)!) },
+  };
+
+  /** The frame before or after the open one in its set, or in its stack when it is in no set. None at either end. */
+  private setNeighbour(delta: number): string | undefined {
+    if (this.photoSet()?.kind) {
+      const members = this.setStripMembers().filter(member => this.memberAllowed(member.path));
+      const index = members.findIndex(member => member.path === this.photo()?.path);
+      return index < 0 ? undefined : members[index + delta]?.path;
+    }
+    const next = this.photoSetPending() ? undefined : this.stackNavigator()?.neighbour(delta);
+    return next === 'pending' ? undefined : next?.path;
+  }
+
+  /** The photo an AI edit was made from, or the AI edit made from the open photo. */
+  private readonly editPartner = computed(() => {
+    const photo = this.photo();
+    const partner = photo?.ai_edit_of ?? this.photoSet()?.members.find(member => member.ai_edit_of === photo?.path)?.path;
+    return partner && this.memberAllowed(partner) ? partner : null;
+  });
 
   private async navigateAdjacentPhoto(delta: number, withinCollection = false): Promise<void> {
     if (this.timelineOrigin) {
@@ -1758,11 +1789,10 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   }
 
   @HostListener('document:keydown', ['$event'])
-  protected onReviewKey(event: KeyboardEvent): void {
+  protected onPageKey(event: KeyboardEvent): void {
     this.onRatingShortcut(event);
-    if (this.dialog.openDialogs.length || isPageShortcutBlocked(event) || !this.keymap.matches(event, 'keep') || !this.canReview() || !this.canDecide()) return;
-    event.preventDefault();
-    void this.reviewPhoto('kept');
+    if (this.dialog.openDialogs.length || this.shortcutBlocked(event)) return;
+    runPageAction(event, this.keymap, this.pageActions);
   }
 
   protected async reviewPhoto(decision: 'kept' | 'undecided'): Promise<void> {

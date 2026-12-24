@@ -401,7 +401,7 @@ On phones, the photo filename has its own full-width row, up to two lines. Very 
 
 When a comparison image is zoomed in, a small overview shows the whole photo with a red box marking the visible region. The box follows panning and zooming, including linked panes, and disappears at Fit.
 
-The photo page zooms to 400% of the photo's actual pixels (at least 5× the fitted size). The **1:1** button beside Fit, a double-click or `Z` shows actual pixels, one image pixel per screen pixel, and the button is lit while they are shown, except at Fit; a double-click zooms in where you point, and a second double-click or `Z` goes back to Fit. The wheel and a pinch zoom around the cursor or your fingers. In a direction where the photo is smaller than the panel it stays centred until it is large enough to reach that point. A photo that Fit already shows at its full size goes to 2× instead. If you gave `Z` to another action in **Customize shortcuts**, that action keeps it.
+The photo page zooms to 400% of the photo's actual pixels (at least 5× the fitted size). The **1:1** button beside Fit, a double-click or `Z` shows actual pixels, one image pixel per screen pixel, and the button is lit while they are shown, except at Fit; a double-click zooms in where you point, and a second double-click or `Z` goes back to Fit. The wheel and a pinch zoom around the cursor or your fingers. In a direction where the photo is smaller than the panel it stays centred until it is large enough to reach that point. A photo that Fit already shows at its full size goes to 2× instead. You can change the key in **Customize shortcuts**.
 
 Focus the photo canvas to inspect it with the keyboard: +/− zoom, arrow keys pan while enlarged, and Home fits the image. At Fit the page shows a render of up to 1920 px; the full-size image loads when you zoom in, or at once on a screen that has room for more pixels and for a GIF, WebP or AVIF, which can be animated. On an HDR screen, the full-size image of a JPEG replaces the render as soon as it has loaded. At Fit, arrows resume photo navigation; Tab leaves the canvas. A single image name is announced while renditions change. Stack thumbnails show the active member and use filenames rather than server paths. The collection thumbnail list has one Tab stop; `↑`/`↓`, Home and End open the photo they reach. On phones the title preserves the start and distinguishing suffix of long filenames. The review controls come first; capture date and category follow them, with an explicit missing-date label. **Analysis** in the header and **Why this score?** on the AI score line both open the score explainer. Long tags wrap within the inspector. Small rendition readouts retain the source label and expose dimensions to screen readers when those dimensions cannot fit visibly.
 
@@ -1294,6 +1294,8 @@ Single-key shortcuts are inactive while focus is in a text field, menu or list.
 | Key | Action |
 |-----|--------|
 | `←` `→` `↑` `↓` | Move the current-photo marker between photo cards (grid columns and mosaic rows) |
+| `Shift` + `←` `→` `↑` `↓` | Extend or shrink the selection up to the photo you move to; photos selected before stay selected |
+| `PageUp` / `PageDown` | Move up or down by one screen of photos, in the same column; with `Shift`, extend the selection |
 | `Enter` | Open the focused photo |
 | `Space` | Select / deselect the focused photo |
 | `Ctrl+A` / `Cmd+A` | Select all — the whole filtered view from an empty selection, otherwise the loaded photos |
@@ -1308,19 +1310,40 @@ Single-key shortcuts are inactive while focus is in a text field, menu or list.
 | `/` | Focus collection search; reveal it first on a narrow screen |
 | `S` | Open the stack editor for the explicit selection (edition mode; remappable, can be left Unassigned) |
 | `Ctrl+Shift+S` / `Cmd+Shift+S` | Stack the explicit unstacked selection at once in selection order, the first photo as cover (edition mode; existing stack members open the editor) |
+| `A` | Add the selection, or the focused photo when nothing is selected, to an album: type to find it, `Enter` adds (edition mode) |
+| `L` | Edit the manual tags of the selection, or of the focused photo when nothing is selected (edition mode) |
 | `Ctrl+Z` / `Cmd+Z` | Undo the last change: presses the [Undo](#undo) snackbar while it is showing or cancels a culling decision still counting down, unless you rated, flagged or stacked photos since; otherwise restores the newest change in the [Organization history](#organization-history) that can still be restored (every page; the history only in edition mode; not in text fields or dialogs) |
 | `Ctrl+Shift+Z` / `Cmd+Shift+Z` | Redo the newest change undone from the [Organization history](#organization-history) (every page, edition mode; not in text fields or dialogs) |
 | `B` | Show / hide the filter sidebar |
 | `V` | Cycle through grid, mosaic and list layouts |
-| `?` | Show the keyboard shortcuts reference (every page; also in user menu → Help) |
+| `I` | Show / hide the photo details panel, in a window wide enough for it |
+| `T` | Change where photo details open: hover, click, side panel, off |
+| `H` | Show one photo per burst, or every frame |
+| `Shift+H` | Show all hidden photos, or hide them again |
+| `Ctrl+K` / `Cmd+K` | Search actions and pages (every page with the main menu) |
+| `G`, then `G` `P` `A` `M` `C` `S` | Go to the gallery, the persons, the albums, the map, culling or the statistics (every page with the main menu; press the second letter within 1.5 seconds) |
+| `?` | Show the keyboard shortcuts reference (every page, shared albums included; also in user menu → Help) |
 
 **Advance after saving** in the view controls is off by default. Turn it on to move to the next photo after a successful rating, Keep or Reject shortcut. It applies to the current session; changing the photo, collection or account while saving prevents automatic advancement.
 
-**Remap keys.** `K`, `F`, `X`, `/`, `B`, `V` and `S` are defaults. User menu → **Customize shortcuts** lets you click an action and press a new key (`Esc` or `Tab` cancels). Digits, `Space` and `?` are reserved, and a key already in use by another action on the same page is refused. **Reset all** restores the defaults. The mapping is stored per browser (`localStorage`). The photo page uses the same keys, and the `?` reference always shows the keys in effect.
+**Remap keys.** User menu → **Customize shortcuts** lists the actions by group. Click an action and press a new key (`Esc` or `Tab` cancels). Digits, `Space` and `?` are reserved, and a key already in use by another action on the same page is refused. An action shown with `Shift` keeps it: only its letter changes. Named keys, `Ctrl` / `Cmd` combinations and the letters after `G` cannot be changed. If an update brings an action whose key you already use, your choice stays and the new action starts *Unassigned*. **Reset all** restores the defaults. The mapping is stored per browser (`localStorage`). Tooltips, the action search and the `?` reference always show the keys in effect.
 
-**Current photo.** The photo that rating, favorite and reject keys act on has a 4px outline; other cards retain their normal brightness. Nothing is marked until you move onto a photo. Clicking a photo moves the marker to it. Returning from a photo leaves the marker on the last one you viewed. The focused-card hint appears only in edition mode with `viewer.features.show_rating_controls` on.
+**Search actions and pages.** `Ctrl+K` (`Cmd+K` on a Mac) opens a list of what you can do now: the actions of the open page, those for the selected photos, and the pages of the menu, each with its key. Type one or more words, choose with `↑` `↓` and press `Enter`. Actions that are not possible now are left out, so read-only mode lists none that changes photos.
+
+**Shared albums, the darkroom and slideshows.** A shared album has no main menu: `Ctrl+K` and `G` do nothing there, and the `?` reference lists only the keys that work. The culling darkroom and a slideshow have their own keys, so `Ctrl+K`, `G` followed by a letter, and `?` do not work in them: in the darkroom `G` shows the composition grid and `S` stacks the group. The `?` reference lists those keys under *Darkroom* and *Slideshow*.
+
+**Current photo.** The photo that rating, favorite and reject keys act on has a 4px outline; other cards retain their normal brightness. Nothing is marked until you move onto a photo. Clicking a photo moves the marker to it. When a key changes what the grid shows, such as `H`, the marker stays on its photo, or goes to the nearest one if that photo is no longer shown. Returning from a photo leaves the marker on the last one you viewed. The focused-card hint appears only in edition mode with `viewer.features.show_rating_controls` on.
 
 **On the photo page**, `1`–`5`, the favourite key and the reject key (`F` and `X` by default; `0` also rejects) act on the open photo, in edition mode with `viewer.features.show_rating_controls` on. Ratings and favorites stay on the current photo. Keep/Reject in a gallery review queue refreshes that queue and opens the next available photo, or returns to the gallery when none remain. Timeline photos do not advance this way. Use `←` `→` for manual navigation (outside Timeline they step through the open photo's group or stack first), or `↑` `↓` on wide screens. The `?` reference lists them under *Photo view*.
+
+| Key on the photo page | Action |
+|-----|--------|
+| `[` / `]` | Previous / next photo of the open photo's set, or of its stack; stops at both ends |
+| `O` | Switch between an AI edit and its original |
+| `Z` | Zoom to actual pixels, or back to Fit |
+| `+` / `-` | Zoom in / out |
+| `Shift+F` | Switch the face boxes: on hover, always, off |
+| `Backspace` | Go back |
 
 Use **Copy image** to copy a PNG rendition of the photo for pasting into another app. This copies image pixels, not the original file or its metadata; use Download for the original. While the RAW is shown, it copies the RAW rendering. Clipboard access requires a supported browser and a secure connection.
 

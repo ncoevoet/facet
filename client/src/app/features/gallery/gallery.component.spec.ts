@@ -14,7 +14,7 @@ import { KeyboardMappingService, KEYMAP_STORAGE_KEY } from '../../core/services/
 import { GalleryPhotoMenuComponent } from './gallery-photo-menu.component';
 import { PhotoTooltipComponent } from './photo-tooltip.component';
 import { HttpErrorResponse } from '@angular/common/http';
-import { defer, filter, finalize, firstValueFrom, Subject, of, throwError } from 'rxjs';
+import { defer, filter, finalize, firstValueFrom, ReplaySubject, Subject, of, throwError } from 'rxjs';
 import { MatContextMenuTrigger, MatMenuModule, MatMenuTrigger } from '@angular/material/menu';
 import { MatSelect, MatSelectModule } from '@angular/material/select';
 import { MatDialog } from '@angular/material/dialog';
@@ -35,6 +35,7 @@ import { MAX_REFRESH_PATHS, PhotoActionsService } from '../../core/services/phot
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
+import { PageCommandsService } from '../../core/services/page-commands.service';
 import { AlbumService } from '../../core/services/album.service';
 import { NOTICE_DISMISSALS_KEY } from './notice-dismiss.util';
 import { ComparisonSessionService } from './comparison-session.service';
@@ -1234,8 +1235,8 @@ describe('GalleryComponent', () => {
       });
 
       it('toggles favorite with the user-mapped key, still without advancing', () => {
-        keymap().setKey('favourite', 'z');
-        fire(keyEvent('z'));
+        keymap().setKey('favourite', 'j');
+        fire(keyEvent('j'));
         expect(mockStore.toggleFavorite).toHaveBeenCalledWith('/a.jpg');
         expect(activeIndex()).toBe(0);
         mockStore.toggleFavorite.mockClear();
@@ -1658,6 +1659,305 @@ describe('GalleryComponent', () => {
   // wrong photo with the whole suite green. These render the real template and
   // identify cards by their position in the grid, never by the data-pidx the
   // same expression writes.
+  describe('paging and extending the selection from the keyboard (rendered)', () => {
+    const photos = Array.from({ length: 60 }, (_, n) => makePhoto({
+      path: `/p${n}.jpg`, filename: `p${n}.jpg`, image_width: 4000, image_height: 3000,
+    }));
+    let fixture: ComponentFixture<GalleryComponent>;
+    let grid: HTMLElement;
+    const inst = () => fixture.componentInstance as unknown as {
+      desktop: { setMatches(matches: boolean): void };
+      containerWidth: WritableSignal<number>;
+      viewportH: WritableSignal<number>;
+      setCursor(index: number): void;
+      activeIndex(): number;
+    };
+    const press = (key: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+      grid.dispatchEvent(event);
+      fixture.detectChanges();
+      return event;
+    };
+    const rowOf = (index: number) => fixture.componentInstance.rowsModel().findIndex(row => index < row.startIndex + row.photos.length);
+    const columnOf = (index: number) => index - fixture.componentInstance.rowsModel()[rowOf(index)].startIndex;
+    const names = () => [...mockStore.selectedPaths() as Set<string>].map(path => path.replace(/\D/g, ''));
+
+    function render(mode: 'grid' | 'mosaic' | 'list', virtual = true): void {
+      mockStore.photos.set(photos);
+      mockStore.filters.set({ ...DEFAULT_FILTERS, tooltip_mode: 'off' });
+      mockStore.galleryMode.set(mode);
+      mockStore.virtualScroll.set(virtual);
+      mockStore.restoreSelection.mockImplementation((paths: Iterable<string>) => mockStore.selectedPaths.set(new Set(paths)));
+      mockStore.selectionCount.set(0);
+      Element.prototype.scrollIntoView = vi.fn();
+      fixture = TestBed.createComponent(GalleryComponent);
+      document.body.appendChild(fixture.nativeElement);
+      inst().desktop.setMatches(true);
+      inst().containerWidth.set(1200);
+      fixture.detectChanges();
+      inst().viewportH.set(900);
+      fixture.detectChanges();
+      grid = fixture.nativeElement.querySelector('[role="grid"], [data-photo-collection]') as HTMLElement;
+      expect(fixture.componentInstance.effectiveGalleryMode()).toBe(mode);
+    }
+
+    afterEach(() => {
+      fixture.nativeElement.remove();
+      fixture.destroy();
+    });
+
+    for (const mode of ['grid', 'mosaic', 'list'] as const) {
+      it(`PageDown and PageUp move by the rows that fit, in the same column (${mode})`, () => {
+        render(mode);
+        const start = mode === 'list' ? 0 : 1;
+        inst().setCursor(start);
+        const rows = fixture.componentInstance.rowsModel();
+        expect(press('PageDown').defaultPrevented).toBe(true);
+        const at = rowOf(inst().activeIndex());
+        expect(at).toBeGreaterThan(1);
+        expect(columnOf(inst().activeIndex())).toBe(start);
+        expect(rows[at].offset - rows[0].offset).toBeLessThanOrEqual(900 + 8);
+        expect(rows[at + 1].offset - rows[0].offset).toBeGreaterThan(900 + 8);
+        expect(document.activeElement?.closest('[data-pidx]')?.getAttribute('data-pidx')).toBe(String(inst().activeIndex()));
+        press('PageUp');
+        expect(inst().activeIndex()).toBe(start);
+        press('PageUp');
+        expect(inst().activeIndex()).toBe(start);
+      });
+    }
+
+    it('scrolls the card it lands on into view', () => {
+      render('grid');
+      inst().setCursor(0);
+      press('PageDown');
+      const card = document.querySelector(`[data-pidx="${inst().activeIndex()}"]`);
+      const scrolled = (Element.prototype.scrollIntoView as Mock).mock;
+      expect(scrolled.contexts.at(-1)).toBe(card);
+      expect(scrolled.calls.at(-1)).toEqual([{ block: 'nearest' }]);
+    });
+
+    it('measures the cards that carry details, whose height the row model only estimates', () => {
+      render('grid');
+      mockStore.filters.update((current: GalleryFilters) => ({ ...current, hide_details: false }));
+      fixture.detectChanges();
+      grid = fixture.nativeElement.querySelector('[role="grid"]') as HTMLElement;
+      Object.defineProperty(fixture.nativeElement.querySelector('[data-pidx="0"]'), 'offsetHeight', { value: 442 });
+      inst().setCursor(0);
+      press('PageDown');
+      expect(rowOf(inst().activeIndex())).toBe(2);
+    });
+
+    describe('the focus stays on the photo when the grid is drawn again', () => {
+      /** The photo whose card has the focus, which must be the marked one too. */
+      const focused = () => {
+        const index = document.activeElement?.closest<HTMLElement>('[data-pidx]')?.dataset['pidx'];
+        expect(inst().activeIndex()).toBe(index === undefined ? -1 : Number(index));
+        return index === undefined ? null : mockStore.photos()[Number(index)].path;
+      };
+      const draw = async () => {
+        fixture.detectChanges();
+        await Promise.resolve();
+        fixture.detectChanges();
+      };
+      const reload = async (next: Photo[], meanwhile: () => void = () => undefined) => {
+        mockStore.loading.set(true);
+        mockStore.photos.set([]);
+        fixture.detectChanges();
+        meanwhile();
+        mockStore.photos.set(next);
+        mockStore.loading.set(false);
+        await draw();
+      };
+      const renderOn = (index: number, mode: 'grid' | 'mosaic' = 'grid') => {
+        render(mode);
+        inst().setCursor(index - 1);
+        press('ArrowRight');
+        expect(focused()).toBe(`/p${index}.jpg`);
+      };
+      const without = (...hidden: number[]) => photos.filter((_, n) => !hidden.includes(n));
+      const inBurst = (id: number, ...members: number[]) => photos.map((photo, n) => members.includes(n) ? { ...photo, burst_group_id: id } : photo);
+
+      it('on the same photo when it is still in the results', async () => {
+        renderOn(5);
+        await reload(without(1, 2));
+        expect(focused()).toBe('/p5.jpg');
+      });
+
+      it.each([
+        { hidden: [5], nearest: 6 },
+        { hidden: [5, 6], nearest: 4 },
+        { hidden: Array.from({ length: 55 }, (_, n) => n + 5), nearest: 4 },
+      ])('on the nearest one left when it is hidden (photo $nearest)', async ({ hidden, nearest }) => {
+        renderOn(5);
+        await reload(without(...hidden));
+        expect(focused()).toBe(`/p${nearest}.jpg`);
+      });
+
+      it('on the frame that is left of its own burst', async () => {
+        render('grid');
+        mockStore.photos.set(inBurst(7, 3, 4, 5));
+        fixture.detectChanges();
+        inst().setCursor(4);
+        press('ArrowRight');
+        await reload(inBurst(7, 3).filter((_, n) => n !== 4 && n !== 5));
+        expect(focused()).toBe('/p3.jpg');
+      });
+
+      it('when another layout or width moves its card to another row', async () => {
+        renderOn(5);
+        inst().containerWidth.set(700);
+        await draw();
+        expect(focused()).toBe('/p5.jpg');
+        for (const mode of ['mosaic', 'list', 'grid'] as const) {
+          mockStore.galleryMode.set(mode);
+          await draw();
+          expect(focused()).toBe('/p5.jpg');
+        }
+      });
+
+      it('when the width changes again before the first change has the focus back', async () => {
+        renderOn(5, 'mosaic');
+        // The page draws itself, as in the app: the second width is known but not drawn when the card takes the focus.
+        fixture.autoDetectChanges();
+        document.addEventListener('focusin', () => inst().containerWidth.set(1200), { capture: true, once: true });
+        inst().containerWidth.set(700);
+        await new Promise(resolve => { setTimeout(resolve, 50); });
+        expect(inst().containerWidth()).toBe(1200);
+        expect(focused()).toBe('/p5.jpg');
+      });
+
+      it('when there are no rows until the width is known', async () => {
+        renderOn(5, 'mosaic');
+        inst().containerWidth.set(0);
+        await draw();
+        inst().containerWidth.set(700);
+        await draw();
+        expect(focused()).toBe('/p5.jpg');
+      });
+
+      it('but not when it was moved to something else meanwhile, or nothing is left', async () => {
+        renderOn(5);
+        const search = fixture.nativeElement.querySelector('input') as HTMLInputElement;
+        await reload(photos, () => search.focus());
+        expect(document.activeElement).toBe(search);
+        fixture.nativeElement.querySelector('[data-pidx="5"] [tabindex]').focus();
+        fixture.detectChanges();
+        await reload([]);
+        await reload(photos);
+        expect(focused()).toBeNull();
+      });
+
+      it('but not when the card was left with the mouse', async () => {
+        renderOn(5);
+        (document.activeElement as HTMLElement).blur();
+        fixture.detectChanges();
+        await reload(photos);
+        expect(focused()).toBeNull();
+      });
+
+      it('but not when the card was only scrolled away', async () => {
+        renderOn(5);
+        fixture.componentInstance['relScrollTop'].set(6000);
+        await draw();
+        expect(document.querySelector('[data-pidx="5"]')).toBeNull();
+        fixture.componentInstance['relScrollTop'].set(0);
+        await draw();
+        expect(document.activeElement).toBe(document.body);
+      });
+
+      it('but not when another list was pinned', async () => {
+        renderOn(5);
+        mockStore.pinnedPaths.set(['/p1.jpg']);
+        await reload([photos[1]]);
+        expect(focused()).toBeNull();
+      });
+    });
+
+    it('loads the next page at the end of what is loaded', () => {
+      render('list', false);
+      mockStore.hasMore.set(true);
+      mockStore.nextPage.mockClear();
+      inst().setCursor(58);
+      press('PageDown');
+      expect(inst().activeIndex()).toBe(59);
+      expect(mockStore.nextPage).toHaveBeenCalledOnce();
+    });
+
+    it('leaves Ctrl+PageDown to the browser', () => {
+      render('list');
+      inst().setCursor(0);
+      expect(press('PageDown', { ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(inst().activeIndex()).toBe(0);
+    });
+
+    it('Shift+arrows extend from the first photo, and take photos out again on the way back', () => {
+      render('list');
+      inst().setCursor(3);
+      press('ArrowDown', { shiftKey: true });
+      expect(names()).toEqual(['3', '4']);
+      press('ArrowDown', { shiftKey: true });
+      expect(names()).toEqual(['3', '4', '5']);
+      press('ArrowUp', { shiftKey: true });
+      expect(names()).toEqual(['3', '4']);
+      press('ArrowUp', { shiftKey: true });
+      press('ArrowUp', { shiftKey: true });
+      expect(names()).toEqual(['2', '3']);
+      expect(inst().activeIndex()).toBe(2);
+    });
+
+    it('Shift+ArrowDown takes the whole run between two rows', () => {
+      render('grid');
+      inst().setCursor(1);
+      press('ArrowDown', { shiftKey: true });
+      const columns = fixture.componentInstance.rowsModel()[0].photos.length;
+      expect(names()).toEqual(Array.from({ length: columns + 1 }, (_, n) => String(n + 1)));
+    });
+
+    it('an unshifted move ends the run: the next one adds to the selection', () => {
+      render('list');
+      inst().setCursor(1);
+      press('ArrowDown', { shiftKey: true });
+      press('ArrowDown');
+      press('ArrowDown');
+      press('ArrowDown');
+      expect(names()).toEqual(['1', '2']);
+      press('ArrowDown', { shiftKey: true });
+      expect(names()).toEqual(['1', '2', '5', '6']);
+      press('ArrowUp', { shiftKey: true });
+      expect(names()).toEqual(['1', '2', '5']);
+    });
+
+    it('Escape ends the run', () => {
+      render('list');
+      mockStore.clearSelection.mockImplementation(() => mockStore.selectedPaths.set(new Set()));
+      inst().setCursor(1);
+      press('ArrowDown', { shiftKey: true });
+      mockStore.selectionCount.set(2);
+      press('Escape');
+      expect(names()).toEqual([]);
+      press('ArrowDown', { shiftKey: true });
+      expect(names()).toEqual(['2', '3']);
+    });
+
+    it('a selection changed by something else starts a new run', () => {
+      render('list');
+      inst().setCursor(1);
+      press('ArrowDown', { shiftKey: true });
+      mockStore.selectedPaths.set(new Set(['/p9.jpg']));
+      press('ArrowDown', { shiftKey: true });
+      expect(names()).toEqual(['9', '2', '3']);
+    });
+
+    it('only moves while the whole view is selected', () => {
+      render('list');
+      mockStore.viewScopeSelected.set(true);
+      inst().setCursor(1);
+      press('ArrowDown', { shiftKey: true });
+      expect(mockStore.restoreSelection).not.toHaveBeenCalled();
+      expect(inst().activeIndex()).toBe(2);
+    });
+  });
+
   describe('the marker lands on the card that was clicked (rendered)', () => {
     const photos = Array.from({ length: 12 }, (_, n) => ({
       path: `/p${n}.jpg`, filename: `p${n}.jpg`, image_width: 4000, image_height: 3000,
@@ -4271,7 +4571,7 @@ describe('GalleryComponent', () => {
 
     it('refreshes the captured paths without restoring over a newer selection', async () => {
       select(['/a.jpg']);
-      const closed = new Subject<unknown>();
+      const closed = new ReplaySubject<unknown>(1);
       let didOpen!: () => void;
       const opened = new Promise<void>(resolve => { didOpen = resolve; });
       (TestBed.inject(MatDialog).open as Mock).mockImplementation(() => { didOpen(); return { afterClosed: () => closed }; });
@@ -4287,7 +4587,7 @@ describe('GalleryComponent', () => {
 
     it('refreshes accepted tags after photo navigation and outlet detachment park the gallery', async () => {
       select(['/a.jpg']);
-      const closed = new Subject<unknown>();
+      const closed = new ReplaySubject<unknown>(1);
       let didOpen!: () => void;
       const opened = new Promise<void>(resolve => { didOpen = resolve; });
       (TestBed.inject(MatDialog).open as Mock).mockImplementation(() => { didOpen(); return { afterClosed: () => closed }; });
@@ -4306,7 +4606,7 @@ describe('GalleryComponent', () => {
 
     it('does not refresh a different principal after an accepted write completes', async () => {
       select(['/a.jpg']);
-      const closed = new Subject<unknown>();
+      const closed = new ReplaySubject<unknown>(1);
       let didOpen!: () => void;
       const opened = new Promise<void>(resolve => { didOpen = resolve; });
       (TestBed.inject(MatDialog).open as Mock).mockImplementation(() => { didOpen(); return { afterClosed: () => closed }; });
@@ -5503,7 +5803,7 @@ describe('GalleryComponent', () => {
       });
 
       it.each(['selection', 'edition', 'navigation'] as const)('refuses changed %s after the confirmation opened', async change => {
-        const closed = new Subject<boolean>();
+        const closed = new ReplaySubject<boolean>(1);
         let didOpen!: () => void;
         const opened = new Promise<void>(resolve => { didOpen = resolve; });
         (dialog.open as Mock).mockImplementation(() => { didOpen(); return { afterClosed: () => closed }; });
@@ -7164,6 +7464,21 @@ describe('GalleryComponent', () => {
         expect(inst().activeIndex()).toBe(1 + fixture!.componentInstance.rowsModel()[0].photos.length);
       });
 
+      // Focus is still on the card for a moment after a dialog opens over it.
+      it.each(['Escape', 'ArrowDown'])('%s belongs to a dialog that has just opened', key => {
+        inst().activeIndex.set(1);
+        mockStore.selectedPaths.set(new Set([mockStore.photos()[1].path]));
+        const dialog = document.body.appendChild(document.createElement('mat-dialog-container'));
+        try {
+          pressOn(key);
+          expect(mockStore.clearSelection).not.toHaveBeenCalled();
+          expect(inst().activeIndex()).toBe(1);
+        } finally {
+          dialog.remove();
+          mockStore.selectedPaths.set(new Set());
+        }
+      });
+
       it('ArrowDown on the last row stays put', () => {
         inst().activeIndex.set(6);
         pressOn('ArrowDown');
@@ -8519,6 +8834,17 @@ describe('GalleryComponent', () => {
       expect(mockStore.selectAll).toHaveBeenCalledOnce();
     });
 
+    it.each([
+      { name: 'Ctrl+A', init: { key: 'a', ctrlKey: true }, times: 1 },
+      { name: 'Cmd+A', init: { key: 'a', metaKey: true }, times: 1 },
+      { name: 'Ctrl+A on a Cyrillic keyboard', init: { key: 'ф', code: 'KeyA', ctrlKey: true }, times: 1 },
+      { name: 'Ctrl+Q on AZERTY, where that key is A elsewhere', init: { key: 'q', code: 'KeyA', ctrlKey: true }, times: 0 },
+      { name: 'Ctrl+Shift+A, the browser\'s own', init: { key: 'A', ctrlKey: true, shiftKey: true }, times: 0 },
+    ])('$name selects everything $times times', ({ init, times }) => {
+      document.dispatchEvent(new KeyboardEvent('keydown', init));
+      expect(mockStore.selectAll).toHaveBeenCalledTimes(times);
+    });
+
     it('snapshots the opening scroll position when a parked gallery is destroyed', () => {
       const measure = vi.spyOn(content, 'measureScrollOffset').mockReturnValue(640);
       openPhoto(1);
@@ -8795,8 +9121,8 @@ describe('GalleryComponent', () => {
 
       it('focuses the search with a remapped key, and no longer with /', () => {
         stubWide(true);
-        TestBed.inject(KeyboardMappingService).setKey('focusSearch', 'g');
-        expect(key({ key: 'g' }).defaultPrevented).toBe(true);
+        TestBed.inject(KeyboardMappingService).setKey('focusSearch', 'q');
+        expect(key({ key: 'q' }).defaultPrevented).toBe(true);
         fixture.detectChanges(); TestBed.tick();
         expect(document.activeElement).toBe(search);
         search.blur();
@@ -8805,10 +9131,10 @@ describe('GalleryComponent', () => {
       });
 
       it('flips the layout with a remapped key, and no longer with V', () => {
-        TestBed.inject(KeyboardMappingService).setKey('swapLayout', 'l');
+        TestBed.inject(KeyboardMappingService).setKey('swapLayout', 'q');
         (gallery as unknown as { containerWidth: WritableSignal<number> }).containerWidth.set(800);
         mockStore.galleryMode.set('mosaic');
-        expect(key({ key: 'l' }).defaultPrevented).toBe(true);
+        expect(key({ key: 'q' }).defaultPrevented).toBe(true);
         expect(mockStore.setGalleryMode).toHaveBeenCalledWith('list');
         const mode = mockStore.setGalleryMode as unknown as ReturnType<typeof vi.fn>;
         mode.mockClear();
@@ -8919,6 +9245,217 @@ describe('GalleryComponent', () => {
         } finally {
           dialog.remove();
         }
+      });
+    });
+
+    describe('I, T, H and Shift+H', () => {
+      const inst = () => gallery as unknown as {
+        railWide: { setMatches(matches: boolean): void };
+        desktop: { setMatches(matches: boolean): void };
+        isTouchDevice: WritableSignal<boolean>;
+        railOpen(): boolean;
+        setCursor(index: number): void;
+      };
+      const mode = () => mockStore.filters().tooltip_mode;
+      const place = (tooltip_mode: string) => {
+        mockStore.filters.update((current: GalleryFilters) => ({ ...current, tooltip_mode }));
+        fixture.detectChanges();
+      };
+      const press = (init: KeyboardEventInit) => { const event = key(init); fixture.detectChanges(); TestBed.tick(); return event; };
+
+      beforeEach(() => {
+        mockStore.updateFilter.mockImplementation((name: string, value: unknown) => {
+          mockStore.filters.update((current: GalleryFilters) => ({ ...current, [name]: value }));
+          return Promise.resolve();
+        });
+        mockStore.setFilterDrawerOpen.mockImplementation((open: boolean) => mockStore.filterDrawerOpen.set(open));
+        inst().desktop.setMatches(true);
+        inst().railWide.setMatches(true);
+        inst().isTouchDevice.set(false);
+        place('panel');
+      });
+
+      it('I opens the details panel, and closes it again', () => {
+        expect(press({ key: 'i' }).defaultPrevented).toBe(true);
+        expect(gallery.detailsRailVisible()).toBe(true);
+        press({ key: 'i' });
+        expect(gallery.detailsRailVisible()).toBe(false);
+      });
+
+      it('I docks the details first when they open somewhere else', () => {
+        place('off');
+        press({ key: 'i' });
+        expect(mode()).toBe('panel');
+        expect(gallery.detailsRailVisible()).toBe(true);
+      });
+
+      it('I closes the filters, which share the drawer', () => {
+        mockStore.filterDrawerOpen.set(true);
+        press({ key: 'i' });
+        expect(mockStore.filterDrawerOpen()).toBe(false);
+        expect(gallery.detailsRailVisible()).toBe(true);
+      });
+
+      it('I keeps the photo and the selection, and the next photo does not open the panel again', () => {
+        mockStore.photos.set([makePhoto({ path: '/a.jpg' }), makePhoto({ path: '/b.jpg' })]);
+        mockStore.selectedPaths.set(new Set(['/a.jpg']));
+        fixture.detectChanges();
+        inst().setCursor(0);
+        expect(gallery.detailsRailVisible()).toBe(true);
+        press({ key: 'i' });
+        expect(gallery.detailsRailVisible()).toBe(false);
+        expect(gallery['hasActivePhoto']()).toBe(true);
+        expect(mockStore.toggleSelection).not.toHaveBeenCalled();
+        inst().setCursor(1);
+        expect(gallery.detailsRailVisible()).toBe(false);
+        press({ key: 'i' });
+        expect(gallery.detailsRailVisible()).toBe(true);
+      });
+
+      it('I does nothing where the panel does not fit', () => {
+        inst().railWide.setMatches(false);
+        place('hover');
+        expect(press({ key: 'i' }).defaultPrevented).toBe(false);
+        expect(mode()).toBe('hover');
+      });
+
+      it('T walks the places, and says which one it chose', () => {
+        const snack = vi.spyOn(gallery['snackBar'], 'open').mockReturnValue({} as never);
+        place('hover');
+        const seen = ['t', 't', 't', 't'].map(letter => { press({ key: letter }); return mode(); });
+        expect(seen).toEqual(['click', 'panel', 'off', 'hover']);
+        expect(snack.mock.calls[0][0]).toBe(`${I18N.gallery.tooltip_mode.details}: ${I18N.gallery.tooltip_mode.click}`);
+      });
+
+      it('T changes the place without a message while an Undo is on screen', () => {
+        const snack = vi.spyOn(gallery['snackBar'], 'open').mockReturnValue({} as never);
+        vi.spyOn(TestBed.inject(UndoService), 'isShowing').mockReturnValue(true);
+        place('hover');
+        press({ key: 't' });
+        expect(mode()).toBe('click');
+        expect(snack).not.toHaveBeenCalled();
+      });
+
+      it('T never reaches the panel at 1100 px', () => {
+        inst().railWide.setMatches(false);
+        place('hover');
+        const seen = ['t', 't', 't'].map(letter => { press({ key: letter }); return mode(); });
+        expect(seen).toEqual(['click', 'off', 'hover']);
+      });
+
+      it('H switches between one frame per burst and all of them', () => {
+        const before = mockStore.filters().hide_bursts;
+        expect(press({ key: 'h' }).defaultPrevented).toBe(true);
+        expect(mockStore.updateFilter).toHaveBeenLastCalledWith('hide_bursts', !before);
+        press({ key: 'h' });
+        expect(mockStore.updateFilter).toHaveBeenLastCalledWith('hide_bursts', before);
+        expect(mockStore.showAllHidden).not.toHaveBeenCalled();
+      });
+
+      it('Shift+H shows every hidden photo, then hides them again', () => {
+        mockStore.hiddenSummary.set({ total: 3 });
+        mockStore.filters.update((current: GalleryFilters) => ({ ...current, hide_bursts: true }));
+        expect(press({ key: 'H', shiftKey: true }).defaultPrevented).toBe(true);
+        expect(mockStore.showAllHidden).toHaveBeenCalledOnce();
+        expect(mockStore.updateFilter).not.toHaveBeenCalledWith('hide_bursts', expect.anything());
+        const flags = { hide_blinks: false, hide_bursts: false, hide_duplicates: false, hide_brackets: false, hide_panoramas: false };
+        mockStore.hiddenFiltersStash.set({ ...flags, hide_bursts: true });
+        mockStore.filters.update((current: GalleryFilters) => ({ ...current, ...flags }));
+        press({ key: 'H', shiftKey: true });
+        expect(mockStore.restoreHidden).toHaveBeenCalledOnce();
+      });
+
+      it('Shift+H does nothing when no photo is hidden', () => {
+        expect(press({ key: 'H', shiftKey: true }).defaultPrevented).toBe(false);
+        expect(mockStore.showAllHidden).not.toHaveBeenCalled();
+      });
+
+      it('leaves the filters of a pinned list alone', () => {
+        mockStore.pinnedPaths.set(['/a.jpg']);
+        mockStore.hiddenSummary.set({ total: 3 });
+        mockStore.updateFilter.mockClear();
+        for (const init of [{ key: 'h' }, { key: 'H', shiftKey: true }, { key: 'b' }]) press(init);
+        expect(mockStore.updateFilter).not.toHaveBeenCalled();
+        expect(mockStore.showAllHidden).not.toHaveBeenCalled();
+        expect(mockStore.setFilterDrawerOpen).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('A, L and what the command palette lists', () => {
+      const inst = () => gallery as unknown as { setCursor(index: number): void };
+      const commands = () => TestBed.inject(PageCommandsService).commands();
+      const labels = () => commands().map(command => command.labelKey);
+      let pick: Mock;
+      let tags: Mock;
+
+      beforeEach(() => {
+        mockAuth['isEdition'] = vi.fn(() => true);
+        mockStore.config.set({ features: { show_albums: true, show_rating_controls: true } });
+        mockStore.photos.set([makePhoto({ path: '/a.jpg' }), makePhoto({ path: '/b.jpg' })]);
+        pick = vi.spyOn(gallery.selectionActions, 'pickAlbumAndAdd').mockResolvedValue(undefined);
+        tags = vi.spyOn(gallery.selectionActions, 'openManualTagsDialog').mockResolvedValue(undefined);
+      });
+
+      it('act on the focused photo when nothing is selected', () => {
+        expect(key({ key: 'a' }).defaultPrevented).toBe(false);
+        inst().setCursor(1);
+        expect(key({ key: 'a' }).defaultPrevented).toBe(true);
+        key({ key: 'l' });
+        expect(pick).toHaveBeenCalledExactlyOnceWith(['/b.jpg']);
+        expect(tags).toHaveBeenCalledExactlyOnceWith(['/b.jpg']);
+      });
+
+      it('act on the selection when there is one, wherever the focused photo is', () => {
+        inst().setCursor(1);
+        mockStore.selectedPaths.set(new Set(['/a.jpg']));
+        mockStore.selectionCount.set(1);
+        key({ key: 'a' });
+        key({ key: 'l' });
+        expect(pick).toHaveBeenCalledExactlyOnceWith(undefined);
+        expect(tags).toHaveBeenCalledExactlyOnceWith(undefined);
+      });
+
+      it('need edition, and A the albums', () => {
+        inst().setCursor(1);
+        mockStore.config.set({ features: { show_albums: false } });
+        key({ key: 'a' });
+        mockAuth['isEdition'] = vi.fn(() => false);
+        key({ key: 'l' });
+        expect(pick).not.toHaveBeenCalled();
+        expect(tags).not.toHaveBeenCalled();
+      });
+
+      it('lists what can run now, with its key', () => {
+        expect(labels()).toContain(I18N.shortcuts.toggle_layout);
+        expect(labels()).not.toContain(I18N.shortcuts.favorite);
+        inst().setCursor(1);
+        expect(commands().find(command => command.labelKey === I18N.shortcuts.favorite)?.keys).toEqual(['F']);
+        commands().find(command => command.labelKey === I18N.shortcuts.favorite)!.run();
+        expect(mockStore.toggleFavorite).toHaveBeenCalledExactlyOnceWith('/b.jpg');
+        expect(labels()).not.toContain(I18N.cull.action);
+        mockStore.selectionCount.set(1);
+        expect(labels()).toContain(I18N.cull.action);
+      });
+
+      it('lists no write action in read-only mode', () => {
+        mockAuth['isEdition'] = vi.fn(() => false);
+        inst().setCursor(1);
+        mockStore.selectionCount.set(2);
+        const read = [
+          I18N.shortcuts.focus_search, I18N.shortcuts.toggle_filters, I18N.shortcuts.toggle_layout, I18N.shortcuts.tooltip_place,
+          I18N.shortcuts.hide_bursts, I18N.shortcuts.select_all, I18N.shortcuts.clear_selection, I18N.shortcuts.open_detail,
+          I18N.gallery.selection.compare, I18N.gallery.selection.invert, I18N.gallery.selection.download, I18N.gallery.selection.copy_filenames,
+        ] as string[];
+        expect(labels().filter(label => !read.includes(label))).toEqual([]);
+      });
+
+      it('hands the palette over while another page is open, and takes it back', () => {
+        outletMock.detachEvents.next(gallery);
+        expect(commands()).toEqual([]);
+        outletMock.attachEvents.next(gallery);
+        expect(commands()).not.toEqual([]);
+        fixture.destroy();
+        expect(commands()).toEqual([]);
       });
     });
   });

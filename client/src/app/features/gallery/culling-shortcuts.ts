@@ -3,7 +3,7 @@ import { REDO_SHORTCUT_ROW, UNDO_SHORTCUT_ROW } from '../../core/services/shortc
 /** Keyboard reference data for the culling page and the help dialog.
  *  Extracted from BurstCullingComponent so the help dialog can render the
  *  tables without importing the (lazy, heavy) culling component. */
-export interface CullingShortcutRow { keys: string[]; labelKey: string; }
+export interface CullingShortcutRow { keys: readonly string[]; labelKey: string; }
 
 export const DARKROOM_SHORTCUTS: CullingShortcutRow[] = [
   { keys: ['←', '→'], labelKey: 'culling.shortcuts.navigate' },

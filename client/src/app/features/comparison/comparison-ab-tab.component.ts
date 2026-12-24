@@ -16,6 +16,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { FixedPipe } from '../../shared/pipes/fixed.pipe';
 import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
+import { isPageShortcutBlocked } from '../../shared/utils/keyboard';
 import { UserActivityJournal } from '../../core/agent/user-activity-journal.service';
 import { COMPARE_TAB_INDEX, CompareFiltersService } from './compare-filters.service';
 import { WeightLabelKeyPipe } from './comparison.pipes';
@@ -453,10 +454,7 @@ export class ComparisonAbTabComponent {
     // window-level keydown keeps arriving while the user is on another tab:
     // without the tab gate, Arrow/T/S would record wins for photos nobody sees.
     if (this.compareFilters.activeTab() !== COMPARE_TAB_INDEX.ab) return;
-    const target = event.target as HTMLElement;
-    const tag = target?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (target?.closest('mat-select, .cdk-overlay-container, [role="combobox"], [role="listbox"], [role="option"]')) return;
+    if (event.defaultPrevented || isPageShortcutBlocked(event)) return;
     if (!this.pairA() || !this.pairB() || this.pairSubmitting() || this.pairLoading()) return;
     switch (event.key) {
       case 'ArrowLeft': void this.submitComparison('a'); event.preventDefault(); break;
