@@ -26,7 +26,9 @@ from api.db_helpers import get_visibility_clause, normalized_face_box
 from api.path_validation import resolve_photo_disk_path
 from api.read_pool import get_read_db
 from db.thumbnails import get_thumbnail as stored_thumbnail, thumbnail_sql
-from utils.image_loading import RAW_EXTENSIONS, HEIF_EXTENSIONS, TIFF_EXTENSIONS, JPEG_EXTENSIONS, KNOWN_JXL_EXTENSIONS
+from utils.image_loading import (
+    HEIF_EXTENSIONS, JPEG_EXTENSIONS, KNOWN_JXL_EXTENSIONS, RAW_EXTENSIONS, TIFF_EXTENSIONS, viewer_raw_slots,
+)
 from utils.image_transforms import padded_face_bbox, rgb_profile
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,13 @@ _render_slots = threading.BoundedSemaphore(_RENDER_SLOTS)
 # Keep one slot available to JPEGs while slower formats decode.
 _nonjpeg_render_slots = threading.BoundedSemaphore(_RENDER_SLOTS - 1)
 _RENDER_WAIT_SECONDS = 5
+# Full-size conversions hold every pixel of the photo and can take many seconds, so they have
+# slots of their own: these for HEIF and TIFF, _get_raw_image_slots for RAW.
+_full_image_slots = threading.BoundedSemaphore(4)
+_raw_image_slots: Optional[threading.BoundedSemaphore] = None
+_raw_image_slots_lock = threading.Lock()
+# More than all 40 threads of the server need with 15 s for a photo, so the wait ends only when something is stuck.
+_FULL_IMAGE_WAIT_SECONDS = 600
 
 # Native browser images need stable types even without an OS MIME registry.
 _BROWSER_IMAGE_MEDIA_TYPES = {
@@ -122,7 +131,28 @@ def _convert_raw_cached(file_path: str, mtime: float, quality: int = 96,
         stored = stored_preview_jpeg(file_path, sequence_kind)
         if stored is not None:
             return stored
-    return convert_raw_to_jpeg(file_path, quality, sequence_kind)
+    with _full_image_budget(_get_raw_image_slots()):
+        return convert_raw_to_jpeg(file_path, quality, sequence_kind)
+
+
+def _get_raw_image_slots() -> threading.BoundedSemaphore:
+    """As many slots as the viewer may decode RAW files at once: a RAW to decode could not use more."""
+    global _raw_image_slots
+    with _raw_image_slots_lock:
+        if _raw_image_slots is None:
+            _raw_image_slots = viewer_raw_slots()
+        return _raw_image_slots
+
+
+@contextmanager
+def _full_image_budget(slots: threading.BoundedSemaphore):
+    """One of ``slots`` for one full-size conversion."""
+    if not slots.acquire(timeout=_FULL_IMAGE_WAIT_SECONDS):
+        raise RuntimeError("every full-size conversion slot is busy")
+    try:
+        yield
+    finally:
+        slots.release()
 
 
 @contextmanager
@@ -155,8 +185,9 @@ def _encode_nonraw_jpeg(file_path: str, quality: int) -> bytes:
 
 @lru_cache(maxsize=_FULL_IMAGE_CACHE_SIZE)
 def _convert_nonraw_cached(file_path: str, mtime: float, quality: int = 96, revision: Optional[str] = None) -> bytes:
-    """Full-size HEIF/TIFF conversions; unlike JPEG XL they wait for no render slot."""
-    return _encode_nonraw_jpeg(file_path, quality)
+    """Full-size HEIF/TIFF conversions."""
+    with _full_image_budget(_full_image_slots):
+        return _encode_nonraw_jpeg(file_path, quality)
 
 
 @lru_cache(maxsize=_FULL_IMAGE_CACHE_SIZE)
@@ -291,20 +322,13 @@ def _coalesced_render(key: tuple[str, float, Optional[str], Optional[str]]) -> O
     return _coalesced_image(key, render)
 
 
-def _coalesced_jpegxl_conversion(file_path: str, mtime: float, quality: int, revision: Optional[str] = None) -> bytes:
-    # Tag full-size keys so they can never join a 1920 px render of this file.
-    result = _coalesced_image(
-        ('jxl-full', file_path, mtime, quality, revision),
-        lambda: _convert_jpegxl_cached(file_path, mtime, quality, revision),
-    )
-    assert result is not None
-    return result
+def _coalesced_full_conversion(convert: Callable[..., bytes], *key, bounded: bool = False) -> bytes:
+    """``convert(*key)`` once for the requests that ask for the same picture together.
 
-
-def _coalesced_raw_conversion(*key) -> bytes:
-    """`_convert_raw_cached` once for the requests that ask for the same picture together."""
-    # A full-size conversion can take any time: a follower waits for it rather than failing.
-    result = _coalesced_image(('raw-full', *key), lambda: _convert_raw_cached(*key), bounded=False)
+    Unless ``bounded``, the others wait for it however long it takes, rather than failing.
+    """
+    # With ``convert`` in the key, a request can never join a 1920 px render of the file.
+    result = _coalesced_image((convert, *key), lambda: convert(*key), bounded)
     assert result is not None
     return result
 
@@ -567,8 +591,9 @@ def image(
 
 def _raw_response(request: Request, real_raw: str, row, camera_bytes: bool) -> Response:
     """The camera's JPEG of a RAW, or a conversion (cached to avoid repeated conversion)."""
-    jpeg_bytes = _coalesced_raw_conversion(real_raw, os.path.getmtime(real_raw), _get_image_jpeg_quality(),
-                                           row['sequence_kind'], row['preview_revision'], camera_bytes)
+    jpeg_bytes = _coalesced_full_conversion(
+        _convert_raw_cached, real_raw, os.path.getmtime(real_raw), _get_image_jpeg_quality(),
+        row['sequence_kind'], row['preview_revision'], camera_bytes)
     return _cached_image_response(jpeg_bytes, request)
 
 
@@ -614,7 +639,8 @@ def _image_response(request: Request, path: str, fallback: str, row, *, camera_b
         try:
             mtime = os.path.getmtime(real_disk)
             quality = _get_image_jpeg_quality()
-            jpeg_bytes = _convert_nonraw_cached(real_disk, mtime, quality, row['preview_revision'])
+            jpeg_bytes = _coalesced_full_conversion(
+                _convert_nonraw_cached, real_disk, mtime, quality, row['preview_revision'])
             return _cached_image_response(jpeg_bytes, request)
         except Exception:
             logger.exception("Failed to convert HEIF file: %s", real_disk)
@@ -639,8 +665,9 @@ def _image_response(request: Request, path: str, fallback: str, row, *, camera_b
         try:
             mtime = os.path.getmtime(real_disk)
             quality = _get_image_jpeg_quality()
-            jpeg_bytes = (_coalesced_jpegxl_conversion(real_disk, mtime, quality, row['preview_revision'])
-                          if is_jxl else _convert_nonraw_cached(real_disk, mtime, quality, row['preview_revision']))
+            key = (real_disk, mtime, quality, row['preview_revision'])
+            jpeg_bytes = _coalesced_full_conversion(
+                _convert_jpegxl_cached if is_jxl else _convert_nonraw_cached, *key, bounded=is_jxl)
             return _cached_image_response(jpeg_bytes, request, vary_accept=is_jxl)
         except Exception:
             logger.exception("Failed to convert TIFF/JPEG XL file: %s", real_disk)

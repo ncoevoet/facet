@@ -15,11 +15,11 @@ import { SortOptionIconPipe } from '../../shared/pipes/sort-option-icon.pipe';
 import { SortGroupIconPipe, SortGroupKeyPipe } from '../../shared/pipes/sort-group-key.pipe';
 import { useDesktopSignal, useHoverCapableSignal, DETAILS_RAIL_MIN_WIDTH_PX } from '../../shared/utils/media-query';
 import { GalleryFilters, GalleryStore } from './gallery.store';
-import { TILE_FITS, GalleryMode, PanelActivation, TooltipMode, inAlbum } from './gallery-filters.util';
-import { isTooltipPlaceAvailable, TOOLTIP_PLACE_LABELS } from './tooltip-place.util';
+import { TILE_FITS, GalleryMode, PanelActivation, inAlbum } from './gallery-filters.util';
+import { isTooltipPlaceAvailable, TOOLTIP_CYCLE, TOOLTIP_PLACE_ICONS, TOOLTIP_PLACE_LABELS, tooltipRoom } from './tooltip-place.util';
 import { closeOverlayDirectives } from '../../shared/utils/overlays';
 import type { PanelSide } from '../../shared/utils/panel-width';
-import type { GalleryPanel } from './panel-layout.util';
+import { GalleryPanel, panelsSideBySide } from './panel-layout.util';
 import { sortLabelKey, sortOptionLabelKey } from '../../shared/utils/sort-label';
 import { AuthService } from '../../core/services/auth.service';
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
@@ -40,13 +40,13 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
     @if (!portDisplay()) { <ng-container [ngTemplateOutlet]="layoutControls" [ngTemplateOutletContext]="{ $implicit: secondaryLayouts }" /> }
     @if (portDisplay()) {
       <ng-container [ngTemplateOutlet]="choiceRow" [ngTemplateOutletContext]="{ id: 'tooltip-mode', icon: tooltipIcon(), label: I18N.gallery.tooltip_mode.label, value: tooltipModeLabel(), menu: tooltipModeMenu, tip: I18N.gallery.display_tips.tooltip_mode, shortcut: 'tooltipPlace' }" />
-      @if (canDockDetails() && canHoverAtAll()) {
+      @if (sideBySide()) {
         @for (panel of sidePanels(); track panel.id) {
           <ng-container [ngTemplateOutlet]="choiceRow" [ngTemplateOutletContext]="{ id: panel.id + '-side', icon: panel.icon, label: panel.label, value: panelSideLabels[store.panelSides()[panel.id]], menu: panelSideMenu, tip: I18N.gallery.panel_side.tip }" />
           <mat-menu #panelSideMenu="matMenu">
             @for (side of panelSideOptions; track side) {
               <button mat-menu-item role="menuitemradio" [attr.aria-checked]="store.panelSides()[panel.id] === side" (click)="setPanelSide(panel.id, side)">
-                <mat-icon>{{ store.panelSides()[panel.id] === side ? 'check' : side === 'left' ? 'align_horizontal_left' : 'align_horizontal_right' }}</mat-icon>
+                <mat-icon>{{ store.panelSides()[panel.id] === side ? 'check' : panelSideIcons[side] }}</mat-icon>
                 {{ panelSideLabels[side] | translate }}
               </button>
             }
@@ -257,22 +257,16 @@ export class GalleryViewControlsComponent {
   protected readonly canDockDetails = this.railCapable.isDesktop;
   protected readonly canUseHoverTooltips = this.tooltipCapable.isDesktop;
   protected readonly canHoverAtAll = this.hoverCapable.isHoverCapable;
+  protected readonly sideBySide = computed(() => panelsSideBySide(this.canDockDetails(), this.canHoverAtAll()));
   protected readonly tooltipModes = computed(() => {
-    const room = { hover: this.canUseHoverTooltips() && this.canHoverAtAll(), panel: this.canDockDetails() };
-    const modes: { id: TooltipMode; icon: string }[] = [
-      { id: 'hover', icon: 'chat_bubble_outline' },
-      { id: 'click', icon: 'touch_app' },
-      { id: 'panel', icon: 'view_sidebar' },
-      { id: 'off', icon: 'visibility_off' },
-    ];
+    const room = tooltipRoom({ desktop: this.canUseHoverTooltips(), wide: this.canDockDetails(), canHover: this.canHoverAtAll() });
     // The panel goes where it cannot dock; Hover stays, greyed out unless it is the current choice.
-    return modes
-      .map(mode => ({ ...mode, label: TOOLTIP_PLACE_LABELS[mode.id], available: isTooltipPlaceAvailable(mode.id, room) }))
+    return TOOLTIP_CYCLE
+      .map(id => ({ id, icon: TOOLTIP_PLACE_ICONS[id], label: TOOLTIP_PLACE_LABELS[id], available: isTooltipPlaceAvailable(id, room) }))
       .filter(mode => mode.id !== 'panel' || mode.available)
       .map(mode => ({ ...mode, disabled: !mode.available && this.store.filters().tooltip_mode !== mode.id }));
   });
-  private readonly tooltipModeIcons: Record<TooltipMode, string> = { hover: 'chat_bubble_outline', click: 'touch_app', panel: 'view_sidebar', off: 'visibility_off' };
-  protected readonly tooltipIcon = computed(() => this.tooltipModeIcons[this.store.filters().tooltip_mode] ?? 'chat_bubble_outline');
+  protected readonly tooltipIcon = computed(() => TOOLTIP_PLACE_ICONS[this.store.filters().tooltip_mode] ?? TOOLTIP_PLACE_ICONS.hover);
   protected readonly tooltipModeLabel = computed(() => TOOLTIP_PLACE_LABELS[this.store.filters().tooltip_mode] ?? I18N.gallery.tooltip_mode.off);
   protected readonly tileFitLabel = computed(() => this.store.filters().tile_fit === 'natural' ? I18N.gallery.tile_fit.natural : I18N.gallery.tile_fit.square);
   protected readonly panelActivationModes: { id: PanelActivation; label: string; icon: string }[] = [
@@ -291,6 +285,7 @@ export class GalleryViewControlsComponent {
     this.bothSidePanels.filter(({ id }) => id === 'filters' || this.store.filters().tooltip_mode === 'panel'));
   protected readonly panelSideOptions: PanelSide[] = ['left', 'right'];
   protected readonly panelSideLabels: Record<PanelSide, string> = { left: I18N.gallery.panel_side.left, right: I18N.gallery.panel_side.right };
+  protected readonly panelSideIcons: Record<PanelSide, string> = { left: 'align_horizontal_left', right: 'align_horizontal_right' };
   protected setPanelSide(panel: GalleryPanel, side: PanelSide): void {
     if (this.canAct()) this.store.setPanelSide(panel, side);
   }

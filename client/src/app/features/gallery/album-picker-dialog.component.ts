@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -26,7 +26,7 @@ export type AlbumPickerResult = number | 'create';
         <p role="alert" class="m-0 mb-2 text-sm text-[var(--mat-sys-error)]">{{ I18N.albums.list_load_error | translate }}</p>
       }
       <app-search-list [items]="albums()" [label]="I18N.albums.search | translate"
-        [emptyLabel]="(failed() ? '' : loading() ? I18N.ui.labels.loading : albums().length ? I18N.albums.no_matches : I18N.albums.empty) | translate"
+        [emptyLabel]="emptyKey() | translate"
         (picked)="dialogRef.close($event.id)" />
     </mat-dialog-content>
     <mat-dialog-actions align="end">
@@ -41,6 +41,12 @@ export class AlbumPickerDialogComponent {
   protected readonly albums = signal<AlbumLine[]>([]);
   protected readonly loading = signal(true);
   protected readonly failed = signal(false);
+  /** Why the list is empty; the error has a line of its own. */
+  protected readonly emptyKey = computed(() => {
+    if (this.failed()) return '';
+    if (this.loading()) return this.I18N.ui.labels.loading;
+    return this.albums().length ? this.I18N.albums.no_search_matches : this.I18N.albums.empty;
+  });
 
   constructor() {
     const auth = inject(AuthService);

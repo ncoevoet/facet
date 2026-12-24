@@ -3,17 +3,22 @@ Duplicate photo detection using perceptual hash (pHash) comparison.
 
 Compares all photos globally via Hamming distance on stored pHash values,
 groups transitively matching photos using Union-Find, and marks the
-highest-scoring photo in each group as the lead.
+highest-scoring full-size photo in each group as the lead.
 """
 
 import logging
 import sqlite3
 import numpy as np
 
-from db.connection import apply_pragmas
+from db.connection import accounts_in_use, apply_pragmas, get_connection, select_in_chunks
+from utils.selection import LEAD_SCORE_COLUMNS_SQL, decisions_sql, pick_duplicate_lead
 from utils.union_find import UnionFind as _UnionFind
 
 logger = logging.getLogger("facet.duplicate")
+
+# Copies of a photo (saved again, resized, converted) are 0 to 2 bits from it and up to 4 from each
+# other. Most neighbouring frames of a series differ by more; no cosine limit separates the two.
+DEFAULT_PREFILTER_HAMMING = 6
 
 
 def _hex_to_uint64(hex_str):
@@ -33,11 +38,7 @@ _HAS_BITWISE_COUNT = hasattr(np, "bitwise_count")
 # the sort happens in Python. If a column is added here it MUST also be added to
 # ``idx_post_scan`` (db/schema.py), or this read silently goes back to the 16 GB table.
 _DUP_ROWS_SQL = (
-    "SELECT path, phash, aggregate, face_count, eyes_open_score, expression_score, "
-    "tech_sharpness, duplicate_group_id, is_duplicate_lead, "
-    "(SELECT ls.learned_score FROM learned_scores ls "
-    " WHERE ls.photo_path = photos.path AND ls.user_id IS NULL "
-    " AND ls.category IS NULL) AS learned_score "
+    f"SELECT path, phash, is_burst_lead, burst_group_id, {LEAD_SCORE_COLUMNS_SQL} "
     "FROM photos WHERE phash IS NOT NULL"
 )
 
@@ -112,8 +113,8 @@ def _two_stage_union(hashes, matrix, has_emb, max_distance, prefilter_hamming, c
     """Group photos with a two-stage near-dup gate, returning a UnionFind.
 
     Stage 1 (recall): pHash Hamming candidates. When BOTH photos in a pair have
-    an embedding, the looser ``prefilter_hamming`` gate is used; otherwise the
-    strict ``max_distance`` pHash-only gate is used (backward-compatible).
+    an embedding, the ``prefilter_hamming`` gate is used (never stricter than
+    ``max_distance``); otherwise the ``max_distance`` pHash-only gate is used.
     Stage 2 (precision): an embedding-available candidate is only merged when the
     SigLIP/CLIP cosine similarity is >= ``cosine_threshold``.
 
@@ -132,7 +133,7 @@ def _two_stage_union(hashes, matrix, has_emb, max_distance, prefilter_hamming, c
 
         if matrix is not None and has_emb[i]:
             both_emb = has_emb[start_j:]
-            # Per-pair Hamming gate: loose where both have embeddings, strict otherwise.
+            # Per-pair Hamming gate: the prefilter where both have embeddings, strict otherwise.
             gate = np.where(both_emb, prefilter_hamming, max_distance)
             cand = np.where(distances <= gate)[0]
             for mi in cand:
@@ -155,17 +156,19 @@ def detect_duplicates(db_path, config_path=None):
 
     Loads all photos with a pHash (and embedding where present), groups
     transitively matching photos with Union-Find, and writes
-    duplicate_group_id / is_duplicate_lead to the database.
+    duplicate_group_id / is_duplicate_lead to the database. A duplicate lead also
+    takes the lead of its burst from a copy it hides.
 
-    Stage 1 finds loose pHash candidates; stage 2 confirms them with a tight
-    SigLIP/CLIP cosine gate. Photos missing an embedding fall back to the strict
-    pHash-only criterion, so behavior is unchanged when embeddings are absent.
+    Stage 1 takes the pHash candidates; stage 2 rejects those whose SigLIP/CLIP
+    embeddings disagree. Stage 1 is looser than the strict pHash-only criterion, which
+    photos without an embedding get, only when ``prefilter_hamming`` allows more bits than it.
 
     Args:
         db_path: Path to the SQLite database
         config_path: Path to scoring_config.json (optional)
     """
     from config import ScoringConfig
+    from db.file_state import gone_paths, hand_over_burst_leads, reassign_gone_leads
 
     config = ScoringConfig(config_path, validate=False)
     settings = config.get_duplicate_detection_settings()
@@ -174,8 +177,8 @@ def detect_duplicates(db_path, config_path=None):
     # pHash is 64-bit, so max Hamming distance is 64.
     # similarity_threshold_percent=90 means <=6 bits different (floor(64 * 0.10)).
     max_distance = int(64 * (1 - similarity_pct / 100))
-    # Stage-1 loose gate (>= strict, so two-stage is never stricter than pHash-only).
-    prefilter_hamming = max(int(settings.get('prefilter_hamming', 12)), max_distance)
+    # Stage-1 gate (>= strict, so two-stage is never stricter than pHash-only).
+    prefilter_hamming = max(int(settings.get('prefilter_hamming', DEFAULT_PREFILTER_HAMMING)), max_distance)
     cosine_threshold = float(settings.get('embedding_cosine_threshold', 0.90))
     logger.info(
         "Duplicate detection: strict pHash <= %d (%.0f%%); two-stage prefilter Hamming <= %d "
@@ -208,6 +211,7 @@ def detect_duplicates(db_path, config_path=None):
     # Per-row dicts for composite lead selection (aggregate + eyes/expression/sharpness).
     lead_data = [
         {
+            'path': r['path'],
             'aggregate': r['aggregate'] or 0.0,
             'face_count': r['face_count'],
             'eyes_open_score': r['eyes_open_score'],
@@ -240,6 +244,8 @@ def detect_duplicates(db_path, config_path=None):
     # other row ``(NULL, 0)`` (where HEAD's blanket reset left it). The write below touches
     # only the rows whose stored pair differs.
     wanted = {}
+    # The leads of groups in which a hidden copy leads a burst.
+    burst_claims = []
 
     if not dup_groups:
         logger.info("No duplicates found.")
@@ -248,16 +254,30 @@ def detect_duplicates(db_path, config_path=None):
         logger.info("Found %d duplicate groups (%d photos total)",
                     len(dup_groups), sum(len(m) for m in dup_groups.values()))
 
-        from utils.selection import composite_lead_score
+        # Read here for the group members only: ``idx_post_scan`` holds neither the sizes nor the decisions.
+        with get_connection(db_path, row_factory=False) as conn:
+            gone = gone_paths(conn)
+            for path, width, height, kept, rejected in select_in_chunks(
+                    conn, f"SELECT path, image_width, image_height, {decisions_sql(accounts_in_use())} FROM photos "
+                          "WHERE path IN ({placeholders})",
+                    [paths[idx] for members in dup_groups.values() for idx in members]):
+                lead_data[index_of[path]].update(image_width=width, image_height=height, kept=kept,
+                                                 rejected=rejected)
 
         group_id = 1
         for _root, members in sorted(dup_groups.items()):
-            # Composite best-of: aggregate dominates, eyes-open / expression /
-            # sharpness break near-ties toward the better keeper frame.
-            best_idx = max(members, key=lambda idx: composite_lead_score(lead_data[idx]))
+            # Composite best-of among the full-size copies: aggregate dominates, eyes-open /
+            # expression / sharpness break near-ties toward the better keeper frame. A copy kept in
+            # Culling goes first and a rejected one last. A photo whose file is gone leads only a
+            # group with no file left.
+            on_disk = [idx for idx in members if paths[idx] not in gone]
+            lead = pick_duplicate_lead([lead_data[idx] for idx in on_disk or members])['path']
 
             for idx in members:
-                wanted[paths[idx]] = (group_id, 1 if idx == best_idx else 0)
+                wanted[paths[idx]] = (group_id, 1 if paths[idx] == lead else 0)
+            if any(rows[idx]['is_burst_lead'] and rows[idx]['burst_group_id'] is not None
+                   for idx in members if paths[idx] != lead):
+                burst_claims.append(lead)
             group_id += 1
 
     # Stored state of EVERY row: the pHash rows from the first read, the rest from a read of
@@ -271,13 +291,16 @@ def detect_duplicates(db_path, config_path=None):
         if current != (group, lead):
             changed.append((group, lead, path))
     logger.info("Duplicate state: %d rows changed", len(changed))
-    if changed:
+    if changed or burst_claims:
         with sqlite3.connect(db_path) as conn:
             apply_pragmas(conn)
+            # Locked before the reads of the hand-over: a rating saved between them and the
+            # write would end this pass with "database is locked".
+            conn.execute('BEGIN IMMEDIATE')
             conn.executemany(_DUP_WRITE_SQL, changed)
+            hand_over_burst_leads(conn, burst_claims)
             conn.commit()
 
-    from db.file_state import reassign_gone_leads
     reassign_gone_leads(db_path)
 
     if not dup_groups:
@@ -294,7 +317,7 @@ def evaluate_dedup_thresholds(labelled_pairs, thresholds):
 
     Args:
         labelled_pairs: list of ``(cosine, is_duplicate_bool)`` over candidate
-            pairs (e.g. pHash-loose candidates with a ground-truth dup label).
+            pairs (e.g. pHash candidates with a ground-truth dup label).
         thresholds: iterable of cosine cut-offs to evaluate. A pair is predicted
             duplicate iff ``cosine >= threshold``.
 
@@ -326,7 +349,7 @@ def evaluate_dedup_thresholds(labelled_pairs, thresholds):
 
 
 def _candidate_cosines(db_path, prefilter_hamming, config_path=None):
-    """Decode pHash-loose candidate pairs and return ``(cosine, hamming)`` tuples.
+    """Decode the pHash candidate pairs and return ``(cosine, hamming)`` tuples.
 
     Used by the threshold report to characterize the separation between true
     near-dups (high cosine) and incidental pHash collisions (low cosine), and to
@@ -360,14 +383,14 @@ def report_dedup_thresholds(db_path, config_path=None, labels_path=None):
     With a labels JSON (``[{"a": path, "b": path, "dup": true|false}, ...]``),
     prints a precision/recall table for the stage-2 cosine gate. Without labels
     (the common case here — the DB has no dup ground truth), prints the cosine
-    distribution of pHash-loose candidate pairs so an operator can pick a gate by
+    distribution of the pHash candidate pairs so an operator can pick a gate by
     eye and confirm true near-dups separate from incidental pHash collisions.
     """
     from config import ScoringConfig
     settings = ScoringConfig(config_path, validate=False).get_duplicate_detection_settings()
     similarity_pct = settings.get('similarity_threshold_percent', 90)
     max_distance = int(64 * (1 - similarity_pct / 100))
-    prefilter_hamming = max(int(settings.get('prefilter_hamming', 12)), max_distance)
+    prefilter_hamming = max(int(settings.get('prefilter_hamming', DEFAULT_PREFILTER_HAMMING)), max_distance)
     sweep = [0.80, 0.84, 0.88, 0.90, 0.92, 0.94, 0.96, 0.98]
 
     if labels_path:
@@ -401,12 +424,12 @@ def report_dedup_thresholds(db_path, config_path=None, labels_path=None):
 
     pairs = _candidate_cosines(db_path, prefilter_hamming, config_path)
     if not pairs:
-        logger.info("No pHash-loose candidate pairs with embeddings found — nothing to report.")
+        logger.info("No pHash candidate pairs with embeddings found — nothing to report.")
         return
     cos_threshold = settings.get('embedding_cosine_threshold', 0.90)
     arr = np.array([c for c, _ in pairs])
     strict = np.array([c for c, h in pairs if h <= max_distance])
-    logger.info("pHash-loose candidate cosines (n=%d, Hamming<=%d):", len(arr), prefilter_hamming)
+    logger.info("pHash candidate cosines (n=%d, Hamming<=%d):", len(arr), prefilter_hamming)
     for p in (5, 10, 25, 50, 75, 90, 95):
         logger.info("  p%-2d: %.3f", p, float(np.percentile(arr, p)))
     logger.info("Stage-2 gate cosine>=%.2f keeps %.1f%% of candidates.",

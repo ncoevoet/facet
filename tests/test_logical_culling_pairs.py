@@ -37,7 +37,7 @@ def test_aliases_record_one_pair_using_the_chosen_primaries(library):
     conn, paths, _, nudges = library
     count = db_helpers.record_culling_decision(conn, paths[:2], paths[2:4], set())
     assert count == 1
-    db_helpers.commit_culling_decision(conn, None, count)
+    db_helpers.commit_culling_decision(conn, None, count, paths[:4])
     row = conn.execute('SELECT photo_a_path,photo_b_path,winner,category,source FROM comparisons').fetchone()
     a, b = sorted((paths[1], paths[2]))
     assert tuple(row) == (a, b, 'a' if a == paths[1] else 'b', 'category-1', 'culling')

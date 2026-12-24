@@ -111,7 +111,7 @@ Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pi
 
 For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA; a user's own install, no Docker image contains them)
 
-For vector search (optional): `sqlite-vec>=0.1.6` (enables KNN search in SQLite, replaces in-memory NumPy cache)
+For vector search (optional): `sqlite-vec>=0.1.7` (enables KNN search in SQLite, replaces in-memory NumPy cache)
 
 For the extended IQA tier (optional, `scoring_config.json` `iqa_extended`): `qrealign` loads natively via `transformers` in both modes (no `pyiqa` needed) and defaults to `"auto"`: off for `legacy`/CPU, and on the `8gb`/`12gb`/`16gb`/`24gb` profiles on only where the score is needed (commercial licensing mode, or a category with `qrealign_percent` above 0); `config.scoring_config.resolve_qrealign` is the one statement of that rule. `aesthetic-predictor-v2-5` (for `aesthetic_v25`, **deprecated**: AGPL-3.0-licensed, unmaintained upstream since 2024-12-18, prefer `qrealign`) is the tier's only remaining optional package, installed via `pip install -e .[iqa-extended]`. DeQA-Score loads via `transformers`.
 
@@ -439,6 +439,11 @@ only what reading those two will NOT tell you.
   uncorrected photo's file date may be one it had before: **any writer that stores a file's date in
   `date_taken` must pass it through `dates_after_reset` first**, and any reader showing the camera
   time goes through `capture_records` / `row_capture_times`, never `date_manually_set` alone.
+  An export never writes an original's EXIF `DateTimeOriginal`. It changes or removes
+  `photoshop:DateCreated` only while it equals `facet:DateCreatedWritten`, and keeps an
+  `exif:DateTimeOriginal` it replaces in `facet:DateTimeOriginalReplaced` until the reset; a value
+  ExifTool could not write back exactly (`_EXACT_DATE`) refuses the export. An uncorrected photo's export
+  touches these fields only when `photo_date_corrections` has the correction in the file.
   `photos.date_added` is kept across rescans too, though nobody sets it by hand: the scanner
   stamps it on insert and both upserts only ever fill it (`DATE_ADDED_KEEP_SET`).
   `photos.qrealign_score` is kept by `_photos_upsert` alone, and only when Q-ReAlign was not planned for the
@@ -547,13 +552,14 @@ only what reading those two will NOT tell you.
   gallery selection, which under the default `hide_brackets` / `hide_panoramas` (both `true`)
   contains only a bracket's base exposure or a panorama's marked middle frame — so by default,
   acting on a set touches that ONE file. `include_companions` only ever reaches the SAME frame's
-  same-stem RAW/`.xmp`; the separate `include_sequence_siblings` opt-in is what reaches the rest
+  same-stem RAW and sidecars (`.xmp` / `.acr` / `.dtdata`); the separate `include_sequence_siblings` opt-in is what reaches the rest
   of the set (every other row sharing `(sequence_kind, sequence_group_id)`), and moving/trashing
   a set's lead re-picks a surviving sibling as the new `is_sequence_lead` so the set stays visible
   under the default hide toggles. Its DB writes are the `photo_file_state` rows of the photos it
   moved or trashed, the eviction of the derived `stats_cache` rows, and the lead hand-over of
   `reassign_removed_leads` (`db/file_state.py`): that `is_sequence_lead` re-pick, a gone burst or
-  duplicate lead's `is_burst_lead` / `is_duplicate_lead`, and, for a gone bracket base, the
+  duplicate lead's `is_burst_lead` / `is_duplicate_lead` (a new duplicate lead also takes the
+  `is_burst_lead` of a copy it now hides in its burst), and, for a gone bracket base, the
   surviving frame nearest it relabelled `sequence_ev_offset = 0`. The
   `/culling` darkroom is set-aware unconditionally: `KEEP_WHOLE_SET_KINDS` (`bracket` / `panorama` /
   `hdr_panorama`) starts every frame of a set kept and records no comparison pairs on confirm, and
@@ -566,7 +572,21 @@ only what reading those two will NOT tell you.
   the SERVER config (`api.config`), not `--config`. Its `--cull-min-score` is CLI-only and skips set
   frames, burst members (similar / scene members only when grouped, best effort; scene only under
   `--cull-group-by scene`), earlier-culled and favourited / star-rated / kept photos; `--copy-keepers` copies every
-  non-rejected in-scope frame with its same-stem RAW / `.xmp` companions, never a rejected one's.
+  non-rejected in-scope frame with its same-stem RAW / sidecar companions, never a rejected one's.
+- **The lead of a burst or duplicate group follows what was decided about its photos.**
+  `utils/selection.py` prefers kept photos, then unrejected ones, then the score; every pass and join picks
+  through it. `decisions_sql(accounts)` says whose decisions count: with user accounts a photo that one of them
+  kept, and no rejection; without them only the marks of the photo's own row. The names come from
+  `accounts_in_use()` in a pass and `get_account_names()` in the viewer, so the marks that removed accounts left
+  behind count nowhere. A new writer of culling decisions ends with
+  `follow_decisions` (`api/db_helpers.py`), once for the whole action, as the confirms, the sweep and undo do:
+  the gallery hides rejected photos and all but the leads, so a rejected lead hides its group.
+- **ExifTool options can run commands, so a photo must never supply one.** A file name reaches ExifTool only
+  through `run_exiftool_process`, `run_exiftool_once` (`utils/exiftool_process.py`) or, where
+  `fits_argument_line` allows it, the running reader of `ExifToolBatch`. On Windows it must never be on a
+  command line, not even after `--`: full-width quotes and spaces become real ones there. Text read from a
+  file (a tag or group name) becomes an option only after a check for plain ASCII, and never says which photo
+  a result belongs to.
 - **Every model the viewer runs on MPS takes `api.model_cache.accelerator_lock(device)`** around
   both its load and its inference. PyTorch's MPS backend is not thread-safe and all models share the
   one device, so two unlocked ones running together (two searches, a search and a saliency overlay)

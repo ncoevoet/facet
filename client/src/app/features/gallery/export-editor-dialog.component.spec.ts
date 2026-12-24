@@ -48,6 +48,16 @@ describe('ExportEditorDialogComponent', () => {
     component = TestBed.runInInjectionContext(() => new ExportEditorDialogComponent());
   }
 
+  it('says how many files were already up to date', async () => {
+    build();
+    applyExport.mockReturnValue(of({ id: 'job', state: 'completed', started_at: 1, total: 5, processed: 5, written: 2, unchanged: 3, skipped: 0, errors: 0 }));
+    const translate = vi.spyOn(TestBed.inject(I18nService), 't');
+    await component.previewExport();
+    await component.confirmPreview();
+    expect(translate).toHaveBeenCalledWith('export.jobs.counts', { written: 2, unchanged: 3, skipped: 0, errors: 0 });
+    expect(snackBarOpen).toHaveBeenCalledWith('export.jobs.counts', '', { duration: 2500 });
+  });
+
   it('clears errorDetail and closes on success', async () => {
     build();
     component.mode.set('copy');
@@ -150,6 +160,28 @@ describe('ExportEditorDialogComponent', () => {
     expect(component.errorDetail()).toBe(
       'target_dir is not an allowed export location. Configure viewer.export.allowed_target_dirs',
     );
+  });
+
+  it('translates a refused capture date and names it with its photo', async () => {
+    build();
+    const translate = vi.spyOn(TestBed.inject(I18nService), 't');
+    previewExport.mockReturnValueOnce(throwError(() => ({
+      error: { detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950', source_name: 'scan.jpg' },
+    })));
+    await component.previewExport();
+    expect(component.errorDetail()).toBe('export.jobs.errors.unrestorable_date');
+    expect(translate).toHaveBeenCalledWith('export.jobs.errors.unrestorable_date', { value: 'circa 1950', name: 'scan.jpg' });
+  });
+
+  it('translates a refusal for metadata that needs repair and names the photo', async () => {
+    build();
+    const translate = vi.spyOn(TestBed.inject(I18nService), 't');
+    previewExport.mockReturnValueOnce(throwError(() => ({
+      error: { detail: 'English server message', code: 'metadata_repair', source_name: 'scan.jpg' },
+    })));
+    await component.previewExport();
+    expect(component.errorDetail()).toBe('export.jobs.errors.metadata_repair_photo');
+    expect(translate).toHaveBeenCalledWith('export.jobs.errors.metadata_repair_photo', { name: 'scan.jpg' });
   });
 
   it('falls back to null errorDetail when the error has no detail', async () => {

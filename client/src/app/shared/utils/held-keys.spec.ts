@@ -57,6 +57,16 @@ describe('openHoldingKeys', () => {
     expect(seen).toEqual(['m:', '=m', 'x:m', '=mx', 'Backspace:mx', '=m', 'A:m', '=mA', 'p:mA', '=mAp', 'Enter:mAp', 'Escape:mAp']);
   });
 
+  it('does not write a key that a handler of the field took for itself', async () => {
+    pending = openHoldingKeys(() => Promise.resolve(ref));
+    type('a', 'b');
+    await pending;
+    const field = dialog().querySelector('input')!;
+    field.addEventListener('keydown', event => { if (event.key === 'a') event.preventDefault(); });
+    field.focus();
+    expect(field.value).toBe('b');
+  });
+
   it('is over once the field has the focus: the next keys are ordinary ones', async () => {
     pending = openHoldingKeys(() => Promise.resolve(ref));
     await pending;
@@ -126,6 +136,37 @@ describe('openHoldingKeys', () => {
     field.addEventListener('keydown', event => seen(event.keyCode));
     field.focus();
     expect(seen).toHaveBeenCalledWith(27);
+  });
+
+  describe('a field that has no caret to read', () => {
+    // jsdom has no editing commands. A browser answers them on the focused field, and refuses one that takes no text.
+    const edit = vi.fn<(command: string, ui?: boolean, text?: string) => boolean>();
+    beforeEach(() => { edit.mockReset(); Object.assign(document, { execCommand: edit }); });
+    afterEach(() => { Reflect.deleteProperty(document, 'execCommand'); });
+
+    it.each(['checkbox', 'radio', 'range', 'number', 'email'])('loses no key typed after a letter (%s)', async kind => {
+      pending = openHoldingKeys(() => Promise.resolve(ref));
+      type('x', 'Backspace', 'Escape');
+      await pending;
+      const field = dialog(`<input type="${kind}">`).querySelector('input')!;
+      const seen: string[] = [];
+      const input = vi.fn();
+      field.addEventListener('keydown', event => seen.push(event.key));
+      field.addEventListener('input', input);
+      field.focus();
+      expect(seen).toEqual(['x', 'Backspace', 'Escape']);
+      // Whether anything was typed is for the browser to say.
+      expect(input).not.toHaveBeenCalled();
+      expect(field.checked).toBe(false);
+    });
+
+    it('types in a number field the way the browser does', async () => {
+      pending = openHoldingKeys(() => Promise.resolve(ref));
+      type('1', '.', 'Backspace', 'Enter', '5');
+      await pending;
+      dialog('<input type="number">').querySelector('input')!.focus();
+      expect(edit.mock.calls).toEqual([['insertText', false, '1'], ['insertText', false, '.'], ['delete'], ['insertText', false, '5']]);
+    });
   });
 
   it('gives nothing more once one of the keys has closed the dialog', async () => {

@@ -366,7 +366,7 @@ def test_embedded_marker_and_unicode_case_normalization_preserve_foreign_collisi
     result = run_exiftool_process(['exiftool', '-overwrite_original', '-XMP-dc:Subject=CAFÉ', '-XMP-dc:Subject=STRASSE', str(image)], timeout=30)
     assert result.returncode == 0, result.stderr
     write_metadata(str(image), XmpRating(), embed_original=True, reconcile_keywords=True)
-    flat, _, _ = xe._read_existing_metadata(str(image), xe._resolve_exiftool(), timeout=30, strict=True)
+    flat, _ = xe._read_existing_metadata(str(image), xe._resolve_exiftool(), timeout=30, strict=True)
     assert flat == ['CAFÉ']
     state, _ = xe._read_keyword_states(str(image), xe._resolve_exiftool(), timeout=30)
     assert state['deleted'] == ['Straße']
@@ -410,7 +410,7 @@ def test_exiftool_numeric_keyword_json_is_stringified(monkeypatch, value, expect
                         subprocess.CompletedProcess(args, 0, stdout=exact_keyword_xml(field, expected)
                                                     if _reads_keywords(args, field) == 'xml'
                                                     else json.dumps([{field: value}])))
-    flat, hierarchical, _ = xe._read_existing_metadata('existing.xmp', 'exiftool', timeout=1, strict=True)
+    flat, hierarchical = xe._read_existing_metadata('existing.xmp', 'exiftool', timeout=1, strict=True)
     assert (hierarchical if field == 'HierarchicalSubject' else flat) == expected
 
 
@@ -422,7 +422,7 @@ def test_raw_json_keyword_tokens_preserve_exact_lexical_names(monkeypatch):
                             stdout=exact_keyword_xml('Subject', ['true', 'false', 'null', '1.50', '1e3', '2024'])
                             if _reads_keywords(args, 'Subject') == 'xml'
                             else '[{"Subject":[true,false,"null",1.50,1e3,2024]}]'))
-    flat, _, _ = xe._read_existing_metadata('existing.xmp', 'exiftool', timeout=1, strict=True)
+    flat, _ = xe._read_existing_metadata('existing.xmp', 'exiftool', timeout=1, strict=True)
     assert flat == ['true', 'false', 'null', '1.50', '1e3', '2024']
 
 
@@ -452,9 +452,9 @@ def test_real_numeric_keywords_survive_cli_writer_paths(tmp_path, embed, reconci
     try:
         conn.execute('INSERT INTO photos(path,tags) VALUES (?,?)', (str(image), 'facet-tag'))
         conn.commit()
-        for _ in range(2):
-            assert export_sidecars(conn, embed_original=embed, reconcile_keywords=reconcile)['written'] == 1
-            flat, hierarchy, _ = xe._read_existing_metadata(str(target), xe._resolve_exiftool(), timeout=30, strict=True)
+        for outcome in ('written', 'unchanged'):
+            assert export_sidecars(conn, embed_original=embed, reconcile_keywords=reconcile)[outcome] == 1
+            flat, hierarchy = xe._read_existing_metadata(str(target), xe._resolve_exiftool(), timeout=30, strict=True)
             assert flat == [*names, 'facet-tag']
             assert hierarchy == ['tRuE']
             raw = subprocess.check_output(['exiftool', '-b', '-XMP', str(target)])

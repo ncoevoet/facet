@@ -280,6 +280,16 @@ def load_resolved(path=None, named=None):
     return defaults
 
 
+def account_names(config):
+    """The names of the user accounts of ``config``. ``shared_directories`` stands beside them under ``users``."""
+    return [name for name in config.get('users') or {} if name != 'shared_directories']
+
+
+def has_accounts(config):
+    """Whether ``config`` has user accounts."""
+    return bool(account_names(config))
+
+
 def _replacement_mode(path, new_file_mode):
     """Permission bits an atomic replacement of ``path`` must end up with.
 

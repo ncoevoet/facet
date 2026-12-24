@@ -9,7 +9,8 @@ per-command contract: exit status, stdout, stderr and timeout.
 ``exiftool.exiftool_batch.ExifToolBatch`` is the scanner's own persistent
 reader and is deliberately separate: it reads JSON from the bare ``exiftool``
 on PATH, discards stderr and reports no exit status, which a metadata writer
-cannot do without.
+cannot do without. ``run_exiftool_once`` launches one ExifTool per call for the
+reads that go to neither process.
 """
 import atexit
 import os
@@ -34,6 +35,18 @@ _FRAMING_OPTIONS = re.compile(r'-(execute\d*|stay_open|@)', re.IGNORECASE)
 # killed Python never leaves it polling stdin forever (ExifTool ignores EOF).
 _PDEATHSIG = (['setpriv', '--pdeathsig', 'KILL', '--']
               if sys.platform.startswith('linux') and shutil.which('setpriv') else [])
+
+
+def fits_argument_line(path):
+    """Whether ``path`` stays one file argument in ExifTool's one-argument-per-line input.
+
+    A line break inside a file name starts a new argument, which can be an option that
+    runs a command. A leading dash (U+2212 counts as one) is an option, a leading ``#`` a
+    comment, and leading white space is dropped. A surrogate stands for a byte that is not
+    UTF-8, which the text pipe would turn into ``?``, the name of another photo.
+    """
+    return (bool(path) and not re.search('[\r\n\ud800-\udfff]', path)
+            and path[0] not in '-\u2212#' and not path[0].isspace())
 
 
 def _argfile_lines(arguments, directory):
@@ -316,6 +329,26 @@ def _shutdown():
 
 
 atexit.register(_shutdown)
+
+
+def run_exiftool_once(executable, options, paths, *, timeout):
+    """Launch ExifTool for one read of ``paths``; returns a ``CompletedProcess`` with bytes.
+
+    A photo's name never becomes an option. Linux and macOS pass each one as one argument
+    after ``--``. On Windows Perl gets the command line in the ANSI code page: a full-width
+    quote or space in a name becomes a real one, and a letter the code page lacks becomes
+    the wildcard ``?``. Names go through stdin as UTF-8 there, and one that does not fit on
+    a line is left out like a missing file. ``options`` stay on the command line, so they
+    must be plain ASCII.
+    """
+    command = [executable, *options]
+    if os.name != 'nt':
+        return subprocess.run([*command, '--', *paths], capture_output=True, timeout=timeout)
+    command += ['-charset', 'filename=UTF8', '-@', '-']
+    names = [name for name in map(os.path.abspath, paths) if fits_argument_line(name)]
+    if not names:
+        return subprocess.CompletedProcess(command, 1, b'', b'')
+    return subprocess.run(command, input='\n'.join(names).encode('utf-8'), capture_output=True, timeout=timeout)
 
 
 def run_exiftool_process(args, *, timeout):

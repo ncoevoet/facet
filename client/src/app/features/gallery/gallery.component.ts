@@ -3,7 +3,7 @@ import { ControlPopoverComponent } from '../../shared/components/control-popover
 import { PanelResizeHandleComponent } from '../../shared/components/panel-resize-handle/panel-resize-handle.component';
 import { closeDetailsOnEscape, closeOverlayDirectives } from '../../shared/utils/overlays';
 import { PanelSide, PanelWidth } from '../../shared/utils/panel-width';
-import { GalleryPanel, PANEL_DEFAULT_WIDTH_PX, PANEL_MIN_WIDTH_PX, panelLimits } from './panel-layout.util';
+import { GalleryPanel, PANEL_DEFAULT_WIDTH_PX, PANEL_MIN_WIDTH_PX, panelLimits, panelsSideBySide } from './panel-layout.util';
 import { GallerySelectionActions, refreshBlockedReason } from './gallery-selection-actions';
 import { selectionCommands } from './gallery-selection-commands';
 import { GalleryVisitPositions, GalleryHistoryPosition } from './gallery-visit-positions.service';
@@ -59,7 +59,7 @@ import { ComparisonSessionService } from './comparison-session.service';
 import { GalleryStore, HiddenFilterFlags, REVIEW_RESUME_NAVIGATION } from './gallery.store';
 import { NoticeDismissals, NoticeKind, readNoticeDismissals, saveNoticeDismissals, withDismissal } from './notice-dismiss.util';
 import { Photo } from '../../shared/models/photo.model';
-import { chordLetter, isCommandChord, isImeOrRepeat, isPageShortcutBlocked, isShortcutContextBlocked } from '../../shared/utils/keyboard';
+import { chordLetter, isCommandChord, isCtrlOrCmd, isImeOrRepeat, isPageShortcutBlocked, isShortcutContextBlocked } from '../../shared/utils/keyboard';
 import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
 import {
   PageAction, PageActions, PageCommand, pageCommands, PageCommandsService, runPageAction,
@@ -97,7 +97,7 @@ import {
 import { FirstScanHintComponent } from './first-scan-hint.component';
 import { noticeLiftPx } from './selection-bar-layout.util';
 import { GalleryFilters, applyQueryParams, applySavedAlbumFilters, loadDisplayOptionsFromStorage, nextGalleryMode, inAlbum, resolveAlbumId } from './gallery-filters.util';
-import { nextTooltipPlace, TOOLTIP_PLACE_LABELS } from './tooltip-place.util';
+import { nextTooltipPlace, TOOLTIP_PLACE_LABELS, tooltipRoom } from './tooltip-place.util';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
@@ -792,7 +792,7 @@ interface EdgeAnchor {
                   {{ I18N.gallery.hidden_banner.message | translate:{ n: store.hiddenSummary().total } }}
                   @if (hiddenReasons()) { ({{ hiddenReasons() }}) }
                 </span>
-                <button mat-button class="!min-w-0" (click)="setScopeKind() ? showWholeSet() : store.showAllHidden()">
+                <button mat-button class="!min-w-0" (click)="showHiddenPhotos()">
                   {{ I18N.gallery.hidden_banner.show_all | translate }}
                 </button>
                 <ng-container *ngTemplateOutlet="noticeClose; context: { $implicit: 'hidden' }" />
@@ -1111,7 +1111,7 @@ interface EdgeAnchor {
          rail renders its own, so the floating one stays away while the rail is up;
          wherever the rail cannot dock (narrow or touch viewports) the panel place
          falls back to this bubble, and hover mode still hides on pure touch. -->
-    @if (!tooltipDisabled() && !panelMode() && (tooltipMode() === 'panel' || tooltipMode() === 'click' || (isDesktop() && !isTouchDevice()))) {
+    @if (!tooltipDisabled() && !panelMode() && (tooltipMode() === 'panel' || tooltipMode() === 'click' || tooltipRoom().hover)) {
       <app-photo-tooltip
         [photo]="tooltipPhoto()"
         [x]="tooltipX()"
@@ -1364,10 +1364,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
   );
 
   /** True when the device has no hover capability (touch device) */
-  protected readonly isTouchDevice = signal(false);
+  protected readonly isTouchDevice = computed(() => !this.hoverCapable.isHoverCapable());
   /** Touch-first device: the right-click menu stays off so the native
-   *  long-press behaviour is kept. Read once, unlike the looser `(hover: none)`
-   *  behind `isTouchDevice`, which only steers the tooltip. */
+   *  long-press behaviour is kept. Read once, unlike the looser
+   *  `isTouchDevice`, which steers the tooltip and the thumbnail size. */
   protected readonly touchOnly = signal(false);
   protected readonly selectionAffordance = signal(false);
   protected readonly mobileSearchOpen = signal(false);
@@ -1422,7 +1422,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   /** The filters and the photo details are two panels beside the photos, each with its own side and width,
    *  instead of taking turns in the end drawer. */
-  protected readonly sideBySide = computed(() => this.railWide.isDesktop() && this.hoverCapable.isHoverCapable());
+  protected readonly sideBySide = computed(() => panelsSideBySide(this.railWide.isDesktop(), this.hoverCapable.isHoverCapable()));
+
+  /** Where the photo details can show now. */
+  protected readonly tooltipRoom = computed(() =>
+    tooltipRoom({ desktop: this.isDesktop(), wide: this.railWide.isDesktop(), canHover: this.hoverCapable.isHoverCapable() }));
 
   /** Whether the viewport is lg+ (1024px): the notice stack floats as cards above it and is one bar below it,
    *  and the criteria row only sticks under the header from there up. */
@@ -1612,9 +1616,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   private cycleTooltipPlace(): void {
-    const place = nextTooltipPlace(this.tooltipMode(), {
-      hover: this.isDesktop() && !this.isTouchDevice(), panel: this.railWide.isDesktop(),
-    });
+    const place = nextTooltipPlace(this.tooltipMode(), this.tooltipRoom());
     if (this.focusInDetails()) {
       const index = this.railPhotoIndex();
       // Leaving the panel drops the held photo: focus its card once that has run.
@@ -2234,7 +2236,6 @@ export class GalleryComponent implements OnInit, OnDestroy {
       if (before) untracked(() => this.keepAnchorDuring(moving, detailsOpened ? this.panelPhoto()?.path : undefined));
     });
     afterNextRender(() => {
-      this.isTouchDevice.set(window.matchMedia('(hover: none)').matches);
       this.touchOnly.set(window.matchMedia('(hover: none) and (pointer: coarse)').matches);
       this.desktop.setup();
       this.lgDesktop.setup();
@@ -3526,7 +3527,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   private toggleHiddenPhotos(): void {
     if (this.canRestoreHidden()) this.store.restoreHidden();
-    else if (this.setScopeKind()) this.showWholeSet();
+    else this.showHiddenPhotos();
+  }
+
+  protected showHiddenPhotos(): void {
+    if (this.setScopeKind()) this.showWholeSet();
     else this.store.showAllHidden();
   }
 
@@ -3534,8 +3539,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *  does the slideshow: it is an inline overlay, not a MatDialog, so the dialog query cannot see it. */
   protected onGalleryShortcut(event: KeyboardEvent): void {
     if (this.parked || this.store.slideshowActive() || event.defaultPrevented) return;
-    // Either Cmd or Ctrl (macOS takes both for select-all), never both at once.
-    if (event.ctrlKey !== event.metaKey && !event.altKey && !isShortcutContextBlocked(event)) {
+    if (isCtrlOrCmd(event) && !isShortcutContextBlocked(event)) {
       const letter = chordLetter(event);
       if (letter === 'a' && !event.shiftKey && this.store.photos().length) {
         event.preventDefault(); this.selectAll(); return;
@@ -4026,13 +4030,17 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *  reject key (or 0) rejects, the mapped favourite and keep keys. */
   private handleRatingKey(event: KeyboardEvent, photos: Photo[], index: number): void {
     if (isPageShortcutBlocked(event) || isImeOrRepeat(event) || !photos[index] || !this.canDecide()) return;
-    const decision = event.key >= '1' && event.key <= '5' ? Number(event.key)
-      : this.keymap.matches(event, 'keep') ? 'keep'
-      : event.key === '0' || this.keymap.matches(event, 'reject') ? 'reject'
-      : this.keymap.matches(event, 'favourite') ? 'favourite' : null;
+    const decision = this.decisionFor(event);
     if (decision === null) return;
     event.preventDefault();
     this.decideOnCard(decision, photos, index);
+  }
+
+  private decisionFor(event: KeyboardEvent): number | 'keep' | 'reject' | 'favourite' | null {
+    if (event.key >= '1' && event.key <= '5') return Number(event.key);
+    if (this.keymap.matches(event, 'keep')) return 'keep';
+    if (event.key === '0' || this.keymap.matches(event, 'reject')) return 'reject';
+    return this.keymap.matches(event, 'favourite') ? 'favourite' : null;
   }
 
   /** Edition-only and gated on the rating-controls feature flag, mirroring the card's own template guards. */

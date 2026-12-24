@@ -7,6 +7,7 @@ A pair that is a strong pHash candidate but has low embedding cosine must NOT
 be merged; a DB with no embeddings must reproduce the original pHash-only groups.
 """
 
+import json
 import sqlite3
 import tracemalloc
 from contextlib import closing
@@ -140,6 +141,56 @@ def test_the_embeddings_are_never_in_memory_twice(tmp_path):
         tracemalloc.stop()
     one_copy = photos * dim * 4
     assert one_copy < peak < 1.5 * one_copy
+
+
+@pytest.mark.parametrize('settings, bits, grouped', [
+    ({}, 4, True),
+    ({}, 6, True),
+    ({}, 7, False),
+    ({'prefilter_hamming': 12}, 8, True),
+])
+def test_photos_that_look_alike_are_copies_only_when_their_hashes_nearly_match(tmp_path, settings, bits, grouped):
+    """The next frame of a series has almost the same embedding; its hash tells it from a copy."""
+    config_path = tmp_path / 'scoring_config.json'
+    config_path.write_text(json.dumps({'duplicate_detection': settings}), encoding='utf-8')
+    db_path = str(tmp_path / 'library.db')
+    init_database(db_path)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executemany('INSERT INTO photos (path, filename, phash, clip_embedding) VALUES (?, ?, ?, ?)', [
+            (f'/l/{name}.jpg', f'{name}.jpg', f'{phash:016x}', embedding_to_bytes(_norm([1, 0, 0, 0])))
+            for name, phash in (('a', 0), ('b', 2 ** bits - 1))])
+        conn.commit()
+        detect_duplicates(db_path, str(config_path))
+        groups = {group for (group,) in conn.execute('SELECT duplicate_group_id FROM photos')}
+    assert groups == ({1} if grouped else {None})
+
+
+@pytest.mark.parametrize('sizes, lead', [
+    ([(6000, 4000), (3000, 2000)], 0),
+    ([(6000, 4000), (2000, 3000)], 0),
+    ([(6000, 4000), (5640, 3760)], 0),       # 88 % of the pixels
+    ([(6000, 4000), (5700, 3800)], 1),       # 90 %, as a RAW and its JPEG: the score decides
+    ([(6000, 4000), (641, 427)], 0),
+    ([(6000, 4000), (640, 427)], 1),         # the size of the thumbnail: unknown
+    ([(480, 640), (320, 480)], 1),
+    ([(4000, 6000), (6000, 4000)], 1),       # a copy stored turned is as large as its original
+    ([(6000, 4000), (None, None)], 1),       # an unknown size counts as full size
+    ([(6000, 4000), (0, 0)], 1),
+    ([(None, None), (None, None)], 1),
+    ([(6000, 4000), (6000, 4000), (1500, 1000)], 1),
+])
+def test_the_best_scored_full_size_copy_leads_its_group(tmp_path, sizes, lead):
+    """Every member scores higher than the one before it."""
+    db_path = str(tmp_path / 'library.db')
+    init_database(db_path)
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executemany(
+            'INSERT INTO photos (path, filename, phash, aggregate, image_width, image_height) VALUES (?, ?, ?, ?, ?, ?)',
+            [(f'/l/{n}.jpg', f'{n}.jpg', f'{0:016x}', 6 + n, *size) for n, size in enumerate(sizes)])
+        conn.commit()
+        detect_duplicates(db_path, defaults_path())
+        leads = [path for (path,) in conn.execute('SELECT path FROM photos WHERE is_duplicate_lead = 1')]
+    assert leads == [f'/l/{lead}.jpg']
 
 
 def test_evaluate_dedup_thresholds_precision_recall():

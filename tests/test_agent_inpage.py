@@ -345,6 +345,48 @@ class TestAuthSurface:
         assert env.call(env.token(headers, "readonly"), "status")["ok"] and len(touched) == 1
 
 
+CHECK_FILTERS = "/api/mcp/check_filters"
+
+
+class TestFilterCheck:
+    """The page runs ``ui_set_gallery_filters`` itself, so it asks for the server's checks first."""
+
+    @pytest.mark.parametrize("arguments", [
+        {"patch": {"person": "Ann"}}, {"patch": {"type": "holiday"}}, {"patch": {"category": 2024}},
+        {"patch": {"date_from": "June"}}, {"patch": {"date_from": "2026-06-02", "date_to": "2026-06-01"}},
+        {"patch": {}, "bogus": 1}])
+    def test_a_bad_value_is_refused_in_the_words_of_mcp(self, agent_app, arguments):
+        env = agent_app("legacy")
+        headers = env.login()
+        resp = env.client.post(CHECK_FILTERS, json=arguments, headers=headers)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["error"] == "invalid_input"
+        over_mcp = env.call(env.token(headers, "readonly"), "ui_set_gallery_filters", arguments)
+        assert [i["field"] for i in resp.json()["issues"]] == [i["field"] for i in over_mcp["issues"]]
+        assert [i["message"] for i in resp.json()["issues"]] == [i["message"] for i in over_mcp["issues"]]
+
+    def test_good_values_come_back_as_a_tab_receives_them(self, agent_app):
+        env = agent_app("legacy", inpage_tools=False)
+        patch = {"category": "LANDSCAPE", "person": 7, "date_from": "2026-06-01", "camera": None}
+        resp = env.client.post(CHECK_FILTERS, json={"patch": patch}, headers=env.login())
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {"ok": True, "data": {"patch": {**patch, "category": "landscape"}, "replace": False}}
+
+    def test_the_same_doors_as_the_other_in_page_routes(self, agent_app):
+        env = agent_app("legacy")
+        body = {"patch": {}}
+        assert env.client.post(CHECK_FILTERS, json=body).status_code == 401
+        headers = env.login()
+        foreign = {**headers, "Origin": "http://evil.example"}
+        assert env.client.post(CHECK_FILTERS, json=body, headers=foreign).status_code == 403
+        agent = {"Authorization": "Bearer " + env.token(headers, "readonly")}
+        assert env.client.post(CHECK_FILTERS, json=body, headers=agent).status_code == 403
+
+    def test_404_when_mcp_disabled(self, agent_app):
+        env = agent_app("legacy", mcp_enabled=False)
+        assert env.client.post(CHECK_FILTERS, json={"patch": {}}, headers=env.login()).status_code == 404
+
+
 class TestSameToolSameWrapper:
     def test_rate_bucket_shared_across_sids(self, agent_app):
         env = agent_app("legacy", rate_per_min=2)

@@ -617,7 +617,10 @@ test('T leaves an Undo that is on screen alone', async ({ page }) => {
   await page.keyboard.press('x');
   const undo = page.getByRole('button', { name: 'Undo' });
   await expect(undo).toBeVisible();
+  const saved = () => page.evaluate(() => localStorage.getItem('facet_display_options'));
+  const before = await saved();
   await page.keyboard.press('t');
+  await expect.poll(saved).not.toBe(before);
   // A message that takes its place lets the bar fade out first.
   await page.waitForTimeout(600);
   await expect(undo).toBeVisible();

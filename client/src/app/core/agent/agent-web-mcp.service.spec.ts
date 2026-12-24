@@ -124,6 +124,17 @@ describe('AgentWebMcpService', () => {
     expect(JSON.parse(result as string)).toEqual({ ok: true, data: { name: 'ui_navigate' } });
   });
 
+  it('runs a tool that has its own in-page entry through that entry', async () => {
+    await settle();
+    const registry = TestBed.inject(WebMcpToolRegistry);
+    const executeInPage = vi.fn(async () => ({ ok: false, error: 'invalid_input' }));
+    registry.tools[0].executeInPage = executeInPage;
+    const result = await live.get('ui_get_selection')?.execute({ a: 1 }, {});
+    expect(JSON.parse(result as string)).toEqual({ ok: false, error: 'invalid_input' });
+    expect(executeInPage).toHaveBeenCalledWith({ a: 1 });
+    expect(registry.tools[0].execute).not.toHaveBeenCalled();
+  });
+
   it('lights the assistant chip for an in-page UI-tool call, read-only ones included', async () => {
     await settle();
     await live.get('ui_navigate')?.execute({}, {});

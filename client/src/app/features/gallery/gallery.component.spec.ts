@@ -527,7 +527,9 @@ describe('GalleryComponent', () => {
   });
 
   it('asks for thumbnails of the size the slider rests at, not of the one it passes', () => {
-    const { thumbSize } = TestBed.createComponent(GalleryComponent).componentInstance;
+    const gallery = TestBed.createComponent(GalleryComponent).componentInstance;
+    gallery['hoverCapable'].setMatches(true);
+    const { thumbSize } = gallery;
     mockStore.cardWidth.set(200);
     mockStore.thumbnailWidth.set(150);
     expect(thumbSize()).toBe(300);
@@ -1668,13 +1670,6 @@ describe('GalleryComponent', () => {
     });
   });
 
-  // Every other spec in this file hand-builds the grid, so the three template
-  // expressions the marker rides on -- `row.startIndex + i` in the windowed and
-  // mosaic branches, a bare `i` in the plain grid -- are never rendered.
-  // Dropping `row.startIndex +` from one of them would put the marker on the
-  // wrong photo with the whole suite green. These render the real template and
-  // identify cards by their position in the grid, never by the data-pidx the
-  // same expression writes.
   describe('paging and extending the selection from the keyboard (rendered)', () => {
     const photos = Array.from({ length: 60 }, (_, n) => makePhoto({
       path: `/p${n}.jpg`, filename: `p${n}.jpg`, image_width: 4000, image_height: 3000,
@@ -1974,6 +1969,13 @@ describe('GalleryComponent', () => {
     });
   });
 
+  // Every other spec in this file hand-builds the grid, so the three template
+  // expressions the marker rides on -- `row.startIndex + i` in the windowed and
+  // mosaic branches, a bare `i` in the plain grid -- are never rendered.
+  // Dropping `row.startIndex +` from one of them would put the marker on the
+  // wrong photo with the whole suite green. These render the real template and
+  // identify cards by their position in the grid, never by the data-pidx the
+  // same expression writes.
   describe('the marker lands on the card that was clicked (rendered)', () => {
     const photos = Array.from({ length: 12 }, (_, n) => ({
       path: `/p${n}.jpg`, filename: `p${n}.jpg`, image_width: 4000, image_height: 3000,
@@ -4178,6 +4180,16 @@ describe('GalleryComponent', () => {
       expect(mockStore.filterDrawerOpen()).toBe(true);
     });
 
+    it('a reload without the held photo leaves both open, so the photos keep their width', () => {
+      const before = widths();
+      mockStore.photos.set([makePhoto({ path: '/other.jpg', filename: 'other.jpg' })]);
+      fixture.detectChanges();
+      expect(order()).toEqual(['details', 'filters']);
+      expect(widths()).toEqual(before);
+      expect(heldPath()).toBeUndefined();
+      expect(panels()[0].textContent).toContain(I18N.gallery.tooltip_mode.panel_empty);
+    });
+
     it('leaves the end drawer shut, and a late report of its closing does not close the filters', () => {
       expect(drawer().opened).toBe(false);
       expect(fixture.nativeElement.querySelectorAll('[data-scroll]')).toHaveLength(1);
@@ -4556,6 +4568,8 @@ describe('GalleryComponent', () => {
   });
 
   describe('tooltip mode switch clears a stale tooltipPhoto', () => {
+    beforeEach(() => component['hoverCapable'].setMatches(true));
+
     function makeCard(): HTMLElement {
       const card = document.createElement('div');
       card.className = 'relative rounded-lg';
@@ -7972,6 +7986,7 @@ describe('GalleryComponent', () => {
       it.each(['Escape', 'ArrowDown'])('%s belongs to a dialog that has just opened', key => {
         inst().activeIndex.set(1);
         mockStore.selectedPaths.set(new Set([mockStore.photos()[1].path]));
+        mockStore.selectionCount.set(1);
         const dialog = document.body.appendChild(document.createElement('mat-dialog-container'));
         try {
           pressOn(key);
@@ -7980,6 +7995,7 @@ describe('GalleryComponent', () => {
         } finally {
           dialog.remove();
           mockStore.selectedPaths.set(new Set());
+          mockStore.selectionCount.set(0);
         }
       });
 
@@ -9757,7 +9773,7 @@ describe('GalleryComponent', () => {
       const inst = () => gallery as unknown as {
         railWide: { setMatches(matches: boolean): void };
         desktop: { setMatches(matches: boolean): void };
-        isTouchDevice: WritableSignal<boolean>;
+        hoverCapable: { setMatches(matches: boolean): void };
         railOpen(): boolean;
         setCursor(index: number): void;
       };
@@ -9776,7 +9792,7 @@ describe('GalleryComponent', () => {
         mockStore.setFilterDrawerOpen.mockImplementation((open: boolean) => mockStore.filterDrawerOpen.set(open));
         inst().desktop.setMatches(true);
         inst().railWide.setMatches(true);
-        inst().isTouchDevice.set(false);
+        inst().hoverCapable.setMatches(true);
         place('panel');
       });
 
@@ -9795,6 +9811,7 @@ describe('GalleryComponent', () => {
       });
 
       it('I closes the filters, which share the drawer', () => {
+        inst().hoverCapable.setMatches(false);
         mockStore.filterDrawerOpen.set(true);
         press({ key: 'i' });
         expect(mockStore.filterDrawerOpen()).toBe(false);
@@ -9830,6 +9847,17 @@ describe('GalleryComponent', () => {
         const seen = ['t', 't', 't', 't'].map(letter => { press({ key: letter }); return mode(); });
         expect(seen).toEqual(['click', 'panel', 'off', 'hover']);
         expect(snack.mock.calls[0][0]).toBe(`${I18N.gallery.tooltip_mode.details}: ${I18N.gallery.tooltip_mode.click}`);
+      });
+
+      it('Hover comes and goes with a pointer that can hover, for T and for the bubble', () => {
+        vi.spyOn(gallery['snackBar'], 'open').mockReturnValue({} as never);
+        const afterOff = () => { place('off'); press({ key: 't' }); return mode(); };
+        const bubble = () => { place('hover'); return !!(fixture.nativeElement as HTMLElement).querySelector('app-photo-tooltip'); };
+        expect([afterOff(), bubble()]).toEqual(['hover', true]);
+        inst().hoverCapable.setMatches(false);
+        expect([afterOff(), bubble()]).toEqual(['click', false]);
+        inst().hoverCapable.setMatches(true);
+        expect([afterOff(), bubble()]).toEqual(['hover', true]);
       });
 
       it('T changes the place without a message while an Undo is on screen', () => {
@@ -9994,6 +10022,10 @@ describe('GalleryComponent', () => {
           I18N.gallery.selection.compare, I18N.gallery.selection.invert, I18N.gallery.selection.download, I18N.gallery.selection.copy_filenames,
         ] as string[];
         expect(labels().filter(label => !read.includes(label))).toEqual([]);
+        expect(labels()).toEqual(expect.arrayContaining([
+          I18N.shortcuts.toggle_filters, I18N.shortcuts.toggle_layout, I18N.shortcuts.clear_selection,
+          I18N.gallery.selection.invert, I18N.gallery.selection.download, I18N.gallery.selection.copy_filenames,
+        ]));
       });
 
       it('hands the palette over while another page is open, and takes it back', () => {

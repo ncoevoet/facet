@@ -305,7 +305,7 @@ class TestWriteSidecar:
         img = tmp_path / "photo.jpg"
         img.write_bytes(b"x")
         darktable = tmp_path / "photo.jpg.xmp"
-        darktable.write_text("<darktable original/>", encoding="utf-8")
+        darktable.write_text('<darktable original="1"/>', encoding="utf-8")
 
         result = write_sidecar(str(img), XmpRating(star_rating=1), overwrite=True)
         assert result["sidecar"] == str(img) + ".xmp"
@@ -546,7 +546,7 @@ class TestExiftoolVersionGuard:
 
         monkeypatch.setattr(xe.subprocess, 'run', probe)
         monkeypatch.setattr(xe, '_read_export_state',
-                            lambda *args, **kwargs: xe.ExportState({}, [], [], False, None))
+                            lambda *args, **kwargs: xe.ExportState({}, [], [], None))
         rating = XmpRating(star_rating=4, regions=[FaceRegion.from_bbox('Ada', 1, 1, 4, 4, 10, 10)])
         target = str(tmp_path / 'new.xmp')
         first = xe._exiftool_write_args(target, rating, '/same/exiftool', timeout=1)
@@ -667,7 +667,7 @@ class TestPostWriteValidation:
             return {"ok": True, "embedded": None, "sidecar": path + ".xmp", "skipped": False}
         monkeypatch.setattr(xe, "write_metadata", write)
         stats = xe.export_sidecars(conn)
-        assert stats == {"written": 1, "embedded": 0, "missing": 0, "errors": 1}
+        assert stats == {"written": 1, "unchanged": 0, "embedded": 0, "missing": 0, "errors": 1}
         assert sorted(seen) == sorted(paths)
 
     def test_bulk_face_error_isolated_to_its_photo(self, monkeypatch, tmp_path, request):
@@ -696,7 +696,7 @@ class TestPostWriteValidation:
             return {'embedded': False}
 
         monkeypatch.setattr(xe, 'write_metadata', write)
-        assert xe.export_sidecars(conn) == {'written': 1, 'embedded': 0, 'missing': 0, 'errors': 1}
+        assert xe.export_sidecars(conn) == {'written': 1, 'unchanged': 0, 'embedded': 0, 'missing': 0, 'errors': 1}
         assert written == [(paths[1], ['Alice'])]
         assert not Path(paths[0] + '.xmp').exists()
         assert Path(paths[0]).read_bytes() == b'original'
@@ -737,7 +737,7 @@ class TestKeywordMergeIntegration:
             check=True,
         )
         write_metadata(str(img), XmpRating(star_rating=4, tags=["beach"]), embed_original=True)
-        flat, _, _ = xe._read_existing_metadata(str(img), _EXIFTOOL, timeout=30)
+        flat, _ = xe._read_existing_metadata(str(img), _EXIFTOOL, timeout=30)
         assert "Vacation" in flat  # foreign keyword preserved, not wiped
         assert "beach" in flat     # Facet keyword added
 

@@ -33,7 +33,7 @@ undo or redo of ``date_taken`` can never leave a stale one behind.
 import sqlite3
 from typing import Any, Iterable, Mapping, NamedTuple
 
-from utils.capture_dates import format_time_correction, time_correction_seconds
+from utils.capture_dates import time_correction, time_correction_seconds
 
 _IN_CHUNK = 500
 
@@ -110,10 +110,9 @@ def capture_times(date_taken: str | None, corrected: Any, recorded: str | None) 
     """``{date_taken_camera, time_correction, time_correction_seconds}`` for one photo (module docstring)."""
     if not corrected:
         return {'date_taken_camera': date_taken, 'time_correction': None, 'time_correction_seconds': None}
-    seconds = time_correction_seconds(recorded, date_taken)
     return {'date_taken_camera': recorded,
-            'time_correction': None if seconds is None else format_time_correction(seconds),
-            'time_correction_seconds': seconds}
+            'time_correction': time_correction(recorded, date_taken),
+            'time_correction_seconds': time_correction_seconds(recorded, date_taken)}
 
 
 class CaptureRecords(NamedTuple):
@@ -215,3 +214,19 @@ async def attach_capture_times_async(conn, photos: list[dict]) -> None:
     records = await _capture_records_async(conn, known)
     for photo in photos:
         photo.update(row_capture_times(photo, records) if 'date_manually_set' in photo else EMPTY)
+
+
+def attach_capture_times(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> None:
+    """Synchronous :func:`attach_capture_times_async` for export rows, which all have ``date_manually_set``.
+
+    A row also gets ``past_corrections``, a corrected one too: a file can still carry one, and
+    only a library that had it may take it out.
+    """
+    paths = [row['path'] for row in rows]
+    past = _read(conn, _PAST_SQL, paths)
+    records = CaptureRecords(camera_dates(conn, paths), set(past))
+    by_path: dict[str, list[str]] = {}
+    for path, date in past:
+        by_path.setdefault(path, []).append(date)
+    for row in rows:
+        row.update(row_capture_times(row, records), past_corrections=by_path.get(row['path'], []))

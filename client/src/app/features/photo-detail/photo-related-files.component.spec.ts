@@ -243,6 +243,19 @@ describe('PhotoRelatedFilesComponent', () => {
     expect(emitted).toHaveBeenCalledExactlyOnceWith(change);
   });
 
+  it('labels Adobe ACR and darktable DTDATA files as sidecars', () => {
+    const { fixture, root, trigger } = render();
+    related().flush({ ...response, files: [
+      { name: 'shot.acr', kind: 'acr', state: 'available', indexed: false, raw_download: false },
+      { name: 'shot.jpg.dtdata', kind: 'dtdata', state: 'available', indexed: false, raw_download: false },
+    ] }); fixture.detectChanges();
+    trigger().click(); fixture.detectChanges();
+    const rows = [...root.querySelectorAll('li')];
+    expect(rows.map(row => row.querySelector('mat-icon')!.textContent)).toEqual(['description', 'description']);
+    expect(rows[0].textContent).toContain('related_files.acr');
+    expect(rows[1].textContent).toContain('related_files.dtdata');
+  });
+
   it('lists the RAW/JPEG photo inline once the panel opens, with the help icon beside the file list', () => {
     const { fixture, root, trigger } = render();
     related().flush(response); fixture.detectChanges();

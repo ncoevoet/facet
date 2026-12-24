@@ -469,7 +469,6 @@ les activations s'y ajoutent. Considérez ces chiffres comme des planchers.
   `8gb` (7,56 Go), à moins d'un demi-gigaoctet du plafond sur des JPEG 18-20 MP. Des images plus grandes, un décodage RAW
   ou un hôte chargé demandent davantage, d'où la recommandation de 12 Go.
 - **`12gb`, `16gb` et `24gb` ne sont pas mesurés.** 18 Go est une valeur provisoire.
-- **Pic de VRAM de `12gb` : 9,4–11,3 GiB (simulé).** Pic de la carte entière sous des plafonds de 11,7 et 12,0 GiB, dont environ 2 GiB utilisés par le bureau ; le pic PyTorch était de 6,3 GiB alloués, 8,8 GiB réservés (passe du tagger Qwen3.5, mesurée avec Q-ReAlign activé). Mesuré sous un plafond simulé de 12 GiB sur une carte de 16 Go ; les modèles ONNX Runtime (InsightFace) ignorent ce plafond ; non mesuré sur une vraie carte de 12 Go.
 - **Surveillez la mémoire anonyme.** Le MemUsage de `docker stats` et le `memory.current` du cgroup
   comptent tous deux le cache de pages récupérable, et sont donc trompeurs.
 - **Mise en cache des modèles.** Avec `models.keep_in_ram` à `"auto"`, un modèle reste en RAM entre
@@ -499,6 +498,27 @@ services:
   exemple `qwen3_5_4b_tagger` (`24gb`) donne à lui seul une passe de 8,0 Go.
 
 > **Avertissement :** ne dimensionnez jamais un conteneur en dessous du plus gros modèle unique de votre profil.
+
+## Limites de CPU du conteneur
+
+Facet lit la limite de CPU du conteneur (`cpu.max` en cgroup v2, `cpu.cfs_quota_us` en v1 et les
+cœurs de `cpuset`). NumPy, PyTorch, OpenVINO et la détection de visages ne démarrent alors pas plus de
+threads que la limite ne le permet, et le nombre automatique de décodages RAW la suit aussi ; un
+demi-cœur compte pour un cœur entier. Sans limite, chaque bibliothèque garde sa propre valeur par défaut
+pour les cœurs de l'ordinateur.
+
+Les nombres de threads de `scoring_config.json` restent tels qu'ils sont réglés : le chargeur d'images
+démarre `processing.num_workers` threads (4 par défaut), ou `processing.load_workers` si vous le définissez.
+
+Définissez la limite dans `docker-compose.yml` (ou un fichier de surcharge) :
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+Pour choisir vous-même le nombre pour NumPy et PyTorch, définissez `OMP_NUM_THREADS` sous `environment:`.
 
 ## Windows (WSL2) avec un GPU NVIDIA
 
@@ -740,6 +760,9 @@ Les miniatures ont désormais leur propre table. Le premier démarrage de la vis
   renvoie `library_upgrade` (`state` : `waiting`, `running`, `no_space`, `failed` ou `ready` ;
   `progress` en pourcentage).
 - **Interrompue ?** Le démarrage suivant reprend où elle en était.
+- **Sauvegarde :** avant de commencer, le journal nomme la copie `--backup` la plus récente à côté de la base, ou dit qu'il n'y en a pas.
+- **Base utilisée ou en lecture seule, ou disque plein ?** La commande s'arrête avec le code 1 et une phrase qui dit quoi faire.
+  Les étapes terminées sont conservées : relancez-la. Si la visionneuse ne peut pas écrire dans `.facet_cache` à côté de la base, sa page le dit.
 - **Motifs de composition :** la même étape renomme `global`, `horizontal`, `vertical` et `triangular` en
   `top_bottom`, `left_right`, `diagonal_down` et `diagonal_up`, dans les photos et les albums intelligents.
   Corrigez vous-même un favori qui contient un ancien nom : il ne trouve plus aucune photo.

@@ -469,7 +469,6 @@ las activaciones se suman a eso. Trata estas cifras como suelos.
   `8gb` (7,56 GB), a menos de medio gigabyte del límite con JPEG de 18-20 MP. Fotogramas más grandes, la decodificación
   RAW o un host cargado necesitan más, de ahí los 12 GB recomendados.
 - **`12gb`, `16gb` y `24gb` no están medidos.** 18 GB es un marcador provisional.
-- **Pico de VRAM de `12gb`: 9,4–11,3 GiB (simulado).** Pico de la tarjeta completa con límites de 11,7 y 12,0 GiB, incluidos unos 2 GiB de uso del escritorio; el pico de PyTorch fue de 6,3 GiB asignados, 8,8 GiB reservados (pasada del etiquetador Qwen3.5, medida con Q-ReAlign activado). Medido con un límite simulado de 12 GiB en una tarjeta de 16 GB; los modelos de ONNX Runtime (InsightFace) ignoran el límite; no medido en una tarjeta real de 12 GB.
 - **Vigila la memoria anónima.** El MemUsage de `docker stats` y el `memory.current` del cgroup
   cuentan ambos la caché de páginas recuperable, así que engañan.
 - **Almacenamiento en caché de modelos.** Con `models.keep_in_ram` en `"auto"`, un modelo permanece en RAM entre
@@ -499,6 +498,27 @@ services:
   ejemplo, `qwen3_5_4b_tagger` (`24gb`) por sí solo da una pasada de 8,0 GB.
 
 > **Advertencia:** nunca dimensiones un contenedor por debajo del modelo individual más grande de tu perfil.
+
+## Límites de CPU del contenedor
+
+Facet lee el límite de CPU del contenedor (`cpu.max` en cgroup v2, `cpu.cfs_quota_us` en v1 y los
+núcleos de `cpuset`). NumPy, PyTorch, OpenVINO y la detección de rostros no inician entonces más hilos
+de los que permite el límite, y el número automático de decodificaciones RAW también lo sigue; medio
+núcleo cuenta como uno entero. Sin límite, cada biblioteca conserva su propio valor por defecto para
+los núcleos del ordenador.
+
+Los números de hilos de `scoring_config.json` quedan como están configurados: el cargador de imágenes
+inicia `processing.num_workers` hilos (4 por defecto), o `processing.load_workers` si lo defines.
+
+Define el límite en `docker-compose.yml` (o en un archivo de override):
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+Si quieres elegir tú el número para NumPy y PyTorch, define `OMP_NUM_THREADS` en `environment:`.
 
 ## Windows (WSL2) con una GPU NVIDIA
 
@@ -739,6 +759,9 @@ Las miniaturas tienen ahora su propia tabla. El primer inicio del visor, escaneo
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` en porcentaje).
 - **¿Se interrumpió?** El siguiente inicio sigue desde ahí.
+- **Copia de seguridad:** antes de empezar, el registro nombra la copia más reciente hecha con `--backup` junto a la base de datos, o dice que no hay ninguna.
+- **¿Base de datos en uso o de solo lectura, o disco lleno?** El comando termina con el código 1 y una frase que dice qué hacer.
+  Los pasos terminados se conservan: ejecútalo de nuevo. Si el visor no puede escribir en `.facet_cache` junto a la base de datos, su página lo dice.
 - **Patrones de composición:** el mismo paso cambia `global`, `horizontal`, `vertical` y `triangular` por
   `top_bottom`, `left_right`, `diagonal_down` y `diagonal_up`, en las fotos y en los álbumes inteligentes.
   Cambia tú mismo un marcador con un nombre antiguo: ahora no encuentra ninguna foto.

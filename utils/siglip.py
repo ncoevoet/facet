@@ -11,7 +11,7 @@ One place builds them so the scan's ModelManager, the single-pass scorer,
 materialised straight into fp16, avoiding the fp32 transient that
 ``from_pretrained`` + ``.half()`` allocated on the card. CPU and MPS keep the
 checkpoint's own dtype (and need no ``torch`` import here). Search asks for fp32
-on every device.
+there.
 """
 
 from __future__ import annotations

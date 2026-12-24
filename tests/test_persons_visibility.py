@@ -16,6 +16,8 @@ from fastapi.testclient import TestClient
 
 from api import create_app
 from api.auth import CurrentUser, require_authenticated, require_edition
+from db.schema import init_database
+from tests.conftest import insert_photo
 
 _HELPERS = "api.db_helpers"
 
@@ -152,6 +154,19 @@ def _person_exists(db_path, person_id):
 
 
 class TestPersonsWriteIsolation:
+    def test_alice_cannot_merge_bobs_person_in_a_batch(self, db_path):
+        alice = CurrentUser(user_id="alice", role="admin")
+        client, app, patches = _write_client(db_path, alice)
+        pair = {"source_id": 2, "target_id": 1}
+        try:
+            resp = client.post("/api/persons/merge_batch", json={"merges": [pair]})
+        finally:
+            _teardown(app, patches)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["merged_count"] == 0
+        assert resp.json()["skipped"] == [pair]
+        assert _person_exists(db_path, 2)
+
     def test_alice_cannot_delete_bobs_person(self, db_path):
         alice = CurrentUser(user_id="alice", role="admin")
         client, app, patches = _write_client(db_path, alice)
@@ -191,6 +206,29 @@ class TestPersonsWriteIsolation:
         assert resp.status_code == 404
         assert _person_exists(db_path, 1)
         assert _person_exists(db_path, 2)
+
+    def test_a_merge_names_no_refused_person_alice_cannot_see(self, tmp_path):
+        path = str(tmp_path / "full.db")
+        init_database(path)
+        kept, folded, own, foreign = 1, 2, 3, 4
+        conn = sqlite3.connect(path)
+        for name, person_id in (("/photos/alice/a.jpg", kept), ("/photos/alice/b.jpg", folded),
+                                ("/photos/alice/c.jpg", own), (BOB_PHOTO, foreign)):
+            insert_photo(conn, {"path": name, "filename": name.rsplit("/", 1)[1]})
+            conn.execute("INSERT INTO persons (id, face_count) VALUES (?, 1)", (person_id,))
+            conn.execute("INSERT INTO faces (photo_path, face_index, person_id, embedding) VALUES (?, 0, ?, ?)",
+                         (name, person_id, bytes(2048)))
+        conn.executemany("INSERT INTO rejected_merge_suggestions (person_a_id, person_b_id) VALUES (?, ?)",
+                         [(kept, own), (kept, foreign)])
+        conn.commit()
+        conn.close()
+        client, app, patches = _write_client(path, CurrentUser(user_id="alice", role="admin"))
+        try:
+            resp = client.post("/api/persons/merge", json={"source_id": folded, "target_id": kept})
+        finally:
+            _teardown(app, patches)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rejected_ids"] == [own]
 
     def test_alice_cannot_hide_bobs_person(self, db_path):
         alice = CurrentUser(user_id="alice", role="admin")

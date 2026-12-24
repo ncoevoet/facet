@@ -17,6 +17,41 @@ describe('selectionCommands', () => {
     expect(kinds({ isEdition: false, canCompare: false, downloading: true })).toEqual(['invert', 'copy']);
   });
 
+  it('gives every line of edition mode its action, in order', () => {
+    const { selection } = I18N.gallery;
+    const lines = selectionCommands({
+      count: 2, isEdition: true, showAlbums: true, albums: [], downloadProfiles: ['Print'], canCompare: true, trashAvailable: true,
+    });
+    expect(lines.map(({ labelKey, action }) => [labelKey, action])).toEqual([
+      [I18N.review.keep, { kind: 'review', decision: 'kept' }],
+      [selection.reject, { kind: 'reject' }],
+      [selection.favorite, { kind: 'favorite' }],
+      [I18N.review.reset, { kind: 'review', decision: 'undecided' }],
+      [selection.rate, { kind: 'rate', rating: 1 }],
+      [selection.rate, { kind: 'rate', rating: 2 }],
+      [selection.rate, { kind: 'rate', rating: 3 }],
+      [selection.rate, { kind: 'rate', rating: 4 }],
+      [selection.rate, { kind: 'rate', rating: 5 }],
+      [selection.clear_rating, { kind: 'rate', rating: 0 }],
+      [selection.compare, { kind: 'compare' }],
+      [selection.invert, { kind: 'invert' }],
+      [selection.mark_panorama, { kind: 'mark-panorama', sequenceKind: 'panorama' }],
+      [selection.mark_hdr_panorama, { kind: 'mark-panorama', sequenceKind: 'hdr_panorama' }],
+      [selection.mark_bracket, { kind: 'mark-panorama', sequenceKind: 'bracket' }],
+      [I18N.capture_date.title, { kind: 'capture-date' }],
+      [I18N.photo_detail.gps.batch_title, { kind: 'gps' }],
+      [selection.download, { kind: 'download', type: 'original' }],
+      [selection.download, { kind: 'download', type: 'darktable', profile: 'Print' }],
+      [selection.download, { kind: 'download', type: 'raw' }],
+      [selection.copy_filenames, { kind: 'copy' }],
+      [I18N.export.action, { kind: 'export' }],
+      [I18N.cull.action, { kind: 'cull' }],
+      [I18N.photo_refresh.title, { kind: 'refresh' }],
+      [I18N.photo_detail.remove_catalog.action, { kind: 'remove-catalog' }],
+      [I18N.cull.delete_action, { kind: 'delete' }],
+    ]);
+  });
+
   it('needs an explicit selection to remove, delete or refresh, and a bounded one to refresh', () => {
     const explicit = ['remove-catalog', 'delete', 'refresh'] as const;
     expect(kinds({})).toEqual(expect.arrayContaining([...explicit]));

@@ -102,6 +102,19 @@ class TestGather:
                               {"skip_directories": DEFAULT_GLOBS})) == ["p.jpg"]
         assert _names(_gather([f], {"skip_directories": DEFAULT_GLOBS})) == ["p.jpg"]
 
+    def test_only_the_folders_asked_for_are_read(self, tmp_path, monkeypatch):
+        from facet import _gather_scan_files
+
+        for rel in ("root.jpg", "a/shot.jpg", "a/shot.cr2", "a/deeper/d.jpg", "b/c/e.jpg", "a/@eaDir/s.jpg"):
+            _touch(tmp_path, rel)
+        scandir, read = os.scandir, []
+        monkeypatch.setattr(os, "scandir", lambda folder: read.append(Path(folder)) or scandir(folder))
+        folders = [str(tmp_path / name) for name in ("a", "a/@eaDir", "gone/for good")] + [str(tmp_path.parent)]
+        files, dead_roots, *_ = _gather_scan_files([str(tmp_path)], {"skip_directories": DEFAULT_GLOBS},
+                                                   folders=folders)
+        assert (_names(files), dead_roots) == (["shot.cr2", "shot.jpg"], [])
+        assert read == [tmp_path, tmp_path / "a"]
+
     def test_string_value_is_one_item_list(self, tmp_path):
         _tree(tmp_path)
         files = _gather([tmp_path], {"skip_hidden_directories": True,
@@ -155,6 +168,24 @@ def test_unreadable_root_does_not_discard_other_roots(tmp_path, monkeypatch, ope
     files, dead, *_ = _gather_scan_files([str(blocked), str(good.parent)], {})
     assert files == [good]
     assert dead == [str(blocked)]
+
+
+def test_every_folder_that_cannot_be_read_is_named(tmp_path, monkeypatch):
+    from facet import _gather_scan_files
+    good = _touch(tmp_path, 'root/ok.jpg')
+    locked = _touch(tmp_path, 'root/album/locked/a.jpg').parent
+    root = _touch(tmp_path, 'other/b.jpg').parent
+    scandir = os.scandir
+
+    def denied(folder):
+        if Path(folder) in (locked, root):
+            raise PermissionError(13, 'Permission denied', folder)
+        return scandir(folder)
+
+    monkeypatch.setattr(os, 'scandir', denied)
+    unread = []
+    files, dead, *_ = _gather_scan_files([str(good.parent), str(root)], {}, unread=unread)
+    assert (files, dead, unread) == ([good], [str(root)], [str(locked), str(root)])
 
 
 @pytest.mark.skipif(os.name == 'nt' or getattr(os, 'geteuid', lambda: 0)() == 0,

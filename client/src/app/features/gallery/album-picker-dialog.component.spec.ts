@@ -59,7 +59,7 @@ describe('AlbumPickerDialogComponent', () => {
     const other = open();
     other.load('Lisbon');
     other.type('zzz');
-    expect(other.status()).toBe('albums.no_matches');
+    expect(other.status()).toBe('albums.no_search_matches');
     expect(close).not.toHaveBeenCalled();
   });
 

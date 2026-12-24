@@ -172,6 +172,27 @@ class TestBackupDatabase:
         _rotate_backups([str(old)], 0)
         assert old.exists() and wal.exists()
 
+    @pytest.mark.parametrize('separator', ['-', '.'])
+    def test_files_of_a_snapshot_that_is_gone_go_and_others_stay(self, tmp_path, separator):
+        db = tmp_path / 'lib.db'
+        _make_db(db, 3)
+        kept = Path(backup_database(str(db), keep=3))
+        gone = f'lib.db.backup{separator}20250101-000000-abcdef01'
+        orphans = [tmp_path / (gone + suffix) for suffix in ('-wal', '-shm')]
+        others = [tmp_path / name for name in (
+            kept.name + '-wal', kept.name + '-shm', 'lib.db-extra-wal', 'other.db.backup-20250101-000000-abcdef01-wal',
+            'other.db-wal', 'lib.db.before-wal')]
+        for path in orphans + others:
+            path.write_bytes(b'x')
+        with closing(sqlite3.connect(db)) as live:
+            live.execute('PRAGMA journal_mode = WAL')
+            live.execute('CREATE TABLE late (x)')
+            live.commit()
+            backup_database(str(db), keep=3)
+            assert not any(path.exists() for path in orphans)
+            assert all(path.read_bytes() == b'x' for path in others)
+            assert (tmp_path / 'lib.db-wal').stat().st_size > 0
+
     def test_missing_db_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             backup_database(str(tmp_path / "nope.db"), verbose=False)

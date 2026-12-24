@@ -87,28 +87,36 @@ class _RaisingObserver(_FakeObserver):
         return super().schedule(handler, directory, recursive)
 
 
+@pytest.fixture(autouse=True)
+def own_time(monkeypatch):
+    """The tests set the loop's clock here, not in the module all threads share: a thread left by another test would move it."""
+    monkeypatch.setattr(watcher, "time", SimpleNamespace(monotonic=time.monotonic, sleep=time.sleep))
+
+
 @pytest.fixture
 def watch(monkeypatch, tmp_path):
     """Run the loop over real folders with the scan's own listing, on a fake clock: 10 s of quiet, a listing every 60 s.
 
     ``events`` maps a second to what happens then. ``scans`` holds, per scan, its second and the photos it left out,
-    ``listings`` the second each listing ended. Another job holds the library before second ``busy_until``.
+    ``looked_in`` the names of the folders it was confined to, or None for all, and ``listings`` the second each
+    listing ended. Another job holds the library before second ``busy_until``. ``codes`` and ``unread`` give what each
+    scan ends with, an exit code or an exception, and the folders it reports as unreadable.
     """
     from facet import _gather_scan_files
 
-    def run(folders, events, until=300, codes=(), observer=None, poll_seconds=60, listing_takes=0, scan_takes=0,
-            busy_until=0, list_photos=lambda roots: _gather_scan_files(roots, {}), **options):
-        clock, scans, listings, codes = [0], [], [], iter(codes)
+    def run(folders, events, until=300, codes=(), unread=(), observer=None, poll_seconds=60, listing_takes=0, scan_takes=0,
+            busy_until=0, list_photos=lambda roots, folders: _gather_scan_files(roots, {}, folders=folders), **options):
+        clock, scans, looked_in, listings, codes, unread = [0], [], [], [], iter(codes), iter(unread)
 
         def pass_time(seconds):
             for _ in range(seconds):
                 clock[0] += 1
                 events.get(clock[0], lambda: None)()
 
-        def timed_listing(roots):
+        def timed_listing(roots, folders=None):
             pass_time(listing_takes)
             listings.append(clock[0])
-            return list_photos(roots)
+            return list_photos(roots, folders)
 
         def tick(_seconds):
             pass_time(1)
@@ -117,11 +125,17 @@ def watch(monkeypatch, tmp_path):
 
         def scan(_cmd, timeout=None, env=None):
             with monkeypatch.context() as child:
-                child.setenv(watcher.WATCH_DEFERRED_PATHS_ENV, (env or {}).get(watcher.WATCH_DEFERRED_PATHS_ENV, ""))
-                deferred = watcher.read_deferred_watch_paths()
+                for name in (watcher.WATCH_DEFERRED_PATHS_ENV, watcher.WATCH_FOLDERS_ENV, watcher.WATCH_UNREAD_ENV):
+                    child.setenv(name, (env or {}).get(name, ""))
+                deferred, folders = watcher.read_deferred_watch_paths(), watcher.read_watch_folders()
+                watcher.report_unread_folders(next(unread, []))
+            looked_in.append(folders and sorted(Path(folder).name for folder in folders))
             scans.append((clock[0], sorted(Path(path).name for path in deferred)))
             pass_time(scan_takes)
-            return SimpleNamespace(returncode=next(codes, 0))
+            code = next(codes, 0)
+            if isinstance(code, Exception):
+                raise code
+            return SimpleNamespace(returncode=code)
 
         monkeypatch.setattr(watchdog.observers, "Observer", lambda: observer or _FakeObserver())
         monkeypatch.setattr(watcher.time, "monotonic", lambda: clock[0])
@@ -132,7 +146,7 @@ def watch(monkeypatch, tmp_path):
             list_photos=timed_listing, poll_seconds=poll_seconds,
             library_job=lambda: "A recompute is already running." if clock[0] < busy_until else None,
             **{"initial_scan": False, **options})
-        return SimpleNamespace(scans=scans, listings=listings, still_watching=still_watching)
+        return SimpleNamespace(scans=scans, looked_in=looked_in, listings=listings, still_watching=still_watching)
 
     return run
 
@@ -1212,7 +1226,7 @@ class TestListing:
         # Some network drives list a name they then do not find.
         listed = []
         result = watch([library], {5: lambda: listed.append(library / "ghost.jpg")},
-                       list_photos=lambda _: (listed, [], set()))
+                       list_photos=lambda *_: (listed, [], set()))
         assert result.scans == []
 
     @pytest.mark.parametrize("codes, scans", [
@@ -1298,7 +1312,7 @@ class TestListing:
     def test_zero_lists_nothing(self, watch, library):
         native = _FakeObserver()
         result = watch([library], {5: _reported(native, library / "new.jpg")}, observer=native, poll_seconds=0,
-                       list_photos=lambda _: pytest.fail("listed the folders"))
+                       list_photos=lambda *_: pytest.fail("listed the folders"))
         assert result.scans == [(15, [])]
 
     def test_without_watchdog_the_listing_works_alone(self, monkeypatch, watch, library, caplog):
@@ -1307,6 +1321,116 @@ class TestListing:
         assert result.scans == [(70, [])]
         messages = [r.getMessage() for r in caplog.records if "pip install watchdog" in r.getMessage()]
         assert len(messages) == 1 and "every 60s" in messages[0]
+
+
+class TestChangedFoldersOnly:
+    """After one complete scan, a change makes the scan look only into the folders with changed photos."""
+
+    @pytest.fixture
+    def folders(self, library):
+        for name in ("2025", "2026"):
+            (library / name).mkdir()
+        return library / "2025", library / "2026"
+
+    def test_a_change_after_the_initial_scan_is_looked_for_in_its_folder(self, watch, library, folders):
+        old, new = folders
+        native = _FakeObserver()
+        result = watch([library], {5: _arrives(new / "a.jpg"), 124: _arrives(old / "b.jpg"),
+                                   125: _reported(native, old / "b.jpg"), 126: _arrives(new / "c.jpg"),
+                                   127: _reported(native, new / "c.jpg")}, observer=native, initial_scan=True)
+        assert result.scans == [(0, []), (70, []), (137, [])]
+        assert result.looked_in == [None, ["2026"], ["2025", "2026"]]
+
+    def test_the_short_listing_before_such_a_scan_does_not_put_off_the_next_full_one(self, watch, library, folders):
+        old, new = folders
+        native = _FakeObserver()
+        result = watch([library], {29: _arrives(new / "a.jpg"), 30: _reported(native, new / "a.jpg"),
+                                   35: _arrives(new / "copied.jpg"), 36: _arrives(old / "b.jpg")},
+                       observer=native, initial_scan=True, until=100)
+        # The scan leaves out what the listing of its folder finds; the rest waits for the full listing.
+        assert result.scans == [(0, []), (40, ["copied.jpg"]), (50, []), (70, [])]
+        assert result.looked_in == [None, ["2026"], ["2026"], ["2025"]]
+        assert result.listings == [0, 40, 50, 60, 70]
+
+    @pytest.mark.parametrize("code, retries", [(1, 1), (SAVED_NOTHING_EXIT_CODE, 0)])
+    def test_after_a_scan_that_did_not_work_the_next_one_is_complete(self, watch, library, folders, code, retries):
+        old, new = folders
+        result = watch([library], {5: _arrives(new / "a.jpg"), 100: _arrives(new / "b.jpg"),
+                                   160: _arrives(old / "c.jpg")}, codes=[0, code], initial_scan=True)
+        assert result.looked_in == [None, ["2026"], None] + [["2026"]] * retries + [["2025"]]
+
+    def test_after_a_failed_initial_scan_the_next_one_is_complete(self, watch, library, folders):
+        result = watch([library], {5: _arrives(folders[1] / "a.jpg")}, codes=[SAVED_NOTHING_EXIT_CODE],
+                       initial_scan=True)
+        assert result.looked_in == [None, None]
+
+    @pytest.mark.parametrize("code", [LIBRARY_LOCK_HELD_EXIT_CODE, OSError("no memory"),
+                                      subprocess.TimeoutExpired("scan", 1)], ids=["busy", "not started", "hung"])
+    def test_a_complete_scan_that_did_not_end_is_repeated_complete(self, watch, library, folders, code):
+        result = watch([library], {5: _arrives(folders[1] / "a.jpg")}, codes=[code])
+        assert result.looked_in == [None, None]
+
+    @pytest.mark.parametrize("code, repeated_in", [
+        (LIBRARY_LOCK_HELD_EXIT_CODE, ["2026"]), (OSError("no memory"), None),
+        (subprocess.TimeoutExpired("scan", 1), None)], ids=["busy", "not started", "hung"])
+    def test_after_a_scan_of_one_folder_that_did_not_end(self, watch, library, folders, code, repeated_in):
+        # A job that held the library says nothing about the folders, so the scan is repeated as it was.
+        result = watch([library], {5: _arrives(folders[1] / "a.jpg")}, codes=[0, code], initial_scan=True)
+        assert result.looked_in == [None, ["2026"], repeated_in]
+
+    @pytest.mark.parametrize("folder, next_scan", [("2026", None), ("locked", ["2026"])])
+    def test_after_a_scan_that_could_not_read_a_folder_the_next_one_is_complete(
+            self, watch, library, folders, folder, next_scan):
+        # Not for a folder no listing could read either: one with a lock would make every scan complete.
+        new = folders[1]
+        result = watch([library], {5: _arrives(new / "a.jpg"), 100: _arrives(new / "b.jpg"),
+                                   200: _arrives(new / "c.jpg")}, unread=[[], [str(library / folder)]],
+                       initial_scan=True)
+        assert result.looked_in == [None, ["2026"], next_scan, ["2026"]]
+
+    def test_after_a_folder_went_away_the_next_scan_is_complete(self, watch, library, folders, tmp_path):
+        # A photo written meanwhile, or right before, may be known to the listing but not to the library.
+        native = _FakeObserver()
+        away = tmp_path / "away"
+        result = watch([library], {50: lambda: library.rename(away), 70: lambda: away.rename(library),
+                                   130: _arrives(folders[1] / "a.jpg"), 230: _arrives(folders[1] / "b.jpg")},
+                       observer=native, initial_scan=True)
+        assert result.looked_in == [None, None, ["2026"]]
+
+    def test_a_scan_a_day_after_the_last_complete_one_is_complete(self, monkeypatch, watch, library, folders):
+        monkeypatch.setattr(watcher, "COMPLETE_SCAN_SECONDS", 200)
+        new = folders[1]
+        result = watch([library], {5: _arrives(new / "a.jpg"), 190: _arrives(new / "b.jpg"),
+                                   290: _arrives(new / "c.jpg")}, initial_scan=True, until=400)
+        assert result.looked_in == [None, ["2026"], None, ["2026"]]
+
+    def test_without_the_listing_every_scan_is_complete(self, watch, library, folders):
+        # Only the listing finds what the events missed.
+        native = _FakeObserver()
+        result = watch([library], {4: _arrives(folders[1] / "a.jpg"), 5: _reported(native, folders[1] / "a.jpg")},
+                       observer=native, poll_seconds=0, initial_scan=True)
+        assert result.looked_in == [None, None]
+
+    @pytest.mark.parametrize("name", ["outside/a.jpg", "library/@eaDir/a.jpg", "library/2026/a.jpg"])
+    def test_a_photo_outside_the_folders_or_in_a_deleted_one_starts_no_scan(
+            self, watch, library, folders, tmp_path, name):
+        from facet import _gather_scan_files
+
+        native = _FakeObserver()
+        photo = tmp_path / name
+        photo.parent.mkdir(exist_ok=True)
+
+        def delete():
+            if photo.parent == folders[1]:
+                photo.unlink()
+                photo.parent.rmdir()
+
+        result = watch([library], {4: _arrives(photo), 5: _reported(native, photo), 8: delete,
+                                   100: _arrives(folders[0] / "b.jpg")}, observer=native, initial_scan=True,
+                       list_photos=lambda roots, folders: _gather_scan_files(
+                           roots, {"skip_directories": ["@eaDir"]}, folders=folders))
+        assert result.scans == [(0, []), (130, [])]
+        assert result.still_watching
 
 
 def _as_typed(folder, spelling):

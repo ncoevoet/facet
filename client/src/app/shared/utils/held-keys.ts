@@ -131,7 +131,14 @@ export function holdKeysAhead(): () => void {
 function press(field: HTMLElement, { key, code, keyCode, shiftKey, repeat }: KeyboardEvent): void {
   const answered = !field.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, shiftKey, repeat, bubbles: true, cancelable: true }));
   if (answered || !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
-  const start = field.selectionStart ?? 0, end = field.selectionEnd ?? 0;
+  const { selectionStart: start, selectionEnd: end } = field;
+  if (start === null || end === null) {
+    // A number or email field does not tell its caret, and setRangeText throws there. The browser's own editing
+    // does what the key would, and refuses what the field does not take: every letter on a checkbox, for one.
+    if (key === 'Backspace') document.execCommand?.('delete');
+    else if ([...key].length === 1) document.execCommand?.('insertText', false, key);
+    return;
+  }
   if (key === 'Backspace') field.setRangeText('', start === end ? start - ([...field.value.slice(0, start)].at(-1)?.length ?? 0) : start, end, 'end');
   else if (key === 'Enter' && field instanceof HTMLTextAreaElement) field.setRangeText('\n', start, end, 'end');
   else if ([...key].length === 1) field.setRangeText(key, start, end, 'end');

@@ -7,7 +7,7 @@ Populates photo_tags lookup table from tags column.
 import logging
 import sqlite3
 
-from db.connection import get_connection
+from db.connection import get_connection, select_in_chunks
 
 logger = logging.getLogger("facet.db_tags")
 from db.schema import (
@@ -87,7 +87,7 @@ def write_photo_tags(conn, rows, tag_model=None):
     Args:
         conn: Open SQLite connection; the caller commits.
         rows: Iterable of ``(path, tags_str_or_None)``.
-        tag_model: The CLIP model that ranked the tags, None for any other source.
+        tag_model: What ranked the tags (see ``CATEGORY_TAG_LIMITS``), None if nothing did.
     """
     rows = list(rows)
     if not rows:
@@ -95,6 +95,16 @@ def write_photo_tags(conn, rows, tag_model=None):
     conn.executemany("UPDATE photos SET tags = ?, tag_model = ? WHERE path = ?",
                      [(tags, tag_model, path) for path, tags in rows])
     sync_photo_tags(conn, [path for path, _ in rows])
+
+
+def sort_by_stored_vectors(conn, tags_by_path, sorter):
+    """``{path: (tags, tag_model)}`` for tags a vision model wrote, sorted by the stored vectors.
+
+    ``sorter`` is a ``models.tagger.VisionTagSorter``.
+    """
+    vectors = dict(select_in_chunks(
+        conn, "SELECT path, clip_embedding FROM photos WHERE path IN ({placeholders})", tags_by_path))
+    return {path: sorter.sort(tags, vectors.get(path)) for path, tags in tags_by_path.items()}
 
 
 def migrate_tags_to_lookup(db_path='photo_scores_pro.db', batch_size=10000):

@@ -79,9 +79,9 @@ def test_estimates_match_the_planner_tables():
 
 
 def test_capacity_is_cap_minus_margin_and_cpu_budget():
-    assert mc.tier_capacity(mc.TIERS["8gb"]) == pytest.approx(6.2)
-    assert mc.tier_capacity(mc.TIERS["12gb"]) == pytest.approx(10.4)
-    assert mc.tier_capacity(mc.TIERS["16gb"]) == pytest.approx(14.7)
+    assert mc.tier_capacity(mc.TIERS["8gb"]) == pytest.approx(4.5)
+    assert mc.tier_capacity(mc.TIERS["12gb"]) == pytest.approx(8.7)
+    assert mc.tier_capacity(mc.TIERS["16gb"]) == pytest.approx(13.0)
     assert mc.tier_capacity(mc.TIERS["cpu"]) == 8.0
 
 
@@ -96,9 +96,9 @@ def test_matrix_golden_table():
                 ("saliency", "birefnet_hr"): "skip:over-capacity",
                 ("tagging", "minicpm_v4_7_1b"): "run", ("tagging", "minicpm_v4_7_1b_s9"): "run",
                 ("saliency", "birefnet_v2_lite"): "run", ("saliency", "birefnet_lite"): "run"},
-        "12gb": {("quality", "qrealign_mini"): "run", ("quality", "qrealign_lite"): "run",
-                 ("tagging", "qwen3_5_4b"): "run", ("tagging", "qwen3_5_0_8b"): "run",
-                 ("saliency", "birefnet_hr"): "run",
+        "12gb": {("quality", "qrealign_mini"): "run", ("quality", "qrealign_lite"): "skip:over-capacity",
+                 ("tagging", "qwen3_5_4b"): "skip:over-capacity", ("tagging", "qwen3_5_0_8b"): "run",
+                 ("saliency", "birefnet_hr"): "skip:over-capacity",
                  ("tagging", "minicpm_v4_7_1b"): "run", ("tagging", "minicpm_v4_7_1b_s9"): "run",
                  ("saliency", "birefnet_v2_lite"): "run"},
         "16gb": {("quality", "qrealign_mini"): "run", ("quality", "qrealign_lite"): "run",
@@ -119,8 +119,8 @@ def test_matrix_roles_and_mini_placement():
 
 
 def test_matrix_single_rule_follows_the_margin(monkeypatch):
-    monkeypatch.setattr(mc, "ATTEMPT_MARGIN_GB", 0.0)
-    assert _rows("12gb")[("saliency", "birefnet_hr")].outcome == "skip:over-capacity"   # 10.5 > 10.4
+    monkeypatch.setattr(mc, "ATTEMPT_MARGIN_GB", 2.0)
+    assert _rows("12gb")[("saliency", "birefnet_hr")].outcome == "run"   # 10.5 <= 8.7 + 2.0
 
 
 # --- tag metrics ---
@@ -403,8 +403,8 @@ def test_verdict_a_unit_that_did_not_run_is_skipped():
 
 def test_fits_budget():
     t = mc.TIERS["12gb"]
-    assert mc.fits_budget(t, 10.39, 12.29, None)                        # at pass capacity, inside cap + allowance
-    assert not mc.fits_budget(t, 10.41, 5.0, None)
+    assert mc.fits_budget(t, 8.69, 12.29, None)                         # at pass capacity, inside cap + allowance
+    assert not mc.fits_budget(t, 8.71, 5.0, None)
     assert not mc.fits_budget(t, 5.0, 12.31, None)
     assert not mc.fits_budget(t, None, 5.0, None)
     assert mc.fits_budget(mc.TIERS["cpu"], None, None, 8.0)
@@ -2780,8 +2780,9 @@ def test_a_saliency_candidate_loads_at_its_size_and_precision(monkeypatch, unit,
     made = {}
 
     class Scorer:
-        def __init__(self, **kwargs):
+        def __init__(self, resolution, **kwargs):
             made.update(kwargs)
+            self.resolution = resolution
             self.model = _Castable()
 
         def load(self):
@@ -2792,8 +2793,8 @@ def test_a_saliency_candidate_loads_at_its_size_and_precision(monkeypatch, unit,
         float16="torch.float16", bfloat16="torch.bfloat16", cuda=types.SimpleNamespace(empty_cache=lambda: None)))
     runner = mc.SaliencyRunner(mc.TIERS["cpu" if device == "cpu" else "16gb"], unit, device)
     runner.load()
-    assert (made["model_name"], made["resolution"], made["loaded"]) == ("snapshot", resolution, True)
-    assert runner.extra["dtype"] == dtype
+    assert (made["model_name"], made["loaded"]) == ("snapshot", True)
+    assert runner.extra == {"resolution": resolution, "dtype": dtype}
 
 
 def test_the_forward_batch_learnt_while_running_reaches_the_unit_record(tmp_path, monkeypatch):

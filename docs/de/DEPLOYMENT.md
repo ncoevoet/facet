@@ -473,7 +473,6 @@ Aktivierungen kommen hinzu. Behandeln Sie diese Werte als Untergrenzen.
   `8gb` (7,56 GB) ab, innerhalb von etwa einem halben Gigabyte der Grenze, bei 18-20 MP JPEGs. Größere Bilder, RAW-Dekodierung
   oder ein ausgelasteter Host brauchen mehr, daher werden 12 GB empfohlen.
 - **`12gb`, `16gb` und `24gb` sind nicht gemessen.** 18 GB sind ein vorläufiger Platzhalter.
-- **`12gb`-VRAM-Spitze: 9,4–11,3 GiB (simuliert).** Spitze der gesamten Karte unter Grenzen von 11,7 und 12,0 GiB, einschließlich etwa 2 GiB Desktop-Nutzung; die PyTorch-Spitze lag bei 6,3 GiB belegt, 8,8 GiB reserviert (Durchlauf des Qwen3.5-Taggers, mit eingeschaltetem Q-ReAlign gemessen). Gemessen unter einer simulierten 12-GiB-Grenze auf einer 16-GB-Karte; ONNX-Runtime-Modelle (InsightFace) ignorieren die Grenze; nicht auf einer echten 12-GB-Karte gemessen.
 - **Beobachten Sie den anonymen Speicher.** Das MemUsage von `docker stats` und das `memory.current` der Cgroup
   zählen beide rückgewinnbaren Seiten-Cache mit und führen daher in die Irre.
 - **Modell-Caching.** Mit `models.keep_in_ram` auf `"auto"` bleibt ein Modell zwischen Chunks nur dann im RAM,
@@ -503,6 +502,27 @@ services:
   Beispiel ergibt `qwen3_5_4b_tagger` (`24gb`) allein einen 8,0-GB-Pass.
 
 > **Warnung:** Dimensionieren Sie einen Container niemals kleiner als das größte einzelne Modell Ihres Profils.
+
+## CPU-Limits für Container
+
+Facet liest das CPU-Limit des Containers (`cpu.max` bei cgroup v2, `cpu.cfs_quota_us` bei v1 und die
+Kerne aus `cpuset`). NumPy, PyTorch, OpenVINO und die Gesichtserkennung starten dann nicht mehr
+Threads, als das Limit erlaubt, und die automatische Zahl gleichzeitiger RAW-Dekodierungen richtet sich
+ebenfalls danach; ein halber Kern zählt als ganzer. Ohne Limit behält jede Bibliothek ihre eigene
+Voreinstellung für die Kerne des Rechners.
+
+Thread-Zahlen aus `scoring_config.json` bleiben, wie sie eingestellt sind: Der Bildlader startet
+`processing.num_workers` Threads (standardmäßig 4) oder `processing.load_workers`, wenn Sie es setzen.
+
+Setzen Sie das Limit in `docker-compose.yml` (oder einer Override-Datei):
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+Möchten Sie die Zahl für NumPy und PyTorch selbst wählen, setzen Sie `OMP_NUM_THREADS` unter `environment:`.
 
 ## Windows (WSL2) mit einer NVIDIA-GPU
 
@@ -743,6 +763,10 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` oder `ready`;
   `progress` in Prozent).
 - **Unterbrochen?** Der nächste Start macht dort weiter.
+- **Backup:** Vor dem Beginn nennt das Protokoll die neueste mit `--backup` erstellte Kopie neben der Datenbank oder sagt, dass es keine gibt.
+- **Datenbank in Gebrauch oder schreibgeschützt, oder Datenträger voll?** Der Befehl endet mit Exit-Code 1 und einem Satz, der sagt,
+  was zu tun ist. Fertige Schritte bleiben erhalten: Führen Sie ihn erneut aus. Kann der Viewer nicht in `.facet_cache` neben der
+  Datenbank schreiben, steht das auf seiner Seite.
 - **Kompositionsmuster:** Derselbe Schritt benennt `global`, `horizontal`, `vertical` und `triangular` in
   `top_bottom`, `left_right`, `diagonal_down` und `diagonal_up` um, in Fotos und intelligenten Alben. Ändern Sie
   ein Lesezeichen mit einem alten Namen selbst: Es findet jetzt kein Foto.

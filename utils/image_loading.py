@@ -28,6 +28,8 @@ from config.scoring_config import (
     merge_hdr_pq_tonemap_settings,
 )
 from utils._lazy import ensure_cv2 as _ensure_cv2, ensure_pil as _ensure_pil
+from utils.cpu_limit import usable_cores
+from utils.exiftool_process import run_exiftool_once
 from utils.image_transforms import generate_photo_thumbnail
 from utils.prepare_ahead import note_error
 
@@ -224,6 +226,7 @@ EXIFTOOL_PREVIEW_MIN_LONG_EDGE = 1024
 # resolve which group-qualified tag name to pass back to -b.
 _EXIFTOOL_BINARY_SIZE_RE = re.compile(r'Binary data (\d+) bytes')
 _EXIFTOOL_PREVIEW_TAG_NAMES = ('PreviewImage', 'JpgFromRaw', 'OtherImage')
+_EXIFTOOL_PLAIN_TAG_RE = re.compile(r'\w[\w-]*:\w+', re.ASCII)
 
 # --- HDR PQ HEIF -> SDR sRGB tone mapping ---------------------------------
 # Canon HDR PQ HEIF (.HIF) stores 10-bit pixels encoded with the SMPTE ST 2084
@@ -1171,11 +1174,9 @@ def _exiftool_preview_candidates(exe, photo_path):
     than actually extracted.
     """
     try:
-        result = subprocess.run(
-            [exe, '-j', '-a', '-G1', '-n', '-Orientation',
-             '-PreviewImage', '-JpgFromRaw', '-OtherImage', '--', str(photo_path)],
-            capture_output=True, timeout=EXIFTOOL_PREVIEW_TIMEOUT_SECONDS,
-        )
+        result = run_exiftool_once(
+            exe, ['-j', '-a', '-G1', '-n', '-Orientation', '-PreviewImage', '-JpgFromRaw', '-OtherImage'],
+            [str(photo_path)], timeout=EXIFTOOL_PREVIEW_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
         logger.debug("exiftool preview listing timed out for %s", os.path.basename(photo_path))
         return [], None
@@ -1205,6 +1206,9 @@ def _exiftool_preview_candidates(exe, photo_path):
     for key, value in tags.items():
         tag_name = key.split(':')[-1]
         if tag_name not in _EXIFTOOL_PREVIEW_TAG_NAMES or not isinstance(value, str):
+            continue
+        # The file chooses its XMP group names, and this one becomes an ExifTool option.
+        if not _EXIFTOOL_PLAIN_TAG_RE.fullmatch(key):
             continue
         match = _EXIFTOOL_BINARY_SIZE_RE.search(value)
         if not match:
@@ -1271,10 +1275,8 @@ def extract_exiftool_preview(photo_path):
         Image, _ = _ensure_pil()
         for _size, group_tag in candidates:
             try:
-                result = subprocess.run(
-                    [exe, '-b', f'-{group_tag}', '--', str(photo_path)],
-                    capture_output=True, timeout=EXIFTOOL_PREVIEW_TIMEOUT_SECONDS,
-                )
+                result = run_exiftool_once(exe, ['-b', f'-{group_tag}'], [str(photo_path)],
+                                           timeout=EXIFTOOL_PREVIEW_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 logger.debug("exiftool -b timed out extracting %s from %s",
                              group_tag, os.path.basename(str(photo_path)))
@@ -1395,8 +1397,7 @@ def _display_preview(photo_path, min_sensor_ratio, draft_edge=None):
 def _auto_decode_concurrency():
     """Pick a safe default RAW decode concurrency from CPU and available RAM."""
     from utils.system_memory import effective_memory
-    cpu = os.cpu_count() or 2
-    limit = max(1, min(4, cpu // 2))
+    limit = max(1, min(4, usable_cores() // 2))
     available_gb = effective_memory().available / 2 ** 30
     return max(1, min(limit, int(available_gb // 3)))
 
@@ -1459,8 +1460,7 @@ def configure_raw_decoding(concurrency=None, timeout_seconds=None):
             if _decode_executor is not None:
                 _decode_executor.shutdown(wait=False)
                 _decode_executor = None
-            _viewer_semaphore = threading.BoundedSemaphore(
-                max(1, int(get_raw_decode_settings()['viewer_concurrency'])))
+            _viewer_semaphore = viewer_raw_slots()
         if timeout_seconds is not None:
             _decode_timeout = max(0.0, float(timeout_seconds))
     logger.info(
@@ -1480,6 +1480,11 @@ def _get_decode_executor():
         return _decode_executor
 
 
+def viewer_raw_slots():
+    """A new semaphore with ``raw_decode.viewer_concurrency`` slots."""
+    return threading.BoundedSemaphore(max(1, int(get_raw_decode_settings()['viewer_concurrency'])))
+
+
 def _get_viewer_semaphore():
     """Lazily build the viewer decode budget from config on first real use.
 
@@ -1489,8 +1494,7 @@ def _get_viewer_semaphore():
     global _viewer_semaphore
     with _state_lock:
         if _viewer_semaphore is None:
-            _viewer_semaphore = threading.BoundedSemaphore(
-                max(1, int(get_raw_decode_settings()['viewer_concurrency'])))
+            _viewer_semaphore = viewer_raw_slots()
         return _viewer_semaphore
 
 

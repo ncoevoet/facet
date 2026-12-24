@@ -46,14 +46,17 @@ from collections.abc import Iterable, Iterator, Set
 from datetime import datetime
 from itertools import chain, groupby
 
-from db.connection import apply_pragmas
+from db.connection import accounts_in_use, apply_pragmas
 from db.sequence_overrides import get_sequence_overrides
 from utils.date_utils import parse_date
-from utils.selection import pick_lead
+from utils.selection import lead_columns_sql, pick_burst_lead
 
 logger = logging.getLogger("facet.sequence")
 
 BRACKET = 'bracket'
+
+# HAVING condition over a group of photos: they are exactly one bracket.
+ONE_WHOLE_BRACKET_SQL = f"MIN(sequence_kind IS '{BRACKET}') = 1 AND COUNT(DISTINCT sequence_group_id) = 1"
 
 DEFAULTS = {
     'enabled': True,
@@ -329,13 +332,8 @@ def _wholly_bracketed_groups(conn):
     """
     return {
         row['burst_group_id'] for row in conn.execute(
-            "SELECT burst_group_id, COUNT(*) AS members, "
-            "       COUNT(DISTINCT sequence_group_id) AS sequences, "
-            "       SUM(CASE WHEN sequence_kind = ? THEN 1 ELSE 0 END) AS bracketed "
-            "FROM photos WHERE burst_group_id IS NOT NULL "
-            "GROUP BY burst_group_id HAVING sequences = 1 AND bracketed = members",
-            (BRACKET,),
-        )
+            "SELECT burst_group_id FROM photos WHERE burst_group_id IS NOT NULL "
+            f"GROUP BY burst_group_id HAVING {ONE_WHOLE_BRACKET_SQL}")
     }
 
 
@@ -347,7 +345,7 @@ def _set_burst_leads(conn: sqlite3.Connection, groups: Set[int], *, promote: boo
     """Choose and write one lead per group, without a query per burst.
 
     Order by the same offset/path pair as the old single-burst lookup. For
-    lapsed brackets, capture order breaks ties in pick_lead as in process_bursts.
+    lapsed brackets, capture order breaks ties in pick_burst_lead as in process_bursts.
     The IN predicates use idx_burst_members even when few groups have changed.
     """
     ordered = sorted(groups)
@@ -358,15 +356,14 @@ def _set_burst_leads(conn: sqlite3.Connection, groups: Set[int], *, promote: boo
             columns = 'burst_group_id, path'
             order = 'ABS(COALESCE(sequence_ev_offset, 0)), path'
         else:
-            columns = ('burst_group_id, path, aggregate, face_count, eyes_open_score, '
-                       'expression_score, tech_sharpness, learned_score')
+            columns = f'burst_group_id, path, {lead_columns_sql(accounts_in_use())}'
             order = 'date_taken, path'
         members = conn.execute(
             f"SELECT {columns} FROM photos WHERE burst_group_id IN ({marks}) "
             f"ORDER BY burst_group_id, {order}", batch)
         leads = []
         for _, rows in groupby(members, key=lambda row: row['burst_group_id']):
-            lead = next(rows) if promote else pick_lead(dict(row) for row in rows)
+            lead = next(rows) if promote else pick_burst_lead([dict(row) for row in rows])
             leads.append(lead['path'])
         # Paths are unique across bursts. Read the whole batch before changing
         # photos so the SELECT never sees its own writes.

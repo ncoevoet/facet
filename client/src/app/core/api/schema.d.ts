@@ -2814,6 +2814,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/check_filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Filters
+         * @description Check the arguments of `ui_set_gallery_filters` for a page that runs the tool itself.
+         *
+         *     `data` holds them as a tab gets them over `/mcp`; a refused value is the same `ok: false` envelope.
+         */
+        post: operations["check_filters_api_mcp_check_filters_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/inpage_tools": {
         parameters: {
             query?: never;
@@ -3236,7 +3258,8 @@ export interface paths {
          *
          *     The "Accept all" UI sends pairs that may target different persons and may
          *     chain (2->1, 1->4); chains are collapsed to their final target so every
-         *     folded person ends up under the surviving one.
+         *     folded person ends up under the surviving one. A pair naming a person who is
+         *     gone, or out of the caller's sight, is left out and listed in ``skipped``.
          */
         post: operations["merge_persons_batch_api_persons_merge_batch_post"];
         delete?: never;
@@ -3644,7 +3667,7 @@ export interface paths {
          *     re-derived here rather than trusted from the client, exactly as
          *     ``api_cull_apply`` does.
          *
-         *     Default scope is the named file only: a companion RAW/XMP is reached only
+         *     Default scope is the named file only: a companion RAW or sidecar is reached only
          *     with ``include_companions``, and a sequence sibling only with
          *     ``include_sequence_siblings`` -- which behaves exactly as it does on
          *     ``POST /api/cull/apply``: every visible requested path widens to every
@@ -7893,6 +7916,8 @@ export interface components {
             date_manually_set: boolean;
             /** Date Taken */
             date_taken: string | null;
+            /** Date Taken Camera */
+            date_taken_camera?: string | null;
             /** Face Regions Supported */
             face_regions_supported: boolean;
             /** Gps Latitude */
@@ -7917,6 +7942,8 @@ export interface components {
             manual_date: string | null;
             /** Manual Tags */
             manual_tags: string[];
+            /** Past Corrections */
+            past_corrections?: string[];
             /** Person Names */
             person_names: string[];
             provenance: components["schemas"]["PhotoProvenance"];
@@ -7962,6 +7989,11 @@ export interface components {
             target_exists: boolean;
             /** Target Name */
             target_name: string | null;
+            /**
+             * Unchanged
+             * @default false
+             */
+            unchanged?: boolean;
         };
         /** ExportPreviewRequest */
         ExportPreviewRequest: {
@@ -8020,6 +8052,11 @@ export interface components {
             selected_paths: string[];
             /** Target Dir */
             target_dir: string | null;
+            /**
+             * Unchanged
+             * @default 0
+             */
+            unchanged?: number;
             /** Writer */
             writer: ("exiftool" | "xml") | null;
         };
@@ -9586,6 +9623,21 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /**
+         * MetadataRepairRefusal
+         * @description An export refused for a photo whose existing metadata cannot be used; nothing was written.
+         */
+        MetadataRepairRefusal: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "metadata_repair";
+            /** Detail */
+            detail: string;
+            /** Source Name */
+            source_name: string;
+        };
         /** MetricDistribution */
         MetricDistribution: {
             /** Buckets */
@@ -10914,7 +10966,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "photo" | "raw" | "jpeg" | "xmp_full" | "xmp_basename" | "xmp_fallback";
+            kind: "photo" | "raw" | "jpeg" | "xmp_full" | "xmp_basename" | "xmp_fallback" | "acr" | "dtdata";
             /** Name */
             name: string;
             /**
@@ -11799,7 +11851,11 @@ export interface components {
             /** First Error */
             first_error?: string | null;
             /** First Error Code */
-            first_error_code?: ("metadata_repair" | "write_failed" | "exiftool_upgrade" | "stopped" | "preview_changed") | null;
+            first_error_code?: ("metadata_repair" | "write_failed" | "exiftool_upgrade" | "stopped" | "preview_changed" | "unrestorable_date") | null;
+            /** First Error Source Name */
+            first_error_source_name?: string | null;
+            /** First Error Value */
+            first_error_value?: string | null;
             /** Id */
             id: string;
             /**
@@ -11827,6 +11883,11 @@ export interface components {
             state: "running" | "completed" | "cancelled" | "failed" | "interrupted";
             /** Total */
             total: number;
+            /**
+             * Unchanged
+             * @default 0
+             */
+            unchanged?: number;
             /** Written */
             written: number;
         };
@@ -12531,6 +12592,23 @@ export interface components {
              * @description That person's name; null when it had none.
              */
             person_name?: string | null;
+        };
+        /**
+         * UnrestorableDateRefusal
+         * @description An export refused for a capture date Facet could not put back later; nothing was written.
+         */
+        UnrestorableDateRefusal: {
+            /**
+             * Code
+             * @constant
+             */
+            code: "unrestorable_date";
+            /** Detail */
+            detail: string;
+            /** Source Name */
+            source_name: string;
+            /** Value */
+            value: string;
         };
         /** UpdateAlbumRequest */
         UpdateAlbumRequest: {
@@ -15326,6 +15404,15 @@ export interface operations {
                     "application/json": components["schemas"]["ExportPreviewResponse"];
                 };
             };
+            /** @description A capture date could not be put back later, or the metadata of a photo needs repair. Any other conflict carries only `detail`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnrestorableDateRefusal"] | components["schemas"]["MetadataRepairRefusal"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -15470,6 +15557,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ExportPreviewResponse"];
+                };
+            };
+            /** @description A capture date could not be put back later, or the metadata of a photo needs repair. Any other conflict carries only `detail`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnrestorableDateRefusal"] | components["schemas"]["MetadataRepairRefusal"];
                 };
             };
             /** @description Validation Error */
@@ -16954,6 +17050,62 @@ export interface operations {
             };
         };
     };
+    check_filters_api_mcp_check_filters_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpCallResponse"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An agent credential or a foreign origin was used. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The agent endpoint is disabled (viewer.mcp.enabled). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     inpage_tools_api_mcp_inpage_tools_get: {
         parameters: {
             query?: never;
@@ -18394,6 +18546,15 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
+            /** @description A capture date could not be put back later. Metadata that needs repair or an ExifTool that needs an upgrade carries only `detail`. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnrestorableDateRefusal"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -18425,6 +18586,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description A capture date could not be put back later. Metadata that needs repair or an ExifTool that needs an upgrade carries only `detail`. */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnrestorableDateRefusal"];
                 };
             };
             /** @description Validation Error */

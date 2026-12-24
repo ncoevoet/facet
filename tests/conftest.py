@@ -665,6 +665,7 @@ def seed_people(seed_photos_prefix):
     test created is deleted on teardown, before the photos.
     """
     conn = sqlite3.connect(_TEST_DB_FILE.name)
+    conn.execute('PRAGMA foreign_keys = ON')  # deleting a face takes the feedback about it with it
     seeder = _PeopleSeeder(conn, seed_photos_prefix)
     try:
         yield seeder
@@ -1175,6 +1176,19 @@ def ooms(monkeypatch):
     monkeypatch.setattr(torch.cuda, 'device_count', lambda: 1)
     monkeypatch.setattr(torch.cuda, 'memory_stats', lambda gpu: {'num_ooms': len(errors)})
     return errors
+
+
+@pytest.fixture()
+def accounts(request, monkeypatch):
+    """Whether the config that the library passes read has user accounts: parametrize it with ``indirect=True``."""
+    monkeypatch.setattr('db.connection.load_resolved', lambda _path: {'users': {'alice': {}} if request.param else {}})
+    return request.param
+
+
+@pytest.fixture(autouse=True)
+def _no_config_of_an_earlier_command(monkeypatch):
+    """A test that runs ``facet.main()`` leaves the accounts of its config behind."""
+    monkeypatch.setattr('db.connection._command_config_path', None)
 
 
 @pytest.fixture(autouse=True)

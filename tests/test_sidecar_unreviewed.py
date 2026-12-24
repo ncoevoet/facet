@@ -17,11 +17,12 @@ import pytest
 from PIL import Image
 
 from api.db_helpers import REJECT_SET
+from db.camera_dates import record_camera_dates
 from db.schema import init_database
 from processing.rating_writer import upsert_rating_state
 from processing.xmp_export import (
-    NS_FACET, NS_XMP, FileReview, MetadataPreconditionError, XmpRating, _review_args, build_xmp, export_sidecars,
-    preview_metadata_write, write_metadata,
+    NS_FACET, NS_XMP, FileReview, MetadataPreconditionError, OnlyCopyLeftError, TargetDates, XmpRating,
+    _review_args, _sidecar_dates, build_xmp, export_sidecars, preview_metadata_write, write_metadata,
 )
 from processing.xmp_import import import_sidecars, parse_sidecar
 from tests._sidecar_helpers import needs_exiftool, read_tags, set_tags
@@ -39,7 +40,7 @@ def write_packet(path, rating=None, label=None, date=OLD, decision=None, score=N
     text = _attr_xmp(rating, label, mdate=date)
     for name, value in (('ReviewDecision', decision), ('ScoreRating', score)):
         if value is not None:
-            text = text.replace(' xmp:MetadataDate=', f' facet:{name}="{value}" xmp:MetadataDate=')
+            text = text.replace(' rdf:about=', f' facet:{name}="{value}" rdf:about=')
     with open(path, 'w', encoding='utf-8') as handle:
         handle.write(text.replace(' rdf:about=', f' xmlns:facet="{NS_FACET}" rdf:about='))
 
@@ -75,6 +76,17 @@ class Library:
                 f"INSERT INTO user_preferences(user_id, photo_path, {columns}) "
                 f"VALUES (?,?{',?' * len(values)}) ON CONFLICT(user_id, photo_path) DO UPDATE SET "
                 + ', '.join(f'{name}=excluded.{name}' for name in values), [user, self.image, *values.values()])
+        self.conn.commit()
+
+    def correct(self):
+        """Moves the capture time three minutes on by hand, as the viewer does (CORRECTED_DATES)."""
+        record_camera_dates(self.conn, [
+            {'path': self.image, 'date_taken': '2024:12:20 21:00:10', 'date_manually_set': 0}])
+        self.conn.execute("UPDATE photos SET date_taken='2024:12:20 21:03:10', date_manually_set=1")
+        self.conn.commit()
+
+    def use_file_date(self):
+        self.conn.execute("UPDATE photos SET date_taken='2024:12:20 21:00:10', date_manually_set=0")
         self.conn.commit()
 
     def review(self, user=None):
@@ -403,7 +415,7 @@ class TestExportWithoutExiftool:
 
     def test_a_library_without_edit_times_still_exports(self, library):
         library.conn.execute('DROP TABLE photo_metadata_edits')
-        assert export_sidecars(library.conn) == {'written': 1, 'embedded': 0, 'missing': 0, 'errors': 0}
+        assert export_sidecars(library.conn) == {'written': 1, 'unchanged': 0, 'embedded': 0, 'missing': 0, 'errors': 0}
 
     def test_the_preview_shows_what_a_replaced_file_loses(self, library):
         unreviewed = XmpRating(reviewed_fields=NOTHING)
@@ -583,10 +595,82 @@ class TestEachFieldCountsForItself:
         assert library.review() == tuple(values.get(field, 0) for field in REVIEW)
 
 
+class TestTheReviewOfAnEditorsSidecar:
+    """Without ExifTool, Facet's own newer file holds no review of a photo nobody reviewed."""
+
+    @pytest.fixture(autouse=True)
+    def _own_sidecar(self, monkeypatch, library):
+        monkeypatch.setattr('processing.xmp_export.exiftool_available', lambda: False)
+        self.own = library.image + '.facet.xmp'
+        library.write_sidecar(4, 'Red')
+        os.utime(library.sidecar, (1, 1))
+        library.conn.execute("UPDATE photos SET tags='harbor'")
+        library.conn.commit()
+
+    def test_it_is_imported_with_its_own_date(self, library):
+        export_sidecars(library.conn)
+        assert os.path.exists(self.own) and _written(self.own) == {}
+        stats = import_sidecars(library.conn)
+        assert library.review() == (0, 0, 1, 0)
+        assert 'review_from_editor_sidecar' in library.reasons(stats)
+        assert {source for source in library.receipts().values()} == {('xmp', library.sidecar)}
+        assert stats['entries'][0]['source']['effective_at'].startswith('2020-01-01')
+        assert import_sidecars(library.conn)['updated'] == 0
+
+    def test_an_undated_editor_file_counts_with_its_own_time(self, library):
+        library.write_sidecar(4, 'Red', date=None)
+        os.utime(library.sidecar, (1_600_000_000, 1_600_000_000))
+        export_sidecars(library.conn)
+        source = import_sidecars(library.conn)['entries'][0]['source']
+        assert source['clock'] == 'file_mtime' and source['effective_at'].startswith('2020-09-13')
+
+    def test_a_newer_review_in_facet_still_wins(self, library):
+        export_sidecars(library.conn)
+        library.rate(star_rating=2)
+        assert import_sidecars(library.conn)['conflicts'] == 1
+        assert library.review() == (2, 0, 0, 0)
+
+    def test_a_review_in_facets_own_file_is_the_one_read(self, library):
+        library.rate(star_rating=2)
+        export_sidecars(library.conn)
+        library.conn.execute('UPDATE photos SET star_rating=NULL')
+        library.conn.execute('DELETE FROM photo_metadata_edits')
+        import_sidecars(library.conn)
+        assert library.review() == (2, 0, 0, 0)
+
+    def test_an_unreadable_rating_of_the_editor_changes_nothing(self, library):
+        library.write_sidecar('abc')
+        os.utime(library.sidecar, (1, 1))
+        export_sidecars(library.conn)
+        library.rate(star_rating=3)
+        library.conn.execute('DELETE FROM photo_metadata_edits')
+        stats = import_sidecars(library.conn)
+        assert library.review() == (3, 0, 0, 0)
+        assert {'review_from_editor_sidecar', 'invalid_rating'} <= set(library.reasons(stats))
+
+    def test_a_broken_file_of_an_editor_does_not_stop_the_import(self, library, caplog):
+        export_sidecars(library.conn)
+        with open(library.sidecar, 'w', encoding='utf-8') as handle:
+            handle.write('not XMP')
+        os.utime(library.sidecar, (1, 1))
+        caplog.clear()
+        stats = import_sidecars(library.conn)
+        assert stats['skipped'] == 0 and library.review() == (0, 0, 0, 0)
+        assert library.reasons(stats) == ['unparseable_sidecar']
+        assert [library.sidecar in record.getMessage() for record in caplog.records] == [True]
+
+    def test_no_file_of_an_editor_is_nothing_to_report(self, library, caplog):
+        export_sidecars(library.conn)
+        os.remove(library.sidecar)
+        caplog.clear()
+        assert library.reasons(import_sidecars(library.conn)) == [] and not caplog.records
+
+
 @needs_exiftool
 class TestExportMergesWithExiftool:
     def test_the_rating_of_another_program_survives_an_export(self, library):
         library.write_sidecar(4, 'Green')
+        library.conn.execute("UPDATE photos SET tags='harbor'")
         assert export_sidecars(library.conn)['written'] == 1
         text = open(library.sidecar, encoding='utf-8').read()
         parsed = parse_sidecar(library.sidecar)
@@ -603,7 +687,7 @@ class TestExportMergesWithExiftool:
         if values:
             library.rate(**values)
         library.score(9.5)
-        assert export_sidecars(library.conn, derive_stars=True)['written'] == 1
+        assert export_sidecars(library.conn, derive_stars=True)['written'] == len(values)
         text = open(library.sidecar, encoding='utf-8').read()
         assert '<rdf:li>4</rdf:li>' in text and 'ScoreRating' not in text
         assert ('Yellow' in text) == bool(values)
@@ -644,8 +728,9 @@ class TestExportMergesWithExiftool:
     def test_the_stars_of_an_editor_survive_the_mapping_on_and_off(self, library):
         library.write_sidecar(5, 'Green')
         library.score(7.5)
-        for derive in (True, False):
-            export_sidecars(library.conn, derive_stars=derive)
+        for derive, tag in ((True, 'harbor'), (False, 'boat')):
+            library.conn.execute('UPDATE photos SET tags=?', (tag,))
+            assert export_sidecars(library.conn, derive_stars=derive)['written'] == 1
             assert _written(library.sidecar) == {'Rating': '5', 'Label': 'Green'}
 
     def test_the_score_replaces_them_when_told_to(self, library):
@@ -673,7 +758,8 @@ class TestExportMergesWithExiftool:
         self._real_photo(library)
         set_tags(library.image, '-XMP:Rating=4', '-XMP:Label=Green')
         write_packet(library.sidecar, 5, score=5)
-        assert export_sidecars(library.conn, embed_original=embed, derive_stars=True)['embedded'] == int(embed)
+        stats = export_sidecars(library.conn, embed_original=embed, derive_stars=True)
+        assert (stats['written'], stats['embedded']) == (1, 0)  # the photo has nothing to change
         held = read_tags(library.image, '-XMP:Rating', '-XMP:Label')
         assert (held['Rating'], held['Label']) == (4, 'Green')
         assert b'ScoreRating' not in open(library.image, 'rb').read()
@@ -748,7 +834,7 @@ class TestTheOnlyCopyOfASidecar:
         assert [open(name, 'rb').read() for name in (library.image, temp)] == before
         assert not os.path.exists(library.sidecar)
         os.rename(temp, library.sidecar)
-        assert export_sidecars(library.conn)['written'] == 1
+        assert export_sidecars(library.conn)['unchanged'] == 1
         assert _written(library.sidecar) == {'Rating': '4'}
 
     def test_it_is_named_when_another_photo_failed_first(self, library, caplog):
@@ -766,6 +852,77 @@ class TestTheOnlyCopyOfASidecar:
         _lone_temp(library)
         with pytest.raises(MetadataPreconditionError, match='only copy'):
             preview_metadata_write(library.image, XmpRating())
+
+
+# What Library.correct() puts into a sidecar.
+_CORRECTED = '2024-12-20T21:03:10'
+CORRECTED_DATES = TargetDates(created=_CORRECTED, created_written=_CORRECTED, taken=_CORRECTED, taken_written=_CORRECTED,
+                              camera='2024-12-20T21:00:10', correction='+3m', state='set')
+
+
+class TestACorrectedCaptureTime:
+    """The dates and the review go into one write, and neither decides about the other."""
+
+    @pytest.fixture(params=['xml', pytest.param('exiftool', marks=needs_exiftool)])
+    def writer(self, request, monkeypatch):
+        if request.param == 'xml':
+            monkeypatch.setattr('processing.xmp_export.exiftool_available', lambda: False)
+        return request.param
+
+    def test_a_photo_nobody_reviewed_gets_the_dates_and_no_review(self, library, writer):
+        library.correct()
+        assert export_sidecars(library.conn)['written'] == 1
+        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _written(library.sidecar) == {}
+
+    @needs_exiftool
+    def test_its_dates_leave_the_rating_of_another_program(self, library):
+        library.write_sidecar(4, 'Green')
+        for change, dates in ((library.correct, CORRECTED_DATES), (library.use_file_date, TargetDates())):
+            change()
+            assert export_sidecars(library.conn)['written'] == 1
+            assert _sidecar_dates(library.sidecar) == dates
+            assert _written(library.sidecar) == {'Rating': '4', 'Label': 'Green'}
+
+    def test_stars_made_from_the_score_go_beside_the_dates(self, library, writer):
+        library.correct()
+        library.score(9.5)
+        assert export_sidecars(library.conn, derive_stars=True)['written'] == 1
+        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _written(library.sidecar) == {'Rating': '5', 'ScoreRating': '5'}
+
+    @needs_exiftool
+    def test_the_stars_and_the_dates_are_taken_back_separately(self, library):
+        library.correct()
+        library.score(9.5)
+        export_sidecars(library.conn, derive_stars=True)
+        export_sidecars(library.conn)
+        assert _written(library.sidecar) == {} and _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        export_sidecars(library.conn, derive_stars=True)
+        library.use_file_date()
+        export_sidecars(library.conn, derive_stars=True)
+        assert _written(library.sidecar) == {'Rating': '5', 'ScoreRating': '5'}
+        assert _sidecar_dates(library.sidecar) == TargetDates()
+
+    def test_a_lone_temporary_file_refuses_the_export_and_the_preview(self, library, writer, caplog):
+        library.correct()
+        temp = _lone_temp(library)
+        before = open(temp, 'rb').read()
+        assert export_sidecars(library.conn)['errors'] == 1
+        assert f'rename it to {os.path.basename(library.sidecar)}' in caplog.text
+        with pytest.raises(OnlyCopyLeftError):
+            preview_metadata_write(library.image, XmpRating(date_taken='2024:12:20 21:03:10', date_manually_set=True))
+        assert open(temp, 'rb').read() == before and not os.path.exists(library.sidecar)
+
+    @needs_exiftool
+    def test_the_renamed_file_takes_the_dates_and_keeps_its_rating(self, library):
+        library.correct()
+        temp = _lone_temp(library)
+        export_sidecars(library.conn)
+        os.rename(temp, library.sidecar)
+        assert export_sidecars(library.conn)['written'] == 1
+        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _written(library.sidecar) == {'Rating': '4'}
 
 
 class TestViewerExport:

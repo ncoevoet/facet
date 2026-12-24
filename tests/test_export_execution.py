@@ -13,6 +13,7 @@ from api import config, sidecar_jobs
 from db import DEFAULT_DB_PATH
 from processing import xmp_export
 from tests._sidecar_helpers import needs_exiftool, set_tags, settle_sidecar_job
+from tests.test_camera_dates import apply as correct_dates
 from tests.test_sidecar_unreviewed import _written, write_packet
 
 
@@ -139,14 +140,57 @@ def test_the_preview_without_exiftool_shows_what_a_replaced_file_loses(edition_c
     assert _exported(edition_client, path, apply) == {}
 
 
-def test_the_only_copy_of_a_sidecar_refuses_the_preview_and_each_export(edition_client, library, caplog):
+@pytest.fixture
+def corrected_photo(edition_client, library, monkeypatch):
+    """Makes the sidecar of a corrected photo nobody reviewed, rated 4 and dated ``taken`` by another program."""
     path = library[0][0]
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: True)
+    reads = []
+    real_read = xmp_export._read_export_state
+    monkeypatch.setattr(xmp_export, '_read_export_state', lambda *a, **k: reads.append(a) or real_read(*a, **k))
+
+    def make(taken):
+        _unreviewed(path, 9.5)
+        correct_dates(edition_client, photo_paths=[str(path)], set_date='2024:12:20 21:03:10')
+        sidecar = Path(str(path) + '.xmp')
+        write_packet(str(sidecar), 4)
+        sidecar.write_text(sidecar.read_text().replace(
+            ' xmp:Rating=', f' xmlns:exif="{xmp_export.NS_EXIF}" exif:DateTimeOriginal="{taken}" xmp:Rating='))
+        return path, reads
+    return make
+
+
+@needs_exiftool
+def test_the_preview_of_a_corrected_photo_plans_dates_and_review_from_one_read(edition_client, corrected_photo):
+    path, reads = corrected_photo('2024-01-02T03:04:05')
+    apply, review = _previewed(edition_client, path)
+    assert (len(reads), review) == (1, (None, None, None))
+    assert _exported(edition_client, path, apply) == {'Rating': '4'}
+    dates = xmp_export._sidecar_dates(str(path) + '.xmp')
+    assert (dates.state, dates.taken, dates.taken_replaced) == ('set', '2024-12-20T21:03:10', '2024:01:02 03:04:05')
+
+
+@needs_exiftool
+def test_the_same_read_refuses_a_date_that_cannot_be_put_back(edition_client, corrected_photo):
+    path, reads = corrected_photo('15.06.1987')
+    answer = edition_client.post('/api/export/preview', json={'paths': [str(path)]})
+    assert (answer.status_code, answer.json()['code'], answer.json()['value']) == (409, 'unrestorable_date', '15.06.1987')
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize('corrected', [False, True])
+def test_the_only_copy_of_a_sidecar_refuses_the_preview_and_each_export(edition_client, library, caplog, corrected):
+    path = library[0][0]
+    if corrected:
+        correct_dates(edition_client, photo_paths=[str(path)], set_date='2024:12:20 21:03:10')
     temp = Path(str(path) + '.xmp_exiftool_tmp')
     temp.write_bytes(b'the only copy')
     answers = [edition_client.post(url, json=body) for url, body in (
         ('/api/export/preview', {'paths': [str(path)]}), ('/api/photo/export_xmp', {'path': str(path)}),
         ('/api/photo/embed_metadata', {'path': str(path)}), ('/api/export/sidecars', {'paths': [str(path)]}))]
     assert [answer.status_code for answer in answers] == [409, 412, 412, 200]
+    # Not "needs repair": the file to rename is in the log only.
+    assert answers[0].json() == {'detail': f'{path.name}: Metadata needs inspection before export; see the server log'}
     assert answers[-1].json()['first_error'] == sidecar_jobs.METADATA_REPAIR_MESSAGE
     assert not any('_exiftool_tmp' in answer.text for answer in answers)
     assert caplog.text.count(f'rename it to {path.name}.xmp') == 4
@@ -228,12 +272,14 @@ def test_job_naming_cache_discards_an_index_built_while_the_folder_changes(tmp_p
     assert job.naming_directories == {} and job.naming_key is None
 
 
-def test_companion_xmp_competitor_between_copy_units_refuses_next_unit(edition_client, library, monkeypatch):
+@pytest.mark.parametrize('extension', ['.xmp', '.acr', '.dtdata'])
+def test_companion_sidecar_competitor_between_copy_units_refuses_next_unit(
+        edition_client, library, monkeypatch, extension):
     from api import export_execution
 
     paths, target = library
-    packet = Path(str(paths[0]) + '.xmp')
-    packet.write_bytes(b'<xmp>companion</xmp>')
+    packet = Path(str(paths[0]) + extension)
+    packet.write_bytes(b'companion')
     before = {path: path.read_bytes() for path in [*paths, packet]}
     apply, _ = confirmed_body(edition_client, {'paths': [str(paths[0])], 'mode': 'copy',
                                              'target_dir': str(target), 'include_companions': True})
@@ -252,6 +298,72 @@ def test_companion_xmp_competitor_between_copy_units_refuses_next_unit(edition_c
     assert receipt['written'] == 1
     assert sorted(path.name for path in target.iterdir()) == [paths[0].name]
     assert {path: path.read_bytes() for path in before} == before
+
+
+@pytest.mark.parametrize('competitor', [None, 'alpha.png', 'alpha.CR2.jpg'])
+def test_a_raw_jpeg_pair_is_one_bundle_until_another_image_claims_a_sidecar(
+        edition_client, library, monkeypatch, competitor):
+    from api import export_execution
+
+    paths, target = library
+    bundle = {'alpha.jpg', 'alpha.CR2', 'alpha.acr', 'alpha.xmp', 'alpha.CR2.xmp', 'alpha.CR2.dtdata'}
+    for name in bundle - {'alpha.jpg'}:
+        paths[0].with_name(name).write_bytes(name.encode())
+    apply, _ = confirmed_body(edition_client, {'paths': [str(paths[0])], 'mode': 'copy',
+                                             'target_dir': str(target), 'include_companions': True})
+    deliver = export_execution._deliver
+
+    def deliver_beside_competitor(*args, **kwargs):
+        result = deliver(*args, **kwargs)
+        if competitor:
+            paths[0].with_name(competitor).write_bytes(b'another image')
+        return result
+
+    monkeypatch.setattr(export_execution, '_deliver', deliver_beside_competitor)
+    response = edition_client.post('/api/export/apply', json=apply)
+    assert response.status_code == 202, response.text
+    receipt = done(response.json())
+    assert receipt['state'] == ('failed' if competitor else 'completed'), receipt
+    assert {path.name for path in target.iterdir()} == ({'alpha.jpg'} if competitor else bundle)
+
+
+@pytest.mark.parametrize('exiftool', [False, pytest.param(True, marks=needs_exiftool)])
+def test_a_sidecar_that_holds_everything_is_not_written_again(edition_client, library, monkeypatch, exiftool):
+    paths, _ = library
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: exiftool)
+    body = {'paths': list(map(str, paths))}
+    apply, preview = confirmed_body(edition_client, body)
+    assert preview['unchanged'] == 0 and not any(item['unchanged'] for item in preview['items'])
+    assert done(edition_client.post('/api/export/apply', json=apply).json())['written'] == 2
+    packets = [str(path) + '.xmp' for path in paths]
+    with sqlite3.connect(DEFAULT_DB_PATH) as conn:
+        conn.execute('UPDATE photos SET star_rating=1 WHERE path=?', (str(paths[1]),))
+    for packet in packets:
+        os.utime(packet, (1_500_000_000, 1_500_000_000))
+    apply, preview = confirmed_body(edition_client, body)
+    assert preview['ready'] == 2 and preview['unchanged'] == 1
+    assert [item['unchanged'] for item in preview['items']] == [True, False]
+    receipt = done(edition_client.post('/api/export/apply', json=apply).json())
+    assert (receipt['state'], receipt['written'], receipt['unchanged'], receipt['processed']) == ('completed', 1, 1, 2)
+    if exiftool:  # without it the changed one goes to <image>.facet.xmp
+        assert [os.stat(packet).st_mtime == 1_500_000_000 for packet in packets] == [True, False]
+    again = edition_client.post('/api/export/sidecars', json={'paths': body['paths']}).json()
+    assert (again['written'], again['unchanged'], len(again['sidecars'])) == (0, 2, 2)
+
+
+@needs_exiftool
+def test_an_unchanged_sidecar_is_still_the_one_an_import_reads(edition_client, library, monkeypatch):
+    path = library[0][0]
+    packet, own = str(path) + '.xmp', Path(str(path) + '.facet.xmp')
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: True)
+    _unreviewed(path, 5.0)
+    _exported(edition_client, path, _previewed(edition_client, path)[0])
+    own.write_text(xmp_export.build_xmp(xmp_export.XmpRating()), encoding='utf-8')
+    os.utime(packet, (1_500_000_000, 1_500_000_000))
+    apply, _ = _previewed(edition_client, path)
+    assert done(edition_client.post('/api/export/apply', json=apply).json())['unchanged'] == 1
+    assert os.stat(packet).st_mtime == 1_500_000_000
+    assert xmp_export.newest_sidecar(str(path)) == packet
 
 
 @pytest.mark.parametrize('operation', ['sidecars', 'copy', 'symlink'])
@@ -444,6 +556,22 @@ def test_copy_accepts_windows_descriptor_ctime_difference_but_checks_path(tmp_pa
     monkeypatch.setattr(export_execution, '_stat_identity', lambda stat: [*real_identity(stat)[:4], real_identity(stat)[4] + 1])
     export_execution._deliver(item, 'copy')
     assert target.read_bytes() == b'original'
+
+
+def test_copy_survives_a_drive_that_refuses_dates(tmp_path, monkeypatch, caplog):
+    from api import export_execution
+    from api.export_preview import _identity
+
+    def refuse(*_args, **_kwargs):
+        raise PermissionError(1, 'the drive keeps its own dates')
+
+    source, target = tmp_path / 'source.jpg', tmp_path / 'copy.jpg'
+    source.write_bytes(b'original')
+    item = {'source': str(source), 'target': str(target), 'source_identity': _identity(str(source))}
+    monkeypatch.setattr(export_execution.os, 'utime', refuse)
+    export_execution._deliver(item, 'copy')
+    assert target.read_bytes() == b'original'
+    assert 'without its date' in caplog.text
 
 
 def test_copy_refuses_changed_path_identity_before_creating_target(tmp_path, monkeypatch):

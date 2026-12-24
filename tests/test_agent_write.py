@@ -886,6 +886,8 @@ class TestExportMetadata:
         assert data["written"] == 2 and data["errors"] == 0 and data["sidecars_count"] == 2
         assert len([n for n in os.listdir(library.src) if n.endswith(".xmp")]) == 2
         assert file_hashes(library.src) == before
+        again = self.export(library, [library.r1, library.k1])["data"]
+        assert (again["written"], again["unchanged"]) == (0, 2)
 
     def test_a_path_with_no_file_on_disk_is_counted_as_skipped(self, library, photos):
         data = self.export(library, [library.k1, P[0]])["data"]

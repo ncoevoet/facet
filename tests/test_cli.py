@@ -189,7 +189,7 @@ def test_cli_export_preserves_numeric_keyword(tmp_path, embed, seed_keywords):
     assert result.returncode == 0, result.stderr
     assert '1 written' in result.stdout + result.stderr
     for target in (image, sidecar) if embed else (sidecar,):
-        flat, _, _ = _read_existing_metadata(str(target), _resolve_exiftool(), timeout=30, strict=True)
+        flat, _ = _read_existing_metadata(str(target), _resolve_exiftool(), timeout=30, strict=True)
         assert set(flat) == {*names, 'facet-tag'}
 
 
@@ -1119,8 +1119,9 @@ class TestWatchExitCode:
         (folders,), options = self._handed_over(monkeypatch, tmp_path, 'library', *flags, '--config', str(config))
         assert folders == [str(library.resolve())]  # Events then spell a path as the listing does.
         files, unreadable, *_ = options['list_photos'](folders)
-        assert sorted(files) == [library.resolve() / '2026' / 'c.jpg', library.resolve() / 'new.jpg']
+        assert files == [library.resolve() / 'new.jpg', library.resolve() / '2026' / 'c.jpg']
         assert unreadable == []
+        assert options['list_photos'](folders, [str(library.resolve() / '2026')])[0] == files[-1:]
         assert options['poll_seconds'] == seconds
 
     def test_watch_lists_with_the_scanning_settings_of_the_moment(self, monkeypatch, tmp_path, caplog):

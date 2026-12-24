@@ -1,6 +1,12 @@
 /** The gallery's two side panels: the filters and the photo details. */
 export type GalleryPanel = 'filters' | 'details';
 
+/** Whether the filters and the photo details are two panels beside the photos, rather than taking turns in the
+ *  end drawer: the window is wide enough for the docked details, and the pointer can hover. */
+export function panelsSideBySide(wide: boolean, canHover: boolean): boolean {
+  return wide && canHover;
+}
+
 export const PANEL_DEFAULT_WIDTH_PX = 320;
 export const PANEL_MIN_WIDTH_PX = 280;
 const FILTERS_MAX_WIDTH_PX = 480;

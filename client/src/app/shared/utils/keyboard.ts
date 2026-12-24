@@ -45,14 +45,19 @@ export function chordLetter(event: KeyboardEvent): string {
   return /^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase() ?? key;
 }
 
-/** True for Ctrl+Z or Cmd+Z (one of the two, never both), without Shift or Alt. */
-export function isUndoChord(event: KeyboardEvent): boolean {
-  return chordLetter(event) === 'z' && event.ctrlKey !== event.metaKey && !event.shiftKey && !event.altKey;
+/** True while Ctrl or Cmd is held, never both, and without Alt. Shift is left to the caller. */
+export function isCtrlOrCmd(event: KeyboardEvent): boolean {
+  return event.ctrlKey !== event.metaKey && !event.altKey;
 }
 
-/** True for Ctrl+Shift+Z or Cmd+Shift+Z (Ctrl or Cmd, never both), without Alt. */
+/** True for Ctrl+Z or Cmd+Z, without Shift. */
+export function isUndoChord(event: KeyboardEvent): boolean {
+  return chordLetter(event) === 'z' && isCtrlOrCmd(event) && !event.shiftKey;
+}
+
+/** True for Ctrl+Shift+Z or Cmd+Shift+Z. */
 export function isRedoChord(event: KeyboardEvent): boolean {
-  return chordLetter(event) === 'z' && event.ctrlKey !== event.metaKey && event.shiftKey && !event.altKey;
+  return chordLetter(event) === 'z' && isCtrlOrCmd(event) && event.shiftKey;
 }
 
 /** What opens over a page and has the keys while it is there. A tooltip and a snackbar take none. */
@@ -106,9 +111,9 @@ export function isPageShortcutBlocked(event: KeyboardEvent): boolean {
   return isShortcutContextBlocked(event) || isCommandChord(event);
 }
 
-/** True for the chord that opens the command palette: Ctrl+K or Cmd+K (one of the two, never both). */
+/** True for the chord that opens the command palette: Ctrl+K or Cmd+K, without Shift. */
 export function isPaletteChord(event: KeyboardEvent): boolean {
-  return chordLetter(event) === 'k' && event.ctrlKey !== event.metaKey && !event.shiftKey && !event.altKey;
+  return chordLetter(event) === 'k' && isCtrlOrCmd(event) && !event.shiftKey;
 }
 
 /**

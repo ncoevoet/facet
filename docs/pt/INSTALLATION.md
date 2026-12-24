@@ -580,7 +580,7 @@ Os limites que o `auto` usa estão em
 
 ## Instalação comercial e pacotes restritos
 
-`insightface` e `pyiqa` (mais `openai-clip`, `facexlib` e `onnxruntime`, que só eles
+`insightface` e `pyiqa` (mais `facexlib` e `onnxruntime`, que só eles
 usam) trazem pesos de modelos com termos não comerciais. Eles não fazem parte da instalação base. Ficam
 nos extras `faces-insightface` e `iqa` e em `requirements.restricted.txt` (mais
 `requirements.restricted.lock.txt` e `requirements.legacy.restricted.lock.txt` para o Docker).

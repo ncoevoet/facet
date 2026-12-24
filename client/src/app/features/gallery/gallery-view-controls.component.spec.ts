@@ -13,10 +13,10 @@ import { GalleryStore, DEFAULT_FILTERS, ViewerConfig } from './gallery.store';
 import type { GalleryPanel } from './panel-layout.util';
 import type { PanelSide } from '../../shared/utils/panel-width';
 import { I18nService } from '../../core/services/i18n.service';
-import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
+import { KEYMAP_STORAGE_KEY, KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
 import { I18N } from '../../core/i18n/keys';
 
-afterEach(() => { TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
+afterEach(() => { localStorage.removeItem(KEYMAP_STORAGE_KEY); TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
 
 @Component({ imports: [NgTemplateOutlet], template: '<ng-container [ngTemplateOutlet]="template" [ngTemplateOutletContext]="context" />' })
 class RehostedControls {
@@ -173,7 +173,6 @@ describe('GalleryViewControlsComponent', () => {
       TestBed.inject(KeyboardMappingService).setKey('toggleSidebar', 'n');
       host.detectChanges();
       expect(tip()).toBe(`${I18N.shortcuts.with_key}(${I18N.gallery.filters},N)`);
-      TestBed.inject(KeyboardMappingService).resetAll();
     });
 
     it('offers the display reset in pinned lists and blocks captured commands while parked', () => {

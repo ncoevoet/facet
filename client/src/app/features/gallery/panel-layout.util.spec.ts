@@ -1,4 +1,8 @@
-import { panelLimits } from './panel-layout.util';
+import { panelLimits, panelsSideBySide } from './panel-layout.util';
+
+it('puts the panels side by side only in a wide window with a pointer that hovers', () => {
+  expect([panelsSideBySide(true, true), panelsSideBySide(true, false), panelsSideBySide(false, true)]).toEqual([true, false, false]);
+});
 
 describe('panelLimits', () => {
   const both = { filters: true, details: true };

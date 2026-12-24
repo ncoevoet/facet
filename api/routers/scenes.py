@@ -407,7 +407,7 @@ def apply_scene_cull(
                     user_id=user_id, group_type='scene', record=not user.is_agent_request,
                 )
             conn.execute("DELETE FROM stats_cache WHERE key LIKE 'scenes_%'")
-            commit_culling_decision(conn, user_id, added)
+            commit_culling_decision(conn, user_id, added, group_paths)
 
             # The unified culling feed stores its burst/similar groups; a scene cull
             # rejects photos those groups may include, so no stored feed is fresh any

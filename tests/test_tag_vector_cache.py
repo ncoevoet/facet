@@ -383,20 +383,138 @@ class _TextTower(_Encoder):
         return types.SimpleNamespace(pooler_output=self.encode_text(input_ids))
 
 
-def test_siglip_vectors_are_written_and_read_back(cache_dir, monkeypatch):
-    transformers = types.ModuleType("transformers")
-    transformers.__version__ = "1.0"
-    monkeypatch.setitem(sys.modules, "transformers", transformers)
+SIGLIP = ("org/siglip", "transformers")
+SIGLIP_FILE = "tag_vectors_transformers_org_siglip.pt"
+
+
+@pytest.fixture
+def siglip_files(cache_dir, monkeypatch, tmp_path_factory):
+    """The folder with the files of ``org/siglip``; empty, so that its weights are not found."""
+    folder = tmp_path_factory.mktemp("snapshot")
+
+    def cached_file(name, filename, local_files_only):
+        assert (name, local_files_only) == ("org/siglip", True)
+        if not (folder / filename).exists():
+            raise OSError("not in the cache")
+        return str(folder / filename)
+
+    for name in ("transformers", "tokenizers"):
+        module = types.ModuleType(name)
+        module.__version__ = "1.0"
+        monkeypatch.setitem(sys.modules, name, module)
+    hub = types.ModuleType("transformers.utils")
+    hub.cached_file = cached_file
+    monkeypatch.setitem(sys.modules, "transformers.utils", hub)
     ids = _tokenizer()()
     monkeypatch.setattr(tagger, "_get_tokenizer", lambda *_: lambda texts, **_: _Batch(
         input_ids=ids(texts), attention_mask=torch.ones(len(texts))))
+    return folder
 
-    def encode(model):
-        [vectors] = tagger.encode_vocabulary(model, "org/siglip", "transformers", "cpu", "tag", [list(TEXTS)])
-        return vectors
 
-    first = encode(_TextTower())
+def _download(folder):
+    for name in ("config.json", "model.safetensors", "tokenizer.json"):
+        (folder / name).write_text(name)
+        os.utime(folder / name, (1000, 1000))
+
+
+def _encode_siglip(model, texts=TEXTS):
+    [vectors] = tagger.encode_vocabulary(model, *SIGLIP, "cpu", "tag", [list(texts)])
+    return vectors
+
+
+def _read_siglip(texts=TEXTS, device="cpu"):
+    stored = tagger.stored_vocabulary(*SIGLIP, device, "tag", [list(texts)])
+    return stored if stored is None else stored[0]
+
+
+def test_siglip_vectors_are_written_and_read_back(cache_dir, siglip_files):
+    first = _encode_siglip(_TextTower())
     again = _TextTower()
-    assert torch.equal(encode(again), first)
+    assert torch.equal(_encode_siglip(again), first)
     assert again.calls == 0
-    assert [p.name for p in cache_dir.iterdir()] == ["tag_vectors_transformers_org_siglip.pt"]
+    assert [p.name for p in cache_dir.iterdir()] == [SIGLIP_FILE]
+    # Its files were not found: only the loaded weights can tell that the vectors are current.
+    assert _read_siglip() is None
+    other = _TextTower(seed=1)
+    _encode_siglip(other)
+    assert other.calls == 1
+
+
+def test_the_files_of_a_model_stand_for_its_weights(siglip_files):
+    _download(siglip_files)
+    first = _encode_siglip(_TextTower())
+    assert torch.equal(_read_siglip(), first)
+    # The image side downloads this one after the text side was used.
+    (siglip_files / "preprocessor_config.json").write_text("{}")
+    assert torch.equal(_read_siglip(), first)
+
+
+def _touch(path):
+    os.utime(path, (2000, 2000))
+
+
+@pytest.mark.parametrize("change", [
+    lambda files, _: (files / "model.safetensors").write_text("other weights, with the time of now"),
+    lambda files, _: _touch(files / "model.safetensors"),
+    lambda files, _: _touch(files / "tokenizer.json"),
+    lambda files, _: (files / "model-2.safetensors").write_text("x"),
+    lambda _, patch: patch.setattr(sys.modules["transformers"], "__version__", "2.0"),
+    lambda _, patch: patch.setattr(sys.modules["tokenizers"], "__version__", "2.0"),
+    lambda _, patch: patch.setattr(torch, "__version__", "0.0"),
+    lambda _, patch: patch.setattr(tagger, "TEXT_VECTORS_REVISION", tagger.TEXT_VECTORS_REVISION + 1),
+], ids=["weights", "time of the weights", "tokenizer", "more weights", "transformers", "tokenizers", "torch", "revision"])
+def test_other_files_or_code_are_encoded_again(siglip_files, monkeypatch, change):
+    _download(siglip_files)
+    _encode_siglip(_TextTower())
+    change(siglip_files, monkeypatch)
+    assert _read_siglip() is None
+    model = _TextTower(seed=1)
+    result = _encode_siglip(model)
+    assert model.calls == 1
+    assert torch.equal(_read_siglip(), result)
+
+
+@pytest.mark.parametrize("texts", [TEXTS[::-1], TEXTS[:1], ("a photo of sea", "a photo of a forest")])
+def test_another_vocabulary_is_encoded_again(siglip_files, texts):
+    _download(siglip_files)
+    _encode_siglip(_TextTower())
+    assert _read_siglip(texts) is None
+    model = _TextTower()
+    result = _encode_siglip(model, texts)
+    assert model.calls == 1
+    assert torch.equal(_read_siglip(texts), result)
+
+
+def test_vectors_of_another_device_do_not_count(siglip_files):
+    _download(siglip_files)
+    _encode_siglip(_TextTower())
+    assert _read_siglip(device="cuda") is None   # half precision there
+    assert _read_siglip(device="mps") is None
+
+
+def test_a_scan_loads_the_text_half_only_for_a_new_vocabulary(siglip_files):
+    _download(siglip_files)
+    events = []
+
+    class Manager:
+        device, text_encoder_name = "cpu", "clip_text"
+
+        def load_text_encoder(self):
+            events.append("load")
+            return {"model": _TextTower()}
+
+        def unload_model(self, name):
+            events.append(f"unload {name}")
+
+    def order(vocabulary):
+        config = types.SimpleNamespace(
+            get_clip_config=lambda: {"backend": "transformers", "model_name": "org/siglip"},
+            get_tag_vocabulary=lambda: vocabulary)
+        vector = _TextTower().table.detach().numpy()[(len("a photo of hills") % 8)]
+        return tagger.build_vision_tag_sorter(config, Manager()).sort("sea,hills", vector.tobytes())[0]
+
+    vocabulary = {"sea": ["sea"], "hills": ["hills"]}
+    assert order(vocabulary) == order(vocabulary) == "hills,sea"
+    assert events == ["load", "unload clip_text"]
+    assert order(vocabulary | {"boat": ["boat"]}) == "hills,sea"
+    assert events == ["load", "unload clip_text"] * 2

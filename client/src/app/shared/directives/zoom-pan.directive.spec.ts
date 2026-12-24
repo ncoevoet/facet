@@ -173,22 +173,25 @@ describe('ZoomPanDirective', () => {
       const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true });
       panel.dispatchEvent(event); fixture.detectChanges(); return event;
     };
+    const seenByPage: string[] = [];
+    const page = (event: KeyboardEvent) => seenByPage.push(event.key);
     try {
       keymap.setKey('zoomIn', 'm');
       keymap.setKey('favourite', '+');
-      const seenByPage: string[] = [];
-      const page = (event: KeyboardEvent) => seenByPage.push(event.key);
       document.body.append(fixture.nativeElement);
       document.addEventListener('keydown', page);
       expect(key('+').defaultPrevented).toBe(false);
-      document.removeEventListener('keydown', page);
       expect(seenByPage).toEqual(['+']);
       expect(img.style.transform).toBe('');
       key('m');
       expect(img.style.transform).toBe('scale(1.25) translate(0px, 0px)');
       key('-');
       expect(img.style.transform).toBe('');
-    } finally { keymap.resetAll(); }
+    } finally {
+      document.removeEventListener('keydown', page);
+      fixture.nativeElement.remove();
+      keymap.resetAll();
+    }
   });
 
   it('reaches every zoomed edge using the fitted aspect ratio and reclamps on zoom-out', () => {

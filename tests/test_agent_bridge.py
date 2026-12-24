@@ -14,8 +14,9 @@ from starlette.websockets import WebSocketDisconnect
 
 from api import config as api_config
 from api.agent import bridge
+from api.routers import mcp_bridge
 from api.agent.ui_tools import UI_TOOLS, tools_version
-from api.auth import SHARE_CLIENT_ROLE, create_access_token
+from api.auth import JWT_LEEWAY_SECONDS, SHARE_CLIENT_ROLE, create_access_token
 from tests.conftest import serve_app
 
 
@@ -179,8 +180,20 @@ class TestHandshake:
         monkeypatch.setattr(jwt.api_jwt, "datetime", VerificationClock)
         tab = fake_tab(env, token)
         assert tab.ready["type"] == "ready"
-        verification_time += timedelta(seconds=3)
+        verification_time += timedelta(seconds=3 + JWT_LEEWAY_SECONDS)
         assert tab.wait_closed() == bridge.CLOSE_UNAUTHORIZED
+
+    def test_a_session_just_past_exp_is_checked_again_when_the_tolerance_ends(self, monkeypatch):
+        waits = []
+
+        async def record(seconds):
+            waits.append(seconds)
+            raise asyncio.CancelledError
+
+        monkeypatch.setattr(mcp_bridge.asyncio, "sleep", record)
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(mcp_bridge._keepalive(None, None, "token", time.time() - 1))
+        assert waits == [pytest.approx(JWT_LEEWAY_SECONDS - 1, abs=0.5)]
 
     def test_rotated_password_closes_4401(self, agent_app, fake_tab):
         from api import config as api_config

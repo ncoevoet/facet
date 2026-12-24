@@ -48,6 +48,8 @@ class ExportMetadata(BaseModel):
     is_rejected: bool
     is_kept: bool
     date_taken: str | None
+    date_taken_camera: str | None = None
+    past_corrections: list[str] = Field(default_factory=list)
     date_manually_set: bool
     gps_manually_set: bool
     gps_latitude: float | None
@@ -82,6 +84,8 @@ class ExportPreviewItem(BaseModel):
     state: Literal['ready', 'missing']
     companion: bool
     target_exists: bool
+    # The sidecar holds everything already and stays as it is.
+    unchanged: bool = False
     metadata: ExportMetadata | None = None
 
 
@@ -94,9 +98,28 @@ class ExportPreviewResponse(BaseModel):
     selected_paths: list[str]
     items: list[ExportPreviewItem]
     ready: int
+    # Those of ``ready`` whose sidecar stays as it is.
+    unchanged: int = 0
     missing: int
     writer: Literal['exiftool', 'xml'] | None
     request: ExportPreviewRequest
+
+
+class UnrestorableDateRefusal(BaseModel):
+    """An export refused for a capture date Facet could not put back later; nothing was written."""
+    detail: str
+    code: Literal['unrestorable_date']
+    # The date another program wrote, and the photo's file name.
+    value: str
+    source_name: str
+
+
+class MetadataRepairRefusal(BaseModel):
+    """An export refused for a photo whose existing metadata cannot be used; nothing was written."""
+    detail: str
+    code: Literal['metadata_repair']
+    # The photo's file name.
+    source_name: str
 
 
 class ExportApplyRequest(ExportPreviewRequest):

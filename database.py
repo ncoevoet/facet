@@ -28,6 +28,7 @@ from datetime import datetime
 
 logger = logging.getLogger("facet.database")
 
+import utils.cpu_limit  # noqa: F401  (before db, which loads NumPy)
 from db import (
     DEFAULT_DB_PATH,
     init_database,
@@ -48,6 +49,10 @@ from db import (
     cleanup_missing_photos,
     backup_database,
 )
+from db.maintenance import log_backup_state
+from db.keyword_hierarchy import HierarchyError
+from db.problems import ViewerExportError, database_problem, exit_on_database_problem
+from db.thumbnails import upgrade_space_needed_at
 from config import default_config_path
 from config_resolve import load_resolved, write_user_config
 
@@ -271,9 +276,8 @@ def _exit_on_face_crop_error(db_path, ex):
     reason = str(ex)
     if isinstance(ex, FileNotFoundError):
         logger.error("No database at %s. Nothing was created.", db_path)
-    elif 'locked' in reason or 'busy' in reason:
-        logger.error("Stopped: another program kept %s locked for more than 5 seconds (%s). "
-                     "Finished batches are kept; run the same command again to continue.", db_path, reason)
+    elif problem := database_problem(ex, db_path):
+        logger.error("Stopped: %s", problem)
     elif 'no such' in reason:
         logger.error("Cannot use %s: %s. A database from an older version is upgraded with "
                      "'python database.py --db \"%s\"'.", db_path, reason, db_path)
@@ -297,6 +301,8 @@ def _shrink_face_thumbnails(db_path, dry_run):
     from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
 
     settings = ScoringConfig(validate=False).get_face_processing_settings()
+    if not dry_run:
+        log_backup_state(db_path)
     try:
         stats = shrink_face_thumbnails(
             db_path,
@@ -566,7 +572,11 @@ def main():
         _check_face_crop_database(args.db)
 
     _hold_library_lock(args)
+    with exit_on_database_problem(args.db):
+        _run_command(args)
 
+
+def _run_command(args):
     if args.stats_info:
         # Show stats cache status
         logger.info("Statistics cache status:")
@@ -644,11 +654,19 @@ def main():
     elif args.cleanup_missing_photos:
         cleanup_missing_photos(args.db, dry_run=args.dry_run, force=args.force, verbose=True, purge=args.purge)
     elif args.export_viewer_db:
-        from db.thumbnails import ThumbnailMoveError
         try:
             export_viewer_db(args.db, output_path=args.export_viewer_db, verbose=True, force=args.force_export)
-        except ThumbnailMoveError as ex:
-            logger.error("%s", ex)
+        except (OSError, RuntimeError, ViewerExportError, HierarchyError, sqlite3.DatabaseError) as ex:
+            # Only the export is written: the outer message would send the reader to the library.
+            cause, advice = ex, ''
+            if not isinstance(ex, ViewerExportError) and isinstance(ex.__cause__, sqlite3.Error):
+                cause = ex.__cause__
+            if isinstance(cause, sqlite3.Error) and not isinstance(cause, ViewerExportError):
+                if database_problem(cause, args.export_viewer_db) is None:
+                    raise
+                advice = (". Close the programs that use it or the library, check the free space and your write "
+                          "access in its folder, then run the same command again")
+            logger.error("Stopped: the viewer database %s was not updated: %s%s", args.export_viewer_db, cause, advice)
             sys.exit(1)
     elif args.add_user:
         add_user(args.add_user, args.role, args.display_name)
@@ -676,7 +694,8 @@ def main():
         logger.info("Imported %d thumbnails to database", count)
         logger.info("Set storage.mode to \"database\" in scoring_config.json to use database storage.")
     else:
-        init_database(args.db)
+        with exit_on_database_problem(args.db, upgrade_space_needed_at(args.db)):
+            init_database(args.db)
         logger.info("Database initialized: %s", args.db)
         info = get_schema_info()
         logger.info("  - photos: %d columns", info['photos_columns'])

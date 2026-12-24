@@ -22,7 +22,8 @@ these locations. The `tagging_model` profile string (e.g. `qwen3.5-2b`) → tagg
 3. **`models/model_manager.py`** — `_model_loaders` dict: `'<tagger_key>': lambda: self._load_vlm_tagger('<config_key>')`.
 4. **`models/model_manager.py`** — `_load_vlm_tagger` `key_map`: `'<config_key>': '<tagger_key>'`.
 5. **`models/model_manager.py`** — `MODEL_VRAM_REQUIREMENTS` **and** `MODEL_RAM_REQUIREMENTS`:
-   add a `<tagger_key>` entry (the default fallback is only 4GB / 2GB → mis-sized chunk planning if omitted).
+   add a `<tagger_key>` entry (the default fallback is only 4GB / 2GB → mis-sized chunk planning if omitted),
+   plus `MODEL_VRAM_WEIGHTS` with its measured weights (without it the model counts in full beside others).
 6. **`models/vlm_tagger.py`** — only if a NEW model *family/architecture*: family detection
    (`__init__`), `default_paths`, `family_labels`, and the model-class import branch in `load()`.
 

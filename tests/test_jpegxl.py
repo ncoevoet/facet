@@ -537,6 +537,42 @@ def test_fallback_timeout_releases_budget_and_is_retryable(tmp_path, jxl_client,
     thumbnails._convert_jpegxl_cached.cache_clear()
 
 
+def test_a_second_request_waits_only_so_long_for_the_first(tmp_path, jxl_client, seed_photos_prefix, monkeypatch):
+    import threading
+    from api.routers import thumbnails
+    path = tmp_path / "slow.jxl"
+    _jpegxl(path)
+    stored = BytesIO()
+    Image.new("RGB", (4, 6)).save(stored, format="JPEG")
+    seed_photos_prefix(str(tmp_path) + os.sep, [{"path": str(path), "filename": path.name, "thumbnail": stored.getvalue()}])
+    thumbnails._convert_jpegxl_cached.cache_clear()
+    monkeypatch.setattr(thumbnails, "_RENDER_WAIT_SECONDS", 0.05)
+    started, release = threading.Event(), threading.Event()
+    load = image_loading.open_nonraw_image
+    def held_load(*args, **kwargs):
+        started.set()
+        assert release.wait(20), "test failed to release decoder"
+        return load(*args, **kwargs)
+    monkeypatch.setattr(image_loading, "open_nonraw_image", held_load)
+    def request():
+        return jxl_client.get("/image", params={"path": str(path), "fallback": "thumbnail"})
+    first, second = [], []
+    workers = [threading.Thread(target=lambda out=out: out.append(request()), daemon=True) for out in (first, second)]
+    try:
+        workers[0].start()
+        assert started.wait(5)
+        workers[1].start()
+        workers[1].join(10)
+        assert [r.content for r in second] == [stored.getvalue()], "the second request still waits for the first"
+    finally:
+        release.set()
+        for worker in workers:
+            if worker.ident is not None:
+                worker.join(5)
+    assert Image.open(BytesIO(first[0].content)).size == (40, 24)
+    thumbnails._convert_jpegxl_cached.cache_clear()
+
+
 @pytest.mark.parametrize("compressed", [False, True])
 @pytest.mark.parametrize("tiff_offset", [0, 8])
 def test_native_codestream_orientation_wins_and_exif_survives(tmp_path, compressed, tiff_offset):

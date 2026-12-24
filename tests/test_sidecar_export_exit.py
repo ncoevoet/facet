@@ -43,7 +43,7 @@ def test_exit_and_counts_match_the_actual_export(tmp_path, good, bad, missing, e
         capture_output=True, text=True, encoding='utf-8', timeout=30,
     )
     assert result.returncode == expected, result.stdout + result.stderr
-    assert f'{good} written, 0 embedded, {missing} missing, {bad} errors' in result.stdout + result.stderr
+    assert f'{good} written, 0 unchanged, 0 embedded, {missing} missing, {bad} errors' in result.stdout + result.stderr
     assert all(path.read_bytes() == before for path, before in originals.items())
     assert len(list(tmp_path.glob('good-*.jpg.xmp'))) == good
     assert all(path.is_dir() for path in tmp_path.glob('bad-*.jpg.xmp'))

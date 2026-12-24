@@ -20,8 +20,8 @@ from fastapi import HTTPException
 from api import config, signed_tokens
 from api.models.export_preview import ExportPreviewRequest
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
-from api.related_files import related_files
-from processing.xmp_export import preview_metadata_write
+from api.related_files import is_sidecar, numbered_name, related_files, sidecars_to_copy_last
+from processing.xmp_export import MetadataPreconditionError, preview_metadata_write
 from api.logical_export import guard as logical_guard, provenance as export_provenance, representation
 
 MAX_PLAN_BYTES = 8 * 1024 * 1024
@@ -93,18 +93,27 @@ def _entry_packet_claims(entry, wanted=None):
     return claims if entry.is_file(follow_symlinks=False) or entry.is_symlink() else ()
 
 
-def _check_packet_claims(disk, packets, claims):
+def _own_entries(disk, companions):
     from api.raw_processing import _companion_entry_path
+
+    # Companion paths already have the spelling of their directory entry.
+    return {os.path.abspath(path) for path in (_companion_entry_path(Path(disk)), *companions)}
+
+
+def _check_packet_claims(own_entries, packets, claims):
     from processing.xmp_import import _image_key
 
-    own_entry = os.path.abspath(_companion_entry_path(Path(disk)))
     for packet in packets:
         stem = _image_key(os.path.splitext(packet)[0])
-        if claims.get(stem, set()) - {own_entry}:
-            raise HTTPException(409, 'XMP naming is shared or ambiguous; choose distinct per-image packet names')
+        if claims.get(stem, set()) - own_entries:
+            raise HTTPException(409, 'Sidecar naming is shared or ambiguous; choose distinct per-image file names')
 
 
-def _packet_ownership(disk, packets, directories, budget):
+def _packet_ownership(disk, packets, directories, budget, companions=()):
+    """Refuse a packet that an image outside the bundle (``disk`` and its ``companions``) could own.
+
+    ``directories`` caches the claims of every image in a folder, so bundles can share it.
+    """
     if not packets:
         return
 
@@ -119,10 +128,10 @@ def _packet_ownership(disk, packets, directories, budget):
                 for packet in _entry_packet_claims(entry):
                     claims.setdefault(packet, set()).add(os.path.abspath(entry.path))
         directories[directory] = claims
-    _check_packet_claims(disk, packets, directories[directory])
+    _check_packet_claims(_own_entries(disk, companions), packets, directories[directory])
 
 
-def _current_packet_ownership(disk, packets):
+def _current_packet_ownership(disk, packets, companions=()):
     """Recheck current names without rebuilding the folder's complete claims index.
 
     Racy timestamps and Windows creation-time ctime require a fresh enumeration.
@@ -131,21 +140,20 @@ def _current_packet_ownership(disk, packets):
     """
     if not packets:
         return
-    from api.raw_processing import _companion_entry_path
     from processing.xmp_import import _image_key
 
     wanted = {_image_key(os.path.splitext(packet)[0]) for packet in packets}
-    own_entry = os.path.abspath(_companion_entry_path(Path(disk)))
+    own_entries = _own_entries(disk, companions)
     claims = {}
     with os.scandir(os.path.dirname(disk)) as entries:
         for index, entry in enumerate(entries):
             if index >= _MAX_DIRECTORY_ENTRIES:
                 raise HTTPException(412, 'Export naming inspection exceeds the folder-entry limit')
-            if os.path.abspath(entry.path) == own_entry:
+            if os.path.abspath(entry.path) in own_entries:
                 continue
             for key in _entry_packet_claims(entry, wanted):
                 claims.setdefault(key, set()).add(os.path.abspath(entry.path))
-    _check_packet_claims(disk, packets, claims)
+    _check_packet_claims(own_entries, packets, claims)
 
 
 def _filename_tail(name, stem):
@@ -166,10 +174,6 @@ def _companions(conn, path, disk, user_id):
         raise HTTPException(409, 'Several RAW companions exist; select the intended RAW explicitly')
     permitted = {entry['name'] for entry in inventory['files'] if entry['state'] == 'available'}
     companions = _companion_files(disk)
-    fallback = disk + '.facet.xmp'
-    if os.path.lexists(fallback):
-        companions.append(fallback)
-    companions = list(dict.fromkeys(companions))
     for companion in companions:
         _identity(companion)
         if os.path.basename(companion) not in permitted:
@@ -233,6 +237,16 @@ def _missing_retry_file(old):
             'companion': old['companion'], 'target_exists': os.path.lexists(old['target']), 'metadata': None}
 
 
+def _sidecar_to_read_last(files):
+    """``files`` bundle by bundle, each with its ``sidecars_to_copy_last`` at the end."""
+    bundles: dict[tuple[str, ...], list[dict]] = {}
+    for item in files:  # normcase, here and below: Windows can spell a file and its sidecar differently
+        bundles.setdefault(tuple(map(os.path.normcase, item['bundle'])), []).append(item)
+    last = sidecars_to_copy_last(item['source'] for item in files)
+    return [item for bundle in bundles.values()
+            for item in sorted(bundle, key=lambda item: os.path.normcase(item['source']) in last)]
+
+
 def _allocate_bundle_destinations(files, target_dir, retry_files):
     """Reserve common bundle names and preserve unfinished retry destinations."""
     from api.routers.export import _contained_dest
@@ -251,7 +265,7 @@ def _allocate_bundle_destinations(files, target_dir, retry_files):
         groups.setdefault(tuple(item['bundle']), []).append(item)
     for (_, stem), group in groups.items():
         for suffix in range(_MAX_COLLISION_PROBES):
-            names = [f'{stem}{"_" + str(suffix) if suffix else ""}{item["filename_tail"]}' for item in group]
+            names = [numbered_name(stem, suffix, item['filename_tail']) for item in group]
             targets = [_contained_dest(target_dir, name) for name in names]
             if len({_key(target) for target in targets}) != len(targets):
                 raise HTTPException(409, 'Export filenames collide by case or Unicode; choose distinct source names')
@@ -350,14 +364,18 @@ def build_export_snapshot(conn, body: ExportPreviewRequest, user_id, *, stop_req
         photo_sources[path] = {'path': disk, 'identity': source_identity}
         if body.mode == 'sidecars':
             rating = _rating_from(rows[path], regions)
-            validated = preview_metadata_write(disk, rating, overwrite=body.overwrite)
+            try:
+                validated = preview_metadata_write(disk, rating, overwrite=body.overwrite)
+            except MetadataPreconditionError as ex:
+                ex.photo = disk
+                raise
             metadata = export_metadata(conn, rows[path], rating, user_id, planned=validated)
             target = validated['sidecar']
             _packet_ownership(disk, [target], directories, budget)
             writer = validated['writer']
             item = {'photo_path': path, 'source': disk, 'source_identity': source_identity,
                     'target': target, 'target_identity': _identity(target), 'metadata': metadata,
-                    'companion': False, 'writer': writer, 'tool_identity': validated.get('tool_identity'),
+                    'companion': False, 'unchanged': validated['unchanged'], 'writer': writer, 'tool_identity': validated.get('tool_identity'),
                     'logical_review_guard': logical_guard(rows[path])}
             if source_identity != _identity(disk):
                 raise HTTPException(409, 'A source file changed during preview')
@@ -368,8 +386,8 @@ def build_export_snapshot(conn, body: ExportPreviewRequest, user_id, *, stop_req
             sources = [disk]
             if body.include_companions:
                 companions = _companions(conn, path, disk, user_id)
-                _packet_ownership(disk, [packet for packet in companions if packet.lower().endswith('.xmp')],
-                                  directories, budget)
+                _packet_ownership(disk, [packet for packet in companions if is_sidecar(packet)],
+                                  directories, budget, companions)
                 sources += companions
             if retry_units is not None:
                 sources = [source for source in sources if (path, source) in retry_files or (path in retry_missing and source == disk)]
@@ -399,6 +417,7 @@ def build_export_snapshot(conn, body: ExportPreviewRequest, user_id, *, stop_req
             if key not in present and (old['photo_path'], Path(old['source']).name) not in missing_keys:
                 missing.append(_missing_retry_file(old))
     if target_dir is not None:
+        files = _sidecar_to_read_last(files)
         _allocate_bundle_destinations(files, target_dir, retry_files)
     source_ids = {tuple(item['source_identity'][:2]) for item in files}
     target_ids = set()
@@ -437,11 +456,13 @@ def export_preview(conn, body, user_id):
     token = signed_tokens.issue(_DOMAIN, payload)
     items = [{'photo_path': item['photo_path'], 'source_name': Path(item['source']).name,
               'target_name': Path(item['target']).name, 'state': 'ready', 'companion': item['companion'],
-              'target_exists': item['target_identity'] is not None, 'metadata': item['metadata']}
+              'target_exists': item['target_identity'] is not None, 'unchanged': item.get('unchanged', False),
+              'metadata': item['metadata']}
              for item in snapshot['files']]
     return {'preview_token': token, 'receipt_id': receipt_id, 'expires_at': expires,
             'mode': body.mode, 'target_dir': snapshot['target_dir'], 'selected_paths': snapshot['paths'],
-            'items': items + snapshot['missing'], 'ready': len(items), 'missing': len(snapshot['missing']),
+            'items': items + snapshot['missing'], 'ready': len(items),
+            'unchanged': sum(item['unchanged'] for item in items), 'missing': len(snapshot['missing']),
             'writer': snapshot['writer'], 'request': body.model_dump()}
 
 

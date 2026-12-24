@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from api.auth import CurrentUser, is_multi_user_enabled, require_edition
 from api.database import get_db
 from api.db_helpers import (
-    after_commit, get_visibility_clause, is_locked_error, record_label_origin, retry_on_locked,
+    after_commit, follow_decisions, get_visibility_clause, is_locked_error, record_label_origin, retry_on_locked,
 )
 from api.models.organization_history import OrganizationHistory, OrganizationRevert, OrganizationStep
 from db.logical_assets import AssetConflict
@@ -269,8 +269,10 @@ def _restore(conn: sqlite3.Connection, user: CurrentUser, entry: sqlite3.Row, re
         except ValueError as exc:
             raise HTTPException(409, TOO_LARGE_DETAIL, headers=_NO_STORE) from exc
         conn.execute('UPDATE organization_history SET reverted=1 WHERE id=?', (entry['id'],))
-    if kind in ('review', 'logical_review') and paths:
-        record_label_origin(conn, user.is_agent_request, user.user_id, paths)
+    if kind in ('review', 'logical_review'):
+        follow_decisions(conn, [change['path'] for change in reach.shown], user.user_id)
+        if paths:
+            record_label_origin(conn, user.is_agent_request, user.user_id, paths)
     evict_derived_stats_cache(conn)
     return {'changed': len(changes), 'paths': [change['path'] for change in reach.shown],
             'unavailable': len(reach.left_out), 'stays_reviewed': _stays_reviewed(entry)}

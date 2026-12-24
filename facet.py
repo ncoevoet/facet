@@ -86,11 +86,16 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 from datetime import datetime
-from db import DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, write_photo_tags
-from db.connection import read_only_uri, select_in_chunks
+from db import (
+    DEFAULT_DB_PATH, init_database, get_connection, check_disk_space, sort_by_stored_vectors,
+    write_photo_tags,
+)
+from db.connection import read_only_uri, select_in_chunks, use_command_config
+from db.problems import database_problem, exit_on_database_problem
 from db.render_version import raw_path_predicate
 from db.thumbnails import (
     ThumbnailMoveError, get_thumbnail, upgrade_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
+    upgrade_space_needed_at,
 )
 
 try:
@@ -107,6 +112,7 @@ except ImportError:
 import licensing
 from config import ScoringConfig, PercentileNormalizer
 from config.scoring_config import resolve_scoring_config_path
+from config_resolve import has_accounts
 from metric_columns import JSON_LEGACY_SCORE_COLUMNS, JSON_SCORE_COLUMNS
 from utils.image_loading import (
     RAW_EXTENSIONS, HEIF_EXTENSIONS, JPEG_EXTENSIONS, SCANNABLE_IMAGE_EXTENSIONS,
@@ -118,6 +124,7 @@ from utils.exit_codes import (
     INTERRUPTED_EXIT_CODE,
 )
 from utils.keep_awake import KeepAwake
+from utils.network_files import SMB_FILESYSTEMS, filesystem_type
 
 
 
@@ -125,15 +132,6 @@ from utils.keep_awake import KeepAwake
 # ============================================
 # EXECUTION
 # ============================================
-def _is_multi_user(config):
-    """Whether ``config`` configures more than the single ``shared_directories``
-    reserved key -- mirrors ``api.config.is_multi_user_enabled``'s body but
-    takes an explicit config dict, for CLI call sites that already loaded one.
-    """
-    users = config.get('users', {})
-    return any(k != 'shared_directories' for k in users)
-
-
 def _autotune_superadmin_allowed(config, username):
     """Whether the operator may run --auto-tune-categories.
 
@@ -142,7 +140,7 @@ def _autotune_superadmin_allowed(config, username):
     (identified by --user). Single-user mode is always allowed — the local
     operator is the admin.
     """
-    if not _is_multi_user(config):
+    if not has_accounts(config):
         return True
     urec = config.get('users', {}).get(username) if username else None
     return isinstance(urec, dict) and urec.get('role') == 'superadmin'
@@ -230,13 +228,23 @@ def _listed_size(entry):
         return None
 
 
-def _walk_scan_folders(top, skip_hidden, skip_globs, onerror):
+def _with_parents(folders):
+    """The keys (``os.path.normcase``) of ``folders`` and of every folder on the way to them."""
+    found = set()
+    for folder in map(os.path.normcase, folders):
+        while folder not in found:
+            found.add(folder)
+            folder = os.path.dirname(folder)
+    return found
+
+
+def _walk_scan_folders(top, skip_hidden, skip_globs, onerror, enter=None):
     """``os.walk(top)`` with the scan's pruning, keeping what each listing says about links.
 
     Yields ``(folder, [(directory entry, doubtful)])``. A doubtful file is a link or lies
     below a junction, so its real path may differ from ``folder/name``. Folders and
     files come in the order of ``os.walk``, which enters a junction but no linked
-    folder.
+    folder. ``enter``, when given, holds the keys of the only folders to descend into.
     """
     stack = [(os.fspath(top), False)]
     while stack:
@@ -259,7 +267,9 @@ def _walk_scan_folders(top, skip_hidden, skip_globs, onerror):
             continue
         yield folder, files
         for name in reversed(_prune_scan_dirs(dirs, skip_hidden, skip_globs)):
-            stack.append((os.path.join(folder, name), dirs[name]))
+            path = os.path.join(folder, name)
+            if enter is None or os.path.normcase(path) in enter:
+                stack.append((path, dirs[name]))
 
 
 def _has_utf8_form(path_str):
@@ -271,11 +281,15 @@ def _has_utf8_form(path_str):
     return True
 
 
-def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listings=None):
+def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, folders=None, unread=None,
+                       listings=None):
     """Collect scannable image files under ``photo_paths`` (files or directories).
 
     Walk roots are never pruned; only their descendant directories are, by the
-    hidden-directory rule and the ``skip_directories`` name globs.
+    hidden-directory rule and the ``skip_directories`` name globs. ``folders``, when
+    given, limits the walk to the files right inside those folders; one that is gone,
+    skipped by these rules or outside the roots gives nothing. ``unread``, when given, is a
+    list that gets every folder that could not be read, at any depth.
 
     Returns ``(files, dead_roots, doubtful, sizes)``: the second list names every root
     that is missing or unreadable -- a dead NAS mount must be distinguishable from
@@ -285,7 +299,7 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
     The last maps path strings to file sizes; it is empty unless ``with_sizes`` and when a
     drive answers too slowly, and a file whose size is unknown is left out.
 
-    ``listings``, a dict of the caller's, receives the ``FolderListing`` of every folder walked.
+    ``listings``, a dict of the caller's, receives the ``FolderListing`` of every folder whose files are collected.
     It also names the RAWs that ``skip_raw`` keeps out of ``files``.
     """
     valid_suffixes = SCANNABLE_IMAGE_EXTENSIONS
@@ -298,6 +312,8 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
     doubtful = set()
     sizes = {}
     asking, waited = with_sizes, 0.0
+    wanted = None if folders is None else set(map(os.path.normcase, folders))
+    enter = None if folders is None else _with_parents(folders)
 
     def collect(path, may_differ, entry):
         nonlocal asking, waited
@@ -317,12 +333,13 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
         if may_differ or not _has_utf8_form(str(path)):
             doubtful.add(str(path))
 
+    unread = [] if unread is None else unread
     for path_str in photo_paths:
         try:
             base_path = Path(path_str).resolve()
             exists = base_path.exists()
             is_file = base_path.is_file() if exists else False
-        except OSError as root_error:
+        except (OSError, RuntimeError) as root_error:  # RuntimeError: a link to itself, Python < 3.13
             logger.warning("Path is unreadable: %s (%s)", path_str, root_error)
             dead_roots.append(path_str)
             continue
@@ -338,10 +355,12 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
         else:
             walk_errors = []
             root_listed = False
-            for root, files in _walk_scan_folders(base_path, skip_hidden, skip_globs, walk_errors.append):
+            for root, files in _walk_scan_folders(base_path, skip_hidden, skip_globs, walk_errors.append, enter):
                 # The walk yields a directory only once it listed it, so the root
                 # appearing here means the root itself is readable.
                 root_listed = root_listed or Path(root) == base_path
+                if wanted is not None and os.path.normcase(root) not in wanted:
+                    continue
                 if listings is not None:
                     listings[root] = read_listing(entry for entry, _ in files)
                 for entry, may_differ in files:
@@ -353,6 +372,7 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
                 # walk swallowed that failure silently before.
                 logger.warning("Path is unreadable: %s", path_str)
                 dead_roots.append(path_str)
+            unread.extend(str(error.filename or base_path) for error in walk_errors)
             for error in walk_errors:
                 # An unreadable subfolder (a root-owned lost+found, a restricted
                 # album) loses only that folder, never the whole root.
@@ -556,6 +576,38 @@ def _commit_in_chunks(conn, sql, rows, size=RECOMPUTE_COMMIT_BATCH):
     for k in range(0, len(rows), size):
         conn.executemany(sql, rows[k:k + size])
         conn.commit()
+
+
+# Photos per read and per commit of the captioning and translating commands.
+TEXT_COMMIT_BATCH = 100
+
+
+def _write_texts(conn, paths, columns, make_values, update_sql, desc, task):
+    """Run ``update_sql`` with ``make_values(row)`` for each photo of ``paths``, a block at a time.
+
+    ``row`` holds the path and ``columns``. A block is read in full, then the model works, then its
+    texts are saved together: no read is open and no lock is held meanwhile, so the viewer can save,
+    and a stopped run keeps the finished blocks. A photo that fails is logged and left for the next run.
+    """
+    with tqdm(total=len(paths), desc=desc) as pbar:
+        for start in range(0, len(paths), TEXT_COMMIT_BATCH):
+            block = paths[start:start + TEXT_COMMIT_BATCH]
+            rows = {row['path']: row for row in select_in_chunks(
+                conn, f"SELECT path, {columns} FROM photos WHERE path IN ({{placeholders}})", block)}
+            values = []
+            for path in block:
+                try:
+                    if path in rows:  # else deleted since the start
+                        values.append(make_values(rows[path]))
+                except Exception as e:
+                    logger.warning("%s failed for %s: %s", task, path, e)
+                pbar.update(1)
+            try:
+                conn.executemany(update_sql, values)
+                conn.commit()
+            except sqlite3.OperationalError as e:
+                conn.rollback()
+                logger.warning("Could not save %d photos, run the command again for them: %s", len(values), e)
 
 
 # Rows per read of the stored vectors: 130,000 photos' vectors together are 0.4 to 1.2 GB.
@@ -822,10 +874,11 @@ def _labelled_neighbours(conn, timeline):
 
     New photos that the smoothing would keep in one segment are one run. Its neighbours
     are found in the index on (date_taken, path), so a scan does not read the library, and
-    only a photo that is not new is looked up for its label. Photos without a readable date
-    have no neighbours and are none.
+    only a photo that is not new is looked up for its label. Each side of a run ends at the
+    first gap that parts a segment: no photo beyond it is smoothed with the run. Photos
+    without a readable date have no neighbours and are none.
     """
-    from models.moment_smoothing import segment_ranges
+    from models.moment_smoothing import SEGMENT_GAP_SECONDS, segment_ranges
     from utils.date_utils import parse_date
 
     new = {row['path'] for row in timeline}
@@ -835,14 +888,23 @@ def _labelled_neighbours(conn, timeline):
         return {}
     found = {}
     for start, end in segment_ranges([taken for taken, _ in dated]):
-        first, last = dated[start][1], dated[end - 1][1]
-        for where, values in (
-            ("(date_taken, path) < (?, ?) ORDER BY date_taken DESC, path DESC LIMIT ?", (*first, MOMENT_CONTEXT_PHOTOS)),
-            ("(date_taken, path) > (?, ?) AND (date_taken, path) < (?, ?)", (*first, *last)),
-            ("(date_taken, path) > (?, ?) ORDER BY date_taken, path LIMIT ?", (*last, MOMENT_CONTEXT_PHOTOS)),
+        (early, first), (late, last) = dated[start], dated[end - 1]
+        # step: the way in time a query walks from the run; 0 between its photos, which have no gap
+        for where, values, near, step in (
+            ("(date_taken, path) < (?, ?) ORDER BY date_taken DESC, path DESC LIMIT ?",
+             (*first, MOMENT_CONTEXT_PHOTOS), early, -1),
+            ("(date_taken, path) > (?, ?) AND (date_taken, path) < (?, ?)", (*first, *last), early, 0),
+            ("(date_taken, path) > (?, ?) ORDER BY date_taken, path LIMIT ?",
+             (*last, MOMENT_CONTEXT_PHOTOS), late, 1),
         ):
             for row in conn.execute(f"SELECT path, date_taken FROM photos WHERE {where}", values):
-                if row['path'] not in new and parse_date(row['date_taken']) is not None:
+                taken = parse_date(row['date_taken'])
+                if taken is None:
+                    continue
+                if step * (taken - near).total_seconds() > SEGMENT_GAP_SECONDS:
+                    break
+                near = taken
+                if row['path'] not in new:
                     found[row['path']] = row['date_taken']
     return {row['path']: found[row['path']] for row in select_in_chunks(
         conn, "SELECT path FROM photos WHERE path IN ({placeholders}) AND narrative_moment IS NOT NULL", found)}
@@ -1119,9 +1181,6 @@ LIBRARY_LOCK_WINDOWS_BYTES = 1
 LIBRARY_LOCK_RETRY_ATTEMPTS = 3
 LIBRARY_LOCK_RETRY_SECONDS = 0.05
 LIBRARY_LOCK_OVERRIDE_FLAG = '--force-library-lock'
-LIBRARY_LOCK_MOUNTS_PATH = '/proc/mounts'
-LIBRARY_LOCK_MOUNT_ESCAPES = (('\\040', ' '), ('\\011', '\t'), ('\\012', '\n'), ('\\134', '\\'))
-LIBRARY_LOCK_HOST_LOCAL_FILESYSTEMS = frozenset({'cifs', 'smbfs', 'smb2', 'smb3'})
 JOB_ORIGIN_ENV_VAR = 'FACET_JOB_ORIGIN'
 # The origin a lock taken inside the viewer process records (its start-up index build,
 # its auto-retrain), and the one it hands to the facet.py jobs it spawns.
@@ -1618,50 +1677,6 @@ def _library_lock_path(db_path):
     return os.path.join(db_dir, LIBRARY_LOCK_DIRNAME, LIBRARY_LOCK_FILENAME)
 
 
-def _unescape_mount_field(field):
-    """A mount-table field with its octal escapes (space, tab, ...) restored."""
-    for escape, character in LIBRARY_LOCK_MOUNT_ESCAPES:
-        field = field.replace(escape, character)
-    return field
-
-
-def _iter_mount_points():
-    """``(mount point, filesystem type)`` for every mount this kernel reports.
-
-    Yields nothing where the table cannot be read -- an unreadable ``/proc``, or
-    any platform that has none -- which is what makes the caller's answer
-    "unknown" rather than an error.
-    """
-    try:
-        with open(LIBRARY_LOCK_MOUNTS_PATH) as mounts:
-            lines = mounts.readlines()
-    except OSError:
-        return
-    for line in lines:
-        fields = line.split()
-        if len(fields) >= 3:
-            yield _unescape_mount_field(fields[1]), fields[2]
-
-
-def _path_is_under(path, mount_point):
-    root = mount_point.rstrip(os.sep)
-    return not root or path == root or path.startswith(root + os.sep)
-
-
-def _filesystem_type(path):
-    """Filesystem type backing *path*, by longest-prefix mount point match.
-
-    ``None`` when the mount table says nothing about it, so every caller must
-    read "unknown" as "assume nothing" rather than as a problem.
-    """
-    target = os.path.abspath(path)
-    matched_point, matched_type = '', None
-    for point, filesystem in _iter_mount_points():
-        if len(point) >= len(matched_point) and _path_is_under(target, point):
-            matched_point, matched_type = point, filesystem
-    return matched_type
-
-
 _host_local_lock_warned: set[str] = set()
 
 
@@ -1677,8 +1692,8 @@ def _warn_if_lock_is_host_local(lock_path):
     Best-effort and never fatal -- an unreadable mount table, an unrecognised
     filesystem or a platform without ``/proc`` says nothing and locks anyway.
     """
-    filesystem = _filesystem_type(lock_path)
-    if filesystem not in LIBRARY_LOCK_HOST_LOCAL_FILESYSTEMS or lock_path in _host_local_lock_warned:
+    filesystem = filesystem_type(lock_path)
+    if filesystem not in SMB_FILESYSTEMS or lock_path in _host_local_lock_warned:
         return
     _host_local_lock_warned.add(lock_path)
     logger.warning(
@@ -1960,9 +1975,12 @@ def _lock_upgraded_library(lock, db_path, upgrade=True):
     except LibraryLockError as ex:
         logger.error("%s", ex)
         sys.exit(_library_lock_exit_code(ex))
-    except ThumbnailMoveError as ex:
+    except (ThumbnailMoveError, sqlite3.OperationalError) as ex:
         lock.release()
-        logger.error("Cannot upgrade %s: %s", db_path, ex)
+        reason = ex if isinstance(ex, ThumbnailMoveError) else database_problem(ex, db_path)
+        if reason is None:
+            raise
+        logger.error("Cannot upgrade %s: %s", db_path, reason)
         sys.exit(ERROR_EXIT_CODE)
 
 
@@ -2061,7 +2079,8 @@ def _upgrade_db_schema(args, db_path):
     before_columns = _get_photo_column_count(db_path)
     lock = _acquire_library_lock(args, LIBRARY_JOB_MAINTENANCE)
     try:
-        init_database(db_path)
+        with exit_on_database_problem(db_path, upgrade_space_needed_at(db_path)):
+            init_database(db_path)
         return _get_photo_column_count(db_path) - before_columns
     finally:
         lock.release()
@@ -2194,6 +2213,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
 
     from processing.scan_state import filter_unscanned_paths
     from processing.stage_timing import PhaseLedger
+    from processing.watcher import read_deferred_watch_paths, read_watch_folders, report_unread_folders
     from config import ScoringConfig
 
     # Measurement only: where the wall a user waits for goes (see PhaseLedger).
@@ -2243,19 +2263,21 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                         or args.single_pass_name or args.ai_edit)
 
     # 1. Gather files recursively from subfolders (or single files)
-    listings = {}
+    unread, listings = [], {}
     if retry_plan is not None:
         all_files, dead_roots, sizes = retry_plan_paths(retry_plan), [], {}
         doubtful = {str(f) for f in all_files}  # no listing vouches for these
     else:
         all_files, dead_roots, doubtful, sizes = _gather_scan_files(
-            args.photo_paths, config.get_scanning_settings(), with_sizes=finds_edited, listings=listings)
+            args.photo_paths, config.get_scanning_settings(), with_sizes=finds_edited, folders=read_watch_folders(),
+            unread=unread, listings=listings)
 
     # Some roots dead while others still hold the library: the scan proceeds,
     # but a warning that scrolls away is not enough for half a library.
     if dead_roots and len(dead_roots) < len(args.photo_paths):
         logger.error("Scan proceeds without %d missing/unreadable root(s): %s",
                      len(dead_roots), ', '.join(str(r) for r in dead_roots))
+    report_unread_folders([*map(str, dead_roots), *unread])
 
     # Deduplicate (needed for case-insensitive filesystems like Windows).
     #
@@ -2289,7 +2311,11 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     for f in all_files:
         # Keyed on the resolved Path, not its string: Path equality is
         # case-insensitive on Windows, which is what makes this a dedup.
-        resolved = f.resolve() if str(f) in must_resolve else f
+        try:
+            resolved = f.resolve() if str(f) in must_resolve else f
+        except RuntimeError as error:  # Python < 3.13: a link that leads back to itself
+            logger.warning("Skipping a link that leads back to itself: %s (%s)", f, error)
+            continue
         _resolved_cache[f] = str(resolved)
         deduplicated.setdefault(resolved, f)
     all_files = list(deduplicated.values())
@@ -2328,7 +2354,6 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     configure_raw_decode_profile(config.get_raw_decode_settings())
     configure_hdr_pq_tonemap_profile(config.get_hdr_pq_tonemap_settings())
 
-    from processing.watcher import read_deferred_watch_paths
     deferred_paths = read_deferred_watch_paths()
     if args.retry_failed or retry_plan is not None:
         unscanned = {_resolved(f) for f in all_files}
@@ -2984,7 +3009,7 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
     if not os.path.exists(args.db):
         logger.error("Database not found: %s", args.db)
         exit(ERROR_EXIT_CODE)
-    multi_user = _is_multi_user(ScoringConfig(args.config, validate=False).config)
+    multi_user = has_accounts(ScoringConfig(args.config, validate=False).config)
     if multi_user and not args.user:
         logger.error("Multi-user install: --auto-cull requires --user NAME to know whose "
                      "rejections to write.")
@@ -3000,6 +3025,7 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
         from api.auth import VIEWER_PASSWORD_KEY, _is_open_install
         from api.db_helpers import build_path_scope
         from api.path_validation import map_disk_path
+        from api.related_files import sidecar_owners
         from api.routers.burst_culling import (
             _get_auto_cull_config, list_keeper_paths, list_rejected_paths,
             reject_standalone_below, run_auto_cull,
@@ -3097,14 +3123,14 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
                     conn, user_id, scope, exclude_paths=() if apply else rejected_now)
                 items, skipped = _resolve_cull_files(keepers, include_companions=True)
                 # A rejected photo's own files must never ride along as a keeper's
-                # companion (a same-stem RAW that is a row of its own).
+                # companion (a same-stem RAW that is a row of its own, and that RAW's sidecars).
                 rejected_disk = {
                     os.path.realpath(map_disk_path(p))
                     for p in list_rejected_paths(conn, user_id, None) | rejected_now}
                 files = list(dict.fromkeys(
                     f for _, fs in items
                     for i, f in enumerate(fs)
-                    if i == 0 or os.path.realpath(f) not in rejected_disk))
+                    if i == 0 or rejected_disk.isdisjoint(map(os.path.realpath, (f, *sidecar_owners(f))))))
                 if not apply:
                     print(f"keepers={len(keepers)}  would_copy={len(files)}  skipped={len(skipped)}")
                     if skipped and not items:
@@ -3140,9 +3166,11 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
             lock.release()
 
 
-def _retag_photos_from_disk(conn, tagger, photos, batch_size, max_tags, desc):
+def _retag_photos_from_disk(conn, tagger, photos, batch_size, max_tags, desc, sorter=None):
     """Re-tag photo rows in batches from their full-resolution files.
 
+    ``sorter`` (a ``models.tagger.VisionTagSorter``) sorts the tags of each photo by its
+    stored vector; without one they stay in the order the vision model wrote them.
     A file that fails to load is skipped with a warning. Each batch's tags are
     written and committed before the next one loads, so an interrupted run keeps
     what it finished. Returns the number of photos whose tags were written.
@@ -3164,7 +3192,13 @@ def _retag_photos_from_disk(conn, tagger, photos, batch_size, max_tags, desc):
             tags_batch = tagger.tag_batch(images, max_tags=max_tags)
             tag_rows = [(path, tags_to_string(tag_list) if tag_list else None)
                         for path, tag_list in zip(paths, tags_batch)]
-            write_photo_tags(conn, tag_rows)
+            by_model = {None: tag_rows}
+            if sorter is not None:
+                by_model = {}
+                for path, (tags, tag_model) in sort_by_stored_vectors(conn, dict(tag_rows), sorter).items():
+                    by_model.setdefault(tag_model, []).append((path, tags))
+            for tag_model, rows in by_model.items():
+                write_photo_tags(conn, rows, tag_model)
             updated += len(tag_rows)
         conn.commit()
     return updated
@@ -3203,6 +3237,7 @@ def main():
 
     parser = cli_args.build_parser()
     args = parser.parse_args()
+    use_command_config(resolve_scoring_config_path(args.config))
     cli_args.validate_face_labels(parser, args)
     if args.dry_run:
         for flag in MUTATING_NO_DRY_RUN_FLAGS:
@@ -3700,6 +3735,7 @@ def main():
     # Cluster faces mode (lightweight - no GPU needed)
     if args.cluster_faces_incremental or args.cluster_faces_incremental_named or args.cluster_faces_force:
         from faces import run_face_clustering
+        init_database(args.db)
         config = ScoringConfig(args.config)
         force = args.cluster_faces_force
         preserve_named_only = args.cluster_faces_incremental_named
@@ -3885,18 +3921,15 @@ def main():
         import numpy as np
         import cv2
         from PIL import Image
-        from models.saliency_scorer import SaliencyScorer
+        from models.saliency_scorer import SaliencyScorer, scorer_from_settings
 
         init_database(args.db)  # Ensure subject_bbox column exists
 
         config = ScoringConfig(args.config)
-        saliency_config = config.get_model_config().get('saliency', {})
-        scorer_model = SaliencyScorer(
-            model_name=saliency_config.get('model', SaliencyScorer.DEFAULT_MODEL),
-            resolution=saliency_config.get('resolution', SaliencyScorer.DEFAULT_RESOLUTION),
-            mask_threshold=saliency_config.get('mask_threshold', SaliencyScorer.DEFAULT_MASK_THRESHOLD),
-            min_subject_pixels=saliency_config.get('min_subject_pixels', SaliencyScorer.DEFAULT_MIN_SUBJECT_PIXELS),
-        )
+        # The smaller size of a processor does as well on whole photos only: on their 640 px
+        # thumbnails the error of bg_separation grew.
+        scorer_model = scorer_from_settings(
+            config.get_model_config().get('saliency', {}), auto_resolution=SaliencyScorer.DEFAULT_RESOLUTION)
 
         # Source stored thumbnails, not originals: the recompute must work with
         # the library volume offline, and the API saliency overlay already
@@ -3921,10 +3954,10 @@ def main():
         updated = 0
 
         # Fetch each thumbnail BLOB on demand (a fetchall would hold the whole
-        # library's thumbnails in RAM) and commit in RECOMPUTE_COMMIT_BATCH steps.
+        # library's thumbnails in RAM). Commit before the model runs again: the
+        # viewer cannot save while a write is open.
         with get_connection(args.db) as read_conn, get_connection(args.db) as conn:
             batch_paths, batch_pil, batch_cv = [], [], []
-            pending = 0
             for path in tqdm(paths, desc="Saliency"):
                 blob = get_thumbnail(read_conn, path)
                 if not blob:
@@ -3938,11 +3971,8 @@ def main():
                 batch_cv.append(cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR))
                 if len(batch_paths) >= batch_size:
                     updated += _flush_saliency_batch(conn, scorer_model, batch_paths, batch_pil, batch_cv)
-                    pending += len(batch_paths)
+                    conn.commit()
                     batch_paths, batch_pil, batch_cv = [], [], []
-                    if pending >= RECOMPUTE_COMMIT_BATCH:
-                        conn.commit()
-                        pending = 0
             if batch_paths:
                 updated += _flush_saliency_batch(conn, scorer_model, batch_paths, batch_pil, batch_cv)
             conn.commit()
@@ -4000,6 +4030,7 @@ def main():
 
                 if len(batch_images) >= batch_size:
                     updated += _flush_topiq_batch(conn, scorer_model, batch_paths, batch_images)
+                    conn.commit()  # before the model runs again: the viewer cannot save while a write is open
                     batch_paths = []
                     batch_images = []
 
@@ -4040,8 +4071,14 @@ def main():
                 f"SELECT path FROM photos WHERE {where}"
             ).fetchall()]
         counted = 0
-        pending = 0
+        pending = []  # (sql, values), written together: no lock is held while ``compute`` works
         with get_connection(args.db) as read_conn, get_connection(args.db) as conn:
+            def store():
+                for sql, values in pending:
+                    conn.execute(sql, values)
+                conn.commit()
+                pending.clear()
+
             for path in tqdm(paths, desc=desc):
                 blob = get_thumbnail(read_conn, path)
                 if not blob:
@@ -4056,17 +4093,12 @@ def main():
                 if not updates:
                     continue
                 set_sql = ", ".join(f"{col} = ?" for col in updates)
-                conn.execute(
-                    f"UPDATE photos SET {set_sql} WHERE path = ?",
-                    (*updates.values(), path),
-                )
-                pending += 1
-                if pending >= RECOMPUTE_COMMIT_BATCH:
-                    conn.commit()
-                    pending = 0
+                pending.append((f"UPDATE photos SET {set_sql} WHERE path = ?", (*updates.values(), path)))
+                if len(pending) >= RECOMPUTE_COMMIT_BATCH:
+                    store()
                 if is_counted:
                     counted += 1
-            conn.commit()
+            store()
         return len(paths), counted
 
     # Extract in-image text into ocr_text so the gallery can search it (opt-in).
@@ -4324,32 +4356,24 @@ def main():
                 gate_params = [caption_min_conf]
                 logger.info("Caption gate active: moment confidence >= %.2f, non-'other' only", caption_min_conf)
 
-            total = conn.execute(f"SELECT COUNT(*) FROM photos WHERE {where_caption}", gate_params).fetchone()[0]
-            logger.info("Generating captions for %d photos...", total)
+            paths = [path for path, in conn.execute(f"SELECT path FROM photos WHERE {where_caption}", gate_params)]
+            logger.info("Generating captions for %d photos...", len(paths))
             vlm.load()
-            cursor = conn.execute(
-                f"SELECT path, {thumbnail_sql()} AS thumbnail FROM photos WHERE {where_caption}", gate_params)
-            batch_size = 100
-            with tqdm(total=total, desc="Captioning") as pbar:
-                while True:
-                    rows = cursor.fetchmany(batch_size)
-                    if not rows:
-                        break
-                    for row in rows:
-                        try:
-                            if row['thumbnail']:
-                                img = Image.open(io.BytesIO(row['thumbnail'])).convert('RGB')
-                            else:
-                                img = load_display_image(row['path'])
-                                if img is None:
-                                    raise RuntimeError("image could not be decoded")
-                                img.thumbnail((640, 640))
-                            caption = vlm.generate(img, "Describe this photo in one concise sentence.", max_new_tokens=100)
-                            conn.execute("UPDATE photos SET caption = ? WHERE path = ?", (caption.strip(), row['path']))
-                        except Exception as e:
-                            logger.warning("Caption failed for %s: %s", row['path'], e)
-                        pbar.update(1)
-                    conn.commit()
+
+            def _caption(row):
+                if row['thumbnail']:
+                    img = Image.open(io.BytesIO(row['thumbnail'])).convert('RGB')
+                else:
+                    img = load_display_image(row['path'])
+                    if img is None:
+                        raise RuntimeError("image could not be decoded")
+                    img.thumbnail((640, 640))
+                caption = vlm.generate(img, "Describe this photo in one concise sentence.", max_new_tokens=100)
+                return caption.strip(), row['path']
+
+            # A caption written in the viewer meanwhile stays.
+            _write_texts(conn, paths, f"{thumbnail_sql()} AS thumbnail", _caption,
+                         "UPDATE photos SET caption = ? WHERE path = ? AND caption IS NULL", "Captioning", "Caption")
             vlm.unload()
         logger.info("Caption generation complete.")
         exit()
@@ -4375,36 +4399,19 @@ def main():
                       "Run 'python database.py' to migrate the schema first.")
                 sys.exit(ERROR_EXIT_CODE)
 
-            total = conn.execute(
-                "SELECT COUNT(*) FROM photos WHERE caption IS NOT NULL "
-                "AND caption != '' AND (caption_translated IS NULL OR caption_translated = '')"
-            ).fetchone()[0]
-            logger.info("Translating %d captions to %s ...", total, target_lang)
+            paths = [path for path, in conn.execute(
+                "SELECT path FROM photos WHERE caption IS NOT NULL "
+                "AND caption != '' AND (caption_translated IS NULL OR caption_translated = '')")]
+            logger.info("Translating %d captions to %s ...", len(paths), target_lang)
 
             translator = CaptionTranslator(target_lang)
             translator.load()
 
-            cursor = conn.execute(
-                "SELECT path, caption FROM photos WHERE caption IS NOT NULL "
-                "AND caption != '' AND (caption_translated IS NULL OR caption_translated = '')"
-            )
-            batch_size = 100
-            with tqdm(total=total, desc=f"Translating → {target_lang}") as pbar:
-                while True:
-                    rows = cursor.fetchmany(batch_size)
-                    if not rows:
-                        break
-                    for row in rows:
-                        try:
-                            translated = translator.translate(row['caption'])
-                            conn.execute(
-                                "UPDATE photos SET caption_translated = ? WHERE path = ?",
-                                (translated, row['path']),
-                            )
-                        except Exception as e:
-                            logger.warning("Translation failed for %s: %s", row['path'], e)
-                        pbar.update(1)
-                    conn.commit()
+            # Not stored for a caption that was changed in the viewer meanwhile.
+            _write_texts(conn, paths, "caption",
+                         lambda row: (translator.translate(row['caption']), row['path'], row['caption']),
+                         "UPDATE photos SET caption_translated = ? WHERE path = ? AND caption = ?",
+                         f"Translating → {target_lang}", "Translation")
             translator.unload()
         logger.info("Caption translation complete.")
         exit()
@@ -4476,10 +4483,12 @@ def main():
     # Recompute tags using VLM model (loads images from disk)
     if args.recompute_tags_vlm:
         from models.model_manager import ModelManager
+        from models.tagger import build_vision_tag_sorter
         from models.vlm_backend import create_remote_vlm_tagger
         from processing.multi_pass import tagging_model_to_key
 
         config = ScoringConfig(args.config)
+        config.check_vram_profile_compatibility(verbose=True)  # Resolve 'auto' profile
 
         # Get all photos from database
         init_database(args.db)
@@ -4488,14 +4497,13 @@ def main():
             photos = cursor.fetchall()
 
         tagger = create_remote_vlm_tagger(config.config, config)
-        model_manager = None
+        model_manager = ModelManager(config)
+        sorter = build_vision_tag_sorter(config, model_manager)
         if tagger is not None:
             logger.info("Re-tagging %d photos using remote VLM backend...", len(photos))
         else:
-            config.check_vram_profile_compatibility(verbose=True)
             tag_model = config.get_model_for_task('tagging')
             model_key = tagging_model_to_key(tag_model, 'qwen3_vl_tagger')
-            model_manager = ModelManager(config)
             logger.info("Re-tagging %d photos using VLM (%s)...", len(photos), model_key)
             tagger = model_manager.load_model_only(model_key)
             if not tagger:
@@ -4507,19 +4515,19 @@ def main():
 
         with get_connection(args.db) as conn:
             updated = _retag_photos_from_disk(conn, tagger, photos, tagger.batch_size,
-                                              max_tags, "VLM tagging")
+                                              max_tags, "VLM tagging", sorter)
 
-        if model_manager is not None:
-            model_manager.unload_all()
+        model_manager.unload_all()
         logger.info("Updated tags for %d photos", updated)
         exit()
 
     # Tag only what has no tags yet -- the same work the scan's tail does, made
     # reachable from the CLI everyone already reaches for. It lived only in
     # tag_existing.py, where even this repo's author went looking for it in
-    # facet.py and concluded it did not exist.
+    # facet.py and concluded it did not exist. It also sorts the tags a vision
+    # model wrote before they were sorted in the scan.
     if args.tag_untagged:
-        from tag_existing import build_clip_tagger, tag_untagged_photos
+        from tag_existing import build_clip_tagger, sort_stored_vision_tags, tag_untagged_photos
         from utils import get_tag_params
 
         config = ScoringConfig(args.config)
@@ -4531,6 +4539,12 @@ def main():
                 "SELECT COUNT(*) FROM photos WHERE clip_embedding IS NOT NULL "
                 "AND (tags IS NULL OR tags = '')"
             ).fetchone()[0]
+
+        # First, so that its text encoder is gone before the next one loads.
+        sorted_count = sort_stored_vision_tags(args.db, config)
+        if sorted_count:
+            logger.info("Sorted the tags of %d photo(s). Run --recompute-average to update their "
+                        "categories and scores.", sorted_count)
 
         if not pending:
             logger.info("Every photo with an embedding already has tags.")
@@ -4548,6 +4562,7 @@ def main():
     if args.recompute_tags:
         from processing.scorer import Facet
         from models.model_manager import ModelManager
+        from models.tagger import build_vision_tag_sorter
         from processing.multi_pass import TAGGING_MODELS, tagging_model_to_key
 
         config = ScoringConfig(args.config)
@@ -4594,6 +4609,9 @@ def main():
             logger.info("Updated tags for %d photos", updated)
 
         elif tag_model in TAGGING_MODELS or tag_model == 'ram++':
+            # Before the tagging model, so that the two are never in memory together
+            sorter = None if tag_model == 'ram++' else build_vision_tag_sorter(config, model_manager)
+
             # Need to load images for VLM/RAM++ tagging
             logger.info("Loading %s model...", tag_model)
             model_key = 'ram_tagger' if tag_model == 'ram++' else tagging_model_to_key(tag_model)
@@ -4641,7 +4659,7 @@ def main():
                         "SELECT path FROM photos WHERE clip_embedding IS NOT NULL"
                     ).fetchall()
                     updated = _retag_photos_from_disk(conn, tagger, photos, 16,
-                                                      max_tags, "Tagging batches")
+                                                      max_tags, "Tagging batches", sorter)
 
             model_manager.unload_all()
             logger.info("Updated tags for %d photos", updated)
@@ -4821,8 +4839,8 @@ def main():
                 reconcile_keywords=args.reconcile_keywords,
             )
         logger.info(
-            "Sidecar export: %d written, %d embedded, %d missing, %d errors",
-            stats['written'], stats['embedded'], stats['missing'], stats['errors'],
+            "Sidecar export: %d written, %d unchanged, %d embedded, %d missing, %d errors",
+            stats['written'], stats['unchanged'], stats['embedded'], stats['missing'], stats['errors'],
         )
         sys.exit(ERROR_EXIT_CODE if stats['errors'] else SUCCESS_EXIT_CODE)
 
@@ -4972,7 +4990,7 @@ def main():
         )
 
         cfg = ScoringConfig(args.config, validate=False).config
-        multi_user = _is_multi_user(cfg)
+        multi_user = has_accounts(cfg)
         if multi_user and not args.user:
             logger.error(
                 "Multi-user install: --import-lightroom requires --user NAME "
@@ -5042,14 +5060,14 @@ def main():
         from processing.watcher import run_watch_loop
         scanning_settings = ScoringConfig(args.config, validate=False).get_scanning_settings()
 
-        def list_photos(folders):
+        def list_photos(roots, folders=None):
             # Read again each time, as every scan does: what a scan skips may have changed.
             nonlocal scanning_settings
             try:
                 scanning_settings = ScoringConfig(args.config, validate=False).get_scanning_settings()
             except (OSError, ValueError) as error:
                 logger.warning("Listing the folders with the last scanning settings: %s", error)
-            return _gather_scan_files(folders, scanning_settings)
+            return _gather_scan_files(roots, scanning_settings, folders=folders)
 
         def library_job():
             holder = library_job_holder(args.db)

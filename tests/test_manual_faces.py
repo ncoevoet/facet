@@ -211,7 +211,7 @@ def test_expired_wrong_photo_and_wrong_user_tokens(edition_client, manual_photo)
     from api.auth import CurrentUser, create_access_token, decode_access_token, require_edition
     data = payload(edition_client, manual_photo)
     claims = decode_access_token(data['frame_token'])
-    expired = create_access_token(claims, expires_delta=timedelta(seconds=-1))
+    expired = create_access_token(claims, expires_delta=timedelta(seconds=-60))
     assert edition_client.post('/api/photo/manual-faces', json={**data, 'frame_token': expired}).status_code == 409
     foreign = create_access_token({**claims, 'path': '/other'})
     assert edition_client.post('/api/photo/manual-faces', json={**data, 'frame_token': foreign}).status_code == 409

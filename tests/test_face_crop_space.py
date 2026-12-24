@@ -133,8 +133,8 @@ class TestClustererThumbnailCrop:
     def _conn(self):
         conn = sqlite3.connect(":memory:")
         conn.execute("""CREATE TABLE faces (id INTEGER PRIMARY KEY, photo_path TEXT,
-                        bbox_x1 REAL, bbox_y1 REAL, bbox_x2 REAL, bbox_y2 REAL)""")
-        conn.execute("INSERT INTO faces VALUES (?, ?, ?, ?, ?, ?)",
+                        bbox_x1 REAL, bbox_y1 REAL, bbox_x2 REAL, bbox_y2 REAL, face_thumbnail BLOB)""")
+        conn.execute("INSERT INTO faces VALUES (?, ?, ?, ?, ?, ?, NULL)",
                      (7, "/lib/shot.nef", *STORED_BBOX))
         return conn
 

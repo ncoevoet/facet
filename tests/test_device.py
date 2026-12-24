@@ -555,6 +555,7 @@ class TestAcceleratorAwareTaggerGate:
             "composition_model": "samp-net",
         }
         model_manager = types.SimpleNamespace(
+            device="cuda" if cuda else "mps" if mps else "cpu",
             detect_vram=lambda: available_vram,
             get_active_profile=lambda: profile,
         )

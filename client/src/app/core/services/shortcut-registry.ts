@@ -49,7 +49,9 @@ export interface FixedShortcut extends ShortcutEntry {
 
 /** The remappable keyboard actions. The keymap dialog, the saved-keymap loader,
  *  the `?` reference, the button tooltips and the command palette all read this
- *  table and `FIXED_SHORTCUTS`, so an action added here shows on all of them. */
+ *  table and `FIXED_SHORTCUTS`. An action added here shows in the first three at
+ *  once. Its key does something, and the palette lists it, only on a page that has
+ *  a `PageAction` for its id; a button names its key with the `shortcutHint` pipe. */
 export const SHORTCUT_REGISTRY = [
   { id: 'favourite', defaultKey: 'f', scopes: ['gallery', 'photo'], group: 'review', labelKey: I18N.shortcuts.favorite },
   { id: 'reject', defaultKey: 'x', alsoKeys: ['0'], scopes: ['gallery', 'photo'], group: 'review', labelKey: I18N.shortcuts.reject },

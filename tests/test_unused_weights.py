@@ -313,6 +313,26 @@ class TestFacePack:
         assert told() == []
         assert library.module.model_zoo.get_model is library.get_model
 
+    @pytest.mark.parametrize('threads', [None, 2])
+    def test_its_sessions_start_no_more_threads_than_a_container_allows(self, monkeypatch, told, threads):
+        library = _InsightFace(monkeypatch, PACK)
+        monkeypatch.setattr('utils.fast_load.library_threads', lambda: threads)
+        sys.modules['onnxruntime'].SessionOptions = types.SimpleNamespace
+        opened = []
+        zoo, get_model = library.module.model_zoo, library.get_model
+
+        def session(path, providers, sess_options=None):
+            opened.append((providers, getattr(sess_options, 'intra_op_num_threads', None)))
+
+        def opening_a_session(path, *args, **kwargs):
+            zoo.PickableInferenceSession(path, providers=['CPUExecutionProvider'])
+            return get_model(path, *args, **kwargs)
+
+        zoo.PickableInferenceSession, zoo.get_model = session, opening_a_session
+        assert sorted(open_face_pack(SCAN_TASKS, []).models) == sorted(SCAN_TASKS)
+        assert opened == [(['CPUExecutionProvider'], threads)] * len(SCAN_FILES) and told() == []
+        assert zoo.PickableInferenceSession is session
+
     @pytest.mark.parametrize('enabled, files', [(False, SCAN_FILES), (True, ['1k3d68.onnx', *SCAN_FILES])])
     def test_the_analyzer_opens_the_3d_file_only_for_3d_landmarks(self, monkeypatch, enabled, files):
         from analyzers.face import FaceAnalyzer

@@ -33,6 +33,8 @@ from collections import Counter, defaultdict
 
 logger = logging.getLogger("facet.calibrate")
 
+import utils.cpu_limit  # noqa: F401  (before NumPy, which reads the limit only once)
+
 import numpy as np
 from scipy.optimize import differential_evolution, minimize
 from scipy.stats import pearsonr, spearmanr

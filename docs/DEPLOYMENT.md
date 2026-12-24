@@ -469,7 +469,6 @@ activations add to it. Treat these as floors.
   `8gb` (7.56 GB), within about half a gigabyte of the cap on 18-20 MP JPEGs. Larger frames, RAW
   decoding or a busy host need more, hence 12 GB recommended.
 - **`12gb`, `16gb` and `24gb` are unmeasured.** 18 GB is a provisional placeholder.
-- **`12gb` VRAM peak: 9.4–11.3 GiB (simulated).** Whole-card peak under 11.7 and 12.0 GiB caps, including about 2 GiB of desktop use; the PyTorch peak was 6.3 GiB allocated, 8.8 GiB reserved (the Qwen3.5 tagger pass, measured with Q-ReAlign on). Measured under a simulated 12 GiB cap on a 16 GB card; ONNX Runtime models (InsightFace) ignore the cap; not measured on a real 12 GB card.
 - **Watch anonymous memory.** `docker stats` MemUsage and the cgroup's `memory.current`
   both count reclaimable page cache, so they mislead.
 - **Model caching.** With `models.keep_in_ram` at `"auto"`, a model stays in RAM between
@@ -499,6 +498,26 @@ services:
   example `qwen3_5_4b_tagger` (`24gb`) alone gives an 8.0 GB pass.
 
 > **Warning:** never size a container below the largest single model in your profile.
+
+## Container CPU Limits
+
+Facet reads the container's CPU limit (`cpu.max` on cgroup v2, `cpu.cfs_quota_us` on v1, and the
+cores of `cpuset`). NumPy, PyTorch, OpenVINO and face detection then start no more threads than the
+limit allows, and the automatic number of RAW decodes follows it too; half a core counts as a whole
+one. Without a limit, each keeps its own default for the cores of the computer.
+
+Thread counts from `scoring_config.json` stay as they are set: the image loader starts
+`processing.num_workers` threads (4 by default), or `processing.load_workers` if you set it.
+
+Set the limit in `docker-compose.yml` (or an override file):
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+To choose the number for NumPy and PyTorch yourself, set `OMP_NUM_THREADS` under `environment:`.
 
 ## Windows (WSL2) with an NVIDIA GPU
 
@@ -739,6 +758,9 @@ that opens an older database moves them, once. For 127,000 photos (15 GB) this t
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` or `ready`;
   `progress` in percent).
 - **Interrupted?** The next start goes on from there.
+- **Backup:** before it starts, the log names the newest `--backup` copy beside the database, or says that there is none.
+- **Database in use or read-only, or disk full?** The command stops with exit code 1 and one sentence that says what to do.
+  Finished steps are kept, so run it again. If the viewer cannot write to `.facet_cache` beside the database, its page says so.
 - **Composition patterns:** the same step renames `global`, `horizontal`, `vertical` and `triangular` to
   `top_bottom`, `left_right`, `diagonal_down` and `diagonal_up`, in photos and smart albums. Change a
   bookmarked filter with an old name yourself: it finds no photo now.

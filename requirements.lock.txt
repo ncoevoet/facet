@@ -39,7 +39,6 @@ cryptography==50.0.2
 cycler==0.12.1
 datasets==5.1.0
 dill==0.4.1
-dnspython==2.9.2
 einops==0.8.2
 ExifRead==3.5.1
 fastapi==0.162.5
@@ -73,7 +72,6 @@ kornia==0.8.3
 kornia_rs==0.2.0
 lazy-loader==0.6
 llvmlite==0.50.0
-lmdb==2.3.0
 markdown-it-py==4.4.0
 Markdown==3.10.3
 matplotlib==3.11.0
@@ -110,7 +108,6 @@ pydantic_core==2.50.5
 PyJWT==2.15.1
 pyparsing==3.3.4
 python-dateutil==2.9.0.post0
-python-etcd==0.4.5
 python-multipart==0.0.32
 PyWavelets==1.9.0
 rawpy==0.27.1
@@ -144,7 +141,6 @@ tokenizers==0.23.3
 tomlkit==0.15.3
 transformers==5.25.0
 truststore==0.10.5
-typer-slim==0.24.0
 typer==0.29.1
 typing-inspection==0.4.5
 typing_extensions==4.16.0

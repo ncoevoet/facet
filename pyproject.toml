@@ -9,16 +9,19 @@
 #
 # This is deliberately NOT the same pin as the RUNTIME one.
 # `requirements.restricted.txt` and the restricted lock files cap setuptools
-# <82 because pyiqa's LIQE/CLIPIQA reach PyPI `openai-clip`, whose
-# `clip/clip.py` still does `from pkg_resources import packaging`, and
-# setuptools 82 removed pkg_resources. PEP 517 build isolation resolves this
-# list separately from the installed environment, so the two do not conflict.
+# <82 because the CUDA image's base torch 2.11.0 requires it (the legacy lock holds
+# the same version). `requirements.restricted.txt` also allows pyiqa 0.1.16, whose
+# LIQE/CLIPIQA reach PyPI `openai-clip`: its `clip/clip.py` does
+# `from pkg_resources import packaging`, and setuptools 82 removed pkg_resources.
+# pyiqa 0.1.17, the locked one, ships its own CLIP.
+# PEP 517 build isolation resolves this list separately from the installed
+# environment, so the two do not conflict.
 requires = ["setuptools>=83.0.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "facet-photo"
-version = "1.33.1"
+version = "1.34.0"
 description = "AI-powered photo analysis and gallery — score, cull, organise, and explore your photo library with computer vision and face recognition"
 readme = "README.md"
 license = "MIT"
@@ -145,7 +148,7 @@ vec = [
     # On-disk KNN over the photos_vec virtual table. Optional by design: without
     # it db.connection sets HAS_SQLITE_VEC=False and search falls back to an
     # in-memory NumPy matmul (~440MB for 100k photos).
-    "sqlite-vec>=0.1.6",
+    "sqlite-vec>=0.1.7",
 ]
 dev = [
     "pytest>=7.4.0",
@@ -172,7 +175,8 @@ faces-insightface = [
 iqa = [
     # RESTRICTED: pyiqa model weights (TOPIQ, LIQE, ...) carry
     # non-commercial terms. setuptools<82 is here, not in the base set, because
-    # pyiqa's PyPI openai-clip imports pkg_resources (removed in setuptools 82).
+    # pyiqa 0.1.16 needs PyPI openai-clip, which imports pkg_resources (removed in
+    # setuptools 82). pyiqa 0.1.17 ships its own CLIP.
     "pyiqa>=0.1.16",
     "setuptools<82",
 ]

@@ -1,10 +1,11 @@
 """Threads that decode, shrink and encode stored pictures; Pillow releases the GIL meanwhile."""
 
-import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
-_WORKERS = min(8, os.cpu_count() or 1)
+from utils.cpu_limit import usable_cores
+
+_WORKERS = min(8, usable_cores())
 
 
 @contextmanager

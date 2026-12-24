@@ -24,6 +24,7 @@
 - [RAW 解码](#raw-解码)
 - [HDR PQ 色调映射](#hdr-pq-色调映射)
 - [连拍检测](#连拍检测)
+- [使用情况统计](#使用情况统计)
 - [连拍评分](#连拍评分)
 - [重复照片检测](#重复照片检测)
 - [人脸检测](#人脸检测)
@@ -532,6 +533,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
         "tagging_model": "qwen3.5-4b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-4B tagging (~18GB VRAM)"
       }
     },
@@ -568,7 +570,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
     },
     "saliency": {
       "model": "ZhengPeng7/BiRefNet_dynamic",
-      "resolution": 1024,
+      "resolution": "auto",
       "mask_threshold": 0.3,
       "min_subject_pixels": 50
     },
@@ -586,7 +588,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `ram_cache_reserve_gb` | `4.0`（可选，随附文件中没有） | 在 `"auto"` 下，缓存一个模型时要为主机留出的可用内存（GB） |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | 本配置档要运行的 PyIQA 模型（四个配置档都运行完整集合） |
 | `profiles.*.saliency_enabled` | `true`（所有配置档） | 本配置档是否运行 BiRefNet 主体显著性 |
-| `profiles.*.keep_loaded` | `["samp_net", "insightface"]`（12gb、16gb），`["insightface"]`（8gb）；legacy 和 24gb 中没有 | 在分块之间留在 CUDA 显卡上的小模型；`[]` 表示关闭（见说明） |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]`（12gb、16gb、24gb），`["insightface"]`（8gb）；legacy 中没有 | 在分块之间留在 CUDA 显卡上的小模型；`[]` 表示关闭（见说明） |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | SigLIP 2 NaFlex 嵌入模型（12gb/16gb/24gb） |
 | `clip.backend` | `"transformers"` | `"transformers"`（SigLIP 2 NaFlex）或 `"open_clip"`（旧版） |
 | `clip.embedding_dim` | `1152` | 嵌入维度（SigLIP 2 为 1152） |
@@ -605,14 +607,14 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | 较旧的标签模型，仅当某个配置档设置了 `tagging_model: "qwen2.5-vl-7b"` 时使用（`vlm_batch_size` `2`）。已弃用：请优先使用 `qwen3.5-2b` 或 `qwen3.5-4b` |
 | `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | 较旧的标签模型，当某个配置档设置了 `tagging_model: "qwen3-vl-2b"` 时使用，在用 CLIP 打标签的配置档（`legacy`、`8gb`）上也由 `--recompute-tags-vlm` 使用（`vlm_batch_size` `4`）。同样已弃用 |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet 显著性模型 |
-| `saliency.resolution` | `1024` | 推理分辨率 |
+| `saliency.resolution` | `"auto"` | 模型读取照片时所用正方形的边长（像素）。`"auto"`：`1024`；在 x86-64 Windows 或 Linux 电脑的处理器上为 `768`。`--recompute-saliency` 读取已存储的缩略图，始终使用 `1024`。填写数字则处处适用 |
 | `saliency.mask_threshold` | `0.3` | 二值主体掩膜的 sigmoid 阈值 |
 | `saliency.min_subject_pixels` | `50` | 判定检测到主体所需的最少主体像素数 |
 | `samp_net.model_path` | `"pretrained_models/samp_net.pth"` | SAMP-Net 权重。以 `pretrained_models/` 开头的值指向模型文件夹（`FACET_MODELS_DIR`，默认 `<install>/pretrained_models`）；绝对路径按原样使用 |
 
 说明：
 - **`ram_cache_reserve_gb`：** 仅当可用内存大于模型大小加上此预留量时，模型才会留在内存中。在 CUDA GPU 上，该大小是模型在显卡上占用的权重大小；在 CPU 和 Apple MPS 上，则是模型在那里运行所需的内存。Q-ReAlign 在 CUDA GPU 上会保留；在 CPU 和 MPS 上仅在商业许可模式下保留。`"always"` 跳过该检查；`"never"` 不缓存任何内容。它必须是 >= 0 的数字，否则扫描会在启动时终止。在内存压力下，缓存会先释放最晚才会再用到的模型（见[多遍处理的工作方式](#多遍处理的工作方式)）。
-- **`keep_loaded`：** 仅限 CUDA。这些模型在分块之间留在显卡上，而不是每个分块都重新加载。只有最后一个阶段的模型可以留下：`samp_net`、`insightface`、`saliency`、`topiq_iaa`、`topiq_nr_face`、`liqe`。第一个分块照常加载所有模型，并测出每个阶段需要多少显存。只有当每个阶段在这些模型之外仍留出显卡显存的十分之一（至少 1.5 GiB）时，它们才会留下；开始时还要再多留十六分之一。每个阶段结束后都会查询 `nvidia-smi`，因此其他程序占用的显存也计算在内。显存空间不足、`nvidia-smi` 没有返回结果、发生任何内存或显存不足错误，或某个模型无法加载时，这些模型会被卸载，扫描的其余部分每个分块重新加载自己的模型；日志会说明一次原因。小于 7 GB 的显卡、CPU 和 Apple MPS 从不以这种方式把模型留在显卡上。如果某一步在这些模型旁边运行时内存或显存不足，会在卸载它们后重新运行。两种方式的评分相同。
+- **`keep_loaded`：** 仅限 CUDA。这些模型在分块之间留在显卡上，而不是每个分块都重新加载。只有最后一个阶段的模型可以留下：`samp_net`、`insightface`、`saliency`、`topiq_iaa`、`topiq_nr_face`、`liqe`。如果整个扫描规划为一个阶段，则它的所有模型都会留下，包括打标签的模型，除非该列表为空。第一个分块照常加载所有模型，并测出每个阶段需要多少显存。只有当每个阶段在这些模型之外仍留出显卡显存的十分之一（至少 1.5 GiB）时，它们才会留下；开始时还要再多留十六分之一。每个阶段结束后都会查询 `nvidia-smi`，因此其他程序占用的显存也计算在内。显存空间不足、`nvidia-smi` 没有返回结果、发生任何内存或显存不足错误，或某个模型无法加载时，这些模型会被卸载，扫描的其余部分每个分块重新加载自己的模型；日志会说明一次原因。规划为一个阶段的扫描在这些情况下会改用多个阶段继续，首次加载之前显存空间就已不足时也是如此；列表中的模型在那里仍可留下，但发生内存或显存不足错误或有模型加载失败之后除外。单独在显卡上也无法加载的可选模型会被跳过，不会改变规划。小于 7 GB 的显卡、CPU 和 Apple MPS 从不以这种方式把模型留在显卡上。某一步内存或显存不足时，在两种情况下会卸载其他模型后重新运行：规划为一个阶段的扫描，以及除最后一个阶段外、在保留的模型旁边运行的步骤。两种方式的评分相同。
 - **标签阈值与搜索阈值：** `tag_threshold_percent` 控制打标签（扫描、`--recompute-tags`、`tag_existing.py`）。`search_threshold_percent` 是照片库 0-50% 搜索滑块的默认值（`/api/config` 中的 `search_threshold_default`）。SigLIP 的默认值 `5` 偏向召回：在 34 张照片的样本上，它保留了全部 21 个真实匹配，同时放过了 13 个非匹配中的 3 个。
 
 **语义搜索与在不同配置档下建立索引的照片库：** `GET /api/search` 会根据与*已存储*嵌入维度匹配的 `clip` / `clip_legacy` 来选择文本编码器及其 `search_threshold_percent`，而不是当前生效的 `vram_profile`。因此，用 768 维 CLIP 建立索引、却在 16gb 机器上浏览的照片库，会使用 `clip_legacy` 搜索。如果已存储的维度与两个配置块都不匹配，则使用当前生效配置档的配置块。
@@ -671,12 +673,12 @@ SRCC = 在 KonIQ-10k 基准上的斯皮尔曼等级相关系数（1.0 = 完美�
 
 | 模型 | SRCC | 显存 | 备注 |
 |-------|------|------|-------|
-| `topiq` | 0.93 | ~2GB | 默认（`auto`）；带自顶向下注意力的 ResNet50 主干 |
-| `hyperiqa` | 0.90 | ~2GB | 超网络，随内容自适应 |
-| `dbcnn` | 0.90 | ~2GB | 双分支 CNN（合成失真 + 真实失真） |
-| `musiq` | 0.87 | ~2GB | 多尺度 transformer；可处理任意分辨率 |
-| `clipiqa+` | 0.86 | ~4GB | 带习得画质提示词的 CLIP |
-| `clip-mlp` | 0.76 | ~4GB | 旧版 CLIP ViT-L-14 + MLP 头 |
+| `topiq` | 0.93 | ~3.5GB | 默认（`auto`）；带自顶向下注意力的 ResNet50 主干 |
+| `hyperiqa` | 0.90 | ~2.2GB | 超网络，随内容自适应 |
+| `dbcnn` | 0.90 | ~3.7GB | 双分支 CNN（合成失真 + 真实失真） |
+| `musiq` | 0.87 | ~0.8GB | 多尺度 transformer；可处理任意分辨率 |
+| `clipiqa+` | 0.86 | ~2.1GB | 带习得画质提示词的 CLIP |
+| `clip-mlp` | 0.76 | ~4.3GB | 旧版 CLIP ViT-L-14 + MLP 头 |
 
 ### 切换画质模型
 
@@ -792,6 +794,7 @@ GPU 批处理与多遍模式的设置。
 - 在 CUDA GPU 上，当主机可用内存允许且 `keep_in_ram` 不是 `"never"` 时，一个分块会在下一批模型加载期间解码。否则（在 CPU 和 Apple MPS 上则总是如此）先解码。两种方式的结果完全相同。 chunk 解码完成后，worker 还会在该 chunk 的模型运行期间解码下一个 chunk 的前几张照片，数量取决于可用内存、Windows commit 余量和增长阈值（第一个 chunk、启用自动调整时短于内存监视器的间隔的 chunk 之后，或 `keep_in_ram: "never"`，或 RAM 缓存无法保留该 chunk 的模型时为零）；参见 [COMMANDS.md](COMMANDS.md)。
 - 在某个分块之前内存不足时，内存缓存会先释放最晚才会再用到的模型，并保持 `ram_cache_reserve_gb` 的空闲量。
 - 在 CUDA GPU 上，Qwen3-VL 和 Qwen3.5 标注器以及主体显著性会在 GPU 处理当前批次时，用后台线程准备下一批照片，在 `ram_cache_reserve_gb` 之外最多使用 512 MiB 内存。包含超大照片（约 7700 万像素及以上；带透明色的 PNG 则约 2000 万像素及以上）的批次不会提前准备。可用内存不足时，或在发生内存不足错误、模型无法加载之后，本次扫描的其余部分每次只准备一个批次。CPU、Apple MPS 和 `keep_in_ram: "never"` 始终如此。两种方式的结果完全相同。
+- 在 CUDA GPU 上，如果照片位于网络驱动器（SMB 或 NFS），后台线程会在当前分块的模型运行时读取下一个分块的文件，每个分块最多 1 GB，并让每个文件保持打开，直到其照片解码完成。在此之前，Windows 允许其他程序写入该文件，但不允许重命名、删除或替换它：用 ExifTool 或会替换文件的编辑器保存会失败，照片保持原样。数据位于系统的文件缓存中，而不在 Facet 自身的内存里。对于本地磁盘、可用内存少于 2 GB 或设置了 `keep_in_ram: "never"` 时，不会提前读取。两种方式的结果完全相同。
 - 扫描摘要会报告 `Plane rebuilds`、`I/O wait (scan thread blocked on decode)` 和 `Decode wall`。
 
 ### 自动调优行为
@@ -811,15 +814,14 @@ Facet 会监控资源占用并据此调整。`memory_limit_percent` 是相对*�
 
 显存允许时，多个模型会在同一遍次中运行：
 
-| 显存 | 第 1 遍 | 第 2 遍 | 第 3 遍 | 第 4 遍 |
-|---|---|---|---|---|
-| 8GB（`8gb` 配置档） | CLIP | 显著性 + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 12GB（`12gb` 配置档） | Qwen3.5 标签 VLM + 显著性 | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
-| 16GB（`16gb` 配置档） | Qwen3.5 标签 VLM + SigLIP + TOPIQ | 显著性 + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 24GB（`24gb` 配置档） | Qwen3.5 4B 标签 VLM + SigLIP + 显著性 + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 32GB+（`24gb` 配置档） | 所有模型一起（单遍） | - | - | - |
+| 显存 | 第 1 遍 | 第 2 遍 | 第 3 遍 |
+|---|---|---|---|
+| 8GB（`8gb` 配置档） | CLIP | 显著性 + TOPIQ IAA + LIQE | TOPIQ NR-Face + SAMP-Net + InsightFace |
+| 12GB（`12gb` 配置档） | Qwen3.5 标签 VLM | SigLIP + 显著性 + TOPIQ + TOPIQ NR-Face | TOPIQ IAA + LIQE + SAMP-Net + InsightFace |
+| 16GB（`16gb` 配置档） | 所有模型一起，并保持加载 | - | - |
+| 24GB（`24gb` 配置档） | 所有模型一起，并保持加载 | - | - |
 
-这几行是显卡报告总显存分别为 8.0、11.7、15.99 和 23.99 GiB 时的分组；报告 31.8 GiB 或更多时只规划一遍。规划器会留出 1.3 GiB 给 CUDA、ONNX Runtime 和桌面。报告 11.5 至不足 14 GiB 的显卡会被自动选为 `12gb`（见[显存自动检测](#显存自动检测)）。这些行按默认设置不含 Q-ReAlign；[开启后](#扩展-iqa-层可选)分组中会多一个模型。
+这几行是显卡报告总显存分别为 8.0、11.7、15.99 和 23.99 GiB 时的分组。同一遍中的模型依次运行，因此一遍需要其所有模型的权重，再加上其中一个模型的工作显存。所有模型都放得下时，扫描只有一遍：`8gb` 配置档从 10.6 GiB 起，`16gb` 从 15.3 GiB 起，`24gb` 从 20.1 GiB 起。否则，任何一遍占用的显存都不超过最大的模型单独运行所需的量，并在此前提下使用尽可能少的遍数：14 至不足 15.3 GiB 的显卡采用 12GB 那一行的分组，不足 6.4 GiB 的显卡需要四遍或更多。规划器会留出 3 GiB 给 CUDA、ONNX Runtime、桌面和其他程序。只有一遍的扫描在加载第一个模型之前，Facet 会向 `nvidia-smi` 查询还有多少空闲显存。如果剩余的空闲显存会少于显卡的十分之一（至少 1.5 GiB），或者之后显存不足，扫描会改用多遍继续：16GB 显卡为三遍，24GB 显卡为两遍。日志会说明原因。报告 11.5 至不足 14 GiB 的显卡会被自动选为 `12gb`（见[显存自动检测](#显存自动检测)）。这些行按默认设置不含 Q-ReAlign；[开启后](#扩展-iqa-层可选)分组中会多一个模型，此时 16GB 显卡需要四遍。
 
 ### 命令行选项
 
@@ -869,7 +871,7 @@ RAW 文件如何被转换成像素。Facet 使用两套配置档：
 | `bright` | `1.62` | 施加于每一次去马赛克的固定曝光增益（`1.0` = LibRaw 自身的电平；`1.62` ≈ darktable 的 +0.7 EV） |
 | `prefer_embedded_preview` | `true` | 有相机预览图时显示它；设为 `false` 则一律去马赛克（更慢，且没有相机的色调曲线） |
 | `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，达到后 `/image` 和 1920 px 的 `/thumbnail` 才会用它代替去马赛克；已存储的缩略图不受此项影响。当 JPEG 预览图达标且浏览器显示它与 Facet 编码出的图片一致时，`/image` 会原样发送相机文件（包括其元数据）；共享相册始终重新编码 |
-| `viewer_concurrency` | `3` | 查看器 `/image` 与 `/thumbnail` 同时进行的 RAW 去马赛克数上限，独立于 `processing.raw_decode_concurrency` |
+| `viewer_concurrency` | `3` | 查看器 `/image` 与 `/thumbnail` 同时进行的 RAW 去马赛克数上限，独立于 `processing.raw_decode_concurrency`。`/image` 同时进行的 RAW 全尺寸转换数也以此为上限，包括由内嵌预览生成的转换 |
 | `faithful_bracket_render` | `true` | 显示包围曝光照片时完全不做校正（无预览、无 `bright` 增益）；见[下文](#包围曝光照片按未校正方式渲染) |
 
 说明：
@@ -878,7 +880,7 @@ RAW 文件如何被转换成像素。Facet 使用两套配置档：
 
 ### 内存取舍
 
-`viewer_concurrency` 与 `processing.raw_decode_concurrency` 是两份独立的预算。最坏情况下两者同时运行，每次去马赛克的峰值大约在 200-400MB。在内存吃紧的主机上请调低 `viewer_concurrency`。实际上只有索尼、富士、奥林巴斯和 DNG 文件会用到查看器的预算，因为其他机身的预览已经足够大。
+`viewer_concurrency` 与 `processing.raw_decode_concurrency` 是两份独立的预算。最坏情况下两者同时运行，每次去马赛克的峰值大约在 200-400MB。在内存吃紧的主机上请调低 `viewer_concurrency`。实际上只有索尼、富士、奥林巴斯和 DNG 文件需要去马赛克，因为其他机身的预览已经足够大；对这些机身，只有当 `/image` 把该预览转换为全尺寸图片时，此上限才起作用。
 
 ### 为什么没有自动亮度
 
@@ -1017,6 +1019,12 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 | `enabled` | `true` | `false` 会禁用检查；不会发出任何请求 |
 | `check_url` | GitHub 最新发布 API | 到哪里去查找最新发布的版本 |
 | `interval_days` | `7` | 一次结果缓存多久之后才再次询问 |
+
+---
+
+## 使用情况统计
+
+Facet 会关闭 Hugging Face 各库、ONNX Runtime、OpenVINO 以及 Angular CLI（用于构建网页客户端）的使用情况统计。已设置的值只有在允许统计时才会保留：`HF_HUB_DISABLE_TELEMETRY` 和 `ORT_DISABLE_TELEMETRY` 为 `0`、`false`、`no` 或 `off`，`OPENVINO_TELEMETRY_OPTOUT` 仅为 `0`。在 Windows 上，ONNX Runtime 只允许 Facet 屏蔽非必要事件：启动事件仍可能被写入，是否发送由 Windows 的诊断数据设置决定。Facet 仍会连接 Hugging Face、GitHub、Google 等主机下载模型，加载模型时也可能再次访问 Hugging Face。
 
 ---
 
@@ -1161,13 +1169,13 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 
 ## 重复照片检测
 
-在全库范围内检测重复照片：先用宽松的 pHash 得到候选，再用嵌入相似度检查加以确认。
+在全库范围内检测重复照片：pHash 几乎相同的照片为候选，再用嵌入相似度检查剔除看起来不同的照片。
 
 ```json
 {
   "duplicate_detection": {
     "similarity_threshold_percent": 90,
-    "prefilter_hamming": 12,
+    "prefilter_hamming": 6,
     "embedding_cosine_threshold": 0.90
   }
 }
@@ -1177,10 +1185,10 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 |---------|---------|-------------|
 | `enabled` | `false` | 可选（随附文件中没有）。在每次扫描结束时运行全局近似重复检测。默认关闭：该过程会读取库中所有 pHash 和嵌入，而 `hide_duplicates` 默认开启，因此启用后下一次扫描就会隐藏照片。`--detect-duplicates` 可按需运行 |
 | `similarity_threshold_percent` | `90` | 严格的 pHash 门限（90% = 64 位中汉明距离 <= 6）；当两张照片中有一张缺少嵌入时，它就是唯一判据 |
-| `prefilter_hamming` | `12` | 可选（随附文件中没有）。两张照片都有嵌入时，用于筛出候选的宽松汉明门限（不低于严格门限） |
+| `prefilter_hamming` | `6` | 可选（随附文件中没有）。两张照片都有嵌入时，用于筛出候选的汉明门限（不低于严格门限）。重新保存、缩小或转换格式的副本与原图相差 0 到 2 位。数值更高时还能找到更多裁剪过或加了边框的版本，但会隐藏同一组连续照片中的不同照片 |
 | `embedding_cosine_threshold` | `0.90` | 可选（随附文件中没有）。只有 SigLIP/CLIP 余弦值 >= 此值时，候选才会合并 |
 
-- `python facet.py --detect-duplicates` 检测并归并重复照片。
+- `python facet.py --detect-duplicates` 检测并归并重复照片。保持可见的是像素数至少为最大一张 90% 的照片中得分最高的一张，因此小尺寸副本不会隐藏其原图。你在选片时保留的副本优先，被拒绝的副本排在最后（使用用户账户时，只有被保留的副本才算数）。存储的长边不超过 640 像素时，尺寸视为未知，不会排除任何照片。再次运行之前，库中已有的标记保持不变。
 - `python facet.py --sweep-dedup-thresholds [labels.json]` 评估余弦门限：提供标注 JSON 时它会打印精确率/召回率，否则打印候选余弦值的分布，以及该门限拒绝了多少次严格 pHash 匹配。
 
 ---
@@ -1206,7 +1214,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 
 | 设置 | 默认值 | 可接受的取值 | 列 | 说明 |
 |---------|---------|-----------------|--------|-------------|
-| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B 美学 IQA（Apache-2.0，约 2-3GB 显存/内存，不依赖 pyiqa） |
+| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B 美学 IQA（Apache-2.0，约 3.4GB 显存、5GB 内存，不依赖 pyiqa） |
 | `qrealign_size` | `"mini"` | `"mini"` · `"lite"` | - | `mini`（0.8B）或 `lite`（4B）；也是 `licensing.mode: "commercial"` 下的主要模型 |
 | `aesthetic_v25` | `false` | `true` / `false` | `aesthetic_v25` | Aesthetic Predictor V2.5（SigLIP 头，约 2GB）；**已弃用**，请优先使用 `qrealign` |
 | `deqa` | `false` | `true` / `false` | `deqa_score` | DeQA-Score VLM IQA（需要 16GB 以上显存的 GPU；否则跳过并留作 NULL） |
@@ -1442,7 +1450,7 @@ InsightFace 人脸检测设置。
 | `enabled` | `true` | 启用打标签 |
 | `max_tags` | `5` | 每张照片最多的标签数 |
 
-标签词汇表以及叙事时刻、废片清理和成像缺陷的提示词的文本向量保存在 `pretrained_models/`（`tag_vectors_*.pt`、`moment_vectors_*.pt`、`junk_vectors_*.pt`、`distortion_vectors_*.pt`）中，之后在 CPU 和 CUDA GPU 上的扫描会重复使用（成像缺陷的向量由之后的 `--recompute-distortions` 使用；Apple MPS 上不使用）。当词汇表、提示词、分词器、模型、设备类型或 `torch`、`open_clip`、`transformers` 的版本发生变化，或文件损坏时，Facet 会重新计算；删除这些文件是安全的。
+标签词汇表以及叙事时刻、废片清理和成像缺陷的提示词的文本向量保存在 `pretrained_models/`（`tag_vectors_*.pt`、`moment_vectors_*.pt`、`junk_vectors_*.pt`、`distortion_vectors_*.pt`）中，之后在 CPU 和 CUDA GPU 上的扫描会重复使用（成像缺陷的向量由之后的 `--recompute-distortions` 使用；Apple MPS 上不使用）。当词汇表、提示词、分词器、模型、设备类型或 `torch`、`open_clip`、`transformers`（SigLIP 2 还包括 `tokenizers`）的版本发生变化，或文件损坏时，Facet 会重新计算；删除这些文件是安全的。Facet 根据 SigLIP 2 模型文件的路径、大小和时间判断模型是否改变，因此对视觉模型的标签排序时，只有需要计算这些向量才会加载 SigLIP 2 的文本编码器。
 
 **注意：** CLIP/SigLIP 的标签阈值是当前配置档所在块中的 `tag_threshold_percent`：`12gb`/`16gb`/`24gb` 用 `models.clip`，`legacy`/`8gb` 用 `models.clip_legacy`。旧键 `similarity_threshold_percent` 已不再读取。如果你自定义过它，请把值复制到 `tag_threshold_percent`；加载配置时和 `python facet.py --doctor` 都会点名这个旧键。
 
@@ -1455,8 +1463,8 @@ InsightFace 人脸检测设置。
 | 模型 | 显存 | 标签风格 | 备注 |
 |-------|------|-----------|-------|
 | `clip` | 0（复用嵌入） | 情绪/氛围（dramatic、golden_hour、vintage） | 无需额外加载模型；物体识别不那么直白 |
-| `qwen3.5-2b` | ~4GB | 结构化场景（landscape、architecture、reflection） | 需要 transformers 和额外显存 |
-| `qwen3.5-4b` | ~8GB | 更细致入微的场景描述 | 显存需求更高；推理更慢 |
+| `qwen3.5-2b` | ~5.3GB | 结构化场景（landscape、architecture、reflection） | 需要 transformers 和额外显存 |
+| `qwen3.5-4b` | ~10.3GB | 更细致入微的场景描述 | 显存需求更高；推理更慢 |
 
 ### 各配置档的默认标签模型
 

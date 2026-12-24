@@ -21,7 +21,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { pathOf } from '../../shared/utils/url-path';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
-import { extractErrorDetail, isLibraryBusyError } from '../../core/utils/http-error.util';
+import { extractErrorDetail, isLibraryBusyError, metadataRepair, unrestorableDate } from '../../core/utils/http-error.util';
 import { downloadBlob } from '../../shared/utils/download';
 import { isDefinitiveRejection } from '../../shared/utils/write-rejection';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
@@ -88,12 +88,13 @@ export interface ExportEditorDialogData {
 
       @if (errorDetail(); as detail) {
         <p class="text-sm text-[var(--mat-sys-error)]">{{ (readError() ? I18N.export.jobs.read_failed : I18N.export.failed) | translate }}</p>
-        <p class="text-xs text-[var(--mat-sys-error)] opacity-80">{{ I18N.errors.server_detail | translate }} {{ detail }}</p>
+        <p class="break-words text-xs text-[var(--mat-sys-error)] opacity-80">{{ I18N.errors.server_detail | translate }} {{ detail }}</p>
       }
       @if (preview(); as captured) {
         <section data-export-preview class="space-y-2 border-t border-[var(--mat-sys-outline-variant)] pt-3">
           <h3 class="m-0 text-sm font-medium">{{ I18N.export.preview.title | translate }}</h3>
           <p class="m-0 text-sm" role="status">{{ I18N.export.preview.summary | translate:{ photos: captured.selected_paths.length, ready: captured.ready, missing: captured.missing } }}</p>
+          @if (captured.unchanged; as unchanged) { <p data-export-unchanged class="m-0 text-xs">{{ I18N.export.preview.unchanged_note | translate:{ count: unchanged } }}</p> }
           @if (captured.target_dir) { <p class="m-0 break-all text-xs">{{ captured.target_dir }}</p> }
           @for (item of previewItems(); track $index) {
             <details class="border-b border-[var(--mat-sys-outline-variant)] text-xs">
@@ -101,6 +102,7 @@ export interface ExportEditorDialogData {
                 <mat-icon aria-hidden="true" class="!h-4 !w-4 shrink-0 !text-base">{{ item.state === 'missing' ? 'error_outline' : 'description' }}</mat-icon>
                 <span class="min-w-0 flex-1 break-words"><bdi>{{ item.source_name }}</bdi>@if (item.target_name) { <span aria-hidden="true"> → </span><bdi>{{ item.target_name }}</bdi> }</span>
                 @if (item.state === 'missing') { <span>{{ I18N.export.preview.unavailable | translate }}</span> }
+                @else if (item.unchanged) { <span>{{ I18N.export.preview.unchanged | translate }}</span> }
                 @else if (item.target_exists) { <span>{{ I18N.export.preview.existing | translate }}</span> }
               </summary>
               <div class="space-y-2 pb-3">
@@ -151,8 +153,8 @@ export interface ExportEditorDialogData {
           <p class="text-sm">{{ I18N.export.jobs.progress | translate:{ processed: current.processed, total: current.total } }}</p>
           <mat-progress-bar [mode]="current.phase === 'validating' ? 'indeterminate' : 'determinate'" [value]="progressPercent()"
             [attr.aria-label]="I18N.export.jobs.progress | translate:{ processed: current.processed, total: current.total }" />
-          <p class="text-sm">{{ I18N.export.jobs.counts | translate:{ written: current.written, skipped: current.skipped, errors: current.errors } }}</p>
-          @if (current.first_error_code; as errorCode) { <p class="text-xs text-[var(--mat-sys-error)]">{{ errorKeys[errorCode] | translate }}</p> }
+          <p class="text-sm">{{ I18N.export.jobs.counts | translate:{ written: current.written, unchanged: current.unchanged ?? 0, skipped: current.skipped, errors: current.errors } }}</p>
+          @if (current.first_error_code; as errorCode) { <p class="break-words text-xs text-[var(--mat-sys-error)]">{{ errorKeys[errorCode] | translate:{ value: current.first_error_value ?? '', name: current.first_error_source_name ?? '' } }}</p> }
           @else if (current.first_error) { <p class="text-xs text-[var(--mat-sys-error)]">{{ current.first_error }}</p> }
           @if (current.state === 'running') {
             <p class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.export.jobs.close_hint | translate }}</p>
@@ -312,7 +314,7 @@ export class ExportEditorDialogComponent {
   readonly errorKeys = {
     metadata_repair: I18N.export.jobs.errors.metadata_repair, write_failed: I18N.export.jobs.errors.write_failed,
     exiftool_upgrade: I18N.export.jobs.errors.exiftool_upgrade, stopped: I18N.export.jobs.errors.stopped,
-    preview_changed: I18N.export.jobs.errors.preview_changed,
+    preview_changed: I18N.export.jobs.errors.preview_changed, unrestorable_date: I18N.export.jobs.errors.unrestorable_date,
   };
   readonly errorDetail = signal<string | null>(null);
   readonly readError = signal(false);
@@ -359,9 +361,13 @@ export class ExportEditorDialogComponent {
       && this.auth.isEdition() && seq === this.watching;
   }
 
-  /** A busy answer carries a code; the user gets the sentence. */
+  /** A busy or refused answer carries a code; the user gets the sentence, with the date and the photo it names. */
   private errorText(error: unknown): string | undefined {
-    return isLibraryBusyError(error) ? this.i18n.t(I18N.errors.library_busy) : extractErrorDetail(error);
+    if (isLibraryBusyError(error)) return this.i18n.t(I18N.errors.library_busy);
+    const date = unrestorableDate(error);
+    if (date) return this.i18n.t(I18N.export.jobs.errors.unrestorable_date, { value: date.value, name: date.source_name });
+    const repair = metadataRepair(error);
+    return repair ? this.i18n.t(I18N.export.jobs.errors.metadata_repair_photo, { name: repair.source_name }) : extractErrorDetail(error);
   }
 
   private showError(seq: number, error: unknown, fallback: string): void {
@@ -412,7 +418,10 @@ export class ExportEditorDialogComponent {
     this.recentJobs.update(jobs => [job, ...jobs.filter(old => old.id !== job.id)].slice(0, 20));
     if (job.state === 'running') this.schedulePoll(job.id);
     else if (this.closeOnSuccess && job.state === 'completed' && job.errors === 0 && job.skipped === 0 && job.processed === job.total) {
-      this.snackBar.open(this.i18n.t(I18N.export.done, { count: job.written }), '', { duration: 2500 });
+      const message = job.unchanged
+        ? this.i18n.t(I18N.export.jobs.counts, { written: job.written, unchanged: job.unchanged, skipped: 0, errors: 0 })
+        : this.i18n.t(I18N.export.done, { count: job.written });
+      this.snackBar.open(message, '', { duration: 2500 });
       this.close(job);
     }
   }

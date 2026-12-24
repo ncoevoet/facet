@@ -1,5 +1,6 @@
 """The one-time thumbnail move as a command line job and the viewer run it."""
 
+import errno
 import itertools
 import sqlite3
 import subprocess
@@ -16,7 +17,7 @@ import facet
 from api import create_app, schema_startup
 from api.db_helpers import get_existing_columns
 from api.schema_startup import INTERRUPTED, PhotoIndexBuild
-from db import thumbnails
+from db import backup_database, export_viewer_db, thumbnails
 from db.schema import missing_photo_indexes
 from facet import LIBRARY_JOB_MAINTENANCE, LibraryLock
 from tests._released_library import make_released_library, photo_path, thumbnail
@@ -148,6 +149,31 @@ class TestTheViewer:
         assert not thumbnails.upgrade_pending_at(library)
         assert [str(error) in record.getMessage() for record in caplog.records].count(True) == 1
 
+    def test_the_page_names_the_folder_of_the_lock_when_it_cannot_be_written(self, server, library):
+        folder = Path(library).parent / facet.LIBRARY_LOCK_DIRNAME
+        folder.write_text('a file where the folder belongs')
+        with TestClient(server) as client:
+            _wait_for(client, state='failed')
+            assert 'in den Ordner .facet_cache neben der Datenbank' in client.get('/', headers=BROWSER).text
+            folder.unlink()
+            _wait_for(client, state='ready')
+
+    @pytest.mark.parametrize('owner, step, error', [
+        (thumbnails, 'upgrade_library', sqlite3.OperationalError('disk I/O error')),
+        (facet.LibraryLock, '_open_and_hold', OSError(errno.ENOSPC, 'No space left on device')),
+        (facet.LibraryLock, '_open_and_hold', OSError(errno.EDQUOT, 'Disk quota exceeded')),
+    ])
+    def test_the_page_does_not_blame_the_folder_for_another_failure(self, server, monkeypatch, owner, step, error):
+        def fail(*args):
+            raise error
+
+        monkeypatch.setattr(owner, step, fail)
+        monkeypatch.setattr(schema_startup, '_UPGRADE_RETRY_SECONDS', 60)
+        with TestClient(server) as client:
+            _wait_for(client, state='failed')
+            page = client.get('/', headers=BROWSER).text
+            assert 'Die Ursache steht im Protokoll.' in page and '.facet_cache' not in page
+
     def test_a_library_that_cannot_be_read_is_not_opened(self, server, library, monkeypatch):
         readable = threading.Event()
 
@@ -232,6 +258,25 @@ class TestTheCommandLine:
             facet.hold_library_lock_or_exit(library, LIBRARY_JOB_MAINTENANCE)
         assert ended.value.code == 1 and '2 GB needed' in caplog.text
         LibraryLock(library, kind=LIBRARY_JOB_MAINTENANCE).acquire().release()
+
+    def test_the_upgrade_names_the_newest_backup_and_the_command_for_one(self, library, caplog):
+        caplog.set_level('INFO')
+        backup = backup_database(library)
+        caplog.clear()
+        facet.hold_library_lock_or_exit(library, LIBRARY_JOB_MAINTENANCE).release()
+        lines = [record.getMessage() for record in caplog.records]
+        assert f'Newest backup: {backup}.' in lines[0] and f'database.py --db "{library}" --backup' in lines[0]
+        assert not any('backup' in line for line in lines[1:])
+
+    def test_the_upgrade_says_that_there_is_no_backup(self, library, caplog):
+        caplog.set_level('INFO')
+        facet.hold_library_lock_or_exit(library, LIBRARY_JOB_MAINTENANCE).release()
+        assert caplog.text.count(f'There is no backup beside {library}.') == 1
+
+    def test_a_viewer_export_upgrades_its_private_copy_without_a_word_about_backups(self, library, tmp_path, caplog):
+        caplog.set_level('INFO')
+        export_viewer_db(library, output_path=str(tmp_path / 'viewer.db'))
+        assert 'Library upgraded' in caplog.text and '--backup' not in caplog.text
 
     def test_database_py_upgrades_it(self, library):
         done = self._run('database.py', '--db', library)

@@ -187,6 +187,7 @@ O agrupamento em CPU com um `algorithm` fixo é determinístico para a mesma ent
 
 `--cluster-faces-incremental` preserva os registros de pessoas existentes, exceto um sem nome que fique sem rostos; `--cluster-faces-incremental-named` preserva apenas os que têm nome; `--cluster-faces-force` não preserva nenhum. Todos os modos preservam uma pessoa que tenha um rosto adicionado manualmente. Os três recalculam a pessoa de cada rosto, exceto os adicionados manualmente.
 
+- **Nada de novo, nada a fazer.** `--cluster-faces-incremental` e `--cluster-faces-incremental-named` terminam imediatamente se a última execução completa usou o mesmo comando e, desde então, nenhum rosto, pessoa, correção ou configuração de agrupamento mudou. Nesse caso, criam apenas as imagens de pessoas que ainda faltam. `--cluster-faces-force` sempre agrupa todos os rostos de novo.
 - **Interrupções são seguras.** As alterações são gravadas em uma única etapa no final; uma execução interrompida antes disso não altera nada.
 - **Edições no visualizador durante uma execução.** Um rosto que você reatribui enquanto a execução grava seus resultados (os últimos segundos) mantém a sua escolha, e a execução registra quantos ignorou. Um salvamento enviado nesse momento espera pela execução; um que espere mais de 5 s é recusado com «library busy» e precisa ser repetido. Uma edição feita antes, enquanto os rostos ainda são agrupados, é sobrescrita.
 
@@ -244,7 +245,7 @@ pip install python-ofiq
 
 Cada rosto armazena duas pontuações 0-10, usadas pelo painel de rostos da seleção e pelas pontuações em nível de foto: `eyes_open_score` (10 = totalmente aberto, 0 = totalmente fechado) e `smile_score` (5 = neutro, 10 = sorriso amplo, 0 = carranca).
 
-A pontuação de olhos abertos de uma foto é a mais baixa dos seus rostos principais, os que têm pelo menos 80% da altura do rosto mais alto. Uma varredura a armazena, e a escolha da melhor foto de uma rajada a utiliza. Para fotos analisadas antes, execute `python facet.py --recompute-eyes-expression` e depois `python facet.py --recompute-burst`. Se você já executou a detecção de duplicatas, execute também de novo `python facet.py --detect-duplicates`, que escolhe a melhor foto da mesma forma. Se foram analisadas sem o MediaPipe, execute primeiro `python facet.py --recompute-face-signals --force`: ele recalcula as pontuações de cada rosto a partir dos pontos de referência armazenados e também substitui as do MediaPipe.
+A pontuação de olhos abertos de uma foto é a mais baixa dos seus rostos principais, os que têm pelo menos 80% da altura do rosto mais alto. Uma varredura a armazena, e a escolha da melhor foto de uma rajada a utiliza. Para fotos analisadas antes, execute `python facet.py --recompute-eyes-expression` e depois `python facet.py --recompute-burst`. Se você já executou a detecção de duplicatas, execute também de novo `python facet.py --detect-duplicates`, que escolhe a melhor foto da mesma forma entre as cópias em resolução total. Se foram analisadas sem o MediaPipe, execute primeiro `python facet.py --recompute-face-signals --force`: ele recalcula as pontuações de cada rosto a partir dos pontos de referência armazenados e também substitui as do MediaPipe.
 
 Dois mecanismos as produzem na mesma escala:
 
@@ -460,7 +461,7 @@ Acesse por `/merge-suggestions` ou pelo botão "Sugestões de mesclagem" na pág
 - Mostra pares de pessoas cujos rostos se parecem
 - **Controle deslizante de limiar** — corte de similaridade (mais baixo = mais sugestões)
 - **Mesclagem com um clique** — mescle um par sugerido
-- **Mesclagem em lote** — mescle várias sugestões de uma vez. A pessoa com nome é mantida em vez da sem nome; caso contrário, a que tem mais rostos
+- **Mesclagem em lote** — mescle várias sugestões de uma vez. A pessoa com nome é mantida em vez da sem nome; caso contrário, a que tem mais rostos. Depois de uma mesclagem individual, os outros pares mostram a pessoa mantida. A mesclagem em lote ignora um par com uma pessoa que já não existe e mostra quantos foram ignorados
 
 ### Cartões de foto
 

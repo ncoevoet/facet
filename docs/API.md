@@ -116,9 +116,9 @@ All endpoints here use the [batch target contract](#conventions).
 | `POST /api/persons/{id}/split` | Split some faces into a new person (edition-gated). Body `{face_ids, name}` |
 | `POST /api/persons/{id}/hide` | Hide a person from the list, filters and merge suggestions |
 | `POST /api/persons/{id}/unhide` | Unhide a hidden person |
-| `POST /api/persons/merge` | Merge two persons. Body `{source_id, target_id, expected_source?, expected_target?}`. With an expected person (`{name, is_hidden, faces_digest}`, as `GET /api/persons?person_id=` returned it) it answers `409` and merges nothing if that person changed since. An unnamed target takes the name of the source. Response `{success, new_count, name}`, where `name` is the target's name after the merge |
+| `POST /api/persons/merge` | Merge two persons. Body `{source_id, target_id, expected_source?, expected_target?}`. With an expected person (`{name, is_hidden, faces_digest}`, as `GET /api/persons?person_id=` returned it) it answers `409` and merges nothing if that person changed since. An unnamed target takes the name of the source. Response `{success, new_count, name, rejected_ids}`, where `name` is the target's name after the merge and `rejected_ids` lists the persons you can see whose merge with the target was dismissed |
 | `POST /api/persons/merge/{source_id}/{target_id}` | Merge source person into target, with the same rule and response |
-| `POST /api/persons/merge_batch` | Merge multiple persons at once. An unnamed target takes the name of its source with the most faces. A source listed with several targets goes to the first; its later pairs are left out (`merged_count` tells how many people were merged) |
+| `POST /api/persons/merge_batch` | Merge multiple persons at once. An unnamed target takes the name of its source with the most faces. A source listed with several targets goes to the first; its later pairs are left out (`merged_count` tells how many people were merged). A pair naming a person who is gone, or out of your sight, is left out and listed in `skipped`; the other pairs still merge |
 | `POST /api/persons/merge_suggestions/reject` | Dismiss a merge suggestion permanently |
 | `POST /api/persons/{id}/delete` | Delete a person. Optional body `{expected}`, like `expected_source` of the merge: `409` and nothing deleted if the person changed since |
 | `POST /api/persons/delete_batch` | Delete multiple persons at once |
@@ -386,7 +386,7 @@ Regrouping bounds both the result and the complete affected preview to 1000 phot
 | `GET /api/export/sidecar_jobs/{id}` | `[Edition]` One caller-owned progress receipt. `503 library_busy` with `Retry-After` while another program holds it open |
 | `POST /api/export/sidecar_jobs/{id}/cancel` | `[Edition]` Request stop between files; completed writes remain |
 | `POST /api/export/sidecar_jobs/{id}/retry` | `[Edition]` New job for failed/skipped/unfinished files with current metadata and visibility (`202`) |
-| `POST /api/photo/embed_metadata` | `[Edition]` Embed metadata into the original (JPEG/HEIC/TIFF/PNG/DNG; RAW never modified) and write the sidecar |
+| `POST /api/photo/embed_metadata` | `[Edition]` Embed metadata into the original (JPEG/HEIC/TIFF/PNG/DNG; RAW never modified) and write the sidecar. `embedded` is the original's path if it was written, and `null` if not: its format cannot be embedded, ExifTool is missing, or it holds everything already. `unchanged` is `true` when neither the original nor the sidecar needed a write |
 | `POST /api/lightroom/manifest` | `[Edition]` Build the `facet_manifest.json` that `--export-manifest` writes, scoped by `{paths?, filters?, exclude?}`; returned as an attachment with the caller's own ratings. Expands to full burst/sequence sets, then applies `exclude` (excluded frames are not re-added). Multi-user: photos outside the caller's visible directories are dropped. Limits: 10000 before expansion, 50000 after (`POST /api/lightroom/import`'s cap); `412` naming count and cap |
 | `POST /api/lightroom/import` | `[Edition]` Import the plug-in's Lightroom state (raw JSON body, no multipart) via `processing.lightroom_sync.import_lightroom_state`; Lightroom wins for `rating`/`pick`. Multi-user: records outside the caller's visible directories count as `unmatched`. Response `{matched, unmatched, changed}`. Limits/errors: `413` above 20 MB or 50000 photos (photo count checked after `json.loads`; chunked bodies without `Content-Length` refused once past 20 MB); `400` before any write if the body is not `{"format":"facet-lightroom-state","version":1,...}` |
 | `POST /api/albums/{id}/export` | `[Edition]` Album export as sidecars, copy, or symlink |
@@ -409,23 +409,25 @@ Shared by `POST /api/export/sidecars`, `POST /api/lightroom/manifest` and `POST 
 
 - With a `filters` body, `filters.hide_brackets` / `filters.hide_panoramas` decide the scope, not `viewer.defaults`.
 - `action`: `copy_keeps \| trash_rejects \| move_rejects`.
-- `include_companions` (default `false`): add each file's same-stem companion RAW and `.xmp`. Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
+- `include_companions` (default `false`): add each file's same-stem companion RAW and its sidecar files (`.xmp`, `.acr`, `.dtdata`). Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
 - `include_sequence_siblings` (default `false`): add every other frame sharing a matched photo's `(sequence_kind, sequence_group_id)` **whose own reject state matches the action**. Excluded paths are never re-added as siblings.
 - `dry_run` (default `true`) returns `preview_digest`, a 64-character digest of the resolved files and settings. Send it with Apply: `409` before any write if the preview changed.
 - A dry run also returns `items`, one per photo, newest `date_taken` first and undated photos last: `{path, files, size_bytes, date_taken, aggregate, category}`, where `files` lists the photo's own file first, then its companions.
 - Move and trash keep each photo's row and record it in `photo_file_state` (`moved` with its destination, or `trashed`), which takes it out of the default gallery and culling. A rescan that finds the file again, or a relink, clears it.
+- When a photo cannot be copied, moved or trashed, its sidecars stay with it and are counted neither as done nor as errors.
 - Response adds `matched` and `sequence_siblings` (count, reported even when the flag is off) to `skipped` / `excluded_by_state` / `not_visible`.
 
 **`POST /api/photo/delete` details:**
 
 - Needs `viewer.cull.allow_trash` (same flag as `/api/cull/apply`): `403` when off; `400` when `send2trash` is not installed.
 - `paths` only (max 10000); no `filters`/`exclude`, so select-all-in-view cannot use it. Default scope is the named file only.
-- `include_companions` (default `false`): add the same-stem RAW and `.xmp`; a companion with its own `photos` row is removed once it trashes. Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
+- `include_companions` (default `false`): add the same-stem RAW and the sidecar files (`.xmp`, `.acr`, `.dtdata`); a companion with its own `photos` row is removed once it trashes. Before preview or apply, all companion bundles must be accessible to the account and have a checked, unambiguous inventory; hidden indexed aliases return `403`, and linked/unavailable/ambiguous inventories return `409`, before any file or catalog changes.
 - `include_sequence_siblings` (default `false`): widen to every frame sharing `(sequence_kind, sequence_group_id)`, as on `/api/cull/apply`.
 - A bracket's base exposure (`sequence_ev_offset = 0`) is refused (`refused_bracket_lead`) unless `include_sequence_siblings` deletes the whole bracket. A panorama lead deleted alone hands the lead to a surviving sibling. A burst left without a lead gets one again: the best remaining frame by the burst pass's rule (`pick_lead`), so the burst stays visible under Hide bursts.
 - A trashed file's row is deleted at once (no `--cleanup-missing-photos` needed).
 - `skipped` (file already missing) keeps its row (`--cleanup-missing-photos` marks such photos gone library-wide, `--purge` removes them); with `remove_missing` (default `false`) the row is removed and listed in `removed_missing`, not `deleted`. Paths refused by the scan-directory allowlist, or in a missing or empty folder, stay in `skipped`.
 - `errors` (trash failed) keep their row.
+- When a photo cannot be trashed, its sidecars stay with it and are counted neither as done nor as errors.
 - `dry_run` defaults to `true`. Per-path response: `{dry_run, would_trash, deleted, not_found, not_visible, refused_bracket_lead, sequence_siblings, skipped, removed_missing, trashed, errors}`.
 
 ## Plugins

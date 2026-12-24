@@ -167,7 +167,10 @@ Configuration:
     db_group.add_argument('--tag-untagged', action='store_true',
                         help='Tag only photos that have no tags yet, from stored embeddings '
                              '(no image reads). Same work the scan does at the end; use it to '
-                             'fill gaps without re-tagging what is already labelled')
+                             'fill gaps without re-tagging what is already labelled. On the '
+                             '12gb/16gb/24gb profiles it also sorts, best first, the tags a '
+                             'vision model wrote before Facet sorted them; run '
+                             '--recompute-average afterwards to update the categories')
     db_group.add_argument('--recompute-tags', action='store_true',
                         help='Re-tag all photos using configured tagging model')
     db_group.add_argument('--recompute-tags-vlm', action='store_true',
@@ -499,7 +502,7 @@ Configuration:
                         help='With --auto-cull: write the rejects (default is a dry run that changes nothing)')
     cull_group.add_argument('--copy-keepers', type=str, default=None, metavar='DIR',
                         help='With --auto-cull: copy every non-rejected in-scope photo (plus same-stem '
-                             'RAW / .xmp companions) into DIR on --apply; originals are never moved or deleted')
+                             'RAW and sidecar companions) into DIR on --apply; originals are never moved or deleted')
     cull_group.add_argument('--cull-strictness', type=int, default=None, metavar='0-100',
                         help='With --auto-cull: keeper budget (100 keeps only the best of a group; '
                              'default: auto_cull.default_strictness)')

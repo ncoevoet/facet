@@ -1,4 +1,4 @@
-"""An imported AI edit always sits in its original's burst, and the lead follows ``pick_lead``.
+"""An imported AI edit always sits in its original's burst, and the lead follows ``pick_burst_lead``.
 
 Private ``init_database`` databases only (``.claude/patterns/test-fixtures.md``): the burst pass
 rewrites every row's burst state, so it must not run against the shared session database.
@@ -105,6 +105,38 @@ def test_the_import_join_lets_an_edit_that_scores_best_lead(tmp_path):
                          [(1, '/lib/IMG_1.JPG'), (0, '/lib/IMG_2.JPG')])
         assert join_ai_edits_to_original_sets(conn, ['/lib/IMG_1_agy_1.JPG']) == 1
     assert _state(db_path) == {'/lib/IMG_1.JPG': (0, 7), '/lib/IMG_2.JPG': (0, 7), '/lib/IMG_1_agy_1.JPG': (1, 7)}
+
+
+@pytest.mark.parametrize('accounts', [False, True], ids=['one user', 'accounts'], indirect=True)
+def test_the_import_join_leaves_the_photos_kept_in_culling_the_leads(tmp_path, accounts):
+    frames = [('/lib/IMG_1.JPG', '2026:02:01 10:00:00', BURST, 6.0),
+              ('/lib/IMG_2.JPG', '2026:02:01 10:00:01', BURST, 5.0),
+              ('/lib/IMG_3.JPG', '2026:02:01 10:00:02', BURST, 7.0),
+              ('/lib/IMG_1_agy_1.JPG', None, EDITED, 9.0)]
+    db_path = _library(tmp_path, frames, [('/lib/IMG_1_agy_1.JPG', '/lib/IMG_1.JPG')])
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("UPDATE photos SET burst_group_id = 7, burst_reviewed = 1 WHERE path NOT LIKE '%agy%'")
+        kept = [('/lib/IMG_1.JPG',), ('/lib/IMG_2.JPG',)]
+        # From the time before or after the accounts, so it does not count.
+        kept_otherwise = [('/lib/IMG_3.JPG',)]
+        conn.executemany("INSERT INTO user_preferences (user_id, is_kept, photo_path) VALUES ('alice', 1, ?)",
+                         kept if accounts else kept_otherwise)
+        conn.executemany('UPDATE photos SET is_kept = 1 WHERE path = ?', kept_otherwise if accounts else kept)
+        join_ai_edits_to_original_sets(conn, ['/lib/IMG_1_agy_1.JPG'])
+    assert _state(db_path) == {'/lib/IMG_1.JPG': (1, 7), '/lib/IMG_2.JPG': (1, 7), '/lib/IMG_3.JPG': (0, 7),
+                               '/lib/IMG_1_agy_1.JPG': (0, 7)}
+
+
+def test_the_import_join_does_not_make_a_hidden_duplicate_the_lead(tmp_path):
+    frames = [('/lib/IMG_1.JPG', '2026:02:01 10:00:00', BURST, 6.0),
+              ('/lib/IMG_1_small.JPG', '2026:02:01 10:00:00', BURST, 8.0),
+              ('/lib/IMG_1_agy_1.JPG', None, EDITED, 5.0)]
+    db_path = _library(tmp_path, frames, [('/lib/IMG_1_agy_1.JPG', '/lib/IMG_1.JPG')])
+    with sqlite3.connect(db_path) as conn:
+        conn.executemany('UPDATE photos SET burst_group_id = 7, duplicate_group_id = 1, is_duplicate_lead = ? WHERE path = ?',
+                         [(1, '/lib/IMG_1.JPG'), (0, '/lib/IMG_1_small.JPG')])
+        join_ai_edits_to_original_sets(conn, ['/lib/IMG_1_agy_1.JPG'])
+    assert [path for path, (lead, _) in _state(db_path).items() if lead] == ['/lib/IMG_1.JPG']
 
 
 def test_the_join_leaves_a_phash_less_original_and_an_unrelated_burst_alone(tmp_path, quiet_plugins):

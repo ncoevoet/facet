@@ -308,9 +308,9 @@ export class App implements OnInit {
       void this.openCommandPalette();
       return;
     }
-    if (!event.defaultPrevented && !isPageShortcutBlocked(event)
-      && runPageAction(event, this.keymap, { goTo: { enabled: () => this.hasShell(), run: () => this.awaitPageLetter() } })) return;
-    if (event.key !== '?' || event.defaultPrevented || isPageShortcutBlocked(event)) return;
+    if (event.defaultPrevented || isPageShortcutBlocked(event)) return;
+    if (runPageAction(event, this.keymap, { goTo: { enabled: () => this.hasShell(), run: () => this.awaitPageLetter() } })) return;
+    if (event.key !== '?') return;
     event.preventDefault();
     this.openShortcutsDialog();
   }

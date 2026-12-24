@@ -24,9 +24,14 @@ from int_affinity import storable_int
 from db.connection import apply_pragmas, read_only_uri, read_write_uri
 from db.thumbnails import upgrade_pending_at, require_moved, save_thumbnails, upgrade_library
 from db.picture_pool import picture_pool
+from db.problems import (
+    ViewerExportDamagedError,
+    ViewerExportError,
+    ViewerExportIntegrityError,
+)
 from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
 from db.schema import table_exists
-from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
+from db.stats_cache import FACE_CLUSTERING_KEY, PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
 
 logger = logging.getLogger("facet.db_maintenance")
 
@@ -51,6 +56,7 @@ _PREPARED_THUMBNAIL_CAP = 256 * 1024 * 1024
 # through its producer's own key function and fails if a pattern drifts.
 DURABLE_STATS_CACHE_KEY_GLOBS: tuple[str, ...] = (
     PERCENTILES_SNAPSHOT_KEY,          # the distribution stored aggregates were normalized with
+    FACE_CLUSTERING_KEY,               # faces.clustering_record: compared with the faces, so it cannot be stale
     'immich_synced_paths:*',           # sync.immich: paths last pushed active (drives explicit clears)
     'immich_webhook_pending:*',        # sync.immich: webhook assets Facet has not scored yet
     'keeper_head:*',                   # optimization.keeper_head: trained head weights
@@ -329,6 +335,9 @@ def _private_database_path(target_path, purpose):
         _remove_private_directory(directory, partial(shutil.rmtree, ignore_errors=True))
 
 
+_SQLITE_BUSY, _SQLITE_LOCKED = 5, 6  # Python 3.10 has no names for them
+
+
 def _sqlite_backup(source, destination, pages):
     """Copy in one SQLite destination transaction, with bounded lock contention.
 
@@ -345,12 +354,12 @@ def _sqlite_backup(source, destination, pages):
 
     def progress(status, remaining, total):
         nonlocal busy_since
-        if status in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        if status in (_SQLITE_BUSY, _SQLITE_LOCKED):
             now = time.monotonic()
             if busy_since is None:
                 busy_since = now
             elif now - busy_since >= 5:
-                raise sqlite3.OperationalError('Database remained locked during backup; retry when idle')
+                raise sqlite3.OperationalError('database is locked (another program kept it busy during the whole copy)')
         else:
             busy_since = None
 
@@ -427,7 +436,7 @@ def _check_export_paths(source_db, output_path):
     # Compare both families: a source called viewer.db-wal is destroyed when
     # SQLite first opens viewer.db, even if viewer.db does not exist yet.
     if paths_overlap(sqlite_file_family(source_db), sqlite_file_family(output_path)):
-        raise ValueError('Source and output cannot use the same database or SQLite companion paths')
+        raise ViewerExportError('Source and output cannot use the same database or SQLite companion paths')
 
 
 def _check_viewer_integrity(conn):
@@ -435,7 +444,7 @@ def _check_viewer_integrity(conn):
     load_sqlite_vec(conn)
     result = conn.execute('PRAGMA main.quick_check').fetchall()
     if result != [('ok',)]:
-        raise sqlite3.DatabaseError(f'Viewer export validation failed: {result[:3]}')
+        raise ViewerExportDamagedError(f'Viewer export validation failed: {result[:3]}')
 
 
 def _foreign_key_tables(conn, schema):
@@ -453,7 +462,7 @@ def _foreign_key_error(tables, databases):
     listing = ' '.join(
         f'`python validate_db.py --report-only --db {shlex.quote(os.path.abspath(path))}`' for path in databases
     )
-    return sqlite3.IntegrityError(
+    return ViewerExportIntegrityError(
         f'Viewer export foreign key validation failed: rows in {", ".join(sorted(tables))} '
         f'reference a missing parent row. Find them with {listing}, '
         'then repair or delete them and export again.'
@@ -506,6 +515,29 @@ def _rotate_backups(previous, keep):
             except OSError as ex:
                 logger.warning("Could not remove old backup %s: %s", path, ex)
                 break  # A snapshot that stays may need its WAL.
+
+
+def _remove_companions_without_backup(db_path, base_dir):
+    """Remove the SQLite companions of snapshots that are gone. The library's own never match."""
+    prefix = glob.escape(os.path.join(base_dir, os.path.basename(db_path)))
+    for separator in '-.':
+        for suffix in _SQLITE_COMPANION_SUFFIXES:
+            for path in glob.glob(f'{prefix}.backup{separator}*{suffix}'):
+                if os.path.lexists(path.removesuffix(suffix)):
+                    continue
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass  # Another completed backup already removed it.
+                except OSError as ex:
+                    logger.warning("Could not remove %s, left by a backup that is gone: %s", path, ex)
+
+
+def log_backup_state(db_path):
+    """Say in one line, before a job rewrites the library, which backup lies beside it and how to make one."""
+    snapshots = _backup_snapshots(db_path, os.path.dirname(os.path.abspath(db_path)))
+    state = f"Newest backup: {snapshots[-1]}." if snapshots else f"There is no backup beside {db_path}."
+    logger.info('%s To make a backup first, stop now and run: python database.py --db "%s" --backup', state, db_path)
 
 
 def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbose=True):
@@ -567,6 +599,7 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
         src.close()
 
     _rotate_backups(previous, keep - 1)
+    _remove_companions_without_backup(db_path, base_dir)
 
     if verbose:
         logger.info("Backed up DB to %s (%.1f GB)", backup_path, backup_size / 1e9)
@@ -618,7 +651,8 @@ def delete_photo_rows(conn, paths: list[str], *, preserve_auto_retrain_counters:
     library state in ``DURABLE_STATS_CACHE_KEY_GLOBS`` (the percentile snapshot
     the last recompute normalized every stored aggregate with, the Immich push
     state, trained keeper heads, ranker metrics, the thumbnail-refresh
-    watermark and the dimension-repair marker). Those survive the delete; only
+    watermark, the dimension-repair marker and the record of the last face
+    clustering). Those survive the delete; only
     the Immich push state is edited, to drop the deleted paths from it.
 
     ``preserve_auto_retrain_counters`` (default off, ``cleanup_missing_photos``'s
@@ -1071,7 +1105,7 @@ def _downsized_thumbnails(pool, rows, thumbnail_size):
             # Publishing a new photo with NULL here would make the next
             # incremental run skip it forever. Roll back, then retry
             # after repairing the source thumbnail instead.
-            raise ValueError(f'Cannot export thumbnail for {path}; repair the source and retry') from smaller
+            raise ViewerExportError(f'Cannot export thumbnail for {path}; repair the source and retry') from smaller
         thumbnails.append(smaller or jpeg)
     return thumbnails
 
@@ -1664,7 +1698,7 @@ def export_viewer_db(source_db='photo_scores_pro.db', output_path=None, thumbnai
                     logger.info("  Copying database...")
                 _sqlite_backup(src_conn, dst_conn, pages=-1)
         if upgrade_pending_at(staging_path):
-            upgrade_library(staging_path)
+            upgrade_library(staging_path, name_backup=False)
         with closing(sqlite3.connect(staging_path)) as dst_conn:
             _prepare_full_viewer_copy(dst_conn, thumbnail_size, verbose, source_db)
 

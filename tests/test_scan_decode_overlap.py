@@ -155,7 +155,8 @@ def _image_entry(width=1000, height=500):
 
 def _scorer():
     config = types.SimpleNamespace(
-        get_exposure_settings=lambda: {}, get_monochrome_settings=lambda: {})
+        get_exposure_settings=lambda: {}, get_monochrome_settings=lambda: {},
+        get_clip_config=lambda: {'backend': 'open_clip'})
     return types.SimpleNamespace(
         config=config, flush_person_centroids=lambda: None, get_exif_data=lambda path: {})
 
@@ -169,6 +170,8 @@ def _processor(manager, groups, monkeypatch, *, chunk=2, workers=1, log=None,
         proc = ChunkedMultiPassProcessor(_scorer(), manager, config, on_error=on_error)
     proc.pass_groups = groups
     proc.restricted = restricted
+    # The card has room for every plan; test_one_pass_plan.py covers one that has not.
+    monkeypatch.setattr(proc, '_check_room_for_one_pass', lambda: None)
     # These tests pin the overlap of a chunk's decode with its OWN first model load; the
     # decode-ahead has its own suite (test_decode_ahead.py).
     proc.DECODE_AHEAD = False

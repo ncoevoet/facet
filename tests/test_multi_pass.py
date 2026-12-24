@@ -335,6 +335,18 @@ class TestCompositionPatternVocabulary:
         assert f"({len(COMPOSITION_PATTERNS)} patterns)" in caplog.text
         assert "14 patterns" not in caplog.text
 
+    def test_list_models_shows_the_sizes_the_planner_counts_with(self, caplog):
+        from models.model_manager import ModelManager
+        from processing.multi_pass import list_available_models
+
+        with caplog.at_level("INFO", logger="facet.multi_pass"):
+            list_available_models()
+
+        shown = [line.split()[:2] for record in caplog.records if "GB" in (line := record.getMessage())]
+        assert len(shown) == 18
+        for name, key in (("topiq", "topiq"), ("clip-mlp", "clip_aesthetic"), ("birefnet", "saliency")):
+            assert [name, f"~{ModelManager.MODEL_VRAM_REQUIREMENTS[key]:g}GB"] in shown
+
 
 CPU_ROSTER = [
     'clip', 'topiq_iaa', 'topiq_nr_face', 'liqe',

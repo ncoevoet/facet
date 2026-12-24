@@ -1533,9 +1533,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   /** The frame before or after the open one in its set, or in its stack when it is in no set. None at either end. */
   private setNeighbour(delta: number): string | undefined {
     if (this.photoSet()?.kind) {
-      const members = this.setStripMembers().filter(member => this.memberAllowed(member.path));
-      const index = members.findIndex(member => member.path === this.photo()?.path);
-      return index < 0 ? undefined : members[index + delta]?.path;
+      return this.stripNeighbour(this.photo()?.path, delta)?.path;
     }
     const next = this.photoSetPending() ? undefined : this.stackNavigator()?.neighbour(delta);
     return next === 'pending' ? undefined : next?.path;
@@ -1607,8 +1605,13 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     const set = this.photoSet();
     if (!set) return this.photoSetPending() && inDetectedSet(current) ? 'pending' : undefined;
     if (!set.kind) return undefined;
+    return this.stripNeighbour(current.path, delta);
+  }
+
+  /** The permitted frame `delta` places from `path` in the Set strip. */
+  private stripNeighbour(path: string | undefined, delta: number): PhotoSetMember | undefined {
     const members = this.setStripMembers().filter(member => this.memberAllowed(member.path));
-    const index = members.findIndex(member => member.path === current.path);
+    const index = members.findIndex(member => member.path === path);
     return index < 0 ? undefined : members[index + delta];
   }
 

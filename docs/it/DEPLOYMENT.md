@@ -469,7 +469,6 @@ attivazioni si aggiungono. Considera queste cifre come minimi.
   `8gb` (7,56 GB), entro circa mezzo gigabyte dal limite su JPEG da 18-20 MP. Fotogrammi più grandi, decodifica
   RAW o un host occupato richiedono di più, da cui i 12 GB consigliati.
 - **`12gb`, `16gb` e `24gb` non sono misurati.** 18 GB è un segnaposto provvisorio.
-- **Picco di VRAM di `12gb`: 9,4–11,3 GiB (simulato).** Picco dell'intera scheda con limiti di 11,7 e 12,0 GiB, inclusi circa 2 GiB di uso del desktop; il picco di PyTorch è stato di 6,3 GiB allocati, 8,8 GiB riservati (passaggio del tagger Qwen3.5, misurato con Q-ReAlign attivo). Misurato con un limite simulato di 12 GiB su una scheda da 16 GB; i modelli ONNX Runtime (InsightFace) ignorano il limite; non misurato su una vera scheda da 12 GB.
 - **Tieni d'occhio la memoria anonima.** Il MemUsage di `docker stats` e il `memory.current` del cgroup
   contano entrambi la cache di pagine recuperabile, quindi sono fuorvianti.
 - **Caching dei modelli.** Con `models.keep_in_ram` su `"auto"`, un modello resta in RAM tra un chunk
@@ -499,6 +498,27 @@ services:
   esempio `qwen3_5_4b_tagger` (`24gb`) da solo dà un pass da 8,0 GB.
 
 > **Attenzione:** non dimensionare mai un container al di sotto del modello singolo più grande del tuo profilo.
+
+## Limiti di CPU del container
+
+Facet legge il limite di CPU del container (`cpu.max` su cgroup v2, `cpu.cfs_quota_us` su v1 e i
+core di `cpuset`). NumPy, PyTorch, OpenVINO e il rilevamento dei volti non avviano allora più thread di
+quanti ne consenta il limite, e anche il numero automatico di decodifiche RAW lo segue; mezzo core conta
+come uno intero. Senza un limite, ogni libreria mantiene il proprio valore predefinito per i core del
+computer.
+
+I numeri di thread in `scoring_config.json` restano come sono impostati: il caricatore di immagini avvia
+`processing.num_workers` thread (4 per impostazione predefinita), o `processing.load_workers` se lo imposti.
+
+Imposta il limite in `docker-compose.yml` (o in un file di override):
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+Se vuoi scegliere tu il numero per NumPy e PyTorch, imposta `OMP_NUM_THREADS` sotto `environment:`.
 
 ## Windows (WSL2) con una GPU NVIDIA
 
@@ -740,6 +760,9 @@ Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione
   `library_upgrade` (`state`: `waiting`, `running`, `no_space`, `failed` o `ready`;
   `progress` in percentuale).
 - **Interrotto?** Il prossimo avvio riprende da lì.
+- **Backup:** prima di iniziare, il log indica la copia `--backup` più recente accanto al database, o dice che non ce n'è nessuna.
+- **Database in uso o in sola lettura, o disco pieno?** Il comando termina con il codice 1 e una frase che dice cosa fare.
+  I passaggi completati restano: eseguilo di nuovo. Se il viewer non può scrivere in `.facet_cache` accanto al database, lo dice la sua pagina.
 - **Schemi di composizione:** lo stesso passaggio rinomina `global`, `horizontal`, `vertical` e `triangular` in
   `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nelle foto e negli album intelligenti.
   Correggi tu un segnalibro con un vecchio nome: ora non trova alcuna foto.

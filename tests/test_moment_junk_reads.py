@@ -131,7 +131,11 @@ def _one_read(db, tower, only_missing, limit):
     rows = _sql(db, "SELECT path, clip_embedding, caption, caption_embedding, face_count, face_ratio, is_group_portrait, "
                     "tags, date_taken, narrative_moment FROM photos ORDER BY date_taken, path")
     new = [r["path"] for r in rows if not only_missing or r["narrative_moment"] is None][:limit]
-    rows = [r for r in rows if r["path"] in new or only_missing and r["narrative_moment"] and r["date_taken"]]
+    # a labelled photo counts unless a gap in the library parts it from every new one
+    shoots = [rows[a:b] for a, b in moment_smoothing.segment_ranges([parse_date(r["date_taken"]) for r in rows])]
+    near = {r["path"] for shoot in shoots if any(r["path"] in new for r in shoot) for r in shoot}
+    rows = [r for r in rows if r["path"] in new
+            or only_missing and r["narrative_moment"] and r["date_taken"] and r["path"] in near]
     texts = [(r["path"], r["caption"]) for r in rows if r["path"] in new and r["caption"] and r["caption_embedding"] is None]
     captions = {}
     for start in range(0, len(texts), 256):

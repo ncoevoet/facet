@@ -8,13 +8,16 @@ from contextlib import suppress
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import tempfile
 import threading
 import time
+from typing import Final
 from uuid import UUID, uuid4
 
 from api.models.sidecar_jobs import SidecarJobPlan, SidecarJobRecord
+from processing.xmp_export import UnrestorableDateError
 
 logger = logging.getLogger(__name__)
 _KIND = 'sidecar-export:'
@@ -25,9 +28,16 @@ EXIFTOOL_UPGRADE_MESSAGE = 'ExifTool 13.23 to 13.27 corrupts XMP sidecars; upgra
 _STOPPED_MESSAGE = 'Export stopped unexpectedly; inspect server logs and retry remaining photos'
 PREVIEW_CHANGED_MESSAGE = 'Export conditions changed; inspect a new preview before continuing'
 # Stable codes the client maps to translated text; the English messages stay for API and agent callers.
-_ERROR_CODES = {METADATA_REPAIR_MESSAGE: 'metadata_repair', WRITE_FAILURE_MESSAGE: 'write_failed',
+METADATA_REPAIR_CODE: Final = 'metadata_repair'
+_ERROR_CODES = {METADATA_REPAIR_MESSAGE: METADATA_REPAIR_CODE, WRITE_FAILURE_MESSAGE: 'write_failed',
                 EXIFTOOL_UPGRADE_MESSAGE: 'exiftool_upgrade', _STOPPED_MESSAGE: 'stopped',
                 PREVIEW_CHANGED_MESSAGE: 'preview_changed'}
+UNRESTORABLE_DATE_CODE: Final = 'unrestorable_date'
+_UNRESTORABLE_DATE_MESSAGE = '{name}: ' + UnrestorableDateError.MESSAGE
+_UNRESTORABLE_DATE = re.compile(re.escape(_UNRESTORABLE_DATE_MESSAGE).replace(r'\{name\}', '(?P<name>.*)')
+                                .replace(r'\{value\}', '(?P<value>.*)'), re.DOTALL)
+# Room for that sentence with the longest date and file name (255 characters).
+_MAX_ERROR_LENGTH = 500
 
 
 _RECEIPT_RETRY_SECONDS = 0.01
@@ -55,6 +65,11 @@ class ExportCancelled(RuntimeError):
 
 class ConfirmationRequired(ValueError):
     """Confirmed operations require a fresh preview, never legacy blind retry."""
+
+
+def unrestorable_date_message(ex: UnrestorableDateError, name: str) -> str:
+    """The refusal of the photo with the file name ``name``, as an answer or a receipt gives it."""
+    return _UNRESTORABLE_DATE_MESSAGE.format(name=name, value=ex.value)
 
 
 def _directory(db_path):
@@ -187,9 +202,13 @@ def _open_receipt(path, held_wait=None):
 def _public(state, *, cancel_requested):
     result = {key: value for key, value in state.items() if key not in {'owner', 'retry'}}
     # Older receipts can contain raw exception text, including server paths.
-    if result.get('first_error') and result['first_error'] not in _ERROR_CODES:
+    # An unrestorable-date refusal is a fixed sentence with the file name and the date in it.
+    refused_date = _UNRESTORABLE_DATE.fullmatch(result.get('first_error') or '')
+    if result.get('first_error') and not refused_date and result['first_error'] not in _ERROR_CODES:
         result['first_error'] = WRITE_FAILURE_MESSAGE
-    return result | {'first_error_code': _ERROR_CODES.get(result.get('first_error')),
+    code = UNRESTORABLE_DATE_CODE if refused_date else _ERROR_CODES.get(result.get('first_error'))
+    return result | {'first_error_code': code, 'first_error_value': refused_date['value'] if refused_date else None,
+                     'first_error_source_name': refused_date['name'] if refused_date else None,
                      'cancel_requested': cancel_requested}
 
 
@@ -295,7 +314,7 @@ def start(db_path, owner, paths, work, *, overwrite=False, job_id=None,
              'operation': operation, 'phase': 'validating' if preflight else 'writing',
              'confirmed': confirmation_digest is not None,
              'started_at': time.time(), 'total': len(paths), 'processed': 0,
-             'written': 0, 'skipped': 0, 'errors': 0, 'first_error': None, 'retry': []}
+             'written': 0, 'unchanged': 0, 'skipped': 0, 'errors': 0, 'first_error': None, 'retry': []}
     SidecarJobRecord.model_validate(state)
     initial = [_public(state, cancel_requested=False)]
     admitted = threading.Event()
@@ -368,13 +387,13 @@ def _run(path, state, paths, work, lock, preflight=None):
                 state['state'] = 'cancelled'
                 break
             result = work(photo)
-            for key in ('written', 'skipped', 'errors'):
-                state[key] += result[key]
+            for key in ('written', 'unchanged', 'skipped', 'errors'):
+                state[key] += result.get(key, 0)
             state['processed'] += 1
             if result['errors'] or result['skipped']:
                 state['retry'].append(index)
             if result.get('first_error') and not state['first_error']:
-                state['first_error'] = result['first_error'][:300]
+                state['first_error'] = result['first_error'][:_MAX_ERROR_LENGTH]
             _write_progress(path, state)
         else:
             state['state'] = 'completed'

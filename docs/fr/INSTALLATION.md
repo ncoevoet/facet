@@ -571,7 +571,7 @@ Les seuils utilisés par `auto` se trouvent dans
 
 ## Installation commerciale et paquets restreints
 
-`insightface` et `pyiqa` (avec `openai-clip`, `facexlib` et `onnxruntime`, qui ne servent qu'à eux) fournissent des poids de modèles sous conditions non commerciales. Ils ne font pas partie de l'installation de base. Ils
+`insightface` et `pyiqa` (avec `facexlib` et `onnxruntime`, qui ne servent qu'à eux) fournissent des poids de modèles sous conditions non commerciales. Ils ne font pas partie de l'installation de base. Ils
 se trouvent dans les extras `faces-insightface` et `iqa` et dans `requirements.restricted.txt` (plus
 `requirements.restricted.lock.txt` et `requirements.legacy.restricted.lock.txt` pour Docker).
 

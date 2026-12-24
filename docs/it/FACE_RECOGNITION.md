@@ -187,6 +187,7 @@ Il raggruppamento su CPU con un `algorithm` fisso è deterministico a parità di
 
 `--cluster-faces-incremental` conserva i record delle persone esistenti, tranne uno senza nome rimasto senza volti; `--cluster-faces-incremental-named` conserva solo quelli con un nome; `--cluster-faces-force` non ne conserva nessuno. Ogni modalità conserva una persona che ha un volto aggiunto manualmente. Tutte e tre ricalcolano la persona di ogni volto, tranne quelli aggiunti manualmente.
 
+- **Niente di nuovo, niente da fare.** `--cluster-faces-incremental` e `--cluster-faces-incremental-named` terminano subito se l'ultima esecuzione completa usava lo stesso comando e da allora nessun volto, persona, correzione o impostazione di raggruppamento è cambiato. In questo caso creano solo le immagini delle persone ancora mancanti. `--cluster-faces-force` raggruppa sempre di nuovo tutti i volti.
 - **Le interruzioni sono sicure.** Le modifiche vengono scritte in un unico passaggio alla fine; un'esecuzione interrotta prima non cambia nulla.
 - **Modifiche nel viewer durante un'esecuzione.** Un volto che riassegni mentre l'esecuzione scrive i risultati (gli ultimi secondi) mantiene la tua scelta, e l'esecuzione registra quanti ne ha saltati. Un salvataggio inviato in quel momento attende l'esecuzione; uno che attende più di 5 s viene rifiutato con «library busy» e va ripetuto. Una modifica fatta prima, mentre i volti vengono ancora raggruppati, viene sovrascritta.
 
@@ -244,7 +245,7 @@ pip install python-ofiq
 
 Ogni volto memorizza due punteggi 0-10, usati dal pannello volti della selezione e dai punteggi a livello di foto: `eyes_open_score` (10 = completamente aperti, 0 = completamente chiusi) e `smile_score` (5 = neutro, 10 = sorriso ampio, 0 = espressione accigliata).
 
-Il punteggio occhi aperti di una foto è il più basso dei suoi volti principali, quelli alti almeno l'80% del volto più alto. Una scansione lo memorizza e la scelta della foto migliore di una raffica lo usa. Per le foto scansionate in precedenza, esegui `python facet.py --recompute-eyes-expression`, poi `python facet.py --recompute-burst`. Se hai già eseguito il rilevamento dei duplicati, esegui di nuovo anche `python facet.py --detect-duplicates`, che sceglie la foto migliore allo stesso modo. Se sono state scansionate senza MediaPipe, esegui prima `python facet.py --recompute-face-signals --force`: ricalcola i punteggi di ogni volto dai punti di riferimento memorizzati e sostituisce anche quelli di MediaPipe.
+Il punteggio occhi aperti di una foto è il più basso dei suoi volti principali, quelli alti almeno l'80% del volto più alto. Una scansione lo memorizza e la scelta della foto migliore di una raffica lo usa. Per le foto scansionate in precedenza, esegui `python facet.py --recompute-eyes-expression`, poi `python facet.py --recompute-burst`. Se hai già eseguito il rilevamento dei duplicati, esegui di nuovo anche `python facet.py --detect-duplicates`, che sceglie la foto migliore allo stesso modo tra le copie a piena risoluzione. Se sono state scansionate senza MediaPipe, esegui prima `python facet.py --recompute-face-signals --force`: ricalcola i punteggi di ogni volto dai punti di riferimento memorizzati e sostituisce anche quelli di MediaPipe.
 
 Due motori li producono sulla stessa scala:
 
@@ -460,7 +461,7 @@ Accessibile tramite `/merge-suggestions` o il pulsante "Suggerimenti di unione" 
 - Mostra coppie di persone i cui volti si assomigliano
 - **Cursore della soglia** — limite di somiglianza (più basso = più suggerimenti)
 - **Unione con un clic** — unisci una coppia suggerita
-- **Unione in blocco** — unisci più suggerimenti in una volta. Resta la persona con un nome rispetto a quella senza, altrimenti quella con più volti
+- **Unione in blocco** — unisci più suggerimenti in una volta. Resta la persona con un nome rispetto a quella senza, altrimenti quella con più volti. Dopo un'unione singola, le altre coppie mostrano la persona mantenuta. L'unione in blocco salta una coppia con una persona che non esiste più e indica quante sono state saltate
 
 ### Schede foto
 

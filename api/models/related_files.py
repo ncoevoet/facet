@@ -7,7 +7,7 @@ from pydantic import BaseModel
 
 class RelatedFile(BaseModel):
     name: str
-    kind: Literal['photo', 'raw', 'jpeg', 'xmp_full', 'xmp_basename', 'xmp_fallback']
+    kind: Literal['photo', 'raw', 'jpeg', 'xmp_full', 'xmp_basename', 'xmp_fallback', 'acr', 'dtdata']
     state: Literal['available', 'missing', 'unavailable', 'link']
     indexed: bool
     raw_download: bool = False

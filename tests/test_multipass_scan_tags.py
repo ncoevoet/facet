@@ -8,6 +8,7 @@ tags from the embeddings it just computed, while the model is still loaded.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -19,9 +20,11 @@ pytest.importorskip("imagehash")
 import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
+from config.category_filter import SORTED_VISION_TAGS  # noqa: E402
 from db import get_connection, init_database  # noqa: E402
 from processing.multi_pass import ChunkedMultiPassProcessor  # noqa: E402
 from processing.scorer import Facet, _load_image_modules  # noqa: E402
+from tests.test_scan_decode_overlap import _Manager  # noqa: E402
 
 _load_image_modules()
 
@@ -407,6 +410,99 @@ def test_a_vision_model_pass_clears_the_clip_ranking(scan, batch_fails):
 
     with get_connection(db, row_factory=False) as conn:
         assert conn.execute("SELECT DISTINCT tags, tag_model FROM photos").fetchall() == [('landscape', None)]
+
+
+class _ScanManager(_Manager):
+    """A SigLIP profile with a vision model for the tags; ``events`` is what was loaded, in order."""
+
+    text_encoder_name = 'clip_text'
+
+    def __init__(self, stock):
+        super().__init__(device='cpu')
+        self.stock = stock
+
+    def load_model_only(self, name):
+        super().load_model_only(name)
+        return self.stock[name]
+
+    def load_text_encoder(self):
+        return self.load_model_only(self.text_encoder_name)
+
+
+# What the vision model writes. Every photo looks like a landscape, a bit like mountains and hardly like
+# an aerial view; "aerial" is the first of the two in the shipped category order.
+WRITTEN, SORTED = 'aerial,a red barn,mountain,landscape', 'landscape,mountain,aerial,a red barn'
+
+
+_TEXT_HALF = {'model': object()}
+
+
+def _vision_scan(scan, monkeypatch, restricted=False, text_model=_TEXT_HALF, encode=None):
+    """Scan the photos of ``scan`` on a SigLIP 2 profile whose vision model writes the tags."""
+    cfg, facet, _db, paths = scan
+    cfg.config['models']['vram_profile'] = '16gb'
+    encode_all, axis, dim = _text_matrix_for(cfg)
+    photo = torch.zeros(dim)
+    for tag, similarity in (('landscape', 0.9), ('mountain', 0.4), ('aerial', 0.1)):
+        photo[axis[tag]] = similarity
+    clip = {'backend': 'transformers', 'preprocess': lambda **_kw: {'pixel_values': torch.zeros(1)},
+            'model': SimpleNamespace(get_image_features=lambda **_kw: photo.repeat(len(paths), 1))}
+    tagger = SimpleNamespace(tag_batch=lambda images, max_tags: [WRITTEN.split(',') for _ in images])
+    manager = _ScanManager({'clip': clip, 'qwen3_5_tagger': tagger, 'clip_text': text_model})
+    monkeypatch.setattr('models.tagger.stored_vocabulary', lambda *_a: None)
+    monkeypatch.setattr('models.tagger.encode_text_prompts', encode or encode_all)
+    proc = _processor(facet, [['qwen3_5_tagger']] if restricted else [['clip'], ['qwen3_5_tagger']],
+                      manager, restricted)
+    with mock.patch('exiftool.get_exif_batch', return_value={}):
+        proc.process_directory(paths, show_progress=False)
+    assert proc.metrics['photos_saved'] == len(paths)
+    return manager.events, photo.numpy().tobytes()
+
+
+def _saved(db, columns='tags, tag_model, category'):
+    with get_connection(db, row_factory=False) as conn:
+        return conn.execute(f"SELECT {columns} FROM photos ORDER BY path").fetchall()
+
+
+def _order_warnings(caplog):
+    return [r for r in caplog.records if r.levelname == 'WARNING' and r.name == 'facet.tagger']
+
+
+def test_a_scan_sorts_the_tags_of_the_vision_model_before_the_category(scan, monkeypatch, caplog):
+    events, _ = _vision_scan(scan, monkeypatch)
+    assert _saved(scan[2]) == [(SORTED, SORTED_VISION_TAGS, 'landscape')] * 3
+    # The text half is gone before the first pass loads a model.
+    assert events[:3] == [('load', 'clip_text'), ('unload', 'clip_text'), ('load', 'clip')]
+    assert events.count(('load', 'clip_text')) == 1
+    assert _order_warnings(caplog) == []
+
+
+def _refuse(*_args):
+    raise RuntimeError('no tokenizer')
+
+
+@pytest.mark.parametrize('failure', [{'text_model': None}, {'encode': _refuse}], ids=['load', 'encode'])
+def test_without_the_text_half_the_order_stays_and_every_tag_decides(scan, monkeypatch, caplog, failure):
+    events, _ = _vision_scan(scan, monkeypatch, **failure)
+    assert _saved(scan[2]) == [(WRITTEN, None, 'aerial')] * 3
+    assert len(_order_warnings(caplog)) == 1
+    assert (('unload', 'clip_text') in events) is ('encode' in failure)
+
+
+def test_the_tag_pass_alone_sorts_by_the_stored_vectors(scan, monkeypatch, caplog):
+    _cfg, _facet, db, _paths = scan
+    _, vector = _vision_scan(scan, monkeypatch)
+    vectors = [vector, np.ones(768, dtype=np.float32).tobytes(), None]
+    with get_connection(db, row_factory=False) as conn:
+        for (path,), stored in zip(_saved(db, 'path'), vectors):
+            conn.execute("UPDATE photos SET tags = 'old', tag_model = 'older', clip_embedding = ? WHERE path = ?",
+                         (stored, path))
+        conn.commit()
+
+    _vision_scan(scan, monkeypatch, restricted=True)
+    assert _saved(db, 'tags, tag_model, clip_embedding') == [
+        (SORTED, SORTED_VISION_TAGS, vectors[0]), (WRITTEN, None, vectors[1]), (WRITTEN, None, vectors[2])]
+    assert len(_order_warnings(caplog)) == 1
 
 
 def _tag_params(cfg):

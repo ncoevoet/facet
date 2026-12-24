@@ -46,6 +46,17 @@ describe('page commands', () => {
     ]);
   });
 
+  it('does not run a listed line whose action has stopped being possible', () => {
+    let enabled = true;
+    const [line] = pageCommands(keymap.keymap(), { hideBursts: { enabled: () => enabled, run } });
+    enabled = false;
+    line.run();
+    expect(run).not.toHaveBeenCalled();
+    enabled = true;
+    line.run();
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it('gives back only its own source', () => {
     const service = TestBed.inject(PageCommandsService);
     const gallery = service.provide(() => pageCommands(keymap.keymap(), { hideBursts: { enabled: () => true, run } }));

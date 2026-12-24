@@ -8,6 +8,13 @@ export const TOOLTIP_PLACE_LABELS: Record<TooltipMode, string> = {
   off: I18N.gallery.tooltip_mode.off,
 };
 
+export const TOOLTIP_PLACE_ICONS: Record<TooltipMode, string> = {
+  hover: 'chat_bubble_outline',
+  click: 'touch_app',
+  panel: 'view_sidebar',
+  off: 'visibility_off',
+};
+
 /** What the window and the pointer allow. */
 export interface TooltipRoom {
   /** The pointer can hover, and the window is wide enough for the floating bubble. */
@@ -16,12 +23,16 @@ export interface TooltipRoom {
   panel: boolean;
 }
 
+export function tooltipRoom({ desktop, wide, canHover }: { desktop: boolean; wide: boolean; canHover: boolean }): TooltipRoom {
+  return { hover: desktop && canHover, panel: wide };
+}
+
 export function isTooltipPlaceAvailable(place: TooltipMode, room: TooltipRoom): boolean {
   return (place !== 'hover' || room.hover) && (place !== 'panel' || room.panel);
 }
 
-/** The order the shortcut walks. */
-const TOOLTIP_CYCLE: readonly TooltipMode[] = ['hover', 'click', 'panel', 'off'];
+/** The order of the menu, which the shortcut walks. */
+export const TOOLTIP_CYCLE: readonly TooltipMode[] = ['hover', 'click', 'panel', 'off'];
 
 /** The place after `current`, passing over the ones this window cannot show. */
 export function nextTooltipPlace(current: TooltipMode, room: TooltipRoom): TooltipMode {
