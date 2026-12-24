@@ -1637,7 +1637,7 @@ Beheben Sie eine falsch gehende Kamerauhr. Wählen Sie im Bearbeitungsmodus **Au
 - Korrigierte Daten überstehen erneute Scans und inkrementelle Exporte der Viewer-Datenbank.
 - **Dateidatum verwenden** entfernt die Korrektur und liest die Datei neu ein. Kein Dateidatum bedeutet ein unbekanntes Aufnahmedatum. Enthält die Datei eine der Korrekturen des Fotos, weil **Metadaten in Datei schreiben** sie dort eingetragen hat, erhält das Foto stattdessen die erfasste Kamerazeit. Ist keine Kamerazeit erfasst, behält es diese Korrektur als Datum, und die Kamerazeit bleibt unbekannt. Ein Foto, das vor seiner ersten Korrektur kein Datum hatte, ist danach wieder undatiert.
 - Eine Verschiebung wird zu der Zeit addiert, die ein Foto jetzt hat. Haben einige ausgewählte Fotos bereits eine Korrektur, nennt die Vorschau ihre Anzahl, weil die Verschiebung zur früheren Korrektur hinzukommt. Eine für ein einzelnes Foto eingegebene genaue Zeit ersetzt dessen Zeit und zeigt daher keinen solchen Hinweis.
-- Das Anwenden einer Korrektur schreibt nie das Original und ändert nicht dessen Dateizeit. Der XMP-Export schreibt `exif:DateTimeOriginal`; **Metadaten in Datei schreiben** aktualisiert in unterstützten Formaten auch EXIF `DateTimeOriginal`.
+- Das Anwenden einer Korrektur schreibt nie das Original und ändert nicht dessen Dateizeit. Der XMP-Export schreibt `exif:DateTimeOriginal`; **Metadaten in Datei schreiben** schreibt sie in das XMP der Datei und lässt deren EXIF `DateTimeOriginal`, die Zeit der Kamera, unverändert.
 - Alle Aufnahmezeiten sind lokale Uhrzeiten mit unbekannter Zeitzone.
 - Serien- und Sequenzgruppen werden nicht neu berechnet; führen Sie die Erkennung erneut aus, wenn Sie eine neue Gruppierung brauchen.
 

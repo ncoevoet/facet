@@ -13,6 +13,7 @@ from api import config, sidecar_jobs
 from db import DEFAULT_DB_PATH
 from processing import xmp_export
 from tests._sidecar_helpers import needs_exiftool, set_tags, settle_sidecar_job
+from tests.test_camera_dates import apply as correct_dates
 from tests.test_sidecar_unreviewed import _written, write_packet
 
 
@@ -139,14 +140,57 @@ def test_the_preview_without_exiftool_shows_what_a_replaced_file_loses(edition_c
     assert _exported(edition_client, path, apply) == {}
 
 
-def test_the_only_copy_of_a_sidecar_refuses_the_preview_and_each_export(edition_client, library, caplog):
+@pytest.fixture
+def corrected_photo(edition_client, library, monkeypatch):
+    """Makes the sidecar of a corrected photo nobody reviewed, rated 4 and dated ``taken`` by another program."""
     path = library[0][0]
+    monkeypatch.setattr(xmp_export, 'exiftool_available', lambda: True)
+    reads = []
+    real_read = xmp_export._read_export_state
+    monkeypatch.setattr(xmp_export, '_read_export_state', lambda *a, **k: reads.append(a) or real_read(*a, **k))
+
+    def make(taken):
+        _unreviewed(path, 9.5)
+        correct_dates(edition_client, photo_paths=[str(path)], set_date='2024:12:20 21:03:10')
+        sidecar = Path(str(path) + '.xmp')
+        write_packet(str(sidecar), 4)
+        sidecar.write_text(sidecar.read_text().replace(
+            ' xmp:Rating=', f' xmlns:exif="{xmp_export.NS_EXIF}" exif:DateTimeOriginal="{taken}" xmp:Rating='))
+        return path, reads
+    return make
+
+
+@needs_exiftool
+def test_the_preview_of_a_corrected_photo_plans_dates_and_review_from_one_read(edition_client, corrected_photo):
+    path, reads = corrected_photo('2024-01-02T03:04:05')
+    apply, review = _previewed(edition_client, path)
+    assert (len(reads), review) == (1, (None, None, None))
+    assert _exported(edition_client, path, apply) == {'Rating': '4'}
+    dates = xmp_export._sidecar_dates(str(path) + '.xmp')
+    assert (dates.state, dates.taken, dates.taken_replaced) == ('set', '2024-12-20T21:03:10', '2024:01:02 03:04:05')
+
+
+@needs_exiftool
+def test_the_same_read_refuses_a_date_that_cannot_be_put_back(edition_client, corrected_photo):
+    path, reads = corrected_photo('15.06.1987')
+    answer = edition_client.post('/api/export/preview', json={'paths': [str(path)]})
+    assert (answer.status_code, answer.json()['code'], answer.json()['value']) == (409, 'unrestorable_date', '15.06.1987')
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize('corrected', [False, True])
+def test_the_only_copy_of_a_sidecar_refuses_the_preview_and_each_export(edition_client, library, caplog, corrected):
+    path = library[0][0]
+    if corrected:
+        correct_dates(edition_client, photo_paths=[str(path)], set_date='2024:12:20 21:03:10')
     temp = Path(str(path) + '.xmp_exiftool_tmp')
     temp.write_bytes(b'the only copy')
     answers = [edition_client.post(url, json=body) for url, body in (
         ('/api/export/preview', {'paths': [str(path)]}), ('/api/photo/export_xmp', {'path': str(path)}),
         ('/api/photo/embed_metadata', {'path': str(path)}), ('/api/export/sidecars', {'paths': [str(path)]}))]
     assert [answer.status_code for answer in answers] == [409, 412, 412, 200]
+    # Not "needs repair": the file to rename is in the log only.
+    assert answers[0].json() == {'detail': f'{path.name}: Metadata needs inspection before export; see the server log'}
     assert answers[-1].json()['first_error'] == sidecar_jobs.METADATA_REPAIR_MESSAGE
     assert not any('_exiftool_tmp' in answer.text for answer in answers)
     assert caplog.text.count(f'rename it to {path.name}.xmp') == 4

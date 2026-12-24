@@ -3741,10 +3741,12 @@
       "read_failed": "Exportfortschritt nicht lesbar. Aktualisieren Sie den Status erneut.",
       "errors": {
         "metadata_repair": "Vorhandene Metadaten müssen vor dem Export repariert werden.",
+        "metadata_repair_photo": "Die Metadaten von {name} müssen vor dem Export repariert werden.",
         "write_failed": "Metadaten konnten nicht geschrieben werden. Prüfen Sie die Serverprotokolle.",
         "exiftool_upgrade": "ExifTool 13.23 bis 13.27 beschädigt XMP-Sidecar-Dateien. Aktualisieren Sie ExifTool auf 13.28 oder neuer.",
         "stopped": "Der Export wurde unerwartet beendet. Prüfen Sie die Serverprotokolle und wiederholen Sie die übrigen Fotos.",
-        "preview_changed": "Die Exportbedingungen haben sich geändert. Prüfen Sie vor dem Fortfahren eine neue Vorschau."
+        "preview_changed": "Die Exportbedingungen haben sich geändert. Prüfen Sie vor dem Fortfahren eine neue Vorschau.",
+        "unrestorable_date": "Ein anderes Programm hat das Aufnahmedatum \"{value}\" in {name} geschrieben. Facet könnte es später nicht wiederherstellen, daher wurde die Datei nicht geändert. Ändern oder entfernen Sie das Datum in diesem Programm und exportieren Sie dann erneut."
       },
       "partial": "Mit unerledigten Einträgen abgeschlossen",
       "workspace_title": "Verarbeitungs- und Exportbelege",

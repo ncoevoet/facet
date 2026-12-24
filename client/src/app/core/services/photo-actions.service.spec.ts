@@ -1,7 +1,7 @@
 import { ErrorHandler } from '@angular/core';
 import { provideRouter, Router } from '@angular/router';
 import { TestBed } from '@angular/core/testing';
-import { of, Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { I18nService } from './i18n.service';
@@ -98,6 +98,30 @@ describe('PhotoActionsService', () => {
       vi.spyOn(TestBed.inject(ApiService), 'post').mockReturnValue(of({ removed_catalog: [] }) as never);
       await service.removeFromCatalog(['/a.jpg']);
       expect(mockI18n.t.mock.calls.some(call => call[0] === 'photo_detail.remove_catalog.result_plural')).toBe(true);
+    });
+  });
+
+  describe('embedMetadata', () => {
+    const fail = (error: unknown) => {
+      vi.spyOn(TestBed.inject(ApiService), 'post').mockReturnValue(throwError(() => ({ status: 412, error })) as never);
+      service.embedMetadata(mockPhoto);
+    };
+
+    it('names a capture date the server refused to replace, and its photo', () => {
+      fail({ detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950', source_name: 'scan.jpg' });
+      expect(mockI18n.t).toHaveBeenCalledWith('export.jobs.errors.unrestorable_date', { value: 'circa 1950', name: 'scan.jpg' });
+      expect(mockSnackBar.open).toHaveBeenCalledExactlyOnceWith('export.jobs.errors.unrestorable_date', '', { duration: 8000 });
+    });
+
+    it('says nothing about a photo of an account that signed out meanwhile', () => {
+      vi.spyOn(TestBed.inject(AuthService), 'identity').mockReturnValueOnce('1|test').mockReturnValue('1|other');
+      fail({ detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950', source_name: 'scan.jpg' });
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
+    });
+
+    it('keeps the general message for any other failure', () => {
+      fail({ detail: 'Existing metadata needs repair before exporting' });
+      expect(mockSnackBar.open).toHaveBeenCalledExactlyOnceWith('notifications.metadata_embed_failed', '', { duration: 3000 });
     });
   });
 

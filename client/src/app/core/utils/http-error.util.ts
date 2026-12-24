@@ -1,3 +1,5 @@
+import type { MetadataRepairRefusal, UnrestorableDateRefusal } from '../api/types';
+
 const MAX_ERROR_DETAIL_LENGTH = 300;
 
 /**
@@ -15,6 +17,24 @@ export function extractErrorDetail(error: unknown): string | undefined {
     : undefined;
   if (!raw) return undefined;
   return raw.length > MAX_ERROR_DETAIL_LENGTH ? `${raw.slice(0, MAX_ERROR_DETAIL_LENGTH)}…` : raw;
+}
+
+function refusal<T extends { code: string }>(error: unknown, code: T['code']): T | undefined {
+  const body = (error as { error?: T | null } | null | undefined)?.error;
+  return body?.code === code ? body : undefined;
+}
+
+/**
+ * The refusal of an export for a capture date another program wrote in a form Facet could
+ * not put back. The caller shows its translated text, with the date and the photo's name.
+ */
+export function unrestorableDate(error: unknown): UnrestorableDateRefusal | undefined {
+  return refusal<UnrestorableDateRefusal>(error, 'unrestorable_date');
+}
+
+/** The refusal of an export for a photo whose existing metadata cannot be used; the caller names the photo. */
+export function metadataRepair(error: unknown): MetadataRepairRefusal | undefined {
+  return refusal<MetadataRepairRefusal>(error, 'metadata_repair');
 }
 
 /**

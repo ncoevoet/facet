@@ -16,6 +16,7 @@ from processing.xmp_export import (
 )
 from processing.xmp_import import import_sidecars
 from tests._sidecar_helpers import needs_exiftool, read_tags, set_tags
+from tests.test_camera_dates_xmp import CORRECTED, FOREIGN_DATES, RESET
 from tests.test_sidecar_unreviewed import OLD, accounts, library  # noqa: F401
 
 LONG_AGO = 1_500_000_000
@@ -36,6 +37,7 @@ CHANGES = {
     'place': {'gps_latitude': -33.85678}, 'place_removed': {'gps_latitude': None, 'gps_longitude': None},
     'hemisphere': {'gps_latitude': 33.8567844},
 }
+CORRECTIONS = [CORRECTED, {**CORRECTED, 'date_taken': '2024:12:20 21:05:00'}, RESET]
 
 
 def _age(path, seconds=0):
@@ -77,6 +79,20 @@ class TestWithExifTool:
         assert write_metadata(photo, rating, embed_original=True)['unchanged'] is False
         assert all(_state(path)[0] != old for path, old in zip((photo, photo + '.xmp'), before))
         assert write_metadata(photo, rating, embed_original=True)['unchanged'] is True
+
+    @pytest.mark.parametrize('foreign', [None, *FOREIGN_DATES])
+    def test_a_corrected_capture_time_is_written_once(self, tmp_path, foreign):
+        photo = _picture(tmp_path)
+        write_metadata(photo, XmpRating(star_rating=1), embed_original=True)
+        set_tags(photo, '-EXIF:DateTimeOriginal=2024:12:20 21:00:10')
+        for path in (photo, photo + '.xmp') if foreign else ():
+            set_tags(path, f'-XMP-exif:DateTimeOriginal={foreign}', f'-XMP-photoshop:DateCreated={foreign}')
+        for row in CORRECTIONS:
+            rating = XmpRating.from_row({**row, 'star_rating': 1})
+            first = write_metadata(photo, rating, embed_original=True)
+            assert first['unchanged'] is False and first['embedded'] == photo
+            again = write_metadata(photo, rating, embed_original=True)
+            assert again['unchanged'] is True and again['embedded'] is None
 
     @pytest.mark.parametrize('extension', ['.jpg', '.tif', '.png', '.heic'])
     def test_letters_that_iptc_must_declare_are_compared_too(self, tmp_path, extension):
@@ -355,6 +371,22 @@ class TestWithoutExifTool:
         before = _state(photo + '.xmp')
         assert write_metadata(photo, rating, overwrite=overwrite)['unchanged'] is True
         assert _state(photo + '.xmp') == before and not os.path.exists(photo + '.facet.xmp')
+
+    @pytest.mark.parametrize('overwrite', [False, True])
+    @pytest.mark.parametrize('foreign', [None, *FOREIGN_DATES])
+    def test_a_corrected_capture_time_is_written_once(self, tmp_path, overwrite, foreign):
+        photo = _picture(tmp_path)
+        if foreign:
+            with open(photo + '.xmp', 'w', encoding='utf-8') as handle:
+                handle.write(xmp_export.build_xmp(XmpRating(star_rating=1),
+                                                  xmp_export.TargetDates(created=foreign, taken=foreign)))
+        for row in CORRECTIONS:
+            if os.path.exists(photo + '.xmp'):
+                _age(photo + '.xmp')  # not as new as a .facet.xmp written in the same moment
+            rating = XmpRating.from_row({**row, 'star_rating': 1})
+            for unchanged in (False, True):
+                assert preview_metadata_write(photo, rating, overwrite=overwrite)['unchanged'] is unchanged
+                assert write_metadata(photo, rating, overwrite=overwrite)['unchanged'] is unchanged
 
     def test_a_change_still_goes_to_facets_own_sidecar(self, tmp_path):
         photo = _picture(tmp_path)

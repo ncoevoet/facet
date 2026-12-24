@@ -8,6 +8,7 @@ import { GalleryStore } from '../../features/gallery/gallery.store';
 import { ExportService } from './export.service';
 import { I18nService } from './i18n.service';
 import { ApiService } from './api.service';
+import { unrestorableDate } from '../utils/http-error.util';
 import { I18N } from '../i18n/keys';
 import { AuthService } from './auth.service';
 import { StalenessGuardFactory } from './staleness-guard.service';
@@ -147,13 +148,19 @@ export class PhotoActionsService {
   }
 
   embedMetadata(photo: Photo): void {
+    const owner = this.auth.identity();
     this.exportService.embedMetadata(photo.path).subscribe({
       next: ({ embedded, unchanged }) => {
         const { metadata_embedded, metadata_unchanged, metadata_sidecar_only } = I18N.notifications;
         const message = embedded ? metadata_embedded : unchanged ? metadata_unchanged : metadata_sidecar_only;
         this.snackBar.open(this.i18n.t(message), '', { duration: 2000 });
       },
-      error: () => this.snackBar.open(this.i18n.t(I18N.notifications.metadata_embed_failed), '', { duration: 3000 }),
+      error: (error: unknown) => {
+        if (this.auth.identity() !== owner) return;
+        const refusal = unrestorableDate(error);
+        if (!refusal) this.snackBar.open(this.i18n.t(I18N.notifications.metadata_embed_failed), '', { duration: 3000 });
+        else this.snackBar.open(this.i18n.t(I18N.export.jobs.errors.unrestorable_date, { value: refusal.value, name: refusal.source_name }), '', { duration: 8000 });
+      },
     });
   }
 

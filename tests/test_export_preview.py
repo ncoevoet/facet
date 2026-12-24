@@ -4,11 +4,13 @@ import hashlib
 import os
 from pathlib import Path
 import sqlite3
+import sys
+import subprocess
 
 import pytest
 from fastapi import HTTPException
 
-from api import config
+from api import config, sidecar_jobs
 from api.export_preview import _digest, build_export_snapshot, confirm_export_snapshot, verify_export_preview
 from api.models.export_preview import ExportPreviewRequest
 from db import DEFAULT_DB_PATH
@@ -384,18 +386,45 @@ def test_full_packet_also_claimed_by_double_extension_image_refuses(edition_clie
     assert bytes_in(target.parent) == before
 
 
-@pytest.mark.parametrize('bad_target', ['directory', 'invalid_xml'])
+@pytest.mark.parametrize('bad_target', ['directory', 'invalid_xml', 'unparsable_sidecar'])
 def test_unwritable_packet_or_unrepresentable_metadata_never_marked_ready(edition_client, library, bad_target):
     paths, target = library
     if bad_target == 'directory':
         Path(str(paths[0]) + '.xmp').mkdir()
+    elif bad_target == 'unparsable_sidecar':
+        Path(str(paths[0]) + '.xmp').write_text('<xmp>Mum & Dad</xmp>', encoding='utf-8')
     else:
         with sqlite3.connect(DEFAULT_DB_PATH) as conn:
             conn.execute('UPDATE photos SET caption=? WHERE path=?', ('invalid\x00caption', str(paths[0])))
     before = bytes_in(target.parent)
-    response = edition_client.post('/api/export/preview', json={'paths': [str(paths[0])], 'overwrite': True})
+    response = edition_client.post('/api/export/preview', json={'paths': [str(path) for path in paths], 'overwrite': True})
     assert response.status_code == 409
+    assert response.json()['source_name'] == 'alpha.jpg' and str(paths[0].parent) not in response.text
     assert bytes_in(target.parent) == before
+
+
+def test_a_defective_exiftool_refuses_the_preview_without_naming_a_photo(edition_client, library, monkeypatch):
+    paths, _ = library
+    monkeypatch.setattr('processing.xmp_export.exiftool_available', lambda: True)
+    monkeypatch.setattr('processing.xmp_export.exiftool_defective_version', lambda: (13, 25))
+    response = edition_client.post('/api/export/preview', json={'paths': [str(paths[0])]})
+    assert response.status_code == 409
+    assert response.json() == {'detail': sidecar_jobs.EXIFTOOL_UPGRADE_MESSAGE}
+
+
+def test_an_exiftool_timeout_does_not_blame_the_photo(edition_client, library, monkeypatch):
+    paths, _ = library
+    Path(str(paths[0]) + '.xmp').write_text('<x:xmpmeta xmlns:x="adobe:ns:meta/"/>', encoding='utf-8')
+
+    def times_out(*_, timeout, **__):
+        raise subprocess.TimeoutExpired('exiftool', timeout)
+    monkeypatch.setattr('processing.xmp_export.exiftool_available', lambda: True)
+    monkeypatch.setattr('processing.xmp_export.exiftool_defective_version', lambda: None)
+    monkeypatch.setattr('processing.xmp_export._require_exiftool', lambda: sys.executable)
+    monkeypatch.setattr('processing.xmp_export.run_exiftool_process', times_out)
+    response = edition_client.post('/api/export/preview', json={'paths': [str(paths[0])]})
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'Export files could not be inspected; no export was started'}
 
 
 @pytest.mark.parametrize('changed', ['rating', 'source', 'sidecar', 'destination'])

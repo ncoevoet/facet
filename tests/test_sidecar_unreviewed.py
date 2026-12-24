@@ -17,11 +17,12 @@ import pytest
 from PIL import Image
 
 from api.db_helpers import REJECT_SET
+from db.camera_dates import record_camera_dates
 from db.schema import init_database
 from processing.rating_writer import upsert_rating_state
 from processing.xmp_export import (
-    NS_FACET, NS_XMP, FileReview, MetadataPreconditionError, XmpRating, _review_args, build_xmp, export_sidecars,
-    preview_metadata_write, write_metadata,
+    NS_FACET, NS_XMP, FileReview, MetadataPreconditionError, OnlyCopyLeftError, TargetDates, XmpRating,
+    _review_args, _sidecar_dates, build_xmp, export_sidecars, preview_metadata_write, write_metadata,
 )
 from processing.xmp_import import import_sidecars, parse_sidecar
 from tests._sidecar_helpers import needs_exiftool, read_tags, set_tags
@@ -75,6 +76,17 @@ class Library:
                 f"INSERT INTO user_preferences(user_id, photo_path, {columns}) "
                 f"VALUES (?,?{',?' * len(values)}) ON CONFLICT(user_id, photo_path) DO UPDATE SET "
                 + ', '.join(f'{name}=excluded.{name}' for name in values), [user, self.image, *values.values()])
+        self.conn.commit()
+
+    def correct(self):
+        """Moves the capture time three minutes on by hand, as the viewer does (CORRECTED_DATES)."""
+        record_camera_dates(self.conn, [
+            {'path': self.image, 'date_taken': '2024:12:20 21:00:10', 'date_manually_set': 0}])
+        self.conn.execute("UPDATE photos SET date_taken='2024:12:20 21:03:10', date_manually_set=1")
+        self.conn.commit()
+
+    def use_file_date(self):
+        self.conn.execute("UPDATE photos SET date_taken='2024:12:20 21:00:10', date_manually_set=0")
         self.conn.commit()
 
     def review(self, user=None):
@@ -840,6 +852,77 @@ class TestTheOnlyCopyOfASidecar:
         _lone_temp(library)
         with pytest.raises(MetadataPreconditionError, match='only copy'):
             preview_metadata_write(library.image, XmpRating())
+
+
+# What Library.correct() puts into a sidecar.
+_CORRECTED = '2024-12-20T21:03:10'
+CORRECTED_DATES = TargetDates(created=_CORRECTED, created_written=_CORRECTED, taken=_CORRECTED, taken_written=_CORRECTED,
+                              camera='2024-12-20T21:00:10', correction='+3m', state='set')
+
+
+class TestACorrectedCaptureTime:
+    """The dates and the review go into one write, and neither decides about the other."""
+
+    @pytest.fixture(params=['xml', pytest.param('exiftool', marks=needs_exiftool)])
+    def writer(self, request, monkeypatch):
+        if request.param == 'xml':
+            monkeypatch.setattr('processing.xmp_export.exiftool_available', lambda: False)
+        return request.param
+
+    def test_a_photo_nobody_reviewed_gets_the_dates_and_no_review(self, library, writer):
+        library.correct()
+        assert export_sidecars(library.conn)['written'] == 1
+        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _written(library.sidecar) == {}
+
+    @needs_exiftool
+    def test_its_dates_leave_the_rating_of_another_program(self, library):
+        library.write_sidecar(4, 'Green')
+        for change, dates in ((library.correct, CORRECTED_DATES), (library.use_file_date, TargetDates())):
+            change()
+            assert export_sidecars(library.conn)['written'] == 1
+            assert _sidecar_dates(library.sidecar) == dates
+            assert _written(library.sidecar) == {'Rating': '4', 'Label': 'Green'}
+
+    def test_stars_made_from_the_score_go_beside_the_dates(self, library, writer):
+        library.correct()
+        library.score(9.5)
+        assert export_sidecars(library.conn, derive_stars=True)['written'] == 1
+        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _written(library.sidecar) == {'Rating': '5', 'ScoreRating': '5'}
+
+    @needs_exiftool
+    def test_the_stars_and_the_dates_are_taken_back_separately(self, library):
+        library.correct()
+        library.score(9.5)
+        export_sidecars(library.conn, derive_stars=True)
+        export_sidecars(library.conn)
+        assert _written(library.sidecar) == {} and _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        export_sidecars(library.conn, derive_stars=True)
+        library.use_file_date()
+        export_sidecars(library.conn, derive_stars=True)
+        assert _written(library.sidecar) == {'Rating': '5', 'ScoreRating': '5'}
+        assert _sidecar_dates(library.sidecar) == TargetDates()
+
+    def test_a_lone_temporary_file_refuses_the_export_and_the_preview(self, library, writer, caplog):
+        library.correct()
+        temp = _lone_temp(library)
+        before = open(temp, 'rb').read()
+        assert export_sidecars(library.conn)['errors'] == 1
+        assert f'rename it to {os.path.basename(library.sidecar)}' in caplog.text
+        with pytest.raises(OnlyCopyLeftError):
+            preview_metadata_write(library.image, XmpRating(date_taken='2024:12:20 21:03:10', date_manually_set=True))
+        assert open(temp, 'rb').read() == before and not os.path.exists(library.sidecar)
+
+    @needs_exiftool
+    def test_the_renamed_file_takes_the_dates_and_keeps_its_rating(self, library):
+        library.correct()
+        temp = _lone_temp(library)
+        export_sidecars(library.conn)
+        os.rename(temp, library.sidecar)
+        assert export_sidecars(library.conn)['written'] == 1
+        assert _sidecar_dates(library.sidecar) == CORRECTED_DATES
+        assert _written(library.sidecar) == {'Rating': '4'}
 
 
 class TestViewerExport:

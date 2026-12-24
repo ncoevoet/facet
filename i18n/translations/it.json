@@ -3741,10 +3741,12 @@
       "read_failed": "Impossibile leggere il progresso. Aggiorna lo stato per riprovare.",
       "errors": {
         "metadata_repair": "I metadati esistenti devono essere riparati prima dell’esportazione.",
+        "metadata_repair_photo": "I metadati di {name} devono essere riparati prima dell’esportazione.",
         "write_failed": "Impossibile scrivere i metadati. Controlla i log del server.",
         "exiftool_upgrade": "ExifTool dalla 13.23 alla 13.27 danneggia i file XMP. Aggiorna ExifTool alla 13.28 o successiva.",
         "stopped": "L’esportazione si è interrotta in modo imprevisto. Controlla i log del server e riprova con le foto rimanenti.",
-        "preview_changed": "Le condizioni di esportazione sono cambiate. Esamina una nuova anteprima prima di continuare."
+        "preview_changed": "Le condizioni di esportazione sono cambiate. Esamina una nuova anteprima prima di continuare.",
+        "unrestorable_date": "Un altro programma ha scritto la data di scatto \"{value}\" in {name}. Facet non potrebbe ripristinarla in seguito, quindi il file non è stato modificato. Modifica o rimuovi la data in quel programma, poi esporta di nuovo."
       },
       "partial": "Completato con elementi incompiuti",
       "workspace_title": "Ricevute di elaborazione ed esportazione",
