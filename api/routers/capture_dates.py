@@ -40,9 +40,14 @@ def _preview(conn: sqlite3.Connection, body: CaptureDateRequest,
     rows = [dict(row) for row in rows]
     changes = []
     records = capture_records(conn, rows)
+    # A photo whose file lost its date keeps its camera time (record_camera_dates).
+    kept = camera_dates(conn, [row['path'] for row in rows if row['date_taken'] is None and not row['date_manually_set']])
+
+    def camera_time(row: dict[str, Any]) -> str | None:
+        return row_capture_times(row, records)['date_taken_camera'] or kept.get(row['path'])
 
     def change(row: dict[str, Any], new_date: str) -> dict[str, Any]:
-        camera = row_capture_times(row, records)['date_taken_camera']
+        camera = camera_time(row)
         after = capture_times(new_date, 1, camera)
         return dict(path=row['path'], old_date=row['date_taken'], new_date=new_date, camera_date=camera,
                     time_correction=after['time_correction'], time_correction_seconds=after['time_correction_seconds'],
@@ -67,7 +72,7 @@ def _preview(conn: sqlite3.Connection, body: CaptureDateRequest,
     mode = body.offset_seconds if absolute is None else ['set', absolute]
     # The camera time and the correction the preview shows are read from side tables, which a
     # refresh or a rescan can fill without a change to the photo's own row.
-    shown = [[*row.values(), row_capture_times(row, records)['date_taken_camera'], records.corrected(row)] for row in rows]
+    shown = [[*row.values(), camera_time(row), records.corrected(row)] for row in rows]
     token = hashlib.sha256(json.dumps([mode, shown], ensure_ascii=True).encode()).hexdigest()
     # A shift adds to the time a photo has now, so on an already-corrected photo it adds to
     # the earlier correction; the count lets the dialog say so before Apply.
