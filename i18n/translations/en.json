@@ -3808,6 +3808,8 @@
     "history_redone": "Redone: {kind} · Photos: {count}",
     "history_nothing_to_undo": "Nothing to undo in the history",
     "history_nothing_to_redo": "Nothing to redo in the history",
+    "history_undo_unknown": "No answer in time. Facet does not know whether the change was undone.",
+    "history_redo_unknown": "No answer in time. Facet does not know whether the change was redone.",
     "history_more": "{count} more: press again",
     "history_show": "Show history"
   },

@@ -3783,6 +3783,8 @@
     "history_redone": "Wiederhergestellt: {kind} · Fotos: {count}",
     "history_nothing_to_undo": "Im Verlauf gibt es nichts rückgängig zu machen",
     "history_nothing_to_redo": "Im Verlauf gibt es nichts wiederherzustellen",
+    "history_undo_unknown": "Keine rechtzeitige Antwort. Facet weiß nicht, ob die Änderung rückgängig gemacht wurde.",
+    "history_redo_unknown": "Keine rechtzeitige Antwort. Facet weiß nicht, ob die Änderung wiederhergestellt wurde.",
     "history_more": "noch {count}: erneut drücken",
     "history_show": "Verlauf anzeigen"
   },

@@ -3783,6 +3783,8 @@
     "history_redone": "Refeito: {kind} · Fotos: {count}",
     "history_nothing_to_undo": "Nada para desfazer no histórico",
     "history_nothing_to_redo": "Nada para refazer no histórico",
+    "history_undo_unknown": "Sem resposta a tempo. O Facet não sabe se a alteração foi desfeita.",
+    "history_redo_unknown": "Sem resposta a tempo. O Facet não sabe se a alteração foi refeita.",
     "history_more": "faltam {count}: prima novamente",
     "history_show": "Mostrar histórico"
   },

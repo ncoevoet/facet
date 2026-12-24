@@ -3823,6 +3823,8 @@ export interface I18nKeys {
     readonly history_redone: "undo.history_redone";
     readonly history_nothing_to_undo: "undo.history_nothing_to_undo";
     readonly history_nothing_to_redo: "undo.history_nothing_to_redo";
+    readonly history_undo_unknown: "undo.history_undo_unknown";
+    readonly history_redo_unknown: "undo.history_redo_unknown";
     readonly history_more: "undo.history_more";
     readonly history_show: "undo.history_show";
   };
@@ -7981,6 +7983,8 @@ history_undone
 history_redone
 history_nothing_to_undo
 history_nothing_to_redo
+history_undo_unknown
+history_redo_unknown
 history_more
 history_show}
 cull{action

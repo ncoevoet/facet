@@ -3783,6 +3783,8 @@
     "history_redone": "已重做：{kind} · 照片：{count}",
     "history_nothing_to_undo": "历史记录中没有可撤销的更改",
     "history_nothing_to_redo": "历史记录中没有可重做的更改",
+    "history_undo_unknown": "未及时收到响应。Facet 不知道更改是否已撤销。",
+    "history_redo_unknown": "未及时收到响应。Facet 不知道更改是否已重做。",
     "history_more": "还有 {count} 张：请再按一次",
     "history_show": "查看历史记录"
   },

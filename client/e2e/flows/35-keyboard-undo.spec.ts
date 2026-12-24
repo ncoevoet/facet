@@ -98,6 +98,34 @@ test('a rating made while an undo is on its way is kept', async ({ page }) => {
   });
 });
 
+test('a rating held back by an unanswered undo is saved when the page closes', async ({ page }) => {
+  let leave!: () => void;
+  const left = new Promise<void>((resolve) => { leave = resolve; });
+  let asked = false;
+  await page.context().route('**/api/organization_history/undo', async (route) => {
+    asked = true;
+    await left;
+    await route.abort().catch(() => undefined);
+  });
+  const saved: string[] = [];
+  page.context().on('request', (request) => { if (request.url().endsWith('/api/photo/set_rating')) saved.push(request.method()); });
+
+  await test.step('1. The rating waits for the undo', async () => {
+    await openPhoto(page, OLDER);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => asked).toBe(true);
+    await star(page, 2).click();
+    await page.waitForTimeout(300);
+    expect(saved).toEqual([]);
+  });
+
+  await test.step('2. Leaving the page sends it', async () => {
+    await expectStars(page, NEWEST, 3);
+    leave();
+    await expectStars(page, OLDER, 2);
+  });
+});
+
 test('the newest change cannot be reverted: nothing else changes', async ({ page }) => {
   expectFailedLoad(page, /^409 POST .*\/api\/organization_history\/undo$/);
 

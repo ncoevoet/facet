@@ -101,6 +101,10 @@ export class UndoService {
    *  it, because it must not undo a change made after it. */
   changeCount(): number { return this.changes; }
 
+  /** Counts a change that `track()`, `offer()` and `register()` may not know of:
+   *  a write that had to wait for an undo or redo on its way. */
+  countChange(): void { this.changes++; }
+
   /** Whether an Undo snackbar is on screen. */
   isShowing(): boolean { return this.showing !== null; }
 

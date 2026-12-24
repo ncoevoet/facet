@@ -3783,6 +3783,8 @@
     "history_redone": "Rehecho: {kind} · Fotos: {count}",
     "history_nothing_to_undo": "No hay nada que deshacer en el historial",
     "history_nothing_to_redo": "No hay nada que rehacer en el historial",
+    "history_undo_unknown": "Sin respuesta a tiempo. Facet no sabe si el cambio se ha deshecho.",
+    "history_redo_unknown": "Sin respuesta a tiempo. Facet no sabe si el cambio se ha rehecho.",
     "history_more": "quedan {count}: pulsa otra vez",
     "history_show": "Ver historial"
   },

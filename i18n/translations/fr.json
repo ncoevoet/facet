@@ -3783,6 +3783,8 @@
     "history_redone": "Rétabli : {kind} · Photos : {count}",
     "history_nothing_to_undo": "Rien à annuler dans l’historique",
     "history_nothing_to_redo": "Rien à rétablir dans l’historique",
+    "history_undo_unknown": "Pas de réponse à temps. Facet ne sait pas si la modification a été annulée.",
+    "history_redo_unknown": "Pas de réponse à temps. Facet ne sait pas si la modification a été rétablie.",
     "history_more": "encore {count} : appuyez à nouveau",
     "history_show": "Voir l’historique"
   },

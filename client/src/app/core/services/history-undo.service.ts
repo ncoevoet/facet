@@ -1,6 +1,6 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { firstValueFrom, Observable, Subject } from 'rxjs';
+import { firstValueFrom, Observable, Subject, TimeoutError } from 'rxjs';
 import { I18N } from '../i18n/keys';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
@@ -136,13 +136,20 @@ export class HistoryUndoService {
     if (refusal === 'unavailable') {
       this.say(this.i18n.t(direction === 'undo' ? I18N.undo.history_nothing_to_undo : I18N.undo.history_nothing_to_redo));
     } else if (refusal) {
-      // The key did nothing, so its reason is worth waiting for the Undo bar on screen to close.
-      this.undo.whenNotShowing(() => {
-        if (!current()) return;
-        this.snackBar.open(this.i18n.t(I18N.organization_history[refusal]), this.i18n.t(I18N.undo.history_show), { duration: 7000 })
-          .onAction().subscribe(() => this.openHistory?.());
-      });
+      this.offerHistory(I18N.organization_history[refusal], current);
+    } else if (failure instanceof TimeoutError) {
+      this.offerHistory(direction === 'undo' ? I18N.undo.history_undo_unknown : I18N.undo.history_redo_unknown, current);
     } else this.say(this.i18n.t(I18N.organization_history.error));
+  }
+
+  /** Says why the key did not do what was asked, with a way to the list. Worth
+   *  waiting for the Undo bar on screen to close. */
+  private offerHistory(key: string, current: () => boolean): void {
+    this.undo.whenNotShowing(() => {
+      if (!current()) return;
+      this.snackBar.open(this.i18n.t(key), this.i18n.t(I18N.undo.history_show), { duration: 7000 })
+        .onAction().subscribe(() => this.openHistory?.());
+    });
   }
 
   /** A notice must not replace an Undo snackbar the user opened meanwhile: that

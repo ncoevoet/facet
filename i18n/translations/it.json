@@ -3783,6 +3783,8 @@
     "history_redone": "Ripetuto: {kind} · Foto: {count}",
     "history_nothing_to_undo": "Niente da annullare nella cronologia",
     "history_nothing_to_redo": "Niente da ripetere nella cronologia",
+    "history_undo_unknown": "Nessuna risposta in tempo. Facet non sa se la modifica è stata annullata.",
+    "history_redo_unknown": "Nessuna risposta in tempo. Facet non sa se la modifica è stata ripetuta.",
     "history_more": "ancora {count}: premi di nuovo",
     "history_show": "Mostra cronologia"
   },

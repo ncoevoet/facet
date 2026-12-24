@@ -5,7 +5,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideRouter } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom, Subject } from 'rxjs';
-import { historyStepInterceptor } from '../interceptors/history-step.interceptor';
+import { HISTORY_STEP_TIMEOUT_MS, historyStepInterceptor } from '../interceptors/history-step.interceptor';
 import { HistoryUndoService } from './history-undo.service';
 import { UndoService } from './undo.service';
 import { AuthService } from './auth.service';
@@ -344,6 +344,80 @@ describe('HistoryUndoService', () => {
     await settle();
     http.expectNone(() => true);
     expect(messages).toEqual([]);
+  });
+
+  it('drops the presses still waiting for a held write that UndoService does not track', async () => {
+    press({ ctrlKey: true });
+    press({ ctrlKey: true });
+    await settle();
+    const first = expectStep('undo');
+    TestBed.inject(HttpClient).put('/api/photo/gps', {}).subscribe();
+    first.flush(restored(2));
+    await settle();
+    http.expectOne('/api/photo/gps').flush({});
+    await settle();
+    expect(messages).toHaveLength(1);
+  });
+
+  it('keeps the presses waiting when a view reads again, or when the undo saves an action first', async () => {
+    const client = TestBed.inject(HttpClient);
+    undo.register({ labelKey: 'x', commit: async () => { await firstValueFrom(client.post('/api/photos/batch_reject', {})); }, undo: () => Promise.resolve() });
+    await undo.track(Promise.resolve());
+    press({ ctrlKey: true });
+    press({ ctrlKey: true });
+    await settle();
+    http.expectOne('/api/photos/batch_reject').flush({});
+    // Its bar closes, so the second press goes to the history as well.
+    snackRefs[0].afterDismissed.next();
+    await settle();
+    const first = expectStep('undo');
+    client.post('/api/photos/by_paths', {}).subscribe();
+    http.expectOne('/api/photos/by_paths').flush({});
+    first.flush(restored(2));
+    await settle();
+    expectStep('undo').flush(restored(1));
+    await settle();
+  });
+
+  it('saves an action still counting down when the page closes during an undo', async () => {
+    press({ ctrlKey: true });
+    await settle();
+    const first = expectStep('undo');
+    undo.register({
+      labelKey: 'x', undo: () => Promise.resolve(),
+      commit: async () => { await firstValueFrom(TestBed.inject(HttpClient).post('/api/photos/batch_reject', {})); },
+    });
+    window.dispatchEvent(new Event('pagehide'));
+    http.expectOne('/api/photos/batch_reject').flush({});
+    first.flush(restored(2));
+    await settle();
+  });
+
+  it.each([
+    ['undo', { ctrlKey: true }], ['redo', { ctrlKey: true, shiftKey: true }],
+  ] as const)('says it does not know the outcome of an unanswered %s, drops the waiting presses and sends the held write', async (direction, keys) => {
+    vi.useFakeTimers();
+    try {
+      press(keys);
+      press(keys);
+      await vi.advanceTimersByTimeAsync(0);
+      expectStep(direction);
+      void rate();
+      await vi.advanceTimersByTimeAsync(HISTORY_STEP_TIMEOUT_MS);
+      http.expectOne('/api/photo/set_rating').flush({});
+      await vi.advanceTimersByTimeAsync(0);
+      http.expectNone(() => true);
+      expect(messages).toEqual([`undo.history_${direction}_unknown`]);
+      expect(actions).toEqual(['undo.history_show']);
+      expect(store.refreshPaths).not.toHaveBeenCalled();
+      snackRefs[0].onAction.next();
+      expect(openHistory).toHaveBeenCalledExactlyOnceWith();
+      // The next press is a new one.
+      press(keys);
+      await vi.advanceTimersByTimeAsync(0);
+      expectStep(direction).flush(restored(1));
+      await vi.advanceTimersByTimeAsync(0);
+    } finally { vi.useRealTimers(); }
   });
 
   it.each([
