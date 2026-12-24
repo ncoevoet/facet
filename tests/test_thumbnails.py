@@ -1,13 +1,14 @@
 """Tests for the thumbnails API router (api/routers/thumbnails.py)."""
 
 import os
+import queue
 import threading
 import time
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 from unittest import mock
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -856,6 +857,87 @@ def test_full_size_conversions_keep_the_last_five_pictures():
         assert [call.args[0] for call in convert.call_args_list] == list('abcdefa')
     finally:
         thumbnails._convert_nonraw_cached.cache_clear()
+
+
+@pytest.fixture
+def full_size_conversions(monkeypatch):
+    """RAW and other full-size conversions that end when `release` is set; `started` lists them."""
+    from api import raw_processing
+    from api.routers import thumbnails
+
+    started, release = queue.Queue(), threading.Event()
+
+    def convert(path, *_):
+        started.put(path)
+        assert release.wait(10)
+        return path.encode()
+    monkeypatch.setattr(thumbnails, '_encode_nonraw_jpeg', convert)
+    monkeypatch.setattr(raw_processing, 'convert_raw_to_jpeg', convert)
+    caches = (thumbnails._convert_nonraw_cached, thumbnails._convert_raw_cached)
+    for cache in caches:
+        cache.cache_clear()
+    yield started, release
+    for cache in caches:
+        cache.cache_clear()
+
+
+def test_full_size_conversions_wait_for_a_slot_and_raws_do_not_hold_up_the_others(full_size_conversions, monkeypatch):
+    from api.routers import thumbnails
+
+    monkeypatch.setattr(thumbnails, '_raw_image_slots', None)
+    monkeypatch.setattr(image_loading, 'get_raw_decode_settings', lambda: {'viewer_concurrency': 2})
+    started, release = full_size_conversions
+    asked = [(thumbnails._convert_raw_cached, f'{n}.CR3') for n in range(5)] + \
+            [(thumbnails._convert_nonraw_cached, f'{n}.heic') for n in range(6)]
+    with ThreadPoolExecutor(len(asked)) as pool:
+        answers = [pool.submit(convert, path, 1.0) for convert, path in asked]
+        try:
+            assert sorted(Path(started.get(timeout=10)).suffix for _ in range(6)) == ['.CR3'] * 2 + ['.heic'] * 4
+            with pytest.raises(queue.Empty):
+                started.get(timeout=0.3)
+        finally:
+            release.set()
+        assert [answer.result() for answer in answers] == [path.encode() for _, path in asked]
+
+
+def test_a_full_size_conversion_that_gets_no_slot_fails_and_works_later(full_size_conversions, monkeypatch):
+    from api.routers import thumbnails
+
+    _, release = full_size_conversions
+    release.set()
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(thumbnails, '_full_image_slots', slots)
+    monkeypatch.setattr(thumbnails, '_raw_image_slots', slots)
+    monkeypatch.setattr(thumbnails, '_FULL_IMAGE_WAIT_SECONDS', 0.01)
+    with thumbnails._full_image_budget(slots):
+        for convert in (thumbnails._convert_raw_cached, thumbnails._convert_nonraw_cached):
+            with pytest.raises(RuntimeError, match='slot is busy'):
+                convert('a', 1.0)
+    for convert in (thumbnails._convert_raw_cached, thumbnails._convert_nonraw_cached):
+        assert convert('a', 1.0) == b'a'
+
+
+def test_a_failed_full_size_conversion_gives_its_slot_back(full_size_conversions, monkeypatch):
+    from api.routers import thumbnails
+
+    monkeypatch.setattr(thumbnails, '_full_image_slots', threading.BoundedSemaphore(1))
+    monkeypatch.setattr(thumbnails, '_FULL_IMAGE_WAIT_SECONDS', 0.01)
+    monkeypatch.setattr(thumbnails, '_encode_nonraw_jpeg', mock.Mock(side_effect=[ValueError('broken'), b'good']))
+    with pytest.raises(ValueError, match='broken'):
+        thumbnails._convert_nonraw_cached('a', 1.0)
+    assert thumbnails._convert_nonraw_cached('b', 1.0) == b'good'
+
+
+def test_a_stored_camera_jpeg_takes_no_slot(full_size_conversions, monkeypatch):
+    from api import raw_processing
+    from api.routers import thumbnails
+
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(thumbnails, '_raw_image_slots', slots)
+    monkeypatch.setattr(thumbnails, '_FULL_IMAGE_WAIT_SECONDS', 0.01)
+    monkeypatch.setattr(raw_processing, 'stored_preview_jpeg', lambda *_: b'camera')
+    with thumbnails._full_image_budget(slots):
+        assert thumbnails._convert_raw_cached('a', 1.0, camera_bytes=True) == b'camera'
 
 
 @pytest.mark.skipif(not image_loading._heif_available, reason='pillow-heif not installed')

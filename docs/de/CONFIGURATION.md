@@ -871,7 +871,7 @@ Wie RAW-Dateien in Pixel umgewandelt werden. Facet verwendet zwei Profile:
 | `bright` | `1.62` | Fester Belichtungsgain für jedes Demosaicing (`1.0` = LibRaws eigenes Niveau; `1.62` ≈ darktables +0,7 EV) |
 | `prefer_embedded_preview` | `true` | Die Kameravorschau zeigen, wenn eine vorhanden ist; `false` führt für alles ein Demosaicing durch (langsamer, keine Tonwertkurve der Kamera) |
 | `preview_min_sensor_ratio` | `0.5` | Anteil des Sensors, den eine Vorschau abdecken muss, damit `/image` und das 1920-px-`/thumbnail` sie statt eines Demosaicings verwenden; gespeicherte Vorschaubilder ignorieren ihn. Besteht eine JPEG-Vorschau das und zeigt ein Browser sie wie das Bild, das Facet kodieren würde, sendet `/image` die Datei der Kamera unverändert samt ihren Metadaten; geteilte Alben werden immer neu kodiert |
-| `viewer_concurrency` | `3` | Maximale gleichzeitige RAW-Demosaicings für `/image` und `/thumbnail` des Viewers, getrennt von `processing.raw_decode_concurrency` |
+| `viewer_concurrency` | `3` | Maximale gleichzeitige RAW-Demosaicings für `/image` und `/thumbnail` des Viewers, getrennt von `processing.raw_decode_concurrency`. Ebenso viele RAW-Dateien werden für `/image` gleichzeitig in voller Größe umgewandelt, auch aus der eingebetteten Vorschau |
 | `faithful_bracket_render` | `true` | Belichtungsreihen-Aufnahmen ganz ohne Korrektur zeigen (keine Vorschau, kein `bright`-Gain); siehe [unten](#belichtungsreihen-werden-unkorrigiert-gerendert) |
 
 Hinweise:
@@ -881,7 +881,7 @@ Hinweise:
 
 ### Speicher-Trade-off
 
-`viewer_concurrency` und `processing.raw_decode_concurrency` sind getrennte Budgets. Im schlechtesten Fall laufen beide gleichzeitig, und jedes Demosaicing erreicht eine Spitze von etwa 200-400 MB. Senken Sie `viewer_concurrency` auf einem speicherbeschränkten Host. In der Praxis nutzen nur Sony-, Fuji-, Olympus- und DNG-Dateien das Viewer-Budget, weil die anderen eine ausreichend große Vorschau haben.
+`viewer_concurrency` und `processing.raw_decode_concurrency` sind getrennte Budgets. Im schlechtesten Fall laufen beide gleichzeitig, und jedes Demosaicing erreicht eine Spitze von etwa 200-400 MB. Senken Sie `viewer_concurrency` auf einem speicherbeschränkten Host. In der Praxis werden nur Sony-, Fuji-, Olympus- und DNG-Dateien demosaict, weil die anderen eine ausreichend große Vorschau haben: Für diese gilt die Grenze nur, wenn `/image` diese Vorschau in voller Größe umwandelt.
 
 ### Warum es keine automatische Aufhellung gibt
 

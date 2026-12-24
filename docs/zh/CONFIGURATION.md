@@ -870,7 +870,7 @@ RAW 文件如何被转换成像素。Facet 使用两套配置档：
 | `bright` | `1.62` | 施加于每一次去马赛克的固定曝光增益（`1.0` = LibRaw 自身的电平；`1.62` ≈ darktable 的 +0.7 EV） |
 | `prefer_embedded_preview` | `true` | 有相机预览图时显示它；设为 `false` 则一律去马赛克（更慢，且没有相机的色调曲线） |
 | `preview_min_sensor_ratio` | `0.5` | 预览图必须覆盖的传感器比例，达到后 `/image` 和 1920 px 的 `/thumbnail` 才会用它代替去马赛克；已存储的缩略图不受此项影响。当 JPEG 预览图达标且浏览器显示它与 Facet 编码出的图片一致时，`/image` 会原样发送相机文件（包括其元数据）；共享相册始终重新编码 |
-| `viewer_concurrency` | `3` | 查看器 `/image` 与 `/thumbnail` 同时进行的 RAW 去马赛克数上限，独立于 `processing.raw_decode_concurrency` |
+| `viewer_concurrency` | `3` | 查看器 `/image` 与 `/thumbnail` 同时进行的 RAW 去马赛克数上限，独立于 `processing.raw_decode_concurrency`。`/image` 同时进行的 RAW 全尺寸转换数也以此为上限，包括由内嵌预览生成的转换 |
 | `faithful_bracket_render` | `true` | 显示包围曝光照片时完全不做校正（无预览、无 `bright` 增益）；见[下文](#包围曝光照片按未校正方式渲染) |
 
 说明：
@@ -879,7 +879,7 @@ RAW 文件如何被转换成像素。Facet 使用两套配置档：
 
 ### 内存取舍
 
-`viewer_concurrency` 与 `processing.raw_decode_concurrency` 是两份独立的预算。最坏情况下两者同时运行，每次去马赛克的峰值大约在 200-400MB。在内存吃紧的主机上请调低 `viewer_concurrency`。实际上只有索尼、富士、奥林巴斯和 DNG 文件会用到查看器的预算，因为其他机身的预览已经足够大。
+`viewer_concurrency` 与 `processing.raw_decode_concurrency` 是两份独立的预算。最坏情况下两者同时运行，每次去马赛克的峰值大约在 200-400MB。在内存吃紧的主机上请调低 `viewer_concurrency`。实际上只有索尼、富士、奥林巴斯和 DNG 文件需要去马赛克，因为其他机身的预览已经足够大；对这些机身，只有当 `/image` 把该预览转换为全尺寸图片时，此上限才起作用。
 
 ### 为什么没有自动亮度
 

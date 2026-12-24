@@ -873,7 +873,7 @@ Cómo se convierten los archivos RAW en píxeles. Facet usa dos perfiles:
 | `bright` | `1.62` | Ganancia de exposición fija para cada demosaicado (`1.0` = el nivel propio de LibRaw; `1.62` ≈ el +0,7 EV de darktable) |
 | `prefer_embedded_preview` | `true` | Muestra la vista previa de la cámara cuando existe una; `false` demosaica todo (más lento, sin la curva tonal de la cámara) |
 | `preview_min_sensor_ratio` | `0.5` | Parte del sensor que debe cubrir una vista previa para que `/image` y el `/thumbnail` de 1920 px la usen en lugar de demosaicar; las miniaturas guardadas la ignoran. Cuando una vista previa JPEG lo cumple y un navegador la muestra como la imagen que Facet codificaría, `/image` envía el archivo de la cámara sin cambios, con sus metadatos; los álbumes compartidos siempre se recodifican |
-| `viewer_concurrency` | `3` | Máximo de demosaicados RAW simultáneos para `/image` y `/thumbnail` del visor, separado de `processing.raw_decode_concurrency` |
+| `viewer_concurrency` | `3` | Máximo de demosaicados RAW simultáneos para `/image` y `/thumbnail` del visor, separado de `processing.raw_decode_concurrency`. Es también el máximo de archivos RAW que `/image` convierte a la vez a tamaño completo, incluso desde la vista previa incorporada |
 | `faithful_bracket_render` | `true` | Muestra las tomas de un horquillado sin corrección (sin vista previa, sin ganancia `bright`); ver [más abajo](#las-tomas-de-un-horquillado-se-representan-sin-corrección) |
 
 Notas:
@@ -882,7 +882,7 @@ Notas:
 
 ### Compromiso de memoria
 
-`viewer_concurrency` y `processing.raw_decode_concurrency` son presupuestos separados. En el peor de los casos ambos se ejecutan a la vez, y cada demosaicado alcanza un pico de unos 200-400 MB. Reduce `viewer_concurrency` en un host con memoria limitada. En la práctica solo los archivos de Sony, Fuji, Olympus y DNG usan el presupuesto del visor, porque los demás tienen una vista previa suficientemente grande.
+`viewer_concurrency` y `processing.raw_decode_concurrency` son presupuestos separados. En el peor de los casos ambos se ejecutan a la vez, y cada demosaicado alcanza un pico de unos 200-400 MB. Reduce `viewer_concurrency` en un host con memoria limitada. En la práctica solo los archivos de Sony, Fuji, Olympus y DNG se demosaican, porque los demás tienen una vista previa suficientemente grande: para estos, el límite solo cuenta cuando `/image` convierte esa vista previa a tamaño completo.
 
 ### Por qué no hay brillo automático
 

@@ -98,6 +98,7 @@ All notable changes to Facet are documented in this file.
 - **The viewer keeps fewer full-size HEIF and TIFF pictures in memory:** the last 5 instead of 32, as for RAW and JPEG XL.
 - **`--apply-recommendations` no longer changes a category's bonus.** Differences between category averages are information only. If you used it before, check `modifiers.bonus` of your categories.
 - **New installs stay on OpenCV 4**, the version of the lock files. `install.sh` and a plain `pip install` could pick OpenCV 5, which cuts out faces slightly differently.
+- **Large photos opened by several people at once use less memory.** For photos opened in full size, the viewer now converts at most four HEIF or TIFF files and three RAW files (`raw_decode.viewer_concurrency`) at a time, and requests for the same HEIF or TIFF share one conversion, as those for a RAW already did. With twelve different RAW photos requested together, the memory peak was 0.47 GB instead of 1.21, and the last photo came after 0.8 s instead of 0.7 (median of five runs, Ryzen 5 7600X).
 
 ### Fixed
 

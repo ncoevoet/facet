@@ -871,7 +871,7 @@ Comment les fichiers RAW sont convertis en pixels. Facet utilise deux profils :
 | `bright` | `1.62` | Gain d'exposition fixe pour chaque dématriçage (`1.0` = niveau propre de LibRaw ; `1.62` ≈ +0,7 IL de darktable) |
 | `prefer_embedded_preview` | `true` | Afficher l'aperçu du boîtier lorsqu'il y en a un ; `false` dématrice tout (plus lent, sans la courbe de tons du boîtier) |
 | `preview_min_sensor_ratio` | `0.5` | Part du capteur qu'un aperçu doit couvrir pour que `/image` et le `/thumbnail` de 1920 px l'utilisent au lieu de dématricer ; les vignettes stockées l'ignorent. Quand un aperçu JPEG passe et qu'un navigateur l'affiche comme l'image que Facet encoderait, `/image` envoie le fichier de l'appareil tel quel, avec ses métadonnées ; les albums partagés sont toujours réencodés |
-| `viewer_concurrency` | `3` | Nombre maximal de dématriçages RAW simultanés pour `/image` et `/thumbnail` de la visionneuse, distinct de `processing.raw_decode_concurrency` |
+| `viewer_concurrency` | `3` | Nombre maximal de dématriçages RAW simultanés pour `/image` et `/thumbnail` de la visionneuse, distinct de `processing.raw_decode_concurrency`. C'est aussi le nombre maximal de fichiers RAW que `/image` convertit en même temps en pleine taille, même depuis l'aperçu intégré |
 | `faithful_bracket_render` | `true` | Afficher les vues d'un bracketing sans aucune correction (ni aperçu, ni gain `bright`) ; voir [plus bas](#les-vues-dun-bracketing-saffichent-sans-correction) |
 
 Remarques :
@@ -880,7 +880,7 @@ Remarques :
 
 ### Compromis mémoire
 
-`viewer_concurrency` et `processing.raw_decode_concurrency` sont des budgets distincts. Dans le pire des cas les deux s'exécutent en même temps, et chaque dématriçage atteint un pic d'environ 200-400 Mo. Baissez `viewer_concurrency` sur un hôte à mémoire limitée. En pratique, seuls les fichiers Sony, Fuji, Olympus et DNG utilisent le budget de la visionneuse, car les autres ont un aperçu assez grand.
+`viewer_concurrency` et `processing.raw_decode_concurrency` sont des budgets distincts. Dans le pire des cas les deux s'exécutent en même temps, et chaque dématriçage atteint un pic d'environ 200-400 Mo. Baissez `viewer_concurrency` sur un hôte à mémoire limitée. En pratique, seuls les fichiers Sony, Fuji, Olympus et DNG sont dématricés, car les autres ont un aperçu assez grand : pour ceux-ci, la limite ne compte que lorsque `/image` convertit cet aperçu en pleine taille.
 
 ### Pourquoi il n'y a pas de luminosité automatique
 

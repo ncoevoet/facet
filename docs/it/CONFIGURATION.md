@@ -874,7 +874,7 @@ Come i file RAW vengono trasformati in pixel. Facet usa due profili:
 | `bright` | `1.62` | Guadagno di esposizione fisso per ogni demosaicizzazione (`1.0` = il livello proprio di LibRaw; `1.62` ≈ il +0,7 EV di darktable) |
 | `prefer_embedded_preview` | `true` | Mostra l'anteprima della fotocamera quando c'è; `false` demosaicizza tutto (più lento, senza la curva tonale della fotocamera) |
 | `preview_min_sensor_ratio` | `0.5` | Quota del sensore che un'anteprima deve coprire perché `/image` e il `/thumbnail` da 1920 px la usino invece di demosaicizzare; le miniature salvate la ignorano. Quando un'anteprima JPEG la supera e un browser la mostra come l'immagine che Facet codificherebbe, `/image` invia il file della fotocamera invariato, con i suoi metadati; gli album condivisi vengono sempre ricodificati |
-| `viewer_concurrency` | `3` | Numero massimo di demosaicizzazioni RAW simultanee per `/image` e `/thumbnail` del viewer, separate da `processing.raw_decode_concurrency` |
+| `viewer_concurrency` | `3` | Numero massimo di demosaicizzazioni RAW simultanee per `/image` e `/thumbnail` del viewer, separate da `processing.raw_decode_concurrency`. È anche il numero massimo di file RAW che `/image` converte insieme a dimensione intera, anche dall'anteprima incorporata |
 | `faithful_bracket_render` | `true` | Mostra i fotogrammi di bracketing senza alcuna correzione (nessuna anteprima, nessun guadagno `bright`); vedi [sotto](#i-fotogrammi-di-un-bracketing-vengono-renderizzati-senza-correzioni) |
 
 Note:
@@ -883,7 +883,7 @@ Note:
 
 ### Compromesso di memoria
 
-`viewer_concurrency` e `processing.raw_decode_concurrency` sono budget separati. Nel caso peggiore entrambi sono in corso contemporaneamente, e ogni demosaicizzazione ha un picco di circa 200-400 MB. Abbassa `viewer_concurrency` su un host con memoria limitata. In pratica solo i file Sony, Fuji, Olympus e DNG usano il budget del viewer, perché gli altri hanno un'anteprima abbastanza grande.
+`viewer_concurrency` e `processing.raw_decode_concurrency` sono budget separati. Nel caso peggiore entrambi sono in corso contemporaneamente, e ogni demosaicizzazione ha un picco di circa 200-400 MB. Abbassa `viewer_concurrency` su un host con memoria limitata. In pratica solo i file Sony, Fuji, Olympus e DNG vengono demosaicizzati, perché gli altri hanno un'anteprima abbastanza grande: per questi il limite conta solo quando `/image` converte quell'anteprima a dimensione intera.
 
 ### Perché non c'è una luminosità automatica
 

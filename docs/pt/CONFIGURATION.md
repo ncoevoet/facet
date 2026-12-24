@@ -869,7 +869,7 @@ Como os arquivos RAW são transformados em pixels. O Facet usa dois perfis:
 | `bright` | `1.62` | Ganho de exposição fixo para cada demosaicagem (`1.0` = o nível próprio do LibRaw; `1.62` ≈ +0,7 EV do darktable) |
 | `prefer_embedded_preview` | `true` | Mostra a pré-visualização da câmera quando existe uma; `false` faz a demosaicagem de tudo (mais lento, sem a curva de tons da câmera) |
 | `preview_min_sensor_ratio` | `0.5` | Quanto do sensor uma pré-visualização precisa cobrir para que `/image` e o `/thumbnail` de 1920 px a usem em vez de fazer a demosaicagem; as miniaturas armazenadas a ignoram. Quando uma pré-visualização JPEG atende a isso e um navegador a mostra como a imagem que o Facet codificaria, `/image` envia o arquivo da câmera sem alterações, com os metadados; álbuns compartilhados são sempre recodificados |
-| `viewer_concurrency` | `3` | Máximo de demosaicagens RAW simultâneas para `/image` e `/thumbnail` do visualizador, separado de `processing.raw_decode_concurrency` |
+| `viewer_concurrency` | `3` | Máximo de demosaicagens RAW simultâneas para `/image` e `/thumbnail` do visualizador, separado de `processing.raw_decode_concurrency`. É também o máximo de arquivos RAW que `/image` converte ao mesmo tempo em tamanho completo, mesmo a partir da pré-visualização incorporada |
 | `faithful_bracket_render` | `true` | Mostra os quadros de bracketing sem nenhuma correção (sem pré-visualização, sem ganho `bright`); veja [mais abaixo](#quadros-de-bracketing-são-renderizados-sem-correção) |
 
 Notas:
@@ -878,7 +878,7 @@ Notas:
 
 ### Compromisso de memória
 
-`viewer_concurrency` e `processing.raw_decode_concurrency` são orçamentos separados. No pior caso os dois rodam ao mesmo tempo, e cada demosaicagem tem um pico de cerca de 200-400 MB. Reduza `viewer_concurrency` em um host com memória limitada. Na prática, só os arquivos Sony, Fuji, Olympus e DNG usam o orçamento do visualizador, porque os demais têm uma pré-visualização suficientemente grande.
+`viewer_concurrency` e `processing.raw_decode_concurrency` são orçamentos separados. No pior caso os dois rodam ao mesmo tempo, e cada demosaicagem tem um pico de cerca de 200-400 MB. Reduza `viewer_concurrency` em um host com memória limitada. Na prática, só os arquivos Sony, Fuji, Olympus e DNG passam por demosaicagem, porque os demais têm uma pré-visualização suficientemente grande: para estes, o limite só conta quando `/image` converte essa pré-visualização em tamanho completo.
 
 ### Por que não há brilho automático
 
