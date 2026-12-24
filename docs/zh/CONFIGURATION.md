@@ -568,7 +568,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
     },
     "saliency": {
       "model": "ZhengPeng7/BiRefNet_dynamic",
-      "resolution": 1024,
+      "resolution": "auto",
       "mask_threshold": 0.3,
       "min_subject_pixels": 50
     },
@@ -605,7 +605,7 @@ penalty = min(noise_max_penalty_points, (noise_sigma - threshold) * noise_penalt
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | 较旧的标签模型，仅当某个配置档设置了 `tagging_model: "qwen2.5-vl-7b"` 时使用（`vlm_batch_size` `2`）。已弃用：请优先使用 `qwen3.5-2b` 或 `qwen3.5-4b` |
 | `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | 较旧的标签模型，当某个配置档设置了 `tagging_model: "qwen3-vl-2b"` 时使用，在用 CLIP 打标签的配置档（`legacy`、`8gb`）上也由 `--recompute-tags-vlm` 使用（`vlm_batch_size` `4`）。同样已弃用 |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet 显著性模型 |
-| `saliency.resolution` | `1024` | 推理分辨率 |
+| `saliency.resolution` | `"auto"` | 模型读取照片时所用正方形的边长（像素）。`"auto"`：`1024`；在 x86-64 Windows 或 Linux 电脑的处理器上为 `768`。`--recompute-saliency` 读取已存储的缩略图，始终使用 `1024`。填写数字则处处适用 |
 | `saliency.mask_threshold` | `0.3` | 二值主体掩膜的 sigmoid 阈值 |
 | `saliency.min_subject_pixels` | `50` | 判定检测到主体所需的最少主体像素数 |
 | `samp_net.model_path` | `"pretrained_models/samp_net.pth"` | SAMP-Net 权重。以 `pretrained_models/` 开头的值指向模型文件夹（`FACET_MODELS_DIR`，默认 `<install>/pretrained_models`）；绝对路径按原样使用 |

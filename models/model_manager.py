@@ -1265,17 +1265,9 @@ class ModelManager:
 
         logger.info("Loading BiRefNet saliency model...")
         try:
-            from models.saliency_scorer import SaliencyScorer
+            from models.saliency_scorer import scorer_from_settings
 
-            saliency_config = self.model_settings.get('saliency', {})
-            model_name = saliency_config.get('model', SaliencyScorer.DEFAULT_MODEL)
-            resolution = saliency_config.get('resolution', SaliencyScorer.DEFAULT_RESOLUTION)
-            mask_threshold = saliency_config.get('mask_threshold', SaliencyScorer.DEFAULT_MASK_THRESHOLD)
-            min_subject_pixels = saliency_config.get('min_subject_pixels', SaliencyScorer.DEFAULT_MIN_SUBJECT_PIXELS)
-
-            scorer = SaliencyScorer(device=self.device, model_name=model_name,
-                                    resolution=resolution, mask_threshold=mask_threshold,
-                                    min_subject_pixels=min_subject_pixels)
+            scorer = scorer_from_settings(self.model_settings.get('saliency', {}), self.device)
             scorer.load()
 
             self.models['saliency'] = scorer

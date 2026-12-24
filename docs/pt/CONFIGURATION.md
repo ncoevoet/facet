@@ -568,7 +568,7 @@ Seleciona quais modelos são usados por perfil de VRAM.
     },
     "saliency": {
       "model": "ZhengPeng7/BiRefNet_dynamic",
-      "resolution": 1024,
+      "resolution": "auto",
       "mask_threshold": 0.3,
       "min_subject_pixels": 50
     },
@@ -605,7 +605,7 @@ Seleciona quais modelos são usados por perfil de VRAM.
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Modelo de tagging antigo, usado somente quando um perfil define `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Obsoleto: prefira `qwen3.5-2b` ou `qwen3.5-4b` |
 | `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Modelo de tagging antigo, usado quando um perfil define `tagging_model: "qwen3-vl-2b"` e por `--recompute-tags-vlm` nos perfis que marcam com CLIP (`legacy`, `8gb`); `vlm_batch_size` `4`. Também obsoleto |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | Modelo de saliência BiRefNet |
-| `saliency.resolution` | `1024` | Resolução de inferência |
+| `saliency.resolution` | `"auto"` | Lado em pixels do quadrado em que o modelo lê a foto. `"auto"`: `1024`, e `768` no processador de um PC x86-64 com Windows ou Linux. `--recompute-saliency` lê as miniaturas armazenadas, sempre em `1024`. Um número vale em todo lado |
 | `saliency.mask_threshold` | `0.3` | Limiar sigmoide para a máscara binária do assunto |
 | `saliency.min_subject_pixels` | `50` | Mínimo de pixels de assunto para contar um assunto como detectado |
 | `samp_net.model_path` | `"pretrained_models/samp_net.pth"` | Pesos do SAMP-Net. Um valor que começa com `pretrained_models/` designa a pasta de modelos (`FACET_MODELS_DIR`, padrão `<install>/pretrained_models`); caminhos absolutos são usados como estão |

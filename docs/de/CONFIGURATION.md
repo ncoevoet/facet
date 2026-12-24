@@ -568,7 +568,7 @@ Wählt aus, welche Modelle je VRAM-Profil verwendet werden.
     },
     "saliency": {
       "model": "ZhengPeng7/BiRefNet_dynamic",
-      "resolution": 1024,
+      "resolution": "auto",
       "mask_threshold": 0.3,
       "min_subject_pixels": 50
     },
@@ -605,7 +605,7 @@ Wählt aus, welche Modelle je VRAM-Profil verwendet werden.
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Älteres Verschlagwortungsmodell, nur verwendet, wenn ein Profil `tagging_model: "qwen2.5-vl-7b"` setzt (`vlm_batch_size` `2`). Veraltet: bevorzugen Sie `qwen3.5-2b` oder `qwen3.5-4b` |
 | `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Älteres Verschlagwortungsmodell, verwendet, wenn ein Profil `tagging_model: "qwen3-vl-2b"` setzt, und von `--recompute-tags-vlm` bei den Profilen, die mit CLIP verschlagworten (`legacy`, `8gb`); `vlm_batch_size` `4`. Ebenfalls veraltet |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet-Saliency-Modell |
-| `saliency.resolution` | `1024` | Inferenzauflösung |
+| `saliency.resolution` | `"auto"` | Seitenlänge in Pixeln des Quadrats, in dem das Modell das Foto liest. `"auto"`: `1024`, auf dem Prozessor eines x86-64-PCs mit Windows oder Linux `768`. `--recompute-saliency` liest gespeicherte Thumbnails, immer mit `1024`. Eine Zahl gilt überall |
 | `saliency.mask_threshold` | `0.3` | Sigmoid-Schwellenwert für die binäre Subjektmaske |
 | `saliency.min_subject_pixels` | `50` | Mindestanzahl an Subjektpixeln, um ein Subjekt als erkannt zu werten |
 | `samp_net.model_path` | `"pretrained_models/samp_net.pth"` | SAMP-Net-Gewichte. Ein Wert, der mit `pretrained_models/` beginnt, bezeichnet den Modellordner (`FACET_MODELS_DIR`, Standard `<install>/pretrained_models`); absolute Pfade werden unverändert verwendet |

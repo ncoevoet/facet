@@ -570,7 +570,7 @@ Selects which models are used per VRAM profile.
     },
     "saliency": {
       "model": "ZhengPeng7/BiRefNet_dynamic",
-      "resolution": 1024,
+      "resolution": "auto",
       "mask_threshold": 0.3,
       "min_subject_pixels": 50
     },
@@ -607,7 +607,7 @@ Selects which models are used per VRAM profile.
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Older tagging model, used only when a profile sets `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Deprecated: prefer `qwen3.5-2b` or `qwen3.5-4b` |
 | `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Older tagging model, used when a profile sets `tagging_model: "qwen3-vl-2b"`, and by `--recompute-tags-vlm` on the profiles that tag with CLIP (`legacy`, `8gb`); `vlm_batch_size` `4`. Deprecated as well |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet saliency model |
-| `saliency.resolution` | `1024` | Inference resolution |
+| `saliency.resolution` | `"auto"` | Side in pixels of the square in which the model reads the photo. `"auto"`: `1024`, and `768` on the processor of an x86-64 Windows or Linux PC. `--recompute-saliency` reads stored thumbnails, always at `1024`. A number applies everywhere |
 | `saliency.mask_threshold` | `0.3` | Sigmoid threshold for the binary subject mask |
 | `saliency.min_subject_pixels` | `50` | Minimum subject pixels to count a subject as detected |
 | `samp_net.model_path` | `"pretrained_models/samp_net.pth"` | SAMP-Net weights. A value starting with `pretrained_models/` names the models folder (`FACET_MODELS_DIR`, default `<install>/pretrained_models`); absolute paths are used as is |

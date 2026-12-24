@@ -2780,8 +2780,9 @@ def test_a_saliency_candidate_loads_at_its_size_and_precision(monkeypatch, unit,
     made = {}
 
     class Scorer:
-        def __init__(self, **kwargs):
+        def __init__(self, resolution, **kwargs):
             made.update(kwargs)
+            self.resolution = resolution
             self.model = _Castable()
 
         def load(self):
@@ -2792,8 +2793,8 @@ def test_a_saliency_candidate_loads_at_its_size_and_precision(monkeypatch, unit,
         float16="torch.float16", bfloat16="torch.bfloat16", cuda=types.SimpleNamespace(empty_cache=lambda: None)))
     runner = mc.SaliencyRunner(mc.TIERS["cpu" if device == "cpu" else "16gb"], unit, device)
     runner.load()
-    assert (made["model_name"], made["resolution"], made["loaded"]) == ("snapshot", resolution, True)
-    assert runner.extra["dtype"] == dtype
+    assert (made["model_name"], made["loaded"]) == ("snapshot", True)
+    assert runner.extra == {"resolution": resolution, "dtype": dtype}
 
 
 def test_the_forward_batch_learnt_while_running_reaches_the_unit_record(tmp_path, monkeypatch):

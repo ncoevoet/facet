@@ -48,12 +48,12 @@ SETTINGS = {
 }
 PREPARED_PREFIX = "prepared-"
 CHECKSUM_FILE = "sha256"
-#: The prepared model takes 593 MB. The rest is for the scan, which writes its database meanwhile.
+#: The prepared model takes about 0.6 GB. The rest is for the scan, which writes its database meanwhile.
 PREPARED_NEEDS_FREE_BYTES = 2 * 1024 ** 3
 
 # One failure settles it for this process: no second warning, no second conversion.
 _gave_up = False
-# The same for keeping a prepared model: each attempt writes 593 MB.
+# The same for keeping a prepared model: each attempt writes about 0.6 GB.
 _cannot_keep = False
 
 
@@ -144,8 +144,8 @@ def _convert(read_torch_model, resolution, folder):
     """Write the converted model to ``folder``, which only appears once it is complete.
 
     There is no check for free memory: a run that converts and then finds subjects peaks at
-    4.7 GiB for the whole process (working set, measured). That is 0.4 to 0.7 GiB more than one
-    with PyTorch, but only once for each model and library version.
+    3.8 GiB for the whole process at 768 pixels and 4.7 at 1024 (working set, measured), but only
+    once for each model, size and library version.
     """
     import openvino
 
@@ -185,17 +185,22 @@ def _unfinished_folder(parent):
 
 
 def _clean_up(folder, replaced):
-    """Delete what killed conversions left beside ``folder`` and, if ``replaced``, the copies it replaces.
+    """Delete what killed conversions left and, if ``replaced``, the copies of this model that nothing reads any more.
 
-    ``folder`` is complete, so whatever cannot be deleted is only reported: as a warning after a
-    conversion, and quietly otherwise, because a scan can load the model again for every few photos.
+    Those of its other sizes too: a folder name holds the revision and the library versions, so a copy with the name
+    of ``folder`` is up to date. ``folder`` is complete, so whatever cannot be deleted is only reported: as a warning
+    after a conversion, and quietly otherwise, because a scan can load the model again for every few photos.
     """
-    for other in folder.parent.iterdir():
+    model = folder.parent.name.rpartition("-")[0]
+    for other in folder.parent.parent.glob("*/*"):
+        size = other.parent.name.removeprefix(f"{model}-")
+        if not size.isdecimal():
+            continue
         try:
             if other.name.startswith(UNFINISHED_PREFIX):
                 outdated = time.time() - other.stat().st_mtime >= UNFINISHED_KEPT_SECONDS
             else:
-                outdated = replaced and other != folder
+                outdated = replaced and other.name != folder.name
             if outdated:
                 _delete(other)
         except FileNotFoundError:

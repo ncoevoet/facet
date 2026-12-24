@@ -23,10 +23,13 @@ pytest.importorskip("transformers")
 
 from torch import nn  # noqa: E402
 
+import config_resolve  # noqa: E402
 import diagnostics  # noqa: E402
 from api import model_cache  # noqa: E402
+from api.config import _FULL_CONFIG  # noqa: E402
 from api.routers import saliency  # noqa: E402
 from models import saliency_openvino  # noqa: E402
+from models.model_manager import ModelManager  # noqa: E402
 from models.saliency_openvino import (  # noqa: E402
     CHECKSUM_FILE,
     MODEL_FILE,
@@ -62,7 +65,7 @@ class _FakeOpenVINO(types.ModuleType):
     def __init__(self):
         super().__init__("openvino")
         self.fail, self.error = None, None
-        self.steps, self.configs = [], []
+        self.sides, self.steps, self.configs = (SIDE,), [], []
         self.busy, self.pause = threading.Lock(), 0
         self.on_compile = lambda: None
         self.processor = {"FULL_DEVICE_NAME": "Test CPU", "OPTIMIZATION_CAPABILITIES": ["FP32"],
@@ -76,7 +79,8 @@ class _FakeOpenVINO(types.ModuleType):
             raise self.error or RuntimeError(f"injected {name} error")
 
     def convert_model(self, model, input):
-        assert input == [1, 3, SIDE, SIDE] and isinstance(model, torch.export.ExportedProgram)
+        assert input[2] in self.sides and input == [1, 3, input[2], input[2]]
+        assert isinstance(model, torch.export.ExportedProgram)
         self._step("convert")
         return model
 
@@ -245,6 +249,53 @@ def test_a_copy_made_from_a_trace_is_not_used(pc, monkeypatch):
     [old] = _copies(pc)
     _scorer()
     assert pc.openvino.steps.count("convert") == 2 and old not in _copies(pc)
+
+
+@pytest.mark.parametrize("system, machine, device, side", [
+    ("linux", "x86_64", "cpu", 768), ("win32", "AMD64", "cpu", 768),
+    ("linux", "x86_64", "cuda", 1024), ("darwin", "arm64", "mps", 1024),
+    ("darwin", "arm64", "cpu", 1024), ("linux", "aarch64", "cpu", 1024),
+])
+def test_only_the_processor_of_a_pc_reads_a_smaller_photo(pc, monkeypatch, system, machine, device, side):
+    monkeypatch.setattr(saliency_openvino, "sys", types.SimpleNamespace(platform=system))
+    monkeypatch.setattr(saliency_openvino, "platform", types.SimpleNamespace(machine=lambda: machine))
+    shipped = config_resolve.load_defaults()["models"]["saliency"]["resolution"]
+    assert [SaliencyScorer(device=device, resolution=asked).resolution for asked in (None, shipped)] == [side] * 2
+
+
+@pytest.fixture
+def scan_and_overlay(pc, monkeypatch):
+    """The subject models that a scan and the viewer load with these ``models.saliency`` settings."""
+    def load(settings):
+        manager = ModelManager.__new__(ModelManager)
+        manager.device, manager.models, manager.model_settings = "cpu", {}, {"saliency": settings}
+        monkeypatch.setattr("utils.device.get_device", lambda: "cpu")
+        monkeypatch.setattr(model_cache, "_announce_builds", lambda: True)
+        monkeypatch.setattr(model_cache, "_saliency_scorer", None)
+        monkeypatch.setitem(_FULL_CONFIG, "models", {"saliency": settings})
+        return manager._load_saliency(), model_cache.get_or_load_saliency_scorer()
+    return load
+
+
+@pytest.mark.parametrize("settings, side", [
+    ({}, 768), ({"resolution": "auto"}, 768), ({"resolution": 1024}, 1024), ({"resolution": SIDE}, SIDE),
+    ({"resolution": "1024"}, 1024), ({"resolution": 1024.0}, 1024),
+])
+def test_a_size_set_by_the_user_wins(scan_and_overlay, caplog, settings, side):
+    assert [scorer.resolution for scorer in scan_and_overlay(settings)] == [side] * 2
+    assert not any("resolution" in line for line in _warnings(caplog))
+
+
+@pytest.mark.parametrize("nonsense", ["Auto", "", 0, -768, [768]])
+def test_a_size_that_is_none_counts_as_auto(scan_and_overlay, caplog, nonsense):
+    assert [scorer.resolution for scorer in scan_and_overlay({"resolution": nonsense})] == [768] * 2
+    assert any(f"models.saliency.resolution is {nonsense!r}" in line for line in _warnings(caplog))
+
+
+def test_the_overlay_runs_the_model_of_the_scan(scan_and_overlay):
+    settings = {"model": "ZhengPeng7/BiRefNet_HR", "resolution": SIDE, "mask_threshold": 0.4, "min_subject_pixels": 7}
+    for scorer in scan_and_overlay(settings):
+        assert [scorer.model_name, scorer.resolution, scorer.mask_threshold, scorer.min_subject_pixels] == list(settings.values())
 
 
 @pytest.mark.parametrize("system, machine, device", [
@@ -418,7 +469,7 @@ def test_two_overlays_that_lose_openvino_together_both_show_the_mask_of_pytorch(
     monkeypatch.setattr(model_cache, "_announce_builds", lambda: True)
     monkeypatch.setattr(model_cache, "_saliency_scorer", None)
     monkeypatch.setattr("utils.device.get_device", lambda: "cpu")
-    monkeypatch.setattr(SaliencyScorer, "DEFAULT_RESOLUTION", SIDE)
+    monkeypatch.setattr(SaliencyScorer, "CPU_RESOLUTION", SIDE)
     monkeypatch.setattr(SaliencyScorer, "_read_model", built)
     thumbnail = io.BytesIO()
     _photos(1)[0][0].save(thumbnail, "JPEG")
@@ -480,6 +531,21 @@ def test_an_outdated_copy_is_replaced(pc, monkeypatch, change):
     _scorer()
     [current] = _copies(pc)
     assert current != outdated and pc.openvino.steps.count("convert") == 2
+
+
+def test_an_outdated_copy_of_another_size_goes_too(pc):
+    pc.openvino.sides = (SIDE, 2 * SIDE)
+
+    def convert(model, resolution):
+        SaliencyScorer(device="cpu", model_name=model, resolution=resolution).load()
+
+    convert("ZhengPeng7/BiRefNet", SIDE)
+    [other_model] = _copies(pc)
+    convert(SaliencyScorer.DEFAULT_MODEL, 2 * SIDE)
+    pc.versions.update(openvino="2026.6.0")
+    convert(SaliencyScorer.DEFAULT_MODEL, SIDE)
+    assert pc.openvino.steps.count("convert") == 3
+    assert _copies(pc) == sorted([other_model, *(copy for copy in _copies(pc) if "2026.6.0" in copy)])
 
 
 @pytest.mark.parametrize("moment", ["while saving", "just before the rename"])
@@ -747,7 +813,7 @@ def test_nothing_behind_a_linked_prepared_folder_is_deleted(pc, tmp_path):
 
 
 def test_a_copy_for_another_resolution_is_kept(pc):
-    other = pc.folder / f"ZhengPeng7--BiRefNet_dynamic-{SIDE * 2}" / "copy"
+    other = saliency_openvino._folder(SaliencyScorer.DEFAULT_MODEL, SIDE * 2)
     other.mkdir(parents=True)
     _scorer()
     assert other.is_dir()

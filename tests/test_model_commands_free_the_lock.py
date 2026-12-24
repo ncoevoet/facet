@@ -31,6 +31,7 @@ class _Library:
         self.config.write_text(json.dumps(_CONFIG))
         init_database(self.db)
         self.calls, self.refused, self.during_call, self.stop_after = 0, [], {}, None
+        self.sides = []
 
     def fill(self, count, **columns):
         with closing(sqlite3.connect(self.db)) as conn:
@@ -115,7 +116,7 @@ def _use_saliency(library):
     for name in ('load', 'unload'):
         library.monkeypatch.setattr(f'models.saliency_scorer.SaliencyScorer.{name}', lambda _self: None)
     library.monkeypatch.setattr('models.saliency_scorer.SaliencyScorer.score_batch',
-                                lambda _self, *args: library.score_batch(*args))
+                                lambda scorer, *args: library.sides.append(scorer.resolution) or library.score_batch(*args))
 
 
 def _use_topiq(library):
@@ -144,6 +145,17 @@ def test_the_viewer_saves_while_the_model_works(library, flag, use_model, photos
     assert library.calls > 1
     assert None not in library.column(written)
     assert library.column('star_rating')[0] == 5
+
+
+@pytest.mark.parametrize('settings, side', [({}, 1024), ({'resolution': 512}, 512)])
+def test_a_thumbnail_is_read_at_full_size_on_a_processor_too(library, settings, side):
+    library.monkeypatch.setattr('utils.device.get_device', lambda: 'cpu')
+    library.monkeypatch.setattr('models.saliency_openvino.applies', lambda _device: True)
+    library.config.write_text(json.dumps({**_CONFIG, 'models': {'saliency': settings}}))
+    library.fill(1)
+    _use_saliency(library)
+    library.run('--recompute-saliency')
+    assert library.sides == [side]
 
 
 def test_a_stopped_caption_run_keeps_its_blocks_and_the_next_run_does_the_rest(library):

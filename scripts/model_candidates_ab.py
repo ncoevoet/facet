@@ -187,7 +187,7 @@ UNITS = {u.id: u for u in (
     Unit("qwen3_5_4b", "tagging", "Qwen3.5-4B", "qwen3_5_4b", "vlm"),
     Unit("minicpm_v4_7_1b", "tagging", "MiniCPM-V 4.7-1B, 1 slice", "minicpm_v4_7_1b", "vlm"),
     Unit("minicpm_v4_7_1b_s9", "tagging", "MiniCPM-V 4.7-1B, 9 slices (default)", "minicpm_v4_7_1b", "vlm"),
-    Unit("birefnet_dynamic", "saliency", "BiRefNet_dynamic 1024", "birefnet", "birefnet"),
+    Unit("birefnet_dynamic", "saliency", "BiRefNet_dynamic", "birefnet", "birefnet"),
     Unit("birefnet_hr", "saliency", "BiRefNet_HR 2048", "birefnet_hr", "birefnet"),
     Unit("birefnet_dynamic_512", "saliency", "BiRefNet_dynamic 512", "birefnet", "birefnet"),
     Unit("birefnet_lite", "saliency", "BiRefNet_lite 1024", "birefnet_lite", "birefnet"),
@@ -1450,6 +1450,7 @@ class SaliencyRunner(Runner):
             self.scorer.load()
         if self.scorer is None:
             raise RuntimeError("saliency scorer failed to load")
+        self.extra["resolution"] = self.scorer.resolution
         self.set_precision()
 
     def set_precision(self):

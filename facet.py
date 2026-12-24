@@ -3921,18 +3921,15 @@ def main():
         import numpy as np
         import cv2
         from PIL import Image
-        from models.saliency_scorer import SaliencyScorer
+        from models.saliency_scorer import SaliencyScorer, scorer_from_settings
 
         init_database(args.db)  # Ensure subject_bbox column exists
 
         config = ScoringConfig(args.config)
-        saliency_config = config.get_model_config().get('saliency', {})
-        scorer_model = SaliencyScorer(
-            model_name=saliency_config.get('model', SaliencyScorer.DEFAULT_MODEL),
-            resolution=saliency_config.get('resolution', SaliencyScorer.DEFAULT_RESOLUTION),
-            mask_threshold=saliency_config.get('mask_threshold', SaliencyScorer.DEFAULT_MASK_THRESHOLD),
-            min_subject_pixels=saliency_config.get('min_subject_pixels', SaliencyScorer.DEFAULT_MIN_SUBJECT_PIXELS),
-        )
+        # The smaller size of a processor does as well on whole photos only: on their 640 px
+        # thumbnails the error of bg_separation grew.
+        scorer_model = scorer_from_settings(
+            config.get_model_config().get('saliency', {}), auto_resolution=SaliencyScorer.DEFAULT_RESOLUTION)
 
         # Source stored thumbnails, not originals: the recompute must work with
         # the library volume offline, and the API saliency overlay already
