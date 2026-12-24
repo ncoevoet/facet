@@ -112,6 +112,7 @@ def _use_translator(library):
 
 
 def _use_saliency(library):
+    pytest.importorskip('torch')
     library.saliency = True
     for name in ('load', 'unload'):
         library.monkeypatch.setattr(f'models.saliency_scorer.SaliencyScorer.{name}', lambda _self: None)
@@ -149,11 +150,11 @@ def test_the_viewer_saves_while_the_model_works(library, flag, use_model, photos
 
 @pytest.mark.parametrize('settings, side', [({}, 1024), ({'resolution': 512}, 512)])
 def test_a_thumbnail_is_read_at_full_size_on_a_processor_too(library, settings, side):
+    _use_saliency(library)
     library.monkeypatch.setattr('utils.device.get_device', lambda: 'cpu')
     library.monkeypatch.setattr('models.saliency_openvino.applies', lambda _device: True)
     library.config.write_text(json.dumps({**_CONFIG, 'models': {'saliency': settings}}))
     library.fill(1)
-    _use_saliency(library)
     library.run('--recompute-saliency')
     assert library.sides == [side]
 
