@@ -95,6 +95,7 @@ def test_a_second_run_does_nothing_and_says_so(library, runs, mode, caplog):
     _cluster(library, **mode)
     state = _state(library)
     assert len(state[1]) == PEOPLE and state[0][-1] == (LONE, None)
+    caplog.clear()
     with caplog.at_level(logging.INFO, logger='facet.face_cluster'):
         _cluster(library, **mode)
     assert len(runs) == 1
