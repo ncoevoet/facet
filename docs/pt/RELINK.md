@@ -66,12 +66,12 @@ Estes mantêm sua associação com a foto:
 - substituições, participação fixa em álbuns, capas e escolhas de clientes
 - instantâneos de extração e vetores de embeddings
 - valores de grupos de rajada, duplicata e sequência
+- o histórico de desfazer
 
 As estatísticas derivadas são invalidadas; o estado de treinamento permanece.
 
 O que não muda:
 
-- **O histórico de desfazer** mantém seus caminhos antigos. Uma entrada do caminho antigo pode deixar de aparecer ou de poder ser revertida após a religação.
 - **Os retângulos manuais de rostos** são mantidos, mas marcados como `relink_unverified`. Abra o editor e salve cada retângulo em relação ao novo quadro antes que ele possa ser exportado ou suprimir detecções.
 - **O Immich**: o estado de envio e pendente permanece como estava; nenhuma avaliação, álbum ou UUID remoto é religado. Verifique o mapeamento remoto por conta própria antes de sincronizar.
 - **O histórico de falhas de varredura, os filtros de álbuns inteligentes e as chaves de grupos de sequência** não são reescritos.

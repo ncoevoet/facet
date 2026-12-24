@@ -31,4 +31,10 @@ test('confirming a culling group rejects only the frame left out', async ({ page
     await page.goto(folderUrl('cull'));
     await expect.poll(() => cardNames(page)).toEqual(['IMG_0500.jpg', 'IMG_0501.jpg']);
   });
+
+  await test.step('5. Ctrl+Z brings the rejected frame back, and says that the group stays reviewed', async () => {
+    await page.keyboard.press('Control+z');
+    await expect(page.getByText('Undone: Review · Photos: 3 · Culling groups stay marked as reviewed')).toBeVisible();
+    await expect.poll(() => cardNames(page)).toEqual(['IMG_0500.jpg', 'IMG_0501.jpg', 'IMG_0502.jpg']);
+  });
 });

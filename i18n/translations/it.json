@@ -3782,7 +3782,11 @@
     "history_undone": "Annullato: {kind} · Foto: {count}",
     "history_redone": "Ripetuto: {kind} · Foto: {count}",
     "history_nothing_to_undo": "Niente da annullare nella cronologia",
-    "history_nothing_to_redo": "Niente da ripetere nella cronologia"
+    "history_nothing_to_redo": "Niente da ripetere nella cronologia",
+    "history_undo_unknown": "Nessuna risposta in tempo. Facet non sa se la modifica è stata annullata.",
+    "history_redo_unknown": "Nessuna risposta in tempo. Facet non sa se la modifica è stata ripetuta.",
+    "history_more": "ancora {count}: premi di nuovo",
+    "history_show": "Mostra cronologia"
   },
   "cull": {
     "file_preview": {
@@ -4211,6 +4215,10 @@
     "restore_preview": "Riporta questa foto ai valori precedenti. Se è cambiata nel frattempo, non viene ripristinato nulla.",
     "logical_review": "Revisione della foto raggruppata",
     "superseded": "Sostituita da una modifica successiva",
+    "unavailable_photos": "Foto non più disponibili: {count}",
+    "stays_reviewed": "I gruppi di selezione restano segnati come esaminati",
+    "too_large": "Questa modifica è troppo grande per essere ripristinata. Nulla è stato ripristinato.",
+    "too_old": "L’ultima modifica risale a più di 12 ore fa o è stata fatta con una versione precedente di Facet. La tastiera non la tocca; puoi ripristinarla qui.",
     "restore_preview_plural": "Riporta queste {count} foto ai valori precedenti. Se una di esse è cambiata nel frattempo, non viene ripristinato nulla.",
     "photo_changes": "Modifiche per foto",
     "open_photo": "Apri {name} in una nuova scheda",

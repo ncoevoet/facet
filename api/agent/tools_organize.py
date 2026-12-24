@@ -71,13 +71,14 @@ def _album(album: dict) -> dict:
 def _history_row(entry: dict) -> dict:
     changes = entry["changes"]
     fields = HISTORY_FIELDS[entry["kind"]]
-    first = changes[0]
+    # No photo of the entry is left to show: they were all deleted or are hidden from the account.
+    first = changes[0] if changes else {"before": (), "after": ()}
     return {"entry_id": entry["id"], "kind": entry["kind"], "created_at": entry["created_at"],
-            "part": entry["part"], "parts": entry["parts"], "photos": entry["photos"],
+            "part": entry["part"], "parts": entry["parts"], "photos": entry["photos"], "unavailable": entry["unavailable"],
             "sample_paths": [change["path"] for change in changes],
             "before": dict(zip(fields, first["before"])), "after": dict(zip(fields, first["after"])),
             "reverted": entry["reverted"], "superseded": entry["superseded"],
-            "undoable": not (entry["reverted"] or entry["superseded"])}
+            "undoable": entry["restorable"], "stays_reviewed": entry["stays_reviewed"]}
 
 
 # A shifted photo can enter the next part's dates; that part would then move it again.
@@ -240,7 +241,11 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
         async def handler(grant, resolved, settings):
             undone = await client.call(grant, "undo_change", path_args={"entry_id": entry_id},
                                        timeout=settings["call_timeout_s"])
-            return ok({"affected": (undone["data"] or {}).get("changed", 0)}) if undone["ok"] else undone
+            if not undone["ok"]:
+                return undone
+            data = undone["data"] or {}
+            return ok({"affected": data.get("changed", 0), "unavailable": data.get("unavailable", 0),
+                       "stays_reviewed": data.get("stays_reviewed", False)})
         return await run_tool(ctx, "undo_change", handler, write=True)
 
     scope = (f" Target <={BATCH_CAP} photos, EITHER by `paths` OR by `filters` (+ required `expected_count`); `exclude` "
@@ -274,9 +279,12 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
                    "(`date`), ratings and flags (`review`, `logical_review`) and photo stacks (`stack`), made by the "
                    f"user in Facet or by an assistant. Facet keeps {MAX_ENTRIES}. `before` and `after` are the first "
                    f"photo's values. A change of more than {MAX_PHOTOS} photos has several `parts`, one row each. "
-                   "`undoable` is false once undone or while a later change to the same photos still stands.", read_only=True)
+                   "`unavailable` counts its photos since deleted or hidden from the account. `undoable` is false once "
+                   "undone, when none of its photos is left, or while a later change to the same photos still stands. "
+                   "`stays_reviewed`: a culling decision whose undo restores the flags, while the group stays marked "
+                   "as reviewed and does not come back to the culling page.", read_only=True)
     add_write_tool(server, undo_change, "undo_change",
                    "Undo one entry of list_changes, or the `undo.entry_id` a stack tool returned. It may be the "
-                   "user's own change: name its kind and photo count and ask first. Every photo goes back or none: "
-                   "`conflict` when one changed since. Undo each of the `parts` of a large change. The undo is a new "
+                   "user's own change: name its kind and photo count and ask first. Every photo still available goes back "
+                   "or none: `conflict` when one changed since. `unavailable` counts the photos left out. Undo each of the `parts` of a large change. The undo is a new "
                    "entry, so it can be undone too. People, albums, tags and captions have no history.")

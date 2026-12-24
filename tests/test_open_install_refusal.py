@@ -94,6 +94,8 @@ EXPECTED_EDITION_ROUTES = frozenset({
     ('POST', '/api/stacks/suggestions/dismissals'),
     ('DELETE', '/api/stacks/suggestions/dismissals/{key}'),
     ('GET', '/api/organization_history'),
+    ('POST', '/api/organization_history/undo'),
+    ('POST', '/api/organization_history/redo'),
     ('POST', '/api/organization_history/{entry_id}/revert'),
     ('DELETE', '/api/albums/{album_id}'),
     ('DELETE', '/api/albums/{album_id}/photos'),

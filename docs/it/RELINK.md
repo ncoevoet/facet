@@ -66,12 +66,12 @@ Queste voci mantengono la propria associazione con la foto:
 - override, appartenenze fisse agli album, copertine e scelte dei clienti
 - snapshot di estrazione ed embedding vettoriali
 - valori dei gruppi di raffiche, duplicati e sequenze
+- cronologia di annullamento
 
 Le statistiche derivate vengono invalidate; lo stato di addestramento resta.
 
 Ciò che non cambia:
 
-- La **cronologia di annullamento** conserva i vecchi percorsi. Una voce per il vecchio percorso potrebbe non comparire più o non essere più ripristinabile dopo il ricollegamento.
 - I **rettangoli manuali dei volti** vengono conservati ma contrassegnati `relink_unverified`. Aprite l'editor e salvate ogni rettangolo rispetto al nuovo fotogramma prima che possa essere esportato o sopprimere rilevamenti.
 - Lo stato di invio e di attesa di **Immich** resta invariato; nessuna valutazione, album o UUID remoto viene ricollegato. Controllate personalmente la mappatura remota prima di sincronizzare.
 - La **cronologia dei fallimenti di scansione, i filtri degli album intelligenti e le chiavi dei gruppi di sequenze** non vengono riscritti.

@@ -1,7 +1,7 @@
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { MatDialogRef } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { provideRouter } from '@angular/router';
 import { Subject } from 'rxjs';
 import type { components } from '../../core/api/schema';
@@ -20,6 +20,7 @@ const messages = {
   success: 'Photos restored: {count}', error: 'Could not load or restore history.',
   conflict: 'Photos changed since this action. Nothing was restored.',
   unavailable: 'This entry is no longer available. Nothing was restored.',
+  too_large: 'This change is too large to restore.', too_old: 'The keyboard leaves this change alone.', unavailable_photos: 'Photos no longer available: {count}', stays_reviewed: 'Culling groups stay marked as reviewed',
   photo_count: 'Photos: {count}', part: 'Part {part} of {parts}: {count} photos.',
   manual_gps: 'Manual location', capture_date: 'Capture date',
   manual_date: 'Manual date', stars: 'Stars', favorite: 'Favorite', rejected: 'Rejected', kept: 'Kept',
@@ -29,7 +30,8 @@ const messages = {
 const translations = { organization_history: messages, capture_date: { before: 'Before', after: 'After' },
   dialog: { close: 'Close' }, ui: { labels: { loading: 'Loading...' }, buttons: { cancel: 'Cancel' } }, culling: { lightbox: { undecided: 'Undecided' } } };
 const entry = (overrides: Partial<Entry> = {}): Entry => ({
-  id: 901, kind: 'gps', created_at: '2026-10-24T10:11:00', part: 1, parts: 1, reverted: false, superseded: false, origin: 'action', photos: 1,
+  id: 901, kind: 'gps', created_at: '2026-10-24T10:11:00', part: 1, parts: 1, reverted: false, superseded: false, origin: 'action', photos: 1, unavailable: 0, stays_reviewed: false,
+  restorable: !overrides.reverted && !overrides.superseded,
   changes: [{ path: '/history/a.jpg', before: [null, 2, 0], after: [3, 4, 1], revision: 5 }], ...overrides,
 });
 
@@ -41,7 +43,7 @@ describe('Organization history rendered controls and HTTP', () => {
   let store: { refreshPaths: ReturnType<typeof vi.fn> };
 
   async function settle() { fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges(); }
-  async function create(entries: Entry[] = [entry()], loadError = false) {
+  async function create(entries: Entry[] = [entry()], loadError = false, data: { tooOld: boolean } | null = null) {
     http?.verify();
     TestBed.resetTestingModule();
     const closed = new Subject<void>();
@@ -49,7 +51,7 @@ describe('Organization history rendered controls and HTTP', () => {
     store = { refreshPaths: vi.fn() };
     TestBed.configureTestingModule({ imports: [OrganizationHistoryDialogComponent], providers: [
       provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([]),
-      { provide: MatDialogRef, useValue: dialog }, { provide: GalleryStore, useValue: store },
+      { provide: MatDialogRef, useValue: dialog }, { provide: GalleryStore, useValue: store }, { provide: MAT_DIALOG_DATA, useValue: data },
     ] });
     http = TestBed.inject(HttpTestingController);
     const status: AuthStatus = { authenticated: true, multi_user: true, edition_enabled: true,
@@ -64,7 +66,7 @@ describe('Organization history rendered controls and HTTP', () => {
     fixture = TestBed.createComponent(OrganizationHistoryDialogComponent);
     root = fixture.nativeElement;
     fixture.detectChanges();
-    expect(root.querySelector('[role="status"]')?.textContent).toContain('Loading...');
+    expect([...root.querySelectorAll('[role="status"]')].at(-1)?.textContent).toContain('Loading...');
     const request = http.expectOne('/api/organization_history');
     expect(request.request.method).toBe('GET');
     if (loadError) request.flush({}, { status: 503, statusText: 'Unavailable' });
@@ -84,7 +86,7 @@ describe('Organization history rendered controls and HTTP', () => {
   function assertNoRestore() {
     expect(store.refreshPaths).not.toHaveBeenCalled();
     expect(fixture.componentInstance.wasRestored()).toBe(false);
-    expect(fixture.componentInstance.changed()).toBeNull();
+    expect(fixture.componentInstance.restored()).toBeNull();
   }
   afterEach(() => { try { http?.verify(); } finally { TestBed.resetTestingModule(); } });
 
@@ -226,12 +228,62 @@ describe('Organization history rendered controls and HTTP', () => {
 
   it('links the superseded note to the disabled Restore button, with a unique id per entry', async () => {
     await create([entry({ superseded: true }), entry({ id: 902, superseded: true }), entry({ id: 903 })]);
-    const notes = [...root.querySelectorAll<HTMLElement>('[data-history-superseded]')];
+    const notes = [...root.querySelectorAll<HTMLElement>('[data-history-superseded]')].map(note => note.parentElement!);
     expect(notes).toHaveLength(2);
     expect(new Set(notes.map(note => note.id)).size).toBe(2);
     expect(revert(0).getAttribute('aria-describedby')).toBe(notes[0].id);
     expect(revert(1).getAttribute('aria-describedby')).toBe(notes[1].id);
     expect(revert(2).hasAttribute('aria-describedby')).toBe(false);
+  });
+
+  it('counts the photos that are gone, and restores the entry while one is left', async () => {
+    await create([entry({ photos: 3, unavailable: 2 }), entry({ id: 902, photos: 2, unavailable: 2, changes: [], restorable: false })]);
+    const gone = sections().map(section => section.querySelector('[data-history-unavailable]')!);
+    expect(gone.map(note => note.textContent)).toEqual(['Photos no longer available: 2', 'Photos no longer available: 2']);
+    expect(root.querySelector('[data-history-superseded]')).toBeNull();
+    expect(revert(0).disabled).toBe(false);
+    // Nothing is left to show or to restore, and the disabled button says why.
+    expect(revert(1).disabled).toBe(true);
+    expect(revert(1).getAttribute('aria-describedby')).toBe(gone[1].parentElement!.id);
+    expect(sections()[1].querySelector('[data-history-photos], details')).toBeNull();
+  });
+
+  it('says before a restore that a culling group stays reviewed, and which note belongs to which button', async () => {
+    await create([
+      entry({ kind: 'review', stays_reviewed: true }), entry({ id: 902 }), entry({ id: 903, unavailable: 1 }),
+      entry({ id: 904, stays_reviewed: true, superseded: true }), entry({ id: 905, stays_reviewed: true, reverted: true }),
+    ]);
+    const notes = sections().map(section => section.querySelector('[data-history-stays-reviewed]')?.textContent);
+    expect(notes).toEqual([messages.stays_reviewed, undefined, undefined, undefined, undefined]);
+    const described = [0, 1, 2, 3, 4].map(index => root.querySelector(`[id="${revert(index).getAttribute('aria-describedby')}"]`)?.textContent?.trim());
+    expect(described).toEqual([messages.stays_reviewed, undefined, 'Photos no longer available: 1', messages.superseded, undefined]);
+  });
+
+  it.each([
+    [{ unavailable: 0, stays_reviewed: false }, 'Photos restored: 2'],
+    [{ unavailable: 1, stays_reviewed: false }, 'Photos restored: 2 · Photos no longer available: 1'],
+    [{ unavailable: 1, stays_reviewed: true }, 'Photos restored: 2 · Photos no longer available: 1 · Culling groups stay marked as reviewed'],
+  ])('says after a restore what it left as it was: %o', async (left, message) => {
+    await create();
+    await applyRestore();
+    http.expectOne('/api/organization_history/901/revert').flush({ changed: 2, paths: ['/a.jpg', '/b.jpg'], ...left });
+    await settle();
+    http.expectOne('/api/organization_history').flush({ entries: [] });
+    await settle();
+    expect(root.querySelector('[data-history-restored]')?.textContent?.trim()).toBe(message);
+  });
+
+  it.each([[{ tooOld: true }, true], [{ tooOld: false }, false], [null, false]])('says why the keyboard opened it with %o', async (data, says) => {
+    await create([entry()], false, data);
+    expect(root.querySelector('[data-history-too-old]')?.textContent?.trim()).toBe(says ? messages.too_old : undefined);
+  });
+
+  it('tells a change too large to restore from a conflict', async () => {
+    await create();
+    await applyRestore();
+    http.expectOne('/api/organization_history/901/revert').flush({ detail: 'too_large' }, { status: 409, statusText: 'Conflict' });
+    await settle();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain(messages.too_large);
   });
 
   it('picks the singular or plural restore preview by the number of photos', async () => {
@@ -278,7 +330,7 @@ describe('Organization history rendered controls and HTTP', () => {
     await settle();
     assertNoRestore();
     await applyRestore();
-    http.expectOne('/api/organization_history/901/revert').flush({ changed: 1 });
+    http.expectOne('/api/organization_history/901/revert').flush({ changed: 1, unavailable: 0, stays_reviewed: false, paths: ['/history/a.jpg'] });
     await settle();
     expect(store.refreshPaths.mock.calls).toEqual([[null]]);
     expect(sections()).toHaveLength(0);

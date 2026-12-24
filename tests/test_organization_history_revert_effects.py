@@ -51,7 +51,8 @@ def test_revert_records_an_exact_inverse_and_invalidates_cached_statistics(editi
         owner, scope = conn.execute('SELECT owner,scope FROM organization_history WHERE id=?', (original['id'],)).fetchone()
     response = edition_client.post(f"/api/organization_history/{original['id']}/revert")
     assert response.status_code == 200, response.text
-    assert response.json() == {'changed': 1, 'paths': [path]}
+    assert response.json() == {
+        'changed': 1, 'paths': [path], 'unavailable': 0, 'stays_reviewed': False}
     assert response.headers['cache-control'] == 'no-store'
     with get_db() as conn:
         assert conn.execute("SELECT value FROM stats_cache WHERE key='history_effects_probe'").fetchone() is None
@@ -99,7 +100,8 @@ def test_review_revert_records_the_actual_writer_without_touching_other_accounts
     # Exercise the production route function with an explicit injected writer.
     # The edition_client above covers HTTP; this branch pins human/agent origin semantics.
     response = Response()
-    assert revert_history(original['id'], response, CurrentUser(user_id='test', role='admin', edition_authenticated=True, agent=agent)) == {'changed': 1, 'paths': [path]}
+    assert revert_history(original['id'], response, CurrentUser(user_id='test', role='admin', edition_authenticated=True, agent=agent)) == {
+        'changed': 1, 'paths': [path], 'unavailable': 0, 'stays_reviewed': False}
     assert response.headers['cache-control'] == 'no-store'
     with get_db() as conn:
         origin = conn.execute('SELECT star_rating,is_favorite,is_rejected FROM rating_provenance WHERE user_id=? AND photo_path=?', (scope, path)).fetchone()

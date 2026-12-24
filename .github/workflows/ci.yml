@@ -645,3 +645,14 @@ jobs:
         run: |
           npx tsc --noEmit -p tsconfig.app.json
           npx tsc --noEmit -p tsconfig.spec.json
+      - name: The app compiles from client/ alone
+        # The Docker image builds the client from a copy of client/ only, and no job
+        # on master builds that image: one import from outside breaks the release.
+        working-directory: client
+        run: |
+          npx tsc --noEmit --listFiles -p tsconfig.app.json > /tmp/app-files.txt
+          grep -q "^$PWD/src/main.ts$" /tmp/app-files.txt
+          if grep -v "^$PWD/" /tmp/app-files.txt; then
+            echo "::error::The app build reads the files above, outside client/. Leave them out in tsconfig.app.json."
+            exit 1
+          fi

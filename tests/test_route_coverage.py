@@ -158,6 +158,8 @@ POST_ROUTES = [
     ('/api/export/sidecar_jobs/not-a-job/cancel', {}),
     ('/api/export/sidecar_jobs/not-a-job/retry', {}),
     ('/api/organization_history/1/revert', {}),
+    ('/api/organization_history/undo', {}),
+    ('/api/organization_history/redo', {}),
     ('/api/photos/capture_date/preview', {'photo_paths': [], 'offset_seconds': 1}),
     ('/api/photos/capture_date/apply', {'photo_paths': [], 'offset_seconds': 1, 'preview_token': 'stale'}),
     ('/api/photos/batch_gps', {'photo_paths': ['/nonexistent.jpg'], 'gps_latitude': 1, 'gps_longitude': 2, 'preview': True}),

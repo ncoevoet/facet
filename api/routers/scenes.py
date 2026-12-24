@@ -16,11 +16,12 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
+from api import organization_capture
 from api.auth import CurrentUser, get_optional_user, require_edition
 from api.config import _FULL_CONFIG, config_number
 from api.database import get_db
 from api.db_helpers import (
-    get_visibility_clause, record_culling_decision, set_photos_rejected,
+    commit_culling_decision, get_visibility_clause, record_culling_decision, set_photos_rejected,
     album_filter_clause, time_window_clauses, scope_cache_key, paginate,
     HIDE_BURSTS_SQL, path_on_disk_clause, scope_sql,
 )
@@ -399,13 +400,14 @@ def apply_scene_cull(
                 keep_set -= sequence_members
 
             reject_paths = list(group_paths - keep_set)
-            set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
-
+            with organization_capture.action(conn, user_id):
+                set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
+                added = record_culling_decision(
+                    conn, keep_set, reject_paths, sequence_members,
+                    user_id=user_id, group_type='scene', record=not user.is_agent_request,
+                )
             conn.execute("DELETE FROM stats_cache WHERE key LIKE 'scenes_%'")
-            record_culling_decision(
-                conn, keep_set, reject_paths, sequence_members,
-                user_id=user_id, group_type='scene', record=not user.is_agent_request,
-            )
+            commit_culling_decision(conn, user_id, added)
 
             # The unified culling feed stores its burst/similar groups; a scene cull
             # rejects photos those groups may include, so no stored feed is fresh any
