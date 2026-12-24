@@ -208,7 +208,7 @@ Las exportaciones son incrementales: solo se sincronizan las fotos nuevas y modi
 python database.py --export-viewer-db --force-export
 ```
 
-> **Advertencia:** `--force-export` descarta las valoraciones, ubicaciones, tags manuales, marcas de papelera y de traslado y lugares privados guardados o recientes establecidos en el
+> **Advertencia:** `--force-export` descarta las valoraciones, ubicaciones, tags manuales, superposiciones de plugins, marcas de papelera y de traslado y lugares privados guardados o recientes establecidos en el
 > visor del NAS. Solo una exportación incremental los conserva.
 
 **Finalización y reintento.** Una exportación completa se prepara en un directorio temporal accesible solo al propietario junto al destino, se despoja del estado privado del origen, se compacta y se comprueba su coherencia en SQLite y en claves foráneas antes de publicarse. Una salida nueva solo aparece cuando está lista. Reemplazar una salida existente usa la transacción de copia de SQLite, que conserva su inodo para los lectores abiertos y las conexiones WAL; si falla, se mantiene la base anterior. Una salida existente que SQLite no puede abrir, porque no es una base de datos o está dañada, se reemplaza como archivo. Las salidas nuevas y las instantáneas de copia requieren un sistema de archivos que admita enlaces duros. Si no, el comando falla sin publicar un archivo parcial; elige un directorio de salida compatible.
@@ -231,6 +231,14 @@ de puntuación para ello.
 - Un tag añadido en el NAS nunca se copia de vuelta; añádelo también en la máquina de puntuación.
 - Un tag quitado en la máquina de puntuación permanece en el NAS hasta `--force-export`.
 - El límite de 50 tags por foto no se aplica en la fusión, así que una foto puede superarlo.
+
+**Superposiciones de plugins.** La exportación incluye las [superposiciones](../../plugins/examples/README.md#photo-annotations) que los plugins guardan para las fotos
+(`photo_annotations`). Una exportación incremental las fusiona:
+
+- Si ambos lados tienen una superposición del mismo plugin para una foto, se queda la más reciente.
+- Una superposición guardada solo en el NAS se queda allí. Nunca se copia de vuelta.
+- Una superposición quitada en el NAS vuelve si la base de datos de puntuación todavía la tiene.
+- Una superposición quitada en la máquina de puntuación permanece en el NAS hasta `--force-export`.
 
 ### Sincronizar archivos
 

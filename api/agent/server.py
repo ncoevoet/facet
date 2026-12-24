@@ -38,6 +38,7 @@ from api.agent.bridge import TabRegistry, same_origin
 from api.agent.runtime import SETTINGS_SCOPE_KEY, bearer_token, level_refusal, resolve_context, to_result
 from api.agent.tools_common import MCP_FILTER_KEYS, TOOL_LEVELS, slim_schema, tool_visible
 from api.agent.tools_corrections import register_correction_tools
+from api.agent.tools_annotations import register_annotation_tools
 from api.agent.tools_culling import register_culling_tools
 from api.agent.tools_report import register_report_tools
 from api.agent.tools_organize import register_organize_tools
@@ -83,7 +84,7 @@ INSTRUCTIONS = (
     "`fields` instead of calling get_photo. library_stats(kind=...) reads the Stats page data. Reference lists "
     "(categories, tags, people, filters, scoring contexts) are MCP resources under facet://, cheaper than a tool call. "
     "get_thumbnail and contact_sheet return images: use them only if you can see images. "
-    "Write tools that take photos, and get_photo, get_thumbnail and contact_sheet, also accept target=\"selection\" "
+    "Write tools with a `target` argument, and get_photo, get_thumbnail and contact_sheet, also accept target=\"selection\" "
     "for the photos the user selected in the tab, instead of paths (junk_reject only while the tab is on the "
     "gallery). create_album also takes target=\"view\" (the tab's open gallery view) or `filters`, to save a smart "
     "album that follows those filters; list_albums reports its photo count as null. "
@@ -301,6 +302,7 @@ def register_all_tools(server: MCPServer, app: Any, client: InternalClient, stat
     register_ui_tools(server, registry)
     register_culling_tools(server, app, registry, on_write)
     register_correction_tools(server, client)
+    register_annotation_tools(server, client)
     register_report_tools(server, app, client, on_write)
     register_scoring_tools(server, client, registry)
     prompts.register_prompts(server)

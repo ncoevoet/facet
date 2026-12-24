@@ -4050,6 +4050,8 @@
       "remove_tags": "Tags retirés",
       "restore_weight_snapshot": "Pondérations restaurées",
       "set_caption": "Légende définie",
+      "set_annotations": "Surcouche enregistrée",
+      "clear_annotations": "Surcouche retirée",
       "set_favorite": "Favoris modifiés",
       "set_rating": "Notation",
       "set_rejected": "Rejet",

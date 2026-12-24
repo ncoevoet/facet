@@ -60,6 +60,7 @@ WRITE_TOOL_LEVELS: dict[str, str] = {
     "junk_list": "readonly", "junk_reject": "edition", "junk_clear": "edition",
     "cull_apply": "edition", "delete_photos": "edition",
     "assign_faces": "edition", "set_caption": "edition", "export_metadata": "edition",
+    "get_annotations": "readonly", "set_annotations": "edition", "clear_annotations": "edition",
     "start_scan": "edition", "scan_status": "edition", "comparison_status": "edition",
     # Registered by tools_people and tools_organize.
     "list_faces": "readonly", "update_person": "edition", "create_person": "edition", "unassign_faces": "edition",
