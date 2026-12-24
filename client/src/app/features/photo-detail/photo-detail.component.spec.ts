@@ -1593,6 +1593,81 @@ describe('PhotoDetailComponent', () => {
       expect(page.requested()).toEqual([preview('/a.jpg'), original('/a.jpg')]);
     });
 
+    it('goes to actual pixels from the 1:1 button and Z, asking for the original, and Z fits the photo again', () => {
+      const page = open();
+      const button = (page.fixture.nativeElement as HTMLElement).querySelector('[data-rendition-actual]')!;
+      expect(button.getAttribute('aria-current')).toBeNull();
+      const scale = () => page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective).scale();
+      const pressZ = () => {
+        const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true });
+        document.dispatchEvent(event); page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+        return event;
+      };
+      (page.fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-rendition-actual]')!.click();
+      page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+      expect(scale()).toBeGreaterThan(1);
+      expect(page.requested()[1]).toBe(original('/a.jpg'));
+      expect(button.getAttribute('aria-current')).toBe('true');
+      expect(pressZ().defaultPrevented).toBe(true);
+      expect(scale()).toBe(1);
+      expect(button.getAttribute('aria-current')).toBeNull();
+      pressZ();
+      expect(scale()).toBeGreaterThan(1);
+      const keymap = TestBed.inject(KeyboardMappingService);
+      keymap.setKey('favourite', 'z');
+      try {
+        const zoomed = scale();
+        pressZ();
+        expect(scale()).toBe(zoomed);
+      } finally { keymap.resetAll(); }
+    });
+
+    function atOneToOne() {
+      const page = open();
+      const button = (page.fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-rendition-actual]')!;
+      const zoom = page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective);
+      const update = () => { page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges(); };
+      button.click(); update();
+      expect(zoom.scale()).toBeCloseTo(6000 / 900, 9);
+      return { ...page, button, zoom, update };
+    }
+
+    it('takes actual pixels from the decoded original once it is there', () => {
+      const page = atOneToOne();
+      page.settle(3, 'load', 3000, 2000);
+      page.update();
+      expect(page.zoom.scale()).toBeCloseTo(3000 / 900, 9);
+      expect(page.button.getAttribute('aria-current')).toBe('true');
+    });
+
+    it('stays at actual pixels when the picture area changes size', () => {
+      const page = atOneToOne();
+      box = { width: 1200, height: 800 };
+      window.dispatchEvent(new Event('resize'));
+      page.update();
+      expect(page.zoom.scale()).toBeCloseTo(6000 / 1200, 9);
+      expect(page.button.getAttribute('aria-current')).toBe('true');
+    });
+
+    it('leaves Z alone in a text field, with a modifier, on key repeat and under a dialog', () => {
+      const page = atOneToOne();
+      const zoomed = page.zoom.scale();
+      const field = document.body.appendChild(document.createElement('input'));
+      const press = (init: KeyboardEventInit = {}, target: EventTarget = document) => {
+        const event = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true, ...init });
+        target.dispatchEvent(event); page.update();
+        expect(event.defaultPrevented).toBe(false);
+        expect(page.zoom.scale()).toBe(zoomed);
+      };
+      try {
+        press({}, field);
+        for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) press(modifiers);
+        press({ repeat: true });
+        mockDialog.openDialogs.push({});
+        press();
+      } finally { field.remove(); }
+    });
+
     describe('with a RAW beside the photo', () => {
       const raw = (path: string) => `${original(path)}&variant=raw`;
       const switchTo = (page: ReturnType<typeof open>, label: string) => {
@@ -1604,8 +1679,8 @@ describe('PhotoDetailComponent', () => {
         url === '/download/options'
           ? of({ options: [{ type: 'original', label: 'original' }, ...(params?.path === '/a.jpg' ? [{ type: 'raw', label: 'raw', extension }] : [])] })
           : of({}));
-      const openSettled = async () => {
-        const page = open();
+      const openSettled = async (photo = wide) => {
+        const page = open(photo);
         await Promise.resolve(); await Promise.resolve();
         page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
         return page;
@@ -1655,7 +1730,7 @@ describe('PhotoDetailComponent', () => {
         expect(zoom.imageSize()).toEqual({ width: 6000, height: 6000 });
         switchTo(page, 'JPG');
         expect(thumbnail.classList).not.toContain('opacity-0');
-        expect(zoom.imageSize()).toBeNull();
+        expect(zoom.imageSize()).toEqual({ width: 6000, height: 4000 });
       });
 
       const hiddenLayers = (page: ReturnType<typeof open>) => ['app-photo-face-layer', 'app-photo-object-layer']
@@ -1678,6 +1753,115 @@ describe('PhotoDetailComponent', () => {
         switchTo(page, 'RAW');
         page.settle(3, 'load', 6000, 4000);
         expect(hiddenLayers(page)).toEqual([false, false]);
+      });
+
+      const zoomOf = (page: ReturnType<typeof open>) =>
+        page.fixture.debugElement.query(By.directive(ZoomPanDirective)).injector.get(ZoomPanDirective);
+      const oneToOne = (page: ReturnType<typeof open>) =>
+        page.fixture.nativeElement.querySelector('[data-rendition-actual]') as HTMLButtonElement;
+      const openAtOneToOne = async (photo = wide) => {
+        offerRaw();
+        const page = await openSettled(photo);
+        page.settle(2, 'load');
+        oneToOne(page).click();
+        page.fixture.detectChanges(); TestBed.tick(); page.fixture.detectChanges();
+        return { ...page, zoom: zoomOf(page), lit: () => oneToOne(page).getAttribute('aria-current') };
+      };
+
+      it('takes actual pixels, the zoom limit and the readout from the file on screen', async () => {
+        const page = await openAtOneToOne();
+        const { zoom } = page;
+        const expectPixels = (width: number) => {
+          expect(zoom.scale()).toBeCloseTo(width / 900, 9);
+          expect(zoom.maximumScale()).toBeCloseTo(4 * width / 900, 9);
+          expect(page.lit()).toBe('true');
+        };
+        page.settle(3, 'load', 6000, 4000);
+        expectPixels(6000);
+        expect(page.readout()).toContain('6000 × 4000');
+        switchTo(page, 'RAW');
+        // Until the RAW is there, the photo's preview is on screen.
+        expectPixels(6000);
+        expect(page.readout()).toContain('1920 × 1280');
+        page.settle(3, 'load', 3000, 2000);
+        expectPixels(3000);
+        expect(page.readout()).toContain('3000 × 2000');
+        switchTo(page, 'JPG');
+        expectPixels(6000);
+        expect(page.readout()).not.toContain('3000 × 2000');
+        page.settle(3, 'load', 6000, 4000);
+        expectPixels(6000);
+        expect(page.readout()).toContain('6000 × 4000');
+      });
+
+      it('keeps the pixels of the photo when the RAW does not load', async () => {
+        const page = await openAtOneToOne();
+        switchTo(page, 'RAW');
+        page.settle(3, 'error', 0, 0);
+        expect(page.zoom.imageSize()).toEqual({ width: 6000, height: 4000 });
+        expect(page.zoom.scale()).toBeCloseTo(6000 / 900, 9);
+        expect(page.lit()).toBe('true');
+      });
+
+      it('keeps the same part of the picture in view from the photo to its RAW and back, cropped or not', async () => {
+        // Wider than both files, so Fit draws the 16:9 photo larger than its 3:2 RAW.
+        box = { width: 1400, height: 700 };
+        const page = await openAtOneToOne({ ...wide, image_height: 3375 });
+        const { zoom } = page;
+        const canvas = page.fixture.nativeElement.querySelector('[data-photo-canvas]') as HTMLElement;
+        for (const key of [...Array(20).fill('ArrowRight'), ...Array(5).fill('ArrowDown')]) {
+          canvas.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        }
+        /** Image pixels from the middle of the picture to the middle of the panel. */
+        const middle = () => {
+          const { width, height } = zoom.imageSize()!;
+          const fit = Math.min(box.width / width, box.height / height);
+          return [-zoom.panX() / fit, -zoom.panY() / fit];
+        };
+        const expectView = (scale: number) => {
+          expect(zoom.scale()).toBeCloseTo(scale, 9);
+          expect(middle()[0]).toBeCloseTo(800, 6);
+          expect(middle()[1]).toBeCloseTo(200, 6);
+        };
+        expectView(3375 / 700);
+        switchTo(page, 'RAW');
+        expectView(3375 / 700);
+        page.settle(3, 'load', 6000, 4000);
+        expectView(4000 / 700);
+        switchTo(page, 'JPG');
+        expectView(3375 / 700);
+      });
+
+      it('zooms the face and object boxes with a RAW framed like the photo, and brings them back zoomed after another', async () => {
+        const page = await openAtOneToOne();
+        const boxTransforms = () => ['app-photo-face-layer', 'app-photo-object-layer']
+          .map(layer => page.fixture.debugElement.query(By.css(layer)).componentInstance.transform());
+        const expectBoxes = (hidden: boolean, scale: number) => {
+          expect(hiddenLayers(page)).toEqual([hidden, hidden]);
+          expect(boxTransforms()).toEqual([page.zoom.transform(), page.zoom.transform()]);
+          expect(page.zoom.scale()).toBeCloseTo(scale, 9);
+        };
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 3000, 2000);
+        expectBoxes(false, 3000 / 900);
+        switchTo(page, 'JPG');
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 6000, 6000);
+        expectBoxes(true, 6000 / 600);
+        switchTo(page, 'JPG');
+        expectBoxes(false, 6000 / 900);
+      });
+
+      it('fits the next photo, and measures it by its own pixels, after a zoom into the RAW', async () => {
+        const page = await openAtOneToOne();
+        switchTo(page, 'RAW');
+        page.settle(3, 'load', 3000, 2000);
+        page.show({ ...wide, path: '/b.jpg', image_width: 4500, image_height: 3000 });
+        expect(page.zoom.transform()).toBe('');
+        expect(page.lit()).toBeNull();
+        expect(page.zoom.maximumScale()).toBeCloseTo(4 * 4500 / 900, 9);
+        oneToOne(page).click(); page.fixture.detectChanges();
+        expect(page.zoom.scale()).toBeCloseTo(4500 / 900, 9);
       });
 
       it('hides a plugin overlay over a RAW framed differently from the photo, and only there', async () => {

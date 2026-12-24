@@ -1,6 +1,6 @@
 import { I18N } from '../../core/i18n/keys';
 import { KeymapConfig } from '../../core/services/keyboard-mapping.service';
-import { shortcutAction, ShortcutActionId, UNDO_SHORTCUT_ROW } from '../../core/services/shortcut-registry';
+import { photoZoomKeyFree, shortcutAction, ShortcutActionId, UNDO_SHORTCUT_ROW } from '../../core/services/shortcut-registry';
 
 /** The gallery's and photo page's keyboard references. One builder per page
  *  feeds the `?` shortcuts dialog and, for the gallery, the help dialog the
@@ -53,6 +53,8 @@ export function photoShortcutSection(map: KeymapConfig): ShortcutSection {
       { keys: ['1', '–', '5'], labelKey: I18N.shortcuts.rate },
       remappable(map, 'reject', ['0']),
       remappable(map, 'favourite'),
+      // Fixed, and given up when the user maps Z to one of the actions above.
+      ...(photoZoomKeyFree(map) ? [{ keys: ['Z'], labelKey: I18N.shortcuts.actual_pixels }] : []),
       UNDO_SHORTCUT_ROW,
       { keys: ['Esc'], labelKey: I18N.shortcuts.close },
     ],

@@ -3464,6 +3464,7 @@ export interface I18nKeys {
     readonly load_failed: "map.load_failed";
   };
   readonly photo_detail: {
+    readonly actual_pixels: "photo_detail.actual_pixels";
     readonly file_shown: "photo_detail.file_shown";
     readonly retry_face_boxes: "photo_detail.retry_face_boxes";
     readonly retry_object_boxes: "photo_detail.retry_object_boxes";
@@ -3906,6 +3907,7 @@ export interface I18nKeys {
     readonly key_reserved: "shortcuts.key_reserved";
     readonly stack: "shortcuts.stack";
     readonly quick_stack: "shortcuts.quick_stack";
+    readonly actual_pixels: "shortcuts.actual_pixels";
     readonly undo: "shortcuts.undo";
     readonly unassigned: "shortcuts.unassigned";
     readonly stack_hint: "shortcuts.stack_hint";
@@ -7642,7 +7644,8 @@ basemap
 basemap_osm
 basemap_custom
 load_failed}
-photo_detail{file_shown
+photo_detail{actual_pixels
+file_shown
 retry_face_boxes
 retry_object_boxes
 copy_image
@@ -8032,6 +8035,7 @@ key_in_use
 key_reserved
 stack
 quick_stack
+actual_pixels
 undo
 unassigned
 stack_hint
