@@ -66,7 +66,7 @@ These keep their association with the photo:
 - overrides, fixed album membership, covers and client picks
 - extraction snapshots and vector embeddings
 - burst, duplicate and sequence group values
-- the undo history
+- the undo history. An entry that longer paths would push over 1 MiB keeps the old paths, so it can no longer be undone for the moved photos
 
 Derived statistics are invalidated; training state stays.
 

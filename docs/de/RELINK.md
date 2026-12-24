@@ -66,7 +66,7 @@ Diese Daten behalten ihre Zuordnung zum Foto:
 - Überschreibungen, feste Albummitgliedschaften, Cover und Kundenauswahlen
 - Extraktions-Snapshots und Vektor-Embeddings
 - Gruppenwerte für Serienbilder, Duplikate und Sequenzen
-- den Rückgängig-Verlauf
+- den Rückgängig-Verlauf. Ein Eintrag, der durch längere Pfade größer als 1 MiB würde, behält die alten Pfade und lässt sich für die verschobenen Fotos nicht mehr rückgängig machen
 
 Abgeleitete Statistiken werden ungültig gemacht; der Trainingszustand bleibt erhalten.
 

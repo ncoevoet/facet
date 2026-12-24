@@ -66,7 +66,7 @@ python database.py --relink-photos --db library.db --config scoring_config.json 
 - 覆盖设置、固定的相册成员、封面和客户挑选
 - 提取快照和向量嵌入
 - 连拍、重复和序列组的值
-- 撤销历史
+- 撤销历史。如果更长的路径会使某条记录超过 1 MiB，该记录会保留旧路径，因此无法再为已移动的照片撤销
 
 派生统计会失效；训练状态则会保留。
 

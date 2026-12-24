@@ -11,13 +11,14 @@ import { I18nService } from '../../core/services/i18n.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18N } from '../../core/i18n/keys';
 import { GALLERY_REVISIT } from '../../core/gallery-reuse.strategy';
+import { GalleryVisitHistoryService } from './gallery-visit-history.service';
 import { KeywordHierarchyLabels } from './keyword-hierarchy-labels.service';
 function createCriteria(edition = false) {
  const navigation = new Subject<Event>();
  const filtersSignal=signal<GalleryFilters>({...DEFAULT_FILTERS});
  const personsSignal=signal<{id:number;name:string|null}[]>([]);
  const folderPersonsSignal=signal<{id:number;name:string|null}[]>([]);
- const mockStore={filters:filtersSignal, persons:personsSignal, selectedTagIsAlbumTag:signal(false), knownPersons:computed(()=>[...personsSignal(),...folderPersonsSignal()]), config:signal<any>(null), pinnedPaths:signal<string[]|null>(null), currentAlbum:signal(null), temporaryReviewQueue:signal(null), gpsLocationName:signal(''), updateFilter:vi.fn(),updateFilters:vi.fn(),resetFilters:vi.fn()};
+ const mockStore={filters:filtersSignal, persons:personsSignal, selectedTagIsAlbumTag:signal(false), knownPersons:computed(()=>[...personsSignal(),...folderPersonsSignal()]), config:signal<any>(null), pinnedPaths:signal<string[]|null>(null), filtersHeld:signal(false), currentAlbum:signal(null), temporaryReviewQueue:signal(null), gpsLocationName:signal(''), updateFilter:vi.fn(),updateFilters:vi.fn(),resetFilters:vi.fn()};
  const mockRouter={events:navigation,navigate:vi.fn(),navigateByUrl:vi.fn()};
  const authStatus=signal<object|null>(null);
  const api = { get: vi.fn(() => of([])), post: vi.fn(() => of({})) };
@@ -491,6 +492,23 @@ describe('collection criteria ownership and full disclosure', () => {
     navigation.next(new NavigationEnd(2,'/','/'));
     favorites.click();
     expect(mockStore.updateFilter).toHaveBeenCalledExactlyOnceWith('favorites_only',true);
+  });
+
+  it('refuses to change the filters of the previous view while the new visit reads its own, and still records the visit', () => {
+    const {fixture,filtersSignal,mockStore,navigation}=createCriteria();
+    const remember=vi.spyOn(TestBed.inject(GalleryVisitHistoryService),'remember');
+    filtersSignal.update(f=>({...f,path_prefix:'/photos/old'}));
+    mockStore.filtersHeld.set(true);
+    fixture.detectChanges();
+    const remove=Array.from((fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('[data-active-criteria] button')).find(b=>b.parentElement?.textContent?.includes('old'))!;
+    remove.click();
+    expect(mockStore.updateFilters).not.toHaveBeenCalled();
+    navigation.next(new NavigationStart(1,'/?tag=night'));
+    navigation.next(new NavigationEnd(1,'/?tag=night','/?tag=night'));
+    expect(remember).toHaveBeenCalledExactlyOnceWith('/?tag=night');
+    mockStore.filtersHeld.set(false);
+    remove.click();
+    expect(mockStore.updateFilters).toHaveBeenCalledExactlyOnceWith({path_prefix:''});
   });
 
   it('discloses a fixed list and refuses query changes from stale criteria callbacks', () => {
