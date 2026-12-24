@@ -571,6 +571,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
             </div>
           } @else {
             <div
+              data-photo-collection
               role="grid"
               tabindex="0"
               [attr.aria-label]="I18N.gallery.photo_grid | translate"
@@ -3239,7 +3240,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   };
 
   private cardAction(allowed: () => boolean, run: (index: number) => void): PageAction {
-    return { enabled: () => this.hasActivePhoto() && allowed(), run: () => run(this.activeIndex()) };
+    return { enabled: () => this.targetIndex() >= 0 && allowed(), run: () => run(this.targetIndex()) };
   }
 
   /** The gallery's part of the command palette. */
@@ -3252,13 +3253,22 @@ export class GalleryComponent implements OnInit, OnDestroy {
     })),
   ];
 
+  /** The photo the keys of the grid act on, wherever they are handled: the marked one, else the one whose card
+   *  has the focus (reached with Tab, it has no mark yet). -1 while the focus is outside the grid. */
+  private targetIndex(): number {
+    if (this.hasActivePhoto()) return this.activeIndex();
+    const focused = this.document.activeElement;
+    const index = this.photoGrid()?.contains(focused) ? this.indexOfCard(focused) : -1;
+    return this.store.photos()[index] ? index : -1;
+  }
+
   private canActOnTarget(): boolean {
-    return this.auth.isEdition() && (this.selectionCount() > 0 || this.hasActivePhoto());
+    return this.auth.isEdition() && (this.selectionCount() > 0 || this.targetIndex() >= 0);
   }
 
   /** The focused card for a command on the selection when nothing is selected; undefined for the selection itself. */
   private targetPaths(): string[] | undefined {
-    return this.selectionCount() ? undefined : [this.store.photos()[this.activeIndex()].path];
+    return this.selectionCount() ? undefined : [this.store.photos()[this.targetIndex()].path];
   }
 
   private toggleHiddenPhotos(): void {
@@ -3582,8 +3592,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private focusAfterRail(index: number): void {
     this.focusCard(index, false, false);
     if (document.activeElement?.closest('app-photo-card')) return;
-    (this.noticeHost()?.nativeElement.querySelector('[role="grid"], [data-photo-collection]') as HTMLElement | null)
-      ?.focus({ preventScroll: true });
+    this.photoGrid()?.focus({ preventScroll: true });
   }
 
   /** Escape: with the docked rail, first what Deselect does -- the held photo,
@@ -3671,6 +3680,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const run = photos.slice(Math.min(start, to), Math.max(start, to) + 1);
     this.store.restoreSelection([...range.base, ...run.map(photo => photo.path)]);
     return { ...range, selection: this.selectedPaths() };
+  }
+
+  /** Named by its attribute: the tag rules of the filter sidebar have the role of a grid too. */
+  private photoGrid(): HTMLElement | null {
+    return this.noticeHost()?.nativeElement.querySelector<HTMLElement>('[data-photo-collection]') ?? null;
   }
 
   /** The photo index of the card an event came from (`data-pidx`), 0 when it came from none. */

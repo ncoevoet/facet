@@ -16,7 +16,7 @@ import { CompareFiltersService } from './features/comparison/compare-filters.ser
 import { StatsFiltersService } from './features/stats/stats-filters.service';
 import { PersonsFiltersService } from './features/persons/persons-filters.service';
 import { AlbumsFiltersService } from './features/albums/albums-filters.service';
-import { MatDialog } from '@angular/material/dialog';
+import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { I18N } from './core/i18n/keys';
 import { ScanService } from './core/services/scan.service';
@@ -27,6 +27,7 @@ import { KeyboardMappingService, KEYMAP_STORAGE_KEY } from './core/services/keyb
 import { PHOTO_READOUT_KEY, PhotoReadoutPreferences } from './core/services/photo-readout-preferences.service';
 import { PageCommand, PageCommandsService } from './core/services/page-commands.service';
 import { FEATURE_MARK } from './shared/pipes/mark-tone.pipe';
+import { openHoldingKeys } from './shared/utils/held-keys';
 import { underDialog } from '../testing/layer.fixture';
 
 @Component({ selector: 'app-navigation-fixture-page', template: '' })
@@ -158,7 +159,7 @@ describe('App', () => {
     /** The shell with its document listener, as Angular binds it once rendered. */
     function shell(url = '/', features = { show_albums: true, show_map: false }) {
       edition = signal(true);
-      dialog = { open: vi.fn(() => ({ afterClosed: () => of(undefined) })), openDialogs: [] };
+      dialog = { open: vi.fn(() => ({ beforeClosed: () => of(undefined), afterClosed: () => of(undefined) })), openDialogs: [] };
       const created = createApp(url, [
         { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: () => true, isEdition: edition, isInstallAdmin: () => false, isMultiUser: () => false,
           hasFeature: () => false, editionPasswordRequired: () => true, status: signal(null), loadStatus: () => Promise.resolve() } },
@@ -317,10 +318,110 @@ describe('App', () => {
       await vi.waitFor(() => expect(dialog.open).toHaveBeenCalled());
     });
 
+    describe('Ctrl/Cmd+K while a text field has the focus', () => {
+      const inField = (modifier: KeyboardEventInit, parent: HTMLElement = document.body) => {
+        const field = parent.appendChild(document.createElement('input'));
+        const event = new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true, ...modifier });
+        field.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      const on = (userAgent: string) => vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(userAgent);
+      afterEach(() => vi.restoreAllMocks());
+
+      it.each([
+        ['Windows NT 10.0; Win64; x64', { ctrlKey: true }],
+        ['Macintosh; Intel Mac OS X 10_15_7', { metaKey: true }],
+      ])('opens the palette (%s, %o)', async (userAgent, modifier) => {
+        on(userAgent);
+        shell();
+        expect(inField(modifier)).toBe(true);
+        await vi.waitFor(() => expect(dialog.open).toHaveBeenCalledOnce());
+      });
+
+      it('leaves Ctrl+K to a field on a Mac, where it deletes to the end of the line', async () => {
+        on('Macintosh; Intel Mac OS X 10_15_7');
+        shell();
+        expect(inField({ ctrlKey: true })).toBe(false);
+        await new Promise(resolve => { setTimeout(resolve); });
+        expect(dialog.open).not.toHaveBeenCalled();
+        expect(press({ key: 'k', ctrlKey: true }).defaultPrevented).toBe(true);
+        await vi.waitFor(() => expect(dialog.open).toHaveBeenCalledOnce());
+      });
+
+      it('opens the palette over the suggestions of the field, not over another open list', async () => {
+        shell();
+        const overlays = document.body.appendChild(document.createElement('div'));
+        overlays.className = 'cdk-overlay-container';
+        const list = (id: string) => {
+          const listbox = overlays.appendChild(document.createElement('div'));
+          listbox.id = id;
+          listbox.setAttribute('role', 'listbox');
+          return listbox;
+        };
+        const field = document.body.appendChild(document.createElement('input'));
+        field.setAttribute('aria-controls', 'suggestions');
+        const chord = () => {
+          const event = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true });
+          field.dispatchEvent(event);
+          return event.defaultPrevented;
+        };
+        list('suggestions');
+        const other = list('other');
+        expect(chord()).toBe(false);
+        other.remove();
+        expect(chord()).toBe(true);
+        await vi.waitFor(() => expect(dialog.open).toHaveBeenCalledOnce());
+      });
+
+      it('does nothing in a field of an open dialog', () => {
+        shell();
+        expect(inField({ ctrlKey: true }, document.body.appendChild(document.createElement('mat-dialog-container')))).toBe(false);
+      });
+    });
+
+    describe('what is typed right after a line is chosen', () => {
+      /** Chooses a line that runs `run`, and types a letter while the palette closes. */
+      const choose = async (run: () => void) => {
+        shell();
+        TestBed.inject(PageCommandsService).provide(() => [{ labelKey: 'page.action', keys: [], run }]);
+        const closing = new Subject<PageCommand>(), closed = new Subject<PageCommand>();
+        dialog.open.mockReturnValue({ beforeClosed: () => closing, afterClosed: () => closed });
+        const [line] = await palette();
+        const container = document.body.appendChild(document.createElement('mat-dialog-container'));
+        container.appendChild(document.createElement('input')).focus();
+        page.mockClear();
+        closing.next(line);
+        container.remove();
+        press({ key: 'x' });
+        expect(page).not.toHaveBeenCalled();
+        closed.next(line);
+      };
+
+      it('is for the dialog that the line opens', async () => {
+        const next = { afterClosed: () => new Subject<void>(), getState: () => 0 } as unknown as MatDialogRef<unknown>;
+        await choose(() => void openHoldingKeys(() => () => next));
+        await new Promise(resolve => { setTimeout(resolve); });
+        const container = document.body.appendChild(document.createElement('mat-dialog-container'));
+        const field = container.appendChild(document.createElement('input'));
+        press({ key: 'y' });
+        field.focus();
+        expect(field.value).toBe('xy');
+      });
+
+      it('is dropped when it opens none', async () => {
+        const run = vi.fn();
+        await choose(run);
+        await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
+        await new Promise(resolve => { setTimeout(resolve); });
+        press({ key: 'y' });
+        expect(page.mock.calls.map(([event]) => event.key)).toEqual(['y']);
+      });
+    });
+
     it('runs the chosen line only once the dialog is closed', async () => {
       const { mockRouter } = shell();
       const closed = new Subject<PageCommand>();
-      dialog.open.mockReturnValue({ afterClosed: () => closed });
+      dialog.open.mockReturnValue({ beforeClosed: () => closed, afterClosed: () => closed });
       const listed = await palette();
       expect(mockRouter.navigateByUrl).not.toHaveBeenCalled();
       closed.next(listed.find(command => command.labelKey === I18N.nav.persons)!);

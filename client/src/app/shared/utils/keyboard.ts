@@ -11,6 +11,11 @@ export function isTypingContext(event: Event): boolean {
     || !!target.closest?.('[role="combobox"], [role="listbox"], [role="option"], [role="menu"], [role="menubar"], [role^="menuitem"]');
 }
 
+/** True for what text is typed into: it shows a caret, unlike the menus and lists of {@link isTypingContext}. */
+export function isTextField(target: EventTarget | null): target is HTMLElement {
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLElement && target.isContentEditable;
+}
+
 /**
  * True when Enter or Space would activate the focused control (a button, link or menu item):
  * a page-level shortcut on those keys must leave it to the control.
@@ -56,11 +61,11 @@ const LAYERS = 'mat-dialog-container, mat-bottom-sheet-container, '
 
 /**
  * True while a dialog, a bottom sheet, a menu, an open select or a modal workspace has the keys, wherever
- * the focus is: a dialog takes it only once it has faded in. A modal workspace that asks for its own keys
- * names itself in `own`, as a selector; what opens over it still counts.
+ * the focus is: a dialog takes it only once it has faded in. Who asks for its own keys (a modal workspace,
+ * a field with its suggestions) names its layer in `own`, as a selector; what else is open still counts.
  */
 export function isLayerOpen(own = ''): boolean {
-  return !!document.querySelector(`${LAYERS}, [role="dialog"][aria-modal="true"]${own && `:not(${own})`}`);
+  return !!document.querySelector(`:is(${LAYERS}, [role="dialog"][aria-modal="true"])${own && `:not(${own})`}`);
 }
 
 /** True when focus is in a typing context or something is open over the page, whatever modifiers are held. */
@@ -104,6 +109,16 @@ export function isPageShortcutBlocked(event: KeyboardEvent): boolean {
 /** True for the chord that opens the command palette: Ctrl+K or Cmd+K (one of the two, never both). */
 export function isPaletteChord(event: KeyboardEvent): boolean {
   return chordLetter(event) === 'k' && event.ctrlKey !== event.metaKey && !event.shiftKey && !event.altKey;
+}
+
+/**
+ * True when something is open over the page. A text field lets the chord through, since nothing is typed
+ * with it, except Ctrl+K on a Mac, which deletes to the end of the line there.
+ */
+export function isPaletteChordBlocked(event: KeyboardEvent): boolean {
+  if (!isTextField(event.target)) return isLayerOpen();
+  const suggestions = event.target.getAttribute('aria-controls');
+  return isLayerOpen(suggestions ? `[id="${suggestions}"]` : '') || event.ctrlKey && /Mac/.test(navigator.userAgent);
 }
 
 const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'];

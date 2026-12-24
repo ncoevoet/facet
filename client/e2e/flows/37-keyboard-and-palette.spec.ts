@@ -130,6 +130,51 @@ test('the command palette lists what can run now and gives focus back', async ({
   });
 });
 
+// Tab brings the focus to a card without a mark: A and L act on that photo, as F does.
+test('A and L act on the card reached with Tab', async ({ page }) => {
+  seedTool('reset', 'filter');
+  await unlockEdition(page);
+  const headers = { Authorization: `Bearer ${await editionToken(page)}` };
+  const album = await (await page.request.post('/api/albums', { headers, data: { name: 'E2E tab picks' } })).json();
+  try {
+    await page.goto(folderUrl('filter'));
+    await expect(page.getByRole('gridcell').first()).toBeVisible();
+    await page.getByRole('grid').focus();
+    await page.keyboard.press('Tab');
+    const [first] = await cardNames(page);
+    await expect(page.locator('[role="gridcell"] :focus')).toHaveAttribute('aria-label', first);
+    await page.keyboard.press('l');
+    await expect(page.getByRole('dialog', { name: 'Edit tags' })).toContainText('photos: 1');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await page.keyboard.press('a');
+    await page.keyboard.type('tab picks');
+    await expect(page.getByRole('option')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Photos added to album')).toBeVisible();
+    await page.goto(`/album/${album.id}`);
+    await expect(card(page, first)).toBeVisible();
+    await expect(page.getByRole('gridcell')).toHaveCount(1);
+  } finally {
+    await page.request.delete(`/api/albums/${album.id}`, { headers });
+  }
+});
+
+test('the palette opens from the search box and gives the focus back to it', async ({ page }) => {
+  await openOnCard(page, 'filter');
+  await page.keyboard.press('/');
+  await page.keyboard.type('hal');
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(palette(page)).toBeFocused();
+  await page.keyboard.type('zz');
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.keyboard.type('o');
+  await expect(page.locator('input:focus')).toHaveValue('halo');
+});
+
 // G and a letter change the page; any other letter ends the wait and does nothing.
 test('G and a letter go to a page of the menu', async ({ page }) => {
   await openOnCard(page, 'filter');
@@ -251,6 +296,28 @@ async function slow(page: Page, glob: string, ms: number): Promise<void> {
   });
 }
 
+/** Keeps every answer for `glob` until the returned function lets them go. */
+async function stall(page: Page, glob: string): Promise<() => Promise<void>> {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(glob, async (route) => {
+    await released;
+    await route.continue().catch(() => undefined);
+  });
+  return async () => {
+    release();
+    await page.waitForLoadState('networkidle');
+    await page.waitForTimeout(500);
+  };
+}
+
+/** The keys are the page's again: `/` and a word go to the search box. */
+async function typesInSearch(page: Page): Promise<void> {
+  await page.keyboard.press('/');
+  await page.keyboard.type('hal');
+  await expect(page.locator('input:focus')).toHaveValue('hal');
+}
+
 /** Leaves whatever dialog is open. */
 async function leaveDialog(page: Page): Promise<void> {
   await page.keyboard.press('Escape');
@@ -318,6 +385,122 @@ test.describe('typing ahead of a dialog', () => {
     await expect(page.getByRole('dialog')).toHaveCount(1);
     expect(writes).toEqual([]);
     await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+
+  test('an answer that never comes gives the keys back, and never holds up the mouse', async ({ page }) => {
+    await unlockEdition(page);
+    const dialogs = page.getByRole('dialog');
+    const all = page.getByRole('region', { name: /selected/ });
+    const waiting = async () => {
+      await openOnCard(page, 'filter');
+      await page.keyboard.press('ControlOrMeta+a');
+      await expect(all).toBeVisible();
+      const asked = page.waitForRequest('**/api/photos/paths**');
+      await page.keyboard.press('l');
+      await asked;
+      await page.keyboard.type('xa');
+    };
+    let release = await stall(page, '**/api/photos/paths**');
+    const writes = watchWrites(page);
+
+    await test.step('1. Escape gives it up, and the selection stays', async () => {
+      await waiting();
+      await page.keyboard.press('Escape');
+      await expect(all).toBeVisible();
+      await typesInSearch(page);
+    });
+
+    await test.step('2. Tab moves the focus', async () => {
+      await waiting();
+      const before = await page.locator(':focus').getAttribute('aria-label');
+      await page.keyboard.press('Tab');
+      await expect(page.locator(':focus')).not.toHaveAttribute('aria-label', before!);
+      await typesInSearch(page);
+    });
+
+    await test.step('3. So do a click in the search box and ten seconds', async () => {
+      await waiting();
+      await page.locator('[data-collection-header] input').first().click();
+      await page.keyboard.type('hal');
+      await expect(page.locator('input:focus')).toHaveValue('hal');
+      await waiting();
+      await page.waitForTimeout(10_000);
+      await typesInSearch(page);
+    });
+
+    await test.step('4. Export to edit opens with the mouse', async () => {
+      await waiting();
+      await all.getByRole('button', { name: 'Actions' }).click();
+      await page.getByRole('menuitem', { name: /Export to/ }).click();
+      await expect(dialogs).toHaveCount(1);
+      await expect(dialogs).toContainText(/Export/);
+      await leaveDialog(page);
+    });
+
+    await test.step('5. Another page has its keys, and a late answer opens nothing', async () => {
+      await page.keyboard.press('g');
+      await page.keyboard.press('a');
+      await expect(page).toHaveURL(/\/albums/);
+      await page.keyboard.press('g');
+      await page.keyboard.press('g');
+      await expect(page.getByRole('gridcell').first()).toBeVisible();
+      await page.getByRole('grid').focus();
+      await page.keyboard.press('ControlOrMeta+a');
+      await expect(all).toBeVisible();
+      await page.keyboard.press('l');
+      await page.goBack();
+      await expect(page).toHaveURL(/\/albums/);
+      await release();
+      await expect(dialogs).toHaveCount(0);
+      await page.keyboard.press('g');
+      await page.keyboard.press('s');
+      await expect(page).toHaveURL(/\/stats/);
+    });
+
+    await test.step('6. The same for the palette when its code does not come', async () => {
+      await openOnCard(page, 'filter');
+      release = await stall(page, '**/*.js');
+      await page.keyboard.press('ControlOrMeta+k');
+      await page.keyboard.type('xa');
+      await page.keyboard.press('Escape');
+      await typesInSearch(page);
+      await release();
+      await expect(dialogs).toHaveCount(0);
+      await expect(page.locator('input:focus')).toHaveValue('hal');
+    });
+    expect(writes.filter((write) => !write.endsWith('/api/photos/paths'))).toEqual([]);
+  });
+
+  test('the palette hands the letters on to the dialog its line opens', async ({ page }) => {
+    seedTool('reset', 'filter');
+    await unlockEdition(page);
+    await openOnCard(page, 'filter');
+    const writes = watchWrites(page);
+    await slow(page, '**/*.js', 600);
+    for (const delay of [80, 20, 0]) {
+      await page.keyboard.press('ControlOrMeta+k');
+      await palette(page).pressSequentially('add to album');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('xfl', { delay });
+      await expect(page.getByRole('combobox', { name: 'Search albums' })).toHaveValue('xfl');
+      await leaveDialog(page);
+    }
+    expect(writes).toEqual([]);
+  });
+
+  test('Ctrl+K works in a field that shows its suggestions', async ({ page }) => {
+    // A person field has its suggestions open as soon as it has the focus.
+    await page.route('**/api/filter_options/persons**', (route) => route.fulfill({ json: { persons: [[1, 'Ada', 3], [2, 'Grace', 2]] } }));
+    await page.goto(folderUrl('people'));
+    await page.getByRole('button', { name: /filters/i, expanded: false }).first().click();
+    const person = page.getByRole('combobox', { name: 'Person' });
+    await person.click();
+    await expect(page.getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(palette(page)).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(person).toBeFocused();
   });
 
   test('no comparison is recorded for letters meant for the palette or typed over the help', async ({ page }) => {

@@ -141,16 +141,18 @@ export class GallerySelectionActions {
         const total = await this.store.countInView();
         if (total === null || !guard.current()) return undefined;
         count = Math.max(0, total - target.excluded.size);
-        if (count === 0) {
-          this.snackBar.open(this.i18n.t(I18N.gallery.selection.view_scope_empty), '', { duration: 3000 });
-          return undefined;
-        }
-        return this.dialog.open(ConfirmDialogComponent, {
-          data: {
-            title: this.i18n.t(I18N.gallery.selection.view_scope_confirm_title),
-            message: this.i18n.t(messageKey, { count }),
-          },
-        });
+        return () => {
+          if (count === 0) {
+            this.snackBar.open(this.i18n.t(I18N.gallery.selection.view_scope_empty), '', { duration: 3000 });
+            return undefined;
+          }
+          return this.dialog.open(ConfirmDialogComponent, {
+            data: {
+              title: this.i18n.t(I18N.gallery.selection.view_scope_confirm_title),
+              message: this.i18n.t(messageKey, { count }),
+            },
+          });
+        };
       });
       const confirmed = ref && await firstValueFrom(ref.afterClosed());
       return confirmed && guard.current() ? count : null;
@@ -373,7 +375,7 @@ export class GallerySelectionActions {
   }
 
   private async confirmDownload(count: number): Promise<boolean> {
-    const ref = await openHoldingKeys(async () => this.dialog.open(ConfirmDialogComponent, {
+    const ref = await openHoldingKeys(() => () => this.dialog.open(ConfirmDialogComponent, {
       data: {
         title: this.i18n.t(I18N.gallery.selection.download_confirm_title, { count }),
         message: this.i18n.t(I18N.gallery.selection.download_confirm_message, { count }),
@@ -405,8 +407,8 @@ export class GallerySelectionActions {
     try {
       const ref = await openHoldingKeys(async () => {
         const loaded = await this.loadAction(() => import('./album-picker-dialog.component'), guard.current);
-        return loaded && this.dialog.open<InstanceType<typeof loaded.AlbumPickerDialogComponent>, void, AlbumPickerResult>(
-          loaded.AlbumPickerDialogComponent, { width: '95vw', maxWidth: '440px' });
+        return loaded && (() => this.dialog.open<InstanceType<typeof loaded.AlbumPickerDialogComponent>, void, AlbumPickerResult>(
+          loaded.AlbumPickerDialogComponent, { width: '95vw', maxWidth: '440px' }));
       });
       const album = ref && await firstValueFrom(ref.afterClosed());
       if (album === undefined || !guard.current()) return;
@@ -415,7 +417,7 @@ export class GallerySelectionActions {
   }
 
   async createAlbumAndAdd(explicitPaths?: string[]): Promise<void> {
-    const ref = await openHoldingKeys(async () => this.dialog.open(CreateAlbumDialogComponent, { width: '400px' }));
+    const ref = await openHoldingKeys(() => () => this.dialog.open(CreateAlbumDialogComponent, { width: '400px' }));
     const album = ref && await firstValueFrom(ref.afterClosed());
     if (!album) return;
     this.host.albumAdded(album);
@@ -425,7 +427,7 @@ export class GallerySelectionActions {
   openExportDialog(explicitPaths?: string[]): void {
     // Explicit paths and a live selection both name what to export, so the
     // album route below -- the whole album -- only claims an empty selection.
-    const open = (data: object) => void openHoldingKeys(async () => this.dialog.open(ExportEditorDialogComponent, { width: '420px', data }));
+    const open = (data: object) => void openHoldingKeys(() => () => this.dialog.open(ExportEditorDialogComponent, { width: '420px', data }));
     if (explicitPaths !== undefined) return open({ paths: [...explicitPaths] });
     const albumId = this.route.snapshot.paramMap.get('albumId');
     if (albumId && !this.selectionCount()) return open({ albumId: +albumId });
@@ -455,7 +457,7 @@ export class GallerySelectionActions {
       await openHoldingKeys(async () => {
         const loaded = await this.loadAction(() => import('../photo-detail/capture-date-dialog.component'), liveness.current);
         if (!loaded || !liveness.current()) return undefined;
-        return this.dialog.open(loaded.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
+        return () => this.dialog.open(loaded.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
       });
     } finally { liveness.dispose(); }
   }
@@ -478,7 +480,7 @@ export class GallerySelectionActions {
       await openHoldingKeys(async () => {
         const loaded = await this.loadAction(() => import('../photo-detail/gps-edit-dialog.component'), current);
         if (!loaded || !current()) return undefined;
-        return this.dialog.open(loaded.GpsEditDialogComponent, {
+        return () => this.dialog.open(loaded.GpsEditDialogComponent, {
           width: '95vw', maxWidth: '640px',
           data: { path: '', filename: this.i18n.t(I18N.photo_detail.gps.batch_title), lat: null, lng: null, batch, onBatchApplied },
         });
@@ -515,7 +517,7 @@ export class GallerySelectionActions {
         const loaded = await this.loadAction(() => import('./manual-tags-dialog.component'), liveness.current);
         if (!loaded || !allowed()) return undefined;
         const selected = new Set(paths);
-        return this.dialog.open<InstanceType<typeof loaded.ManualTagsDialogComponent>, ManualTagsDialogData, ManualTagsDialogResult>(loaded.ManualTagsDialogComponent, {
+        return () => this.dialog.open<InstanceType<typeof loaded.ManualTagsDialogComponent>, ManualTagsDialogData, ManualTagsDialogResult>(loaded.ManualTagsDialogComponent, {
           width: '95vw', maxWidth: '600px', closeOnNavigation: false,
           data: {
             paths,
@@ -557,7 +559,7 @@ export class GallerySelectionActions {
       const ref = await openHoldingKeys(async () => {
         const loaded = await this.loadAction(() => import('./cull-dialog.component'), current);
         if (!loaded || !current()) return undefined;
-        return this.dialog.open(loaded.CullDialogComponent, {
+        return () => this.dialog.open(loaded.CullDialogComponent, {
           closeOnNavigation: false,
           ...loaded.CULL_DIALOG_SIZE,
           data: {
@@ -644,7 +646,7 @@ export class GallerySelectionActions {
       !!p.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(p.sequence_kind));
     const ref = await openHoldingKeys(async () => {
       const loadedAction = await this.loadAction(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'));
-      return loadedAction && this.dialog.open(loadedAction.PhotoDeleteDialogComponent, {
+      return loadedAction && (() => this.dialog.open(loadedAction.PhotoDeleteDialogComponent, {
         ...(lone ? { width: '95vw', maxWidth: '28rem' } : { width: '32rem' }),
         data: {
           surface: lone ? 'photo_detail' : 'bulk',
@@ -657,7 +659,7 @@ export class GallerySelectionActions {
           // toast below reports instead.
           hasBracketLead: lone && loaded[0].sequence_kind === 'bracket' && loaded[0].sequence_ev_offset === 0,
         },
-      });
+      }));
     });
     const result = ref && await firstValueFrom(ref.afterClosed());
     if (!result) return;

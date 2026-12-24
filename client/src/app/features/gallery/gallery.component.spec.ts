@@ -9405,6 +9405,30 @@ describe('GalleryComponent', () => {
         expect(tags).toHaveBeenCalledExactlyOnceWith(['/b.jpg']);
       });
 
+      it.each(['grid', 'mosaic'])('act on the photo reached with Tab, which has the focus but no mark (%s)', async mode => {
+        mockStore.galleryMode.set(mode);
+        fixture.detectChanges();
+        await fixture.whenStable();
+        const card = (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[data-photo-collection] [data-pidx="1"]')!;
+        // The tag rules of the filter sidebar are a grid too, and stand before the photos.
+        const chips = document.createElement('div');
+        chips.setAttribute('role', 'grid');
+        const chip = chips.appendChild(document.createElement('button'));
+        card.closest('mat-sidenav-container')!.prepend(chips);
+        chip.focus();
+        expect(document.activeElement).toBe(chip);
+        expect(key({ key: 'a' }).defaultPrevented).toBe(false);
+        expect(labels()).not.toContain(I18N.shortcuts.favorite);
+        (card.matches('[tabindex]') ? card : card.querySelector<HTMLElement>('[tabindex]')!).focus();
+        expect(card.contains(document.activeElement)).toBe(true);
+        key({ key: 'a' });
+        key({ key: 'l' });
+        expect(pick).toHaveBeenCalledExactlyOnceWith(['/b.jpg']);
+        expect(tags).toHaveBeenCalledExactlyOnceWith(['/b.jpg']);
+        commands().find(command => command.labelKey === I18N.shortcuts.favorite)!.run();
+        expect(mockStore.toggleFavorite).toHaveBeenCalledExactlyOnceWith('/b.jpg');
+      });
+
       it('act on the selection when there is one, wherever the focused photo is', () => {
         inst().setCursor(1);
         mockStore.selectedPaths.set(new Set(['/a.jpg']));

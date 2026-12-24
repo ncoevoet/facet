@@ -1,54 +1,130 @@
 import { MatDialogRef, MatDialogState } from '@angular/material/dialog';
-import { isCommandChord, isPaletteChord, isPrintedKey } from './keyboard';
+import { isCommandChord, isPaletteChord, isPrintedKey, isTextField } from './keyboard';
 
 /** The named keys a field or the dialog around it answers. */
 const FIELD_KEYS = ['Enter', 'Escape', 'Backspace', 'Delete', 'Tab', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 
-/** The keys typed for a dialog on its way; null when none is opening. */
-let held: KeyboardEvent[] | null = null;
+/** How long the keys are kept for a dialog that does not come, or does not take the focus. */
+const LIMIT_MS = 10_000;
+
+/** The keys kept from the page now; null when no dialog is on its way. */
+let current: HeldKeys | null = null;
 
 /**
- * Opens a dialog from the keyboard. It has the focus only once its code is there and it has faded in, and
- * whoever types on after the shortcut must neither lose letters nor act on the photos: every key from this
- * call until the dialog really has the focus is kept from the page, then given to the focused field in
- * order. That ends as well when `open` returns no dialog, fails, or the dialog closes again. While one is
- * on its way a second is not opened: this returns undefined.
+ * Keeps every key from the page until a dialog has the focus, then gives them to its focused field in
+ * order. Until that dialog is there the user can change their mind: Escape, Tab, a press of the mouse, a
+ * text field taking the focus or another page end the wait. The keys are dropped then, and so is the dialog.
  */
-export async function openHoldingKeys<T, R>(open: () => Promise<MatDialogRef<T, R> | undefined>): Promise<MatDialogRef<T, R> | undefined> {
-  if (held) return undefined;
-  const keys: KeyboardEvent[] = held = [];
-  let ref: MatDialogRef<T, R> | undefined;
-  const stop = () => {
-    window.removeEventListener('keydown', hold, true);
-    document.removeEventListener('focusin', give);
-    if (held === keys) held = null;
-  };
-  const give = () => {
+class HeldKeys {
+  private readonly keys: KeyboardEvent[] = [];
+  private readonly page = location.pathname;
+  /** A key asked for the dialog, so the limit ends the whole wait. After a click it only stops the holding. */
+  private readonly typed = window.event instanceof KeyboardEvent;
+  private settle!: (none: undefined) => void;
+  /** Settles when the wait ends. */
+  readonly ended = new Promise<undefined>(resolve => { this.settle = resolve; });
+  private limit = setTimeout(() => {
+    if (this.typed || this.keys.length) this.end();
+    else this.expired = true;
+  }, LIMIT_MS);
+  /** Past the limit after a click: the dialog may still open, but the next key ends the wait and is the page's. */
+  private expired = false;
+  private ref: MatDialogRef<unknown> | undefined;
+  /** False while nothing has asked for a dialog yet: see {@link holdKeysAhead}. */
+  claimed = false;
+
+  constructor() {
+    // On window and in the capture phase: ahead of every handler of the page.
+    window.addEventListener('keydown', this.onKey, true);
+    window.addEventListener('pointerdown', this.onPress, true);
+    document.addEventListener('focusin', this.onFocus);
+  }
+
+  /** Whether the dialog may still open. */
+  wanted(): boolean { return current === this && location.pathname === this.page; }
+
+  end(): void {
+    clearTimeout(this.limit);
+    window.removeEventListener('keydown', this.onKey, true);
+    window.removeEventListener('pointerdown', this.onPress, true);
+    document.removeEventListener('focusin', this.onFocus);
+    if (current === this) current = null;
+    this.settle(undefined);
+  }
+
+  /** The dialog is there; it has the focus only once it has faded in. */
+  opened(ref: MatDialogRef<unknown>): void {
+    this.ref = ref;
+    clearTimeout(this.limit);
+    this.limit = setTimeout(() => this.end(), LIMIT_MS);
+    if (!this.give()) ref.afterClosed().subscribe(() => this.end());
+  }
+
+  /** Until the dialog is there the wait can be given up. */
+  private cancellable(): boolean { return this.claimed && !this.ref; }
+
+  private give(): boolean {
     const field = document.activeElement;
-    if (!ref || !(field instanceof HTMLElement) || !field.closest('mat-dialog-container')) return false;
-    stop();
-    // A key can close the dialog (Enter picks a line): what was typed after it has nowhere to go.
-    for (const key of keys) if (ref.getState() === MatDialogState.OPEN) press(field, key);
+    if (!this.ref || !(field instanceof HTMLElement) || !field.closest('mat-dialog-container')) return false;
+    this.end();
+    for (const key of this.keys) {
+      if (this.ref.getState() === MatDialogState.OPEN) press(field, key);
+      // A key closed the dialog (Enter picks a line): the rest is for the one that follows, if any.
+      else current?.keys.push(key);
+    }
     return true;
-  };
-  const hold = (event: KeyboardEvent) => {
+  }
+
+  private readonly onKey = (event: KeyboardEvent): void => {
     // A window in the background is told of the focus only when it is in front again.
-    if (give()) return;
+    if (this.give()) return;
+    if (this.cancellable() && (event.key === 'Tab' || this.expired || !this.wanted())) return this.end();
     event.stopImmediatePropagation();
-    if (isPrintedKey(event) && !isCommandChord(event) || FIELD_KEYS.includes(event.key)) keys.push(event);
+    if (this.cancellable() && event.key === 'Escape') this.end();
+    else if (isPrintedKey(event) && !isCommandChord(event) || FIELD_KEYS.includes(event.key)) this.keys.push(event);
     else if (!isPaletteChord(event)) return;
     event.preventDefault();
   };
-  // On window and in the capture phase: ahead of every handler of the page.
-  window.addEventListener('keydown', hold, true);
-  document.addEventListener('focusin', give);
-  try {
-    ref = await open();
-  } finally {
-    if (!ref) stop();
+
+  private readonly onPress = (): void => { if (this.cancellable()) this.end(); };
+
+  private readonly onFocus = (event: FocusEvent): void => {
+    if (!this.give() && this.cancellable() && isTextField(event.target)) this.end();
+  };
+}
+
+type Open<T, R> = () => MatDialogRef<T, R> | undefined;
+
+/**
+ * Opens a dialog. Most need their code or an answer of the server first: `prepare` gets them and returns
+ * how to open it. Whoever types on after the shortcut must neither lose letters nor act on the photos, so the
+ * keys are held (see {@link HeldKeys}) from this call until the dialog has the focus. Returns undefined
+ * when none opens: `prepare` found nothing to open, or the user did something else meanwhile. While one is
+ * on its way a second is not opened either, unless a click asks for it.
+ */
+export async function openHoldingKeys<T, R>(prepare: () => Open<T, R> | Promise<Open<T, R> | undefined>): Promise<MatDialogRef<T, R> | undefined> {
+  if (current?.claimed) {
+    if (!(window.event instanceof MouseEvent)) return undefined;
+    current.end();
   }
-  if (!give()) ref?.afterClosed().subscribe(stop);
+  const held = current ??= new HeldKeys();
+  held.claimed = true;
+  let ref: MatDialogRef<T, R> | undefined;
+  try {
+    const prepared = prepare();
+    const open = typeof prepared === 'function' ? prepared : await Promise.race([prepared, held.ended]);
+    if (held.wanted()) ref = open?.();
+  } finally {
+    if (!ref) held.end();
+  }
+  if (ref) held.opened(ref);
   return ref;
+}
+
+/** Holds the keys already while another dialog closes, for the one that may follow. Returns how to stop when none did. */
+export function holdKeysAhead(): () => void {
+  const held = current ??= new HeldKeys();
+  return () => { if (!held.claimed) held.end(); };
 }
 
 /** Does to `field` what a real key press would: its handlers see the key, and then a text field takes it. */

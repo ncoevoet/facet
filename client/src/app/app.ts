@@ -50,8 +50,8 @@ import { KeyboardMappingService } from './core/services/keyboard-mapping.service
 import { PageCommand, pageCommands, PageCommandsService, runPageAction } from './core/services/page-commands.service';
 import { GO_TO_PAGES, goToKeys } from './core/services/shortcut-registry';
 import { UndoService } from './core/services/undo.service';
-import { openHoldingKeys } from './shared/utils/held-keys';
-import { isImeOrRepeat, isPageShortcutBlocked, isPaletteChord, isShortcutContextBlocked, takeNextKey } from './shared/utils/keyboard';
+import { holdKeysAhead, openHoldingKeys } from './shared/utils/held-keys';
+import { isImeOrRepeat, isPageShortcutBlocked, isPaletteChord, isPaletteChordBlocked, takeNextKey } from './shared/utils/keyboard';
 import { HistoryUndoService } from './core/services/history-undo.service';
 import { AssistantActivityChipComponent } from './features/agent/assistant-activity-chip.component';
 import { CONNECT_ASSISTANT_DIALOG_ID } from './core/agent/page-context.service';
@@ -303,7 +303,7 @@ export class App implements OnInit {
    *  page, and '?' opens the keyboard shortcuts reference unless typing in a field. */
   protected onGlobalKeydown(event: KeyboardEvent): void {
     if (isPaletteChord(event)) {
-      if (!this.hasShell() || isImeOrRepeat(event) || isShortcutContextBlocked(event)) return;
+      if (!this.hasShell() || isImeOrRepeat(event) || isPaletteChordBlocked(event)) return;
       event.preventDefault();
       void this.openCommandPalette();
       return;
@@ -332,15 +332,25 @@ export class App implements OnInit {
   }
 
   private async openCommandPalette(): Promise<void> {
+    let release = () => {};
     const ref = await openHoldingKeys(async () => {
-      const loaded = await this.loadAction(() => import('./shared/components/command-palette/command-palette-dialog.component'));
+      const loaded = await this.loadAction(() => import('./shared/components/command-palette/command-palette-dialog.component'), undefined, { sameAddress: false });
       if (!loaded || this.dialog.openDialogs.length) return undefined;
-      return this.dialog.open<InstanceType<typeof loaded.CommandPaletteDialogComponent>, PageCommand[], PageCommand>(loaded.CommandPaletteDialogComponent, {
-        data: this.paletteLines(), width: '95vw', maxWidth: '600px', position: { top: '10vh' }, ariaLabel: this.i18n.t(I18N.shortcuts.palette),
-      });
+      return () => {
+        const palette = this.dialog.open<InstanceType<typeof loaded.CommandPaletteDialogComponent>, PageCommand[], PageCommand>(loaded.CommandPaletteDialogComponent, {
+          data: this.paletteLines(), width: '95vw', maxWidth: '600px', position: { top: '10vh' }, ariaLabel: this.i18n.t(I18N.shortcuts.palette),
+        });
+        // The line may open a dialog, but only once the palette has faded out: what is typed until then is for that dialog.
+        palette.beforeClosed().subscribe(command => { if (command) release = holdKeysAhead(); });
+        return palette;
+      };
     });
     const command = ref && await firstValueFrom(ref.afterClosed());
-    command?.run();
+    try {
+      command?.run();
+    } finally {
+      release();
+    }
   }
 
   /** The palette lists what can run at the moment it opens: the actions of the page, the pages of the
@@ -363,8 +373,8 @@ export class App implements OnInit {
 
   protected openShortcutsDialog(): void {
     void openHoldingKeys(async () => {
-      const loaded = await this.loadAction(() => import('./shared/components/shortcuts-dialog/shortcuts-dialog.component'));
-      return loaded && this.dialog.open(loaded.ShortcutsDialogComponent, { autoFocus: false, data: { shared: this.isSharedRoute() } });
+      const loaded = await this.loadAction(() => import('./shared/components/shortcuts-dialog/shortcuts-dialog.component'), undefined, { sameAddress: false });
+      return loaded && (() => this.dialog.open(loaded.ShortcutsDialogComponent, { autoFocus: false, data: { shared: this.isSharedRoute() } }));
     });
   }
 

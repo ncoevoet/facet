@@ -1,6 +1,6 @@
 import type { MatDialogRef } from '@angular/material/dialog';
 import { Subject } from 'rxjs';
-import { openHoldingKeys } from './held-keys';
+import { holdKeysAhead, openHoldingKeys } from './held-keys';
 
 describe('openHoldingKeys', () => {
   const page = vi.fn<(event: KeyboardEvent) => void>();
@@ -39,7 +39,7 @@ describe('openHoldingKeys', () => {
 
   it('keeps every key from the page until the field has the focus, then gives them to it in order', async () => {
     let open!: () => void;
-    pending = openHoldingKeys(() => new Promise<MatDialogRef<unknown>>(resolve => { open = () => resolve(ref()); }));
+    pending = openHoldingKeys(() => new Promise<typeof ref>(resolve => { open = () => resolve(ref); }));
     type('m', 'x', 'Backspace', 'A');
     const field = dialog().querySelector('input')!;
     const seen: string[] = [];
@@ -58,7 +58,7 @@ describe('openHoldingKeys', () => {
   });
 
   it('is over once the field has the focus: the next keys are ordinary ones', async () => {
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     await pending;
     const field = dialog().querySelector('input')!;
     field.focus();
@@ -70,7 +70,7 @@ describe('openHoldingKeys', () => {
   });
 
   it('gives the keys up at the next one when the focus came while the window was in the background', async () => {
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     type('a');
     await pending;
     const field = dialog().querySelector('input')!;
@@ -87,7 +87,7 @@ describe('openHoldingKeys', () => {
     const search = document.createElement('input');
     document.body.append(search);
     search.focus();
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     type('a');
     await pending;
     expect(search.value).toBe('');
@@ -98,7 +98,7 @@ describe('openHoldingKeys', () => {
   });
 
   it('writes a line break in a text area, and hands Escape to a dialog without a field', async () => {
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     type('a', 'Enter', 'b');
     await pending;
     const area = dialog('<textarea></textarea>').querySelector('textarea')!;
@@ -107,9 +107,9 @@ describe('openHoldingKeys', () => {
     closed.next(undefined);
     document.body.replaceChildren();
 
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
-    type('Escape');
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     await pending;
+    type('Escape');
     const sheet = dialog('');
     const seen = vi.fn();
     sheet.addEventListener('keydown', event => seen(event.key, event.keyCode));
@@ -118,9 +118,9 @@ describe('openHoldingKeys', () => {
   });
 
   it('keeps the key code, which Material reads to close on Escape', async () => {
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
-    press({ key: 'Escape', keyCode: 27 });
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     await pending;
+    press({ key: 'Escape', keyCode: 27 });
     const field = dialog().querySelector('input')!;
     const seen = vi.fn();
     field.addEventListener('keydown', event => seen(event.keyCode));
@@ -129,7 +129,7 @@ describe('openHoldingKeys', () => {
   });
 
   it('gives nothing more once one of the keys has closed the dialog', async () => {
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     type('a', 'Enter', 'b', 'Enter');
     await pending;
     const field = dialog().querySelector('input')!;
@@ -141,7 +141,7 @@ describe('openHoldingKeys', () => {
   });
 
   it('leaves the chords of the browser to it, but not to the page', async () => {
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     expect(press({ key: 'r', ctrlKey: true }).defaultPrevented).toBe(false);
     expect(press({ key: 'F5' }).defaultPrevented).toBe(false);
     expect(press({ key: 'k', ctrlKey: true }).defaultPrevented).toBe(true);
@@ -165,7 +165,7 @@ describe('openHoldingKeys', () => {
   });
 
   it('ends when the dialog closes before it had the focus', async () => {
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     await pending;
     type('k');
     closed.next(undefined);
@@ -174,8 +174,8 @@ describe('openHoldingKeys', () => {
   });
 
   it('opens one dialog at a time', async () => {
-    const second = vi.fn(() => Promise.resolve(ref()));
-    pending = openHoldingKeys(() => Promise.resolve(ref()));
+    const second = vi.fn(() => Promise.resolve(ref));
+    pending = openHoldingKeys(() => Promise.resolve(ref));
     expect(await openHoldingKeys(second)).toBeUndefined();
     expect(second).not.toHaveBeenCalled();
     await pending;
@@ -183,5 +183,202 @@ describe('openHoldingKeys', () => {
     dialog().querySelector('input')!.focus();
     // The first has the focus: a dialog opened from it is a new one.
     expect(await openHoldingKeys(second)).toBeDefined();
+  });
+
+  describe('an answer that does not come', () => {
+    const opened = vi.fn(ref);
+    let answer: () => void;
+    let result: unknown;
+
+    /** Waits for a dialog that opens once `answer` is called, started by a key or by the mouse. */
+    const wait = (start: Event = new KeyboardEvent('keydown', { key: 'l' })) => {
+      const starter = document.body.appendChild(document.createElement('button'));
+      starter.addEventListener(start.type, event => {
+        event.stopPropagation();
+        result = 'waiting';
+        pending = openHoldingKeys(() => new Promise<typeof ref>(resolve => { answer = () => resolve(opened); })).then(got => { result = got; });
+      }, { once: true });
+      starter.dispatchEvent(start);
+      starter.remove();
+    };
+    const keysOfPage = () => page.mock.calls.map(([event]) => event.key);
+    const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+
+    beforeEach(() => { opened.mockClear(); });
+    afterEach(() => { answer(); vi.useRealTimers(); history.replaceState(null, '', '/'); });
+
+    /** The wait is over: the caller goes on without a dialog, the page has its keys and the answer is too late. */
+    const isOver = async (seen: string[] = []) => {
+      await settle();
+      expect(result).toBeUndefined();
+      expect(press({ key: 'x' }).defaultPrevented).toBe(false);
+      expect(keysOfPage()).toEqual([...seen, 'x']);
+      answer();
+      await settle();
+      expect(opened).not.toHaveBeenCalled();
+    };
+
+    it('is given up with Escape, which does nothing else, and the letters typed before are dropped', async () => {
+      wait();
+      type('m', 'a');
+      expect(press({ key: 'Escape' }).defaultPrevented).toBe(true);
+      await isOver();
+    });
+
+    it('is given up by leaving with Tab, which moves the focus as always', async () => {
+      wait();
+      type('m');
+      expect(press({ key: 'Tab' }).defaultPrevented).toBe(false);
+      await isOver(['Tab']);
+    });
+
+    it('is given up by a press of the mouse, which opens its own dialog at once', async () => {
+      wait();
+      type('m');
+      const down = new Event('pointerdown', { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(false);
+      const another = vi.fn(ref);
+      const second = openHoldingKeys(() => Promise.resolve(another));
+      expect(await second).toBeDefined();
+      expect(another).toHaveBeenCalledOnce();
+      dialog().querySelector('input')!.focus();
+      expect(document.querySelector('input')!.value).toBe('');
+      document.body.replaceChildren();
+      await isOver();
+    });
+
+    it('does not hold back a click that no press came before', async () => {
+      wait();
+      const another = vi.fn(ref);
+      const button = document.body.appendChild(document.createElement('button'));
+      button.addEventListener('click', () => void openHoldingKeys(() => Promise.resolve(another)));
+      button.click();
+      await settle();
+      expect(another).toHaveBeenCalledOnce();
+      expect(result).toBeUndefined();
+      dialog().querySelector('input')!.focus();
+    });
+
+    it('is given up when a text field takes the focus, but not when a menu gives it back to its button', async () => {
+      wait();
+      document.body.appendChild(document.createElement('button')).focus();
+      type('m');
+      expect(keysOfPage()).toEqual([]);
+      const field = document.body.appendChild(document.createElement('input'));
+      field.focus();
+      expect(field.value).toBe('');
+      await isOver();
+    });
+
+    it('is given up when the page changes', async () => {
+      wait();
+      type('m');
+      history.pushState(null, '', '/albums');
+      expect(press({ key: 'Escape' }).defaultPrevented).toBe(false);
+      await isOver(['Escape']);
+    });
+
+    it('opens nothing on another page, even when no key was pressed there', async () => {
+      wait();
+      history.pushState(null, '', '/albums');
+      answer();
+      await settle();
+      expect(opened).not.toHaveBeenCalled();
+      expect(result).toBeUndefined();
+    });
+
+    it('is over after ten seconds', async () => {
+      vi.useFakeTimers();
+      wait();
+      type('m');
+      vi.advanceTimersByTime(9_999);
+      type('a');
+      expect(keysOfPage()).toEqual([]);
+      vi.advanceTimersByTime(1);
+      await isOver();
+    });
+
+    it('may take longer for a click, but holds the keys no longer than that', async () => {
+      vi.useFakeTimers();
+      wait(new MouseEvent('click'));
+      vi.advanceTimersByTime(60_000);
+      answer();
+      await settle();
+      expect(opened).toHaveBeenCalledOnce();
+      dialog().querySelector('input')!.focus();
+      document.body.replaceChildren();
+      opened.mockClear();
+
+      wait(new MouseEvent('click'));
+      vi.advanceTimersByTime(10_000);
+      expect(press({ key: 'Escape' }).defaultPrevented).toBe(false);
+      await isOver(['Escape']);
+    });
+
+    it('lets the keys go when the dialog is there but never takes the focus', async () => {
+      vi.useFakeTimers();
+      wait();
+      vi.advanceTimersByTime(9_000);
+      answer();
+      await settle();
+      type('m');
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      vi.advanceTimersByTime(9_999);
+      type('m');
+      expect(keysOfPage()).toEqual([]);
+      vi.advanceTimersByTime(1);
+      type('x');
+      expect(keysOfPage()).toEqual(['x']);
+    });
+  });
+
+  describe('a dialog that follows another', () => {
+    it('gets what was typed while the first one closed', async () => {
+      const release = holdKeysAhead();
+      type('x', 'Escape');
+      const old = dialog('<input id="old">');
+      old.querySelector('input')!.focus();
+      type('a');
+      old.remove();
+      expect(page).not.toHaveBeenCalled();
+      pending = openHoldingKeys(() => Promise.resolve(ref));
+      release();
+      type('b');
+      await pending;
+      expect(page).not.toHaveBeenCalled();
+      const field = dialog().querySelector('input')!;
+      const seen: string[] = [];
+      field.addEventListener('keydown', event => seen.push(event.key));
+      field.focus();
+      expect(seen).toEqual(['x', 'Escape', 'a', 'b']);
+      expect(field.value).toBe('xab');
+    });
+
+    it('gets the rest of what was typed ahead of the first one', async () => {
+      let release!: () => void;
+      pending = openHoldingKeys(() => Promise.resolve(ref));
+      type('a', 'Enter', 'x', 'y');
+      await pending;
+      const field = dialog().querySelector('input')!;
+      field.addEventListener('keydown', event => { if (event.key === 'Enter') { state = 1; release = holdKeysAhead(); } });
+      field.focus();
+      document.body.replaceChildren();
+      state = 0;
+      pending = openHoldingKeys(() => Promise.resolve(ref));
+      release();
+      await pending;
+      const next = dialog().querySelector('input')!;
+      next.focus();
+      expect(next.value).toBe('xy');
+    });
+
+    it('drops the keys when none follows', async () => {
+      const release = holdKeysAhead();
+      type('x');
+      release();
+      type('y');
+      expect(page.mock.calls.map(([event]) => event.key)).toEqual(['y']);
+    });
   });
 });

@@ -44,6 +44,18 @@ describe('lazy actions', () => {
     expect(handleError).toHaveBeenCalledTimes(1);
   });
 
+  it('goes on after a navigation when the dialog belongs to no address, but not for another account', async () => {
+    const load = TestBed.runInInjectionContext(injectLazyAction);
+    const chunk = { dialog: 'palette' };
+    const late = () => load(() => new Promise<typeof chunk>(resolve => { setTimeout(() => resolve(chunk)); }), undefined, { sameAddress: false });
+    const searched = late();
+    await TestBed.inject(Router).navigateByUrl('/?search=hal');
+    expect(await searched).toBe(chunk);
+    const switched = late();
+    owner.set('bob');
+    expect(await switched).toBeUndefined();
+  });
+
   for (const change of ['navigation', 'account']) {
     it('suppresses both a late notice and a late dialog after ' + change, async () => {
       const load = TestBed.runInInjectionContext(injectLazyAction);

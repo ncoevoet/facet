@@ -182,6 +182,23 @@ describe('GallerySelectionActions', () => {
       expect(dialog.open).toHaveBeenCalledOnce();
     });
 
+    it.each([['the paths', pathsInView, () => actions.openManualTagsDialog()], ['the count', countInView, () => actions.copyPaths()]])(
+      'gives the keys and the mouse back when %s do not come, and opens nothing for a late answer', async (_name, request, open) => {
+        request.mockImplementation(late);
+        const waiting = open();
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        expect(page).not.toHaveBeenCalled();
+        await waiting;
+        press();
+        expect(page).toHaveBeenCalledOnce();
+        actions.openExportDialog();
+        expect(dialog.open).toHaveBeenCalledExactlyOnceWith(ExportEditorDialogComponent, expect.anything());
+        answer((request === countInView ? 5 : ['/a.jpg']) as never);
+        await new Promise(resolve => { setTimeout(resolve); });
+        expect(dialog.open).toHaveBeenCalledOnce();
+        expect(snackBar.open).not.toHaveBeenCalled();
+      });
+
     it('takes another action once the first one has failed', async () => {
       pathsInView.mockResolvedValue(null);
       await actions.openManualTagsDialog();
