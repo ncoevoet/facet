@@ -40,11 +40,17 @@ def begin(conn: sqlite3.Connection, user_id: str | None, kind: str, paths: list[
     return scope, before
 
 
+def mark_reviewed(conn: sqlite3.Connection) -> None:
+    """Note on the open action that it marks culling groups as reviewed, which no undo takes back."""
+    if id(conn) in _open_actions:
+        _open_actions[id(conn)]['stays_reviewed'] = True
+
+
 def finish(conn: sqlite3.Connection, user_id: str | None, kind: str,
-           before: tuple[str, dict[str, dict[str, Any]]]) -> list[int]:
+           before: tuple[str, dict[str, dict[str, Any]]], *, stays_reviewed: bool = False) -> list[int]:
     from fastapi import HTTPException
     try:
-        return record(conn, user_id or '', kind, *before)
+        return record(conn, user_id or '', kind, *before, stays_reviewed=stays_reviewed)
     except (ValueError, TypeError) as exc:
         conn.rollback()
         raise HTTPException(422, 'Organization history cannot represent this edit') from exc
@@ -75,7 +81,7 @@ def action(conn: sqlite3.Connection, user_id: str | None, kind: str = 'review') 
     if key in _open_actions:
         yield
         return
-    state: dict[str, Any] = dict(kind=kind, user_id=user_id, scope='', before={}, logical_before={})
+    state: dict[str, Any] = dict(kind=kind, user_id=user_id, scope='', before={}, logical_before={}, stays_reviewed=False)
     _open_actions[key] = state
     try:
         yield
@@ -95,14 +101,14 @@ def action(conn: sqlite3.Connection, user_id: str | None, kind: str = 'review') 
                         raise AssetConflict('Review scope changed')
                     after[asset] = logical_history.capture(conn, asset, owner, labels)
                 logical_history.record(conn, user_id or '', state['scope'], state['logical_before'], after,
-                                       physical_before=state['before'])
+                                       physical_before=state['before'], stays_reviewed=state['stays_reviewed'])
             except AssetConflict as exc:
                 conn.rollback()
                 raise HTTPException(409, str(exc)) from exc
             if not in_transaction:
                 conn.commit()
         elif state['before']:
-            finish(conn, user_id, kind, (state['scope'], state['before']))
+            finish(conn, user_id, kind, (state['scope'], state['before']), stays_reviewed=state['stays_reviewed'])
             if not in_transaction:
                 conn.commit()
     finally:

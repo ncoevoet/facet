@@ -33,7 +33,7 @@ const config = {
 const rows = Array.from({ length: 7 }, (_, index) => makePhoto({ path: `/trip/${index}.jpg`, filename: `${index}.jpg`, is_kept: false }));
 const selected = rows.slice(0, 6).map(photo => photo.path);
 const page = (kept: boolean) => ({ photos: rows.map((photo, index) => ({ ...photo, is_kept: kept && index < 6 })), total: 7, page: 1, per_page: 64, total_pages: 1, has_more: false });
-const historyEntry = { id: 701, kind: 'review', created_at: '2026-11-02T10:00:00', part: 1, parts: 1, reverted: false,
+const historyEntry = { id: 701, kind: 'review', created_at: '2026-11-02T10:00:00', part: 1, parts: 1, reverted: false, restorable: true, unavailable: 0,
   changes: selected.map(path => ({ path, before: [0, 0, 0, 0], after: [0, 0, 0, 1], revision: 1 })) };
 
 describe('selection, comparison, explicit review and history restore through real components', () => {
@@ -139,11 +139,11 @@ describe('selection, comparison, explicit review and history restore through rea
       http.expectNone(request => request.url === '/api/photos');
     } else {
       const refreshStarted = requested('/api/photos');
-      kept = false; restore.flush({ changed: 6 }); await refreshStarted;
+      kept = false; restore.flush({ changed: 6, paths: selected }); await refreshStarted;
       const refresh = http.expectOne(request => request.url === '/api/photos');
       expect(refresh.request.params.get('camera')).toBe('Camera');
       refresh.flush(page(false));
-      http.expectOne('/api/organization_history').flush({ entries: [{ ...historyEntry, reverted: true }] });
+      http.expectOne('/api/organization_history').flush({ entries: [{ ...historyEntry, reverted: true, restorable: false }] });
       await vi.waitFor(() => { sideData(); harness.detectChanges(); expect(store.photos().slice(0, 6).every(photo => !photo.is_kept)).toBe(true); });
       expect(dialog.componentInstance.wasRestored()).toBe(true);
     }

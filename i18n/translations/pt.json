@@ -3791,7 +3791,11 @@
     "history_undone": "Desfeito: {kind} · Fotos: {count}",
     "history_redone": "Refeito: {kind} · Fotos: {count}",
     "history_nothing_to_undo": "Nada para desfazer no histórico",
-    "history_nothing_to_redo": "Nada para refazer no histórico"
+    "history_nothing_to_redo": "Nada para refazer no histórico",
+    "history_undo_unknown": "Sem resposta a tempo. O Facet não sabe se a alteração foi desfeita.",
+    "history_redo_unknown": "Sem resposta a tempo. O Facet não sabe se a alteração foi refeita.",
+    "history_more": "faltam {count}: prima novamente",
+    "history_show": "Mostrar histórico"
   },
   "cull": {
     "file_preview": {
@@ -4220,6 +4224,10 @@
     "restore_preview": "Repõe os valores anteriores desta foto. Se tiver mudado desde então, nada é restaurado.",
     "logical_review": "Revisão de foto agrupada",
     "superseded": "Substituída por uma alteração posterior",
+    "unavailable_photos": "Fotos que já não estão disponíveis: {count}",
+    "stays_reviewed": "Os grupos de seleção continuam marcados como revistos",
+    "too_large": "Esta alteração é demasiado grande para ser restaurada. Nada foi restaurado.",
+    "too_old": "A última alteração tem mais de 12 horas ou foi feita com uma versão anterior do Facet. O teclado não lhe toca; pode restaurá-la aqui.",
     "restore_preview_plural": "Repõe os valores anteriores destas {count} fotos. Se alguma tiver mudado desde então, nada é restaurado.",
     "photo_changes": "Alterações por foto",
     "open_photo": "Abrir {name} num novo separador",

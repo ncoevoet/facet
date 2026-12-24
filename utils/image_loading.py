@@ -1601,9 +1601,9 @@ def _decode_raw_with_timeout(photo, use_thumbnail, decode_budget='library', brig
     started = threading.Event()
     future = _get_decode_executor().submit(_decode_raw, photo, use_thumbnail, started,
                                            decode_budget, bright, want_thumbnail)
+    # A decode that fails before it starts (no usable rawpy) must not be waited for.
+    future.add_done_callback(lambda _: started.set())
     while not started.wait(timeout=_decode_timeout):
-        if future.done():
-            break
         with _state_lock:
             hung = _hung_decodes
             concurrency = _decode_concurrency
