@@ -3025,6 +3025,7 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
         from api.auth import VIEWER_PASSWORD_KEY, _is_open_install
         from api.db_helpers import build_path_scope
         from api.path_validation import map_disk_path
+        from api.related_files import sidecar_owners
         from api.routers.burst_culling import (
             _get_auto_cull_config, list_keeper_paths, list_rejected_paths,
             reject_standalone_below, run_auto_cull,
@@ -3129,8 +3130,7 @@ def _run_auto_cull_cli(args, scope_paths, lock_held):
                 files = list(dict.fromkeys(
                     f for _, fs in items
                     for i, f in enumerate(fs)
-                    if i == 0 or rejected_disk.isdisjoint(
-                        (os.path.realpath(f), os.path.realpath(os.path.splitext(f)[0])))))
+                    if i == 0 or rejected_disk.isdisjoint(map(os.path.realpath, (f, *sidecar_owners(f))))))
                 if not apply:
                     print(f"keepers={len(keepers)}  would_copy={len(files)}  skipped={len(skipped)}")
                     if skipped and not items:

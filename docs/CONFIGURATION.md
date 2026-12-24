@@ -674,12 +674,12 @@ SRCC = Spearman Rank Correlation Coefficient on the KonIQ-10k benchmark (1.0 = p
 
 | Model | SRCC | VRAM | Notes |
 |-------|------|------|-------|
-| `topiq` | 0.93 | ~2GB | Default (`auto`); ResNet50 backbone with top-down attention |
-| `hyperiqa` | 0.90 | ~2GB | Hyper-network, content-adaptive |
-| `dbcnn` | 0.90 | ~2GB | Dual-branch CNN (synthetic + authentic distortions) |
-| `musiq` | 0.87 | ~2GB | Multi-scale transformer; handles any resolution |
-| `clipiqa+` | 0.86 | ~4GB | CLIP with learned quality prompts |
-| `clip-mlp` | 0.76 | ~4GB | Legacy CLIP ViT-L-14 + MLP head |
+| `topiq` | 0.93 | ~3.5GB | Default (`auto`); ResNet50 backbone with top-down attention |
+| `hyperiqa` | 0.90 | ~2.2GB | Hyper-network, content-adaptive |
+| `dbcnn` | 0.90 | ~3.7GB | Dual-branch CNN (synthetic + authentic distortions) |
+| `musiq` | 0.87 | ~0.8GB | Multi-scale transformer; handles any resolution |
+| `clipiqa+` | 0.86 | ~2.1GB | CLIP with learned quality prompts |
+| `clip-mlp` | 0.76 | ~4.3GB | Legacy CLIP ViT-L-14 + MLP head |
 
 ### Switching Quality Models
 
@@ -1209,7 +1209,7 @@ Extra quality scorers that write their own columns; they never replace TOPIQ. Th
 
 | Setting | Default | Accepted values | Column | Description |
 |---------|---------|-----------------|--------|-------------|
-| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B aesthetic IQA (Apache-2.0, ~2-3GB VRAM/RAM, no pyiqa) |
+| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B aesthetic IQA (Apache-2.0, ~3.4GB VRAM, ~5GB RAM, no pyiqa) |
 | `qrealign_size` | `"mini"` | `"mini"` · `"lite"` | - | `mini` (0.8B) or `lite` (4B); also the primary model in `licensing.mode: "commercial"` |
 | `aesthetic_v25` | `false` | `true` / `false` | `aesthetic_v25` | Aesthetic Predictor V2.5 (SigLIP head, ~2GB); **deprecated**, prefer `qrealign` |
 | `deqa` | `false` | `true` / `false` | `deqa_score` | DeQA-Score VLM IQA (16GB+ GPU; skipped & left NULL otherwise) |
@@ -1459,8 +1459,8 @@ Configured via `models.profiles.*.tagging_model`:
 | Model | VRAM | Tag Style | Notes |
 |-------|------|-----------|-------|
 | `clip` | 0 (reuses embeddings) | Mood/atmosphere (dramatic, golden_hour, vintage) | No extra model load; less literal object detection |
-| `qwen3.5-2b` | ~4GB | Structured scenes (landscape, architecture, reflection) | Requires transformers + extra VRAM |
-| `qwen3.5-4b` | ~8GB | Detailed scenes with nuance | Higher VRAM; slower inference |
+| `qwen3.5-2b` | ~5.3GB | Structured scenes (landscape, architecture, reflection) | Requires transformers + extra VRAM |
+| `qwen3.5-4b` | ~10.3GB | Detailed scenes with nuance | Higher VRAM; slower inference |
 
 ### Default Tagging Models per Profile
 

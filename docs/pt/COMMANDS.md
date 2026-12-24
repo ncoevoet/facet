@@ -88,14 +88,14 @@ O Facet registra cada escaneamento (estado, modo, diretórios, contadores) e cad
 
 | Passo | Modelo | Saída | VRAM |
 |------|-------|--------|------|
-| `quality` | TOPIQ | pontuação `aesthetic` (0-10) | ~2 GB |
-| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (mérito artístico, treinado no AVA) | Compartilhada com o TOPIQ |
-| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (qualidade do rosto) | Compartilhada com o TOPIQ |
-| `quality-liqe` | LIQE | `liqe_score` + diagnóstico de distorção (desfoque, superexposição, ruído) | ~2 GB |
-| `tags` | CLIP / Qwen VLM | Tags semânticas do vocabulário configurado | 0-16 GB |
-| `composition` | SAMP-Net | `composition_pattern` (8 padrões) + `comp_score` | ~2 GB |
-| `faces` | InsightFace buffalo_l | Rostos, pontos de referência, piscadas, embeddings de reconhecimento | ~2 GB |
-| `embeddings` | CLIP ViT-L-14 ou SigLIP 2 NaFlex | `clip_embedding` para similaridade e marcação | 4-5 GB |
+| `quality` | TOPIQ | pontuação `aesthetic` (0-10) | ~3,5 GB |
+| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (mérito artístico, treinado no AVA) | ~1,4 GB |
+| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (qualidade do rosto) | ~1 GB |
+| `quality-liqe` | LIQE | `liqe_score` + diagnóstico de distorção (desfoque, superexposição, ruído) | ~1,8 GB |
+| `tags` | CLIP / Qwen VLM | Tags semânticas do vocabulário configurado | 0-18 GB |
+| `composition` | SAMP-Net | `composition_pattern` (8 padrões) + `comp_score` | ~0,8 GB |
+| `faces` | InsightFace buffalo_l | Rostos, pontos de referência, piscadas, embeddings de reconhecimento | ~1 GB |
+| `embeddings` | CLIP ViT-L-14 ou SigLIP 2 NaFlex | `clip_embedding` para similaridade e marcação | 3,5-4,3 GB |
 | `saliency` | BiRefNet_dynamic | `subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation` | ~3 GB |
 
 As medições multipassagem usam relógios monotónicos. O tempo EXIF do lote são os segundos de execução do exiftool, sobretudo numa thread em segundo plano que lê o EXIF do bloco seguinte enquanto o atual é processado (o bloco 0 e os caminhos que a leitura antecipada falhou são lidos de forma síncrona), pelo que não faz parte da descodificação; a espera EXIF é o tempo em que a descodificação ficou bloqueada a recolher EXIF, uma parte da descodificação também contada nos segundos EXIF do lote. A soma dos segundos de trabalho das alternativas está incluída na descodificação; alternativas paralelas podem sobrepor-se. Agregação e gravação são intervalos separados da thread de varredura; gravar inclui preparação e commit. Uma varredura completa cria a miniatura de cada foto onde a descodifica, com uma única abertura do ficheiro (um RAW abre-se uma vez), pelo que o tempo das miniaturas são segundos-trabalhador do pool de descodificação (redimensionamento e codificação JPEG), não um intervalo da thread de varredura, e a leitura da pré-visualização incorporada, que antes ocorria na thread de varredura, faz agora parte da descodificação. Passagens restritas omitem agregação e miniaturas de fotos. A sobreposição descodificação/modelos e as reconstruções aninhadas não mudam: não somar todos os tempos nem interpretar segundos de trabalho EXIF como percentagem do tempo total. O modo de passagem única fica excluído. Para uma referência, analisar uma cópia fixa de 500 RAW/JPEG numa base temporária e guardar resumo, revisão, perfil, workers, tamanho dos blocos, armazenamento e condições de cache. Repetir em condições idênticas. Não há coleção de referência nem benchmark antes/depois; não se afirma ganho de velocidade.

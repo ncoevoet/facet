@@ -832,12 +832,12 @@ def _companion_files(disk_path):
     if raw and raw != disk_path:
         out.append(raw)
     photos = (disk_path, *out)  # the loop below adds to ``out``
-    stem = os.path.splitext(disk_path)[0]
-    # IMG.CR2.xmp beside IMG.CR2.jpg is the sidecar of IMG.CR2 when that photo exists.
-    bases = photos if os.path.isfile(stem) else (disk_path, stem, *out)
+    bases = (disk_path, os.path.splitext(disk_path)[0], *out)
     for sidecar in (*(base + extension for extension in SIDECAR_EXTENSIONS for base in bases),
                     *(photo + FACET_SIDECAR for photo in photos)):
-        if os.path.exists(sidecar):
+        # IMG.CR2.xmp beside IMG.CR2.jpg is the sidecar of IMG.CR2 when that photo exists.
+        if os.path.exists(sidecar) and not any(
+                os.path.isfile(owner) for owner in sidecar_owners(sidecar) if owner not in photos):
             try:
                 sidecar = windows_entry_path(sidecar)
             except FileNotFoundError:

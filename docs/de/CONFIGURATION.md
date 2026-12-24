@@ -673,12 +673,12 @@ SRCC = Spearman-Rangkorrelationskoeffizient auf dem KonIQ-10k-Benchmark (1,0 = p
 
 | Modell | SRCC | VRAM | Anmerkungen |
 |-------|------|------|-------|
-| `topiq` | 0.93 | ~2GB | Standard (`auto`); ResNet50-Backbone mit Top-down-Attention |
-| `hyperiqa` | 0.90 | ~2GB | Hyper-Netzwerk, inhaltsadaptiv |
-| `dbcnn` | 0.90 | ~2GB | Dual-Branch-CNN (synthetische + authentische Störungen) |
-| `musiq` | 0.87 | ~2GB | Multi-Scale-Transformer; verarbeitet jede Auflösung |
-| `clipiqa+` | 0.86 | ~4GB | CLIP mit gelernten Quality-Prompts |
-| `clip-mlp` | 0.76 | ~4GB | Legacy CLIP ViT-L-14 + MLP-Head |
+| `topiq` | 0.93 | ~3,5GB | Standard (`auto`); ResNet50-Backbone mit Top-down-Attention |
+| `hyperiqa` | 0.90 | ~2,2GB | Hyper-Netzwerk, inhaltsadaptiv |
+| `dbcnn` | 0.90 | ~3,7GB | Dual-Branch-CNN (synthetische + authentische Störungen) |
+| `musiq` | 0.87 | ~0,8GB | Multi-Scale-Transformer; verarbeitet jede Auflösung |
+| `clipiqa+` | 0.86 | ~2,1GB | CLIP mit gelernten Quality-Prompts |
+| `clip-mlp` | 0.76 | ~4,3GB | Legacy CLIP ViT-L-14 + MLP-Head |
 
 ### Qualitätsmodelle wechseln
 
@@ -1215,7 +1215,7 @@ Zusätzliche Qualitätsbewerter, die eigene Spalten schreiben; sie ersetzen nie 
 
 | Einstellung | Standard | Zulässige Werte | Spalte | Beschreibung |
 |---------|---------|-----------------|--------|-------------|
-| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B Ästhetik-IQA (Apache-2.0, ~2–3GB VRAM/RAM, ohne pyiqa) |
+| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B Ästhetik-IQA (Apache-2.0, ~3,4GB VRAM, ~5GB RAM, ohne pyiqa) |
 | `qrealign_size` | `"mini"` | `"mini"` · `"lite"` | - | `mini` (0.8B) oder `lite` (4B); bei `licensing.mode: "commercial"` auch das primäre Modell |
 | `aesthetic_v25` | `false` | `true` / `false` | `aesthetic_v25` | Aesthetic Predictor V2.5 (SigLIP-Head, ~2GB); **veraltet**, bevorzugen Sie `qrealign` |
 | `deqa` | `false` | `true` / `false` | `deqa_score` | DeQA-Score VLM IQA (16GB+ GPU; andernfalls übersprungen & NULL belassen) |
@@ -1467,8 +1467,8 @@ Konfiguriert über `models.profiles.*.tagging_model`:
 | Modell | VRAM | Tag-Stil | Anmerkungen |
 |-------|------|-----------|-------|
 | `clip` | 0 (verwendet Embeddings erneut) | Stimmung/Atmosphäre (dramatic, golden_hour, vintage) | Kein zusätzliches Modell zu laden; weniger wörtliche Objekterkennung |
-| `qwen3.5-2b` | ~4GB | Strukturierte Szenen (landscape, architecture, reflection) | Erfordert transformers + zusätzlichen VRAM |
-| `qwen3.5-4b` | ~8GB | Detaillierte Szenen mit Nuancen | Höherer VRAM-Bedarf; langsamere Inferenz |
+| `qwen3.5-2b` | ~5,3GB | Strukturierte Szenen (landscape, architecture, reflection) | Erfordert transformers + zusätzlichen VRAM |
+| `qwen3.5-4b` | ~10,3GB | Detaillierte Szenen mit Nuancen | Höherer VRAM-Bedarf; langsamere Inferenz |
 
 ### Standard-Verschlagwortungsmodelle pro Profil
 

@@ -1781,15 +1781,25 @@ class ChunkedMultiPassProcessor:
             model = None  # else the last one loaded stays on the card
             self._unload_group(model_group, loaded_models)
             failed_stages.clear()
-            for model_name in unsure:
-                model = load(model_name)
-                if model is not None:
-                    self._split_pass(f"{model_name} did not load beside the other models")
-                    return {model_name: model}
-            self._never_load |= set(unsure)
+            alone = self._load_one_alone(unsure, load)
+            if alone:
+                return alone
         if one_pass:  # errors of models that do not even load alone on the card say nothing about room for the others
             self._memory_errors_before += optional_errors
         return self._load_pass_models(model_group, supplementary, failed_stages, beside_decode) if unsure else loaded_models
+
+    def _load_one_alone(self, unsure: List[str], load: Callable[[str], Any]) -> Dict[str, Any]:
+        """Load the first of the optional models ``unsure`` that has room on the emptied card, and split the plan.
+
+        When none loads there either, no later chunk tries them again beside the other models.
+        """
+        for model_name in unsure:
+            model = load(model_name)
+            if model is not None:
+                self._split_pass(f"{model_name} did not load beside the other models")
+                return {model_name: model}
+        self._never_load |= set(unsure)
+        return {}
 
     def _record_chunk_pass_failure(self, images: Dict, results: Dict, failed_stages: List[str]):
         """Record every image in a chunk whose required model pass failed.
@@ -3096,6 +3106,9 @@ def list_available_models():
     """Print list of available models and their requirements."""
     from models.composition_patterns import COMPOSITION_PATTERNS
 
+    def size(name):
+        return f"~{ModelManager.MODEL_VRAM_REQUIREMENTS[name]:g}GB"
+
     logger.info("Available Models:")
     logger.info("=" * 70)
 
@@ -3104,43 +3117,43 @@ def list_available_models():
     logger.info("-" * 70)
     logger.info("  %-15s %-8s %-8s Description", "Model", "VRAM", "SRCC")
     logger.info("  %-15s %-8s %-8s %s", "-" * 15, "-" * 8, "-" * 8, "-" * 30)
-    logger.info("  %-15s %-8s %-8s Best accuracy, ResNet50 backbone", "topiq", "~2GB", "0.93")
-    logger.info("  %-15s %-8s %-8s Very efficient, good accuracy", "hyperiqa", "~2GB", "0.90")
-    logger.info("  %-15s %-8s %-8s Dual-branch CNN", "dbcnn", "~2GB", "0.90")
-    logger.info("  %-15s %-8s %-8s Multi-scale, any resolution", "musiq", "~2GB", "0.87")
-    logger.info("  %-15s %-8s %-8s CLIP with learned prompts", "clipiqa+", "~4GB", "0.86")
-    logger.info("  %-15s %-8s %-8s CLIP + MLP head (legacy)", "clip-mlp", "~4GB", "0.76")
+    logger.info("  %-15s %-8s %-8s Best accuracy, ResNet50 backbone", "topiq", size("topiq"), "0.93")
+    logger.info("  %-15s %-8s %-8s Very efficient, good accuracy", "hyperiqa", size("hyperiqa"), "0.90")
+    logger.info("  %-15s %-8s %-8s Dual-branch CNN", "dbcnn", size("dbcnn"), "0.90")
+    logger.info("  %-15s %-8s %-8s Multi-scale, any resolution", "musiq", size("musiq"), "0.87")
+    logger.info("  %-15s %-8s %-8s CLIP with learned prompts", "clipiqa+", size("clipiqa+"), "0.86")
+    logger.info("  %-15s %-8s %-8s CLIP + MLP head (legacy)", "clip-mlp", size("clip_aesthetic"), "0.76")
 
     logger.info("  --- Supplementary Quality Models ---")
-    logger.info("  %-15s %-8s %-8s AVA-trained aesthetic merit (artistic quality)", "topiq_iaa", "~2GB", "--")
-    logger.info("  %-15s %-8s %-8s Purpose-built face quality scoring", "topiq_nr_face", "~2GB", "--")
-    logger.info("  %-15s %-8s %-8s LIQE quality + distortion diagnosis", "liqe", "~2GB", "--")
+    logger.info("  %-15s %-8s %-8s AVA-trained aesthetic merit (artistic quality)", "topiq_iaa", size("topiq_iaa"), "--")
+    logger.info("  %-15s %-8s %-8s Purpose-built face quality scoring", "topiq_nr_face", size("topiq_nr_face"), "--")
+    logger.info("  %-15s %-8s %-8s LIQE quality + distortion diagnosis", "liqe", size("liqe"), "--")
 
     logger.info("-" * 70)
     logger.info("TAGGING MODELS (for semantic tags)")
     logger.info("-" * 70)
     logger.info("  %-15s %-8s %-8s Embedding similarity (reuses CLIP/SigLIP, no extra model)", "clip", "~0GB", "--")
-    logger.info("  %-15s %-8s %-8s Vision-language model (structured scene tags)", "qwen3-vl-2b", "~4GB", "--")
-    logger.info("  %-15s %-8s %-8s Vision-language model (Qwen3.5, default 12gb/16gb)", "qwen3.5-2b", "~6GB", "--")
-    logger.info("  %-15s %-8s %-8s Vision-language model (Qwen3.5, default 24gb)", "qwen3.5-4b", "~10GB", "--")
-    logger.info("  %-15s %-8s %-8s Vision-language model (most capable)", "qwen2.5-vl-7b", "~16GB", "--")
+    logger.info("  %-15s %-8s %-8s Vision-language model (structured scene tags)", "qwen3-vl-2b", size("qwen3_vl_tagger"), "--")
+    logger.info("  %-15s %-8s %-8s Vision-language model (Qwen3.5, default 12gb/16gb)", "qwen3.5-2b", size("qwen3_5_tagger"), "--")
+    logger.info("  %-15s %-8s %-8s Vision-language model (Qwen3.5, default 24gb)", "qwen3.5-4b", size("qwen3_5_4b_tagger"), "--")
+    logger.info("  %-15s %-8s %-8s Vision-language model (most capable)", "qwen2.5-vl-7b", size("vlm_tagger"), "--")
 
     logger.info("-" * 70)
     logger.info("COMPOSITION MODELS")
     logger.info("-" * 70)
     logger.info("  %-15s %-8s %-8s CPU rule-based analysis", "rule-based", "0GB", "--")
     logger.info("  %-15s %-8s %-8s Neural network (%d patterns)",
-                "samp-net", "~2GB", "--", len(COMPOSITION_PATTERNS))
+                "samp-net", size("samp_net"), "--", len(COMPOSITION_PATTERNS))
 
     logger.info("-" * 70)
     logger.info("FACE ANALYSIS")
     logger.info("-" * 70)
-    logger.info("  %-15s %-8s %-8s Detection, recognition, landmarks", "insightface", "~2GB", "--")
+    logger.info("  %-15s %-8s %-8s Detection, recognition, landmarks", "insightface", size("insightface"), "--")
 
     logger.info("-" * 70)
     logger.info("SUBJECT SALIENCY")
     logger.info("-" * 70)
-    logger.info("  %-15s %-8s %-8s Subject mask > sharpness, prominence, placement", "birefnet", "~2GB", "--")
+    logger.info("  %-15s %-8s %-8s Subject mask > sharpness, prominence, placement", "birefnet", size("saliency"), "--")
 
     logger.info("=" * 70)
     logger.info("Note: SRCC = Spearman correlation on KonIQ-10k benchmark (higher is better)")

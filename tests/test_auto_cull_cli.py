@@ -1067,7 +1067,8 @@ class TestCliRegressions:
 
     def test_a_file_scope_never_copies_a_rejected_companion(self, tmp_path):
         lib = _Library(tmp_path)
-        (lib.root / 'a.cr2.xmp').write_bytes(b'the edits of the rejected RAW')
+        for ending in ('.xmp', '.facet.xmp'):
+            (lib.root / f'a.cr2{ending}').write_bytes(b'the edits and ratings of the rejected RAW')
         target = tmp_path / 'keepers'
         proc = lib.run('--auto-cull', str(lib.real / 'a.jpg'), '--apply', '--copy-keepers', str(target))
         assert proc.returncode == 0, proc.stderr

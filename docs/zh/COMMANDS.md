@@ -88,14 +88,14 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 | 阶段 | 模型 | 输出 | VRAM |
 |------|-------|--------|------|
-| `quality` | TOPIQ | `aesthetic` 评分（0-10） | 约 2 GB |
-| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa`（艺术价值，基于 AVA 训练） | 与 TOPIQ 共用 |
-| `quality-face` | TOPIQ NR-Face | `face_quality_iqa`（人脸画质） | 与 TOPIQ 共用 |
-| `quality-liqe` | LIQE | `liqe_score` 加失真诊断（模糊、过曝、噪点） | 约 2 GB |
-| `tags` | CLIP / Qwen VLM | 来自所配置词表的语义标签 | 0-16 GB |
-| `composition` | SAMP-Net | `composition_pattern`（8 种模式）＋ `comp_score` | 约 2 GB |
-| `faces` | InsightFace buffalo_l | 人脸、关键点、闭眼、识别特征向量 | 约 2 GB |
-| `embeddings` | CLIP ViT-L-14 或 SigLIP 2 NaFlex | 用于相似度和标签标注的 `clip_embedding` | 4-5 GB |
+| `quality` | TOPIQ | `aesthetic` 评分（0-10） | 约 3.5 GB |
+| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa`（艺术价值，基于 AVA 训练） | 约 1.4 GB |
+| `quality-face` | TOPIQ NR-Face | `face_quality_iqa`（人脸画质） | 约 1 GB |
+| `quality-liqe` | LIQE | `liqe_score` 加失真诊断（模糊、过曝、噪点） | 约 1.8 GB |
+| `tags` | CLIP / Qwen VLM | 来自所配置词表的语义标签 | 0-18 GB |
+| `composition` | SAMP-Net | `composition_pattern`（8 种模式）＋ `comp_score` | 约 0.8 GB |
+| `faces` | InsightFace buffalo_l | 人脸、关键点、闭眼、识别特征向量 | 约 1 GB |
+| `embeddings` | CLIP ViT-L-14 或 SigLIP 2 NaFlex | 用于相似度和标签标注的 `clip_embedding` | 3.5-4.3 GB |
 | `saliency` | BiRefNet_dynamic | `subject_sharpness`、`subject_prominence`、`subject_placement`、`bg_separation` | 约 3 GB |
 
 多遍扫描使用单调时钟。EXIF 批处理耗时是 exiftool 的执行秒数，主要在后台线程上，趁当前块处理时读取下一块的 EXIF（第 0 块以及预取遗漏的路径同步读取），因此不属于解码耗时；EXIF 等待是解码被阻塞于获取 EXIF 的时间，属于解码耗时的一部分，同时也计入 EXIF 批处理秒数。回退读取的工作线程累计秒数已包含在解码耗时中；并行回退可能重叠。聚合和保存是扫描线程上分别计时的区间；保存包括结果准备和提交，不仅是 SQL。完整扫描在解码照片的同一处、通过同一次打开文件来生成每张照片的缩略图（RAW 只打开一次），因此缩略图耗时是解码池的 worker 秒数（缩放和 JPEG 编码），不是扫描线程区间，而此前在扫描线程上读取内嵌预览的耗时现在计入解码耗时。受限遍次跳过聚合和照片缩略图。现有解码与模型加载的重叠以及嵌套的图像平面重建计时保持不变：请勿累加所有计时，也不要将 EXIF 工作线程秒数解释为总耗时百分比。单遍扫描不在本次计时范围内。收集基线时，将固定的 500 张 RAW/JPEG 副本扫描到临时数据库，保留最终摘要，并记录版本、配置档、工作线程数、分块大小、存储和缓存条件。在相同条件下重复以进行比较。未提供参考照片集或前后基准测试；不声称速度提升。

@@ -88,14 +88,14 @@ Facet zeichnet jeden Scan (Status, Modus, Verzeichnisse, Zähler) und jeden Fehl
 
 | Pass | Modell | Ausgabe | VRAM |
 |------|-------|--------|------|
-| `quality` | TOPIQ | `aesthetic`-Score (0-10) | ~2 GB |
-| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (künstlerisches Verdienst, AVA-trainiert) | Geteilt mit TOPIQ |
-| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (Gesichtsqualität) | Geteilt mit TOPIQ |
-| `quality-liqe` | LIQE | `liqe_score` + Verzerrungsdiagnose (Unschärfe, Überbelichtung, Rauschen) | ~2 GB |
-| `tags` | CLIP / Qwen VLM | Semantische Tags aus dem konfigurierten Vokabular | 0-16 GB |
-| `composition` | SAMP-Net | `composition_pattern` (8 Muster) + `comp_score` | ~2 GB |
-| `faces` | InsightFace buffalo_l | Gesichter, Landmarken, Blinzeln, Erkennungs-Embeddings | ~2 GB |
-| `embeddings` | CLIP ViT-L-14 oder SigLIP 2 NaFlex | `clip_embedding` für Ähnlichkeit und Verschlagwortung | 4-5 GB |
+| `quality` | TOPIQ | `aesthetic`-Score (0-10) | ~3,5 GB |
+| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (künstlerisches Verdienst, AVA-trainiert) | ~1,4 GB |
+| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (Gesichtsqualität) | ~1 GB |
+| `quality-liqe` | LIQE | `liqe_score` + Verzerrungsdiagnose (Unschärfe, Überbelichtung, Rauschen) | ~1,8 GB |
+| `tags` | CLIP / Qwen VLM | Semantische Tags aus dem konfigurierten Vokabular | 0-18 GB |
+| `composition` | SAMP-Net | `composition_pattern` (8 Muster) + `comp_score` | ~0,8 GB |
+| `faces` | InsightFace buffalo_l | Gesichter, Landmarken, Blinzeln, Erkennungs-Embeddings | ~1 GB |
+| `embeddings` | CLIP ViT-L-14 oder SigLIP 2 NaFlex | `clip_embedding` für Ähnlichkeit und Verschlagwortung | 3,5-4,3 GB |
 | `saliency` | BiRefNet_dynamic | `subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation` | ~3 GB |
 
 Die Multi-Pass-Messungen verwenden monotone Uhren. Die EXIF-Batchzeit sind die Ausführungssekunden von exiftool, größtenteils auf einem Hintergrund-Thread, der die EXIF-Daten des nächsten Chunks liest, während der aktuelle verarbeitet wird (Chunk 0 und von der Vorabladung verfehlte Pfade werden synchron gelesen); sie gehört nicht zur Dekodierzeit. Die EXIF-Wartezeit ist die Zeit, in der das Dekodieren auf EXIF wartete, ein Teil der Dekodierzeit, der auch in den EXIF-Batchsekunden enthalten ist. Summierte Worker-Sekunden der Fallbacks sind in der Dekodierzeit enthalten; parallele Fallbacks können sich überlappen. Aggregation und Speichern sind getrennte Scan-Thread-Intervalle; Speichern enthält Vorbereitung und Commit. Ein vollständiger Scan erzeugt das Vorschaubild jedes Fotos dort, wo es dekodiert wird, aus demselben Öffnen der Datei (eine RAW-Datei wird nur einmal geöffnet); die Vorschaubildzeit sind daher Worker-Sekunden des Dekodier-Pools (Skalieren und JPEG-Kodierung), kein Scan-Thread-Intervall, und das Lesen der eingebetteten Vorschau, das früher auf dem Scan-Thread stattfand, gehört nun zur Dekodierzeit. Eingeschränkte Durchläufe überspringen Aggregation und Foto-Vorschaubilder. Bestehende Dekodier-/Modellüberlappung und verschachtelte Ebenenrekonstruktionen bleiben unverändert: nicht alle Timer addieren oder EXIF-Worker-Sekunden als Laufzeitanteil interpretieren. Single-Pass ist ausgenommen. Für eine Baseline eine feste Kopie von 500 RAW/JPEG in eine Testdatenbank scannen; Zusammenfassung, Revision, Profil, Worker, Blockgröße, Speicher und Cachebedingungen festhalten. Unter gleichen Bedingungen wiederholen. Kein Referenzdatensatz oder Vorher-/Nachher-Benchmark vorhanden; kein Geschwindigkeitsgewinn behauptet.

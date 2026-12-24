@@ -88,14 +88,14 @@ Facet registra ogni scansione (stato, modalità, directory, contatori) e ogni er
 
 | Passaggio | Modello | Output | VRAM |
 |------|-------|--------|------|
-| `quality` | TOPIQ | punteggio `aesthetic` (0-10) | ~2 GB |
-| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (merito artistico, addestrato su AVA) | Condivisa con TOPIQ |
-| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (qualità del volto) | Condivisa con TOPIQ |
-| `quality-liqe` | LIQE | `liqe_score` + diagnosi delle distorsioni (sfocatura, sovraesposizione, rumore) | ~2 GB |
-| `tags` | CLIP / Qwen VLM | Tag semantici dal vocabolario configurato | 0-16 GB |
-| `composition` | SAMP-Net | `composition_pattern` (8 modelli) + `comp_score` | ~2 GB |
-| `faces` | InsightFace buffalo_l | Volti, punti di riferimento, occhi chiusi, embedding di riconoscimento | ~2 GB |
-| `embeddings` | CLIP ViT-L-14 o SigLIP 2 NaFlex | `clip_embedding` per somiglianza e tagging | 4-5 GB |
+| `quality` | TOPIQ | punteggio `aesthetic` (0-10) | ~3,5 GB |
+| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (merito artistico, addestrato su AVA) | ~1,4 GB |
+| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (qualità del volto) | ~1 GB |
+| `quality-liqe` | LIQE | `liqe_score` + diagnosi delle distorsioni (sfocatura, sovraesposizione, rumore) | ~1,8 GB |
+| `tags` | CLIP / Qwen VLM | Tag semantici dal vocabolario configurato | 0-18 GB |
+| `composition` | SAMP-Net | `composition_pattern` (8 modelli) + `comp_score` | ~0,8 GB |
+| `faces` | InsightFace buffalo_l | Volti, punti di riferimento, occhi chiusi, embedding di riconoscimento | ~1 GB |
+| `embeddings` | CLIP ViT-L-14 o SigLIP 2 NaFlex | `clip_embedding` per somiglianza e tagging | 3,5-4,3 GB |
 | `saliency` | BiRefNet_dynamic | `subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation` | ~3 GB |
 
 Le misure multi-pass usano orologi monotoni. Il tempo EXIF del lotto sono i secondi di esecuzione di exiftool, per lo più su un thread in background che legge l'EXIF del blocco successivo mentre si elabora quello corrente (il blocco 0 e i percorsi che il precaricamento ha mancato si leggono in modo sincrono), quindi non fa parte della decodifica; l'attesa EXIF è il tempo in cui la decodifica è rimasta bloccata a raccogliere l'EXIF, una parte della decodifica contata anche nei secondi EXIF del lotto. La somma dei secondi di lavoro dei fallback è inclusa nella decodifica; i fallback paralleli possono sovrapporsi. Aggregazione e salvataggio sono intervalli separati del thread di scansione; il salvataggio comprende preparazione e commit. Una scansione completa crea la miniatura di ogni foto dove la decodifica, con una sola apertura del file (un RAW si apre una volta), quindi il tempo delle miniature è in secondi-worker del pool di decodifica (ridimensionamento e codifica JPEG), non un intervallo del thread di scansione, e la lettura dell'anteprima incorporata, prima eseguita sul thread di scansione, fa ora parte della decodifica. I passaggi limitati saltano aggregazione e miniature fotografiche. Sovrapposizione decodifica/modelli e ricostruzioni annidate restano invariate: non sommare tutti i timer né interpretare i secondi di lavoro EXIF come percentuale del tempo totale. Il passaggio singolo è escluso. Per una baseline, analizzare una copia fissa di 500 RAW/JPEG in un database temporaneo e conservare riepilogo, revisione, profilo, worker, dimensione dei blocchi, archiviazione e condizioni cache. Ripetere nelle stesse condizioni. Nessuna raccolta di riferimento o benchmark prima/dopo disponibile; nessun aumento di velocità dichiarato.

@@ -73,13 +73,17 @@ class PretendCard:
         return self.events.count(("load", name))
 
     def connect(self, monkeypatch, cuda):
-        """Let the scan read this card, through ``cuda`` (``torch.cuda`` or a stand-in) and the driver."""
+        """Let the scan read this card, through ``cuda`` (``torch.cuda`` or a stand-in) and the driver.
+
+        The pretend models write no tags, so the text half of SigLIP 2, which sorts them, is not built.
+        """
         def counted(value):
             def read():
                 self.readings += 1
                 return value()
             return read
 
+        monkeypatch.setattr(multi_pass, "build_vision_tag_sorter", lambda config, model_manager: None)
         monkeypatch.setattr(multi_pass, "free_card_bytes", counted(lambda: self.free() if self.readable else None))
         for name, value in (("memory_reserved", self.reserved), ("max_memory_reserved", lambda: self.peak),
                             ("reset_peak_memory_stats", self.reset_peak)):

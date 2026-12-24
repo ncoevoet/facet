@@ -88,14 +88,14 @@ Facet enregistre chaque analyse (statut, mode, répertoires, compteurs) et chaqu
 
 | Passe | Modèle | Sortie | VRAM |
 |------|-------|--------|------|
-| `quality` | TOPIQ | Score `aesthetic` (0-10) | ~2 Go |
-| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (mérite artistique, entraîné sur AVA) | Partagé avec TOPIQ |
-| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (qualité du visage) | Partagé avec TOPIQ |
-| `quality-liqe` | LIQE | `liqe_score` + diagnostic de distorsion (flou, surexposition, bruit) | ~2 Go |
-| `tags` | CLIP / Qwen VLM | Étiquettes sémantiques depuis le vocabulaire configuré | 0-16 Go |
-| `composition` | SAMP-Net | `composition_pattern` (8 motifs) + `comp_score` | ~2 Go |
-| `faces` | InsightFace buffalo_l | Visages, points de repère, clignements, embeddings de reconnaissance | ~2 Go |
-| `embeddings` | CLIP ViT-L-14 ou SigLIP 2 NaFlex | `clip_embedding` pour la similarité et l'étiquetage | 4-5 Go |
+| `quality` | TOPIQ | Score `aesthetic` (0-10) | ~3,5 Go |
+| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (mérite artistique, entraîné sur AVA) | ~1,4 Go |
+| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (qualité du visage) | ~1 Go |
+| `quality-liqe` | LIQE | `liqe_score` + diagnostic de distorsion (flou, surexposition, bruit) | ~1,8 Go |
+| `tags` | CLIP / Qwen VLM | Étiquettes sémantiques depuis le vocabulaire configuré | 0-18 Go |
+| `composition` | SAMP-Net | `composition_pattern` (8 motifs) + `comp_score` | ~0,8 Go |
+| `faces` | InsightFace buffalo_l | Visages, points de repère, clignements, embeddings de reconnaissance | ~1 Go |
+| `embeddings` | CLIP ViT-L-14 ou SigLIP 2 NaFlex | `clip_embedding` pour la similarité et l'étiquetage | 3,5-4,3 Go |
 | `saliency` | BiRefNet_dynamic | `subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation` | ~3 Go |
 
 Les mesures multi-passes utilisent une horloge monotone. Le temps EXIF du lot est le nombre de secondes d'exécution d'exiftool, surtout sur un thread d'arrière-plan qui lit l'EXIF du lot suivant pendant le traitement du lot courant (le lot 0 et les chemins qu'un préchargement a manqués sont lus de façon synchrone) ; il ne fait donc pas partie du décodage. L'attente EXIF est le temps pendant lequel le décodage a été bloqué à recueillir l'EXIF, une partie du décodage également comptée dans les secondes EXIF du lot. La somme des secondes de travail des replis est incluse dans le décodage ; les replis parallèles peuvent se chevaucher. Agrégation et sauvegarde sont des intervalles séparés du thread de scan ; la sauvegarde inclut préparation et commit. Un scan complet produit la vignette de chaque photo là où il la décode, avec une seule ouverture du fichier (un RAW n'est ouvert qu'une fois) : le temps de vignette est donc en secondes-travailleur du pool de décodage (redimensionnement et encodage JPEG), pas un intervalle du thread de scan, et la lecture de l'aperçu intégré, auparavant faite sur le thread de scan, fait maintenant partie du décodage. Les passes restreintes ignorent agrégation et vignettes photo. Les chevauchements décodage/modèles et les reconstructions imbriquées restent inchangés : ne pas additionner tous les compteurs ni convertir les secondes de travail EXIF en pourcentage mural. Le mode mono-passe est exclu. Pour une référence, analyser une copie fixe de 500 RAW/JPEG dans une base temporaire et conserver le résumé, la révision, le profil, les workers, la taille des blocs, le stockage et les conditions de cache. Répéter à conditions identiques. Aucun jeu de référence ni benchmark avant/après fourni ; aucun gain revendiqué.

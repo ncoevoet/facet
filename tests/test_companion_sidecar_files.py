@@ -134,15 +134,16 @@ def test_the_sidecar_an_import_reads_is_copied_last(edition_client, library, mon
 
 
 @pytest.mark.parametrize('raw_exists', [True, False])
-def test_the_sidecar_of_a_photo_with_a_longer_name_stays(tmp_path, raw_exists):
+@pytest.mark.parametrize('photo,shared', [('IMG.CR2.jpg', 'IMG.CR2.xmp'), ('IMG.CR2.facet.jpg', 'IMG.CR2.facet.xmp')])
+def test_the_sidecar_of_a_photo_with_a_longer_name_stays(tmp_path, photo, shared, raw_exists):
     """IMG.CR2.xmp belongs to IMG.CR2, and only without that file to IMG.CR2.jpg."""
     from api.routers.export import _companion_files
-    for name in ('IMG.CR2.jpg', 'IMG.CR2.xmp', 'IMG.CR2.jpg.xmp') + ('IMG.CR2',) * raw_exists:
+    for name in (photo, shared, f'{photo}.xmp') + ('IMG.CR2',) * raw_exists:
         (tmp_path / name).write_bytes(name.encode())
-    taken = names(_companion_files(str(tmp_path / 'IMG.CR2.jpg')))
-    assert taken == {'IMG.CR2.jpg.xmp'} | ({'IMG.CR2.xmp'} if not raw_exists else set())
+    taken = names(_companion_files(str(tmp_path / photo)))
+    assert taken == {f'{photo}.xmp'} | ({shared} if not raw_exists else set())
     if raw_exists:
-        assert names(_companion_files(str(tmp_path / 'IMG.CR2'))) == {'IMG.CR2.xmp'}
+        assert names(_companion_files(str(tmp_path / 'IMG.CR2'))) == {shared}
 
 
 @pytest.mark.parametrize('shared', ['shot.acr', 'shot.dtdata'])

@@ -672,12 +672,12 @@ SRCC = 在 KonIQ-10k 基准上的斯皮尔曼等级相关系数（1.0 = 完美�
 
 | 模型 | SRCC | 显存 | 备注 |
 |-------|------|------|-------|
-| `topiq` | 0.93 | ~2GB | 默认（`auto`）；带自顶向下注意力的 ResNet50 主干 |
-| `hyperiqa` | 0.90 | ~2GB | 超网络，随内容自适应 |
-| `dbcnn` | 0.90 | ~2GB | 双分支 CNN（合成失真 + 真实失真） |
-| `musiq` | 0.87 | ~2GB | 多尺度 transformer；可处理任意分辨率 |
-| `clipiqa+` | 0.86 | ~4GB | 带习得画质提示词的 CLIP |
-| `clip-mlp` | 0.76 | ~4GB | 旧版 CLIP ViT-L-14 + MLP 头 |
+| `topiq` | 0.93 | ~3.5GB | 默认（`auto`）；带自顶向下注意力的 ResNet50 主干 |
+| `hyperiqa` | 0.90 | ~2.2GB | 超网络，随内容自适应 |
+| `dbcnn` | 0.90 | ~3.7GB | 双分支 CNN（合成失真 + 真实失真） |
+| `musiq` | 0.87 | ~0.8GB | 多尺度 transformer；可处理任意分辨率 |
+| `clipiqa+` | 0.86 | ~2.1GB | 带习得画质提示词的 CLIP |
+| `clip-mlp` | 0.76 | ~4.3GB | 旧版 CLIP ViT-L-14 + MLP 头 |
 
 ### 切换画质模型
 
@@ -1207,7 +1207,7 @@ IEC 61966-2-1。NCLX 传递特征值 16：ISO/IEC 23001-8 / ITU-T H.273。
 
 | 设置 | 默认值 | 可接受的取值 | 列 | 说明 |
 |---------|---------|-----------------|--------|-------------|
-| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B 美学 IQA（Apache-2.0，约 2-3GB 显存/内存，不依赖 pyiqa） |
+| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B 美学 IQA（Apache-2.0，约 3.4GB 显存、5GB 内存，不依赖 pyiqa） |
 | `qrealign_size` | `"mini"` | `"mini"` · `"lite"` | - | `mini`（0.8B）或 `lite`（4B）；也是 `licensing.mode: "commercial"` 下的主要模型 |
 | `aesthetic_v25` | `false` | `true` / `false` | `aesthetic_v25` | Aesthetic Predictor V2.5（SigLIP 头，约 2GB）；**已弃用**，请优先使用 `qrealign` |
 | `deqa` | `false` | `true` / `false` | `deqa_score` | DeQA-Score VLM IQA（需要 16GB 以上显存的 GPU；否则跳过并留作 NULL） |
@@ -1456,8 +1456,8 @@ InsightFace 人脸检测设置。
 | 模型 | 显存 | 标签风格 | 备注 |
 |-------|------|-----------|-------|
 | `clip` | 0（复用嵌入） | 情绪/氛围（dramatic、golden_hour、vintage） | 无需额外加载模型；物体识别不那么直白 |
-| `qwen3.5-2b` | ~4GB | 结构化场景（landscape、architecture、reflection） | 需要 transformers 和额外显存 |
-| `qwen3.5-4b` | ~8GB | 更细致入微的场景描述 | 显存需求更高；推理更慢 |
+| `qwen3.5-2b` | ~5.3GB | 结构化场景（landscape、architecture、reflection） | 需要 transformers 和额外显存 |
+| `qwen3.5-4b` | ~10.3GB | 更细致入微的场景描述 | 显存需求更高；推理更慢 |
 
 ### 各配置档的默认标签模型
 

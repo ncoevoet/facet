@@ -673,12 +673,12 @@ SRCC = coefficient de corrélation de rang de Spearman sur le benchmark KonIQ-10
 
 | Modèle | SRCC | VRAM | Notes |
 |--------|------|------|-------|
-| `topiq` | 0,93 | ~2 Go | Par défaut (`auto`) ; squelette ResNet50 avec attention descendante |
-| `hyperiqa` | 0,90 | ~2 Go | Hyper-réseau, adaptatif au contenu |
-| `dbcnn` | 0,90 | ~2 Go | CNN à double branche (distorsions synthétiques + authentiques) |
-| `musiq` | 0,87 | ~2 Go | Transformeur multi-échelle ; gère toute résolution |
-| `clipiqa+` | 0,86 | ~4 Go | CLIP avec prompts de qualité appris |
-| `clip-mlp` | 0,76 | ~4 Go | CLIP ViT-L-14 historique + tête MLP |
+| `topiq` | 0,93 | ~3,5 Go | Par défaut (`auto`) ; squelette ResNet50 avec attention descendante |
+| `hyperiqa` | 0,90 | ~2,2 Go | Hyper-réseau, adaptatif au contenu |
+| `dbcnn` | 0,90 | ~3,7 Go | CNN à double branche (distorsions synthétiques + authentiques) |
+| `musiq` | 0,87 | ~0,8 Go | Transformeur multi-échelle ; gère toute résolution |
+| `clipiqa+` | 0,86 | ~2,1 Go | CLIP avec prompts de qualité appris |
+| `clip-mlp` | 0,76 | ~4,3 Go | CLIP ViT-L-14 historique + tête MLP |
 
 ### Changer de modèle de qualité
 
@@ -1210,7 +1210,7 @@ Trouve les photos en double dans toute la bibliothèque : les photos au pHash p
 
 | Réglage | Défaut | Valeurs acceptées | Colonne | Description |
 |---------|--------|-------------------|---------|-------------|
-| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | IQA esthétique Q-ReAlign-Mini 0,8B (Apache-2.0, ~2-3 Go de VRAM/RAM, sans pyiqa) |
+| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | IQA esthétique Q-ReAlign-Mini 0,8B (Apache-2.0, ~3,4 Go de VRAM, ~5 Go de RAM, sans pyiqa) |
 | `qrealign_size` | `"mini"` | `"mini"` · `"lite"` | - | `mini` (0,8B) ou `lite` (4B) ; aussi le modèle principal avec `licensing.mode: "commercial"` |
 | `aesthetic_v25` | `false` | `true` / `false` | `aesthetic_v25` | Aesthetic Predictor V2.5 (tête SigLIP, ~2 Go) ; **déprécié**, préférez `qrealign` |
 | `deqa` | `false` | `true` / `false` | `deqa_score` | IQA VLM DeQA-Score (GPU 16 Go+ ; ignoré et laissé à NULL sinon) |
@@ -1459,8 +1459,8 @@ Configurés via `models.profiles.*.tagging_model` :
 | Modèle | VRAM | Style d'étiquette | Notes |
 |--------|------|-------------------|-------|
 | `clip` | 0 (réutilise les embeddings) | Ambiance/atmosphère (dramatic, golden_hour, vintage) | Aucun chargement de modèle supplémentaire ; détection d'objets moins littérale |
-| `qwen3.5-2b` | ~4 Go | Scènes structurées (landscape, architecture, reflection) | Nécessite transformers + VRAM supplémentaire |
-| `qwen3.5-4b` | ~8 Go | Scènes détaillées avec nuance | VRAM plus élevée ; inférence plus lente |
+| `qwen3.5-2b` | ~5,3 Go | Scènes structurées (landscape, architecture, reflection) | Nécessite transformers + VRAM supplémentaire |
+| `qwen3.5-4b` | ~10,3 Go | Scènes détaillées avec nuance | VRAM plus élevée ; inférence plus lente |
 
 ### Modèles d'étiquetage par défaut selon le profil
 

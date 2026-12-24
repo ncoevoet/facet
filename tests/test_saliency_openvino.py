@@ -545,7 +545,8 @@ def test_an_outdated_copy_of_another_size_goes_too(pc):
     pc.versions.update(openvino="2026.6.0")
     convert(SaliencyScorer.DEFAULT_MODEL, SIDE)
     assert pc.openvino.steps.count("convert") == 3
-    assert _copies(pc) == sorted([other_model, *(copy for copy in _copies(pc) if "2026.6.0" in copy)])
+    current = saliency_openvino._folder(SaliencyScorer.DEFAULT_MODEL, SIDE).relative_to(pc.folder).as_posix()
+    assert "2026.6.0" in current and _copies(pc) == sorted([other_model, current])
 
 
 @pytest.mark.parametrize("moment", ["while saving", "just before the rename"])

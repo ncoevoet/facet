@@ -88,14 +88,14 @@ Facet records every scan (status, mode, directories, counters) and every per-fil
 
 | Pass | Model | Output | VRAM |
 |------|-------|--------|------|
-| `quality` | TOPIQ | `aesthetic` score (0-10) | ~2 GB |
-| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (artistic merit, AVA-trained) | Shared w/ TOPIQ |
-| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (face quality) | Shared w/ TOPIQ |
-| `quality-liqe` | LIQE | `liqe_score` + distortion diagnosis (blur, overexposure, noise) | ~2 GB |
-| `tags` | CLIP / Qwen VLM | Semantic tags from the configured vocabulary | 0-16 GB |
-| `composition` | SAMP-Net | `composition_pattern` (8 patterns) + `comp_score` | ~2 GB |
-| `faces` | InsightFace buffalo_l | Faces, landmarks, blinks, recognition embeddings | ~2 GB |
-| `embeddings` | CLIP ViT-L-14 or SigLIP 2 NaFlex | `clip_embedding` for similarity and tagging | 4-5 GB |
+| `quality` | TOPIQ | `aesthetic` score (0-10) | ~3.5 GB |
+| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa` (artistic merit, AVA-trained) | ~1.4 GB |
+| `quality-face` | TOPIQ NR-Face | `face_quality_iqa` (face quality) | ~1 GB |
+| `quality-liqe` | LIQE | `liqe_score` + distortion diagnosis (blur, overexposure, noise) | ~1.8 GB |
+| `tags` | CLIP / Qwen VLM | Semantic tags from the configured vocabulary | 0-18 GB |
+| `composition` | SAMP-Net | `composition_pattern` (8 patterns) + `comp_score` | ~0.8 GB |
+| `faces` | InsightFace buffalo_l | Faces, landmarks, blinks, recognition embeddings | ~1 GB |
+| `embeddings` | CLIP ViT-L-14 or SigLIP 2 NaFlex | `clip_embedding` for similarity and tagging | 3.5-4.3 GB |
 | `saliency` | BiRefNet_dynamic | `subject_sharpness`, `subject_prominence`, `subject_placement`, `bg_separation` | ~3 GB |
 
 Multi-pass phase measurements use monotonic wall clocks. EXIF batch time is exiftool execution seconds, mostly on a background thread that reads the next chunk's EXIF while the current chunk is processed (chunk 0 and any path a prefetch missed are read synchronously), so it is not part of decode wall time; EXIF wait is the time the decode was blocked collecting EXIF, a part of decode wall time that is also counted in the EXIF batch seconds. Summed fallback worker-seconds are included in decode wall time; parallel fallbacks can overlap. Aggregate and save are separate scan-thread intervals; save includes result preparation and commit, not just SQL. A full scan makes each photo's thumbnail where it decodes the photo, from the same open of the file (a RAW is opened once), so thumbnail time is decode-pool worker-seconds (the resize and JPEG encode), not a scan-thread interval, and the embedded-preview read that used to happen on the scan thread is now part of decode time. Restricted passes skip aggregation and photo thumbnails. Existing decode/model overlap and nested plane rebuild timings remain unchanged: do not sum every reported timer or interpret EXIF worker-seconds as a wall-time percentage. Single-pass scans are outside this instrumentation. To collect a baseline, scan a fixed 500-photo RAW/JPEG copy into a scratch database, retain the final summary, and record the revision, profile, workers, chunk size, storage and cache conditions. Repeat under identical conditions for comparisons. No reference collection or before/after benchmark is supplied; no speedup is claimed.
