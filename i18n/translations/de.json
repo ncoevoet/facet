@@ -3784,7 +3784,11 @@
     "history_undone": "Rückgängig gemacht: {kind} · Fotos: {count}",
     "history_redone": "Wiederhergestellt: {kind} · Fotos: {count}",
     "history_nothing_to_undo": "Im Verlauf gibt es nichts rückgängig zu machen",
-    "history_nothing_to_redo": "Im Verlauf gibt es nichts wiederherzustellen"
+    "history_nothing_to_redo": "Im Verlauf gibt es nichts wiederherzustellen",
+    "history_undo_unknown": "Keine rechtzeitige Antwort. Facet weiß nicht, ob die Änderung rückgängig gemacht wurde.",
+    "history_redo_unknown": "Keine rechtzeitige Antwort. Facet weiß nicht, ob die Änderung wiederhergestellt wurde.",
+    "history_more": "noch {count}: erneut drücken",
+    "history_show": "Verlauf anzeigen"
   },
   "cull": {
     "file_preview": {
@@ -4213,6 +4217,10 @@
     "restore_preview": "Setzt dieses Foto auf seine früheren Werte zurück. Wurde es seitdem geändert, wird nichts wiederhergestellt.",
     "logical_review": "Bewertung gruppierter Fotos",
     "superseded": "Durch eine spätere Änderung ersetzt",
+    "unavailable_photos": "Nicht mehr verfügbare Fotos: {count}",
+    "stays_reviewed": "Gruppen der Auswahl bleiben als geprüft markiert",
+    "too_large": "Diese Änderung ist zu groß, um sie wiederherzustellen. Nichts wurde wiederhergestellt.",
+    "too_old": "Die neueste Änderung ist älter als 12 Stunden oder wurde mit einer älteren Facet-Version gemacht. Die Tastatur lässt sie unberührt; hier können Sie sie wiederherstellen.",
     "restore_preview_plural": "Setzt diese {count} Fotos auf ihre früheren Werte zurück. Wurde eines davon seitdem geändert, wird nichts wiederhergestellt.",
     "photo_changes": "Änderungen pro Foto",
     "open_photo": "{name} in einem neuen Tab öffnen",

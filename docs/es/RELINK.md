@@ -66,12 +66,12 @@ Estos elementos conservan su asociación con la foto:
 - anulaciones, pertenencia fija a álbumes, portadas y selecciones de clientes
 - instantáneas de extracción y vectores de embeddings
 - valores de grupos de ráfagas, duplicados y secuencias
+- el historial de deshacer. Una entrada que con rutas más largas superaría 1 MiB conserva las rutas antiguas, así que ya no se puede deshacer para las fotos movidas
 
 Las estadísticas derivadas se invalidan; el estado de entrenamiento se conserva.
 
 Lo que no cambia:
 
-- **El historial de deshacer** conserva sus rutas antiguas. Una entrada de la ruta antigua puede dejar de aparecer o de poder revertirse tras volver a vincular.
 - **Los rectángulos manuales de rostros** se conservan pero se marcan como `relink_unverified`. Abre el editor y guarda cada rectángulo respecto al nuevo fotograma antes de que pueda exportarse o suprimir detecciones.
 - **Immich**: el estado de envío y pendiente permanece como estaba; no se revincula ninguna valoración, álbum ni UUID remoto. Revisa tú mismo la asignación remota antes de sincronizar.
 - **El historial de fallos de escaneo, los filtros de álbumes inteligentes y las claves de grupos de secuencias** no se reescriben.

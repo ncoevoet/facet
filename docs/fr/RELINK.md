@@ -66,12 +66,12 @@ Ces éléments conservent leur association avec la photo :
 - remplacements, appartenances fixes aux albums, couvertures et choix clients
 - instantanés d’extraction et vecteurs d’embedding
 - valeurs de groupes de rafales, de doublons et de séquences
+- historique d’annulation. Une entrée que des chemins plus longs feraient dépasser 1 Mio garde les anciens chemins : elle ne peut plus être annulée pour les photos déplacées
 
 Les statistiques dérivées sont invalidées ; l’état d’entraînement est conservé.
 
 Ce qui ne change pas :
 
-- **L’historique d’annulation** conserve ses anciens chemins. Une entrée qui désigne l’ancien chemin peut ne plus apparaître ni pouvoir être annulée après la reliaison.
 - **Les rectangles de visages manuels** sont conservés mais marqués `relink_unverified`. Ouvrez l’éditeur et enregistrez chaque rectangle par rapport au nouveau cadre avant qu’il puisse être exporté ou supprimer des détections.
 - **Immich** : l’état d’envoi et d’attente reste tel quel ; aucune note, aucun album ni aucun UUID distant n’est relié. Vérifiez vous-même la correspondance distante avant de synchroniser.
 - **L’historique des échecs de scan, les filtres des albums intelligents et les clés de groupes de séquences** ne sont pas réécrits.

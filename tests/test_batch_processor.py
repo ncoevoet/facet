@@ -1,13 +1,6 @@
-"""Tests for BatchProcessor queues and scan workers.
+"""Tests for BatchProcessor queues and scan workers."""
 
-The module imports torch/imagehash at top level; these are stubbed only when
-absent (e.g. the CI test job that has no GPU stack) so the import succeeds,
-leaving a real local install untouched.
-"""
-
-import importlib.util
 import queue
-import sys
 import threading
 import time
 from pathlib import Path
@@ -15,31 +8,7 @@ from unittest import mock
 
 import pytest
 
-# Stub heavy GPU-only imports when absent (e.g. the CI test job has no GPU
-# stack) so this module imports. The stubs are removed from sys.modules the
-# instant batch_processor is imported (see below).
-_STUBBED_MODULES = []
-for _name in ("torch", "imagehash"):
-    if importlib.util.find_spec(_name) is None and _name not in sys.modules:
-        _stub = mock.MagicMock()
-        if _name == "torch":
-            # scipy.stats probes torch.Tensor via issubclass() at import time;
-            # a MagicMock attribute is not a class and raises TypeError, so the
-            # stub must expose a real Tensor class.
-            _stub.Tensor = type("Tensor", (), {})
-        sys.modules[_name] = _stub
-        _STUBBED_MODULES.append(_name)
-
-from processing.batch_processor import BatchProcessor  # noqa: E402
-
-# Drop the stubs from sys.modules NOW, not in teardown_module: pytest imports
-# every test module during collection before running any test, so a stub left
-# here would leak into later modules' collection (e.g. make their `import torch`
-# resolve to this fake, masking a real-torch requirement and defeating
-# `importorskip("torch")`). batch_processor already holds its own references, so
-# removing the entries now is safe for this file's tests.
-for _name in _STUBBED_MODULES:
-    sys.modules.pop(_name, None)
+from processing.batch_processor import BatchProcessor
 
 
 def _make_processor(**kwargs):

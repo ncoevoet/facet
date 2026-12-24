@@ -8,9 +8,11 @@ flows never depend on one another's changes, nor on an earlier run of themselves
     python client/e2e/seed_library.py serve --port 5099 --edition-password <pw>   # seed .work, run the viewer
     python client/e2e/seed_library.py reset <folder>                   # restore one folder as seeded
     python client/e2e/seed_library.py reimport <edit_path> <#rrggbb>   # see reimport() below
+    python client/e2e/seed_library.py rate <path> <stars>               # see rate() below
 """
 
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -74,13 +76,16 @@ PHOTOS = {
                ('IMG_0902.jpg', '#343a40', 4.0, 1, None)],
     # 14, 17 photo page edits (rating, favourite): a single photo.
     'edit': [('IMG_0600.jpg', '#495057', 5.5, 1, None)],
+    # 35 keyboard undo: two plain photos the flow rates.
+    'undo': [('IMG_1000.jpg', '#0b7285', 6.0, 1, None),
+             ('IMG_1001.jpg', '#d9480f', 5.0, 1, None)],
 }
 DATE = {'burst': '2026:01:10 10:00:', 'reuse': '2026:01:11 10:00:', 'lead': '2026:01:12 10:00:',
         'review': '2026:01:13 10:00:', 'filter': '2026:02:14 10:00:', 'cull': '2026:03:15 10:00:',
         'edit': '2026:04:16 10:00:', 'trash': '2026:05:17 10:00:',
-        'people': '2026:06:18 10:00:', 'places': '2026:07:19 10:00:'}
+        'people': '2026:06:18 10:00:', 'places': '2026:07:19 10:00:', 'undo': '2026:08:20 10:00:'}
 # Folders whose every photo is its own one-photo group (no burst), so Hide bursts folds nothing.
-SOLO = ('review', 'filter', 'edit', 'trash', 'people', 'places')
+SOLO = ('review', 'filter', 'edit', 'trash', 'people', 'places', 'undo')
 # (folder, file name) -> extra photos columns. Only what a flow filters, sorts or searches on.
 EXTRA = {
     ('filter', 'IMG_0400.jpg'): {'camera_model': 'E2E Alpha', 'iso': 100, 'caption': 'a red kayak on a calm lake'},
@@ -218,6 +223,12 @@ def reimport(edit_path, colour):
     conn.close()
 
 
+def rate(path, stars):
+    """Change a rating behind the organization history's back, as a rescan or an import does."""
+    with contextlib.closing(sqlite3.connect(DB_PATH)) as conn, conn:
+        conn.execute('UPDATE photos SET star_rating = ? WHERE path = ?', (stars, path))
+
+
 def serve(port, edition_password):
     seed(edition_password)
     env = {**os.environ, 'FACET_CONFIG': CONFIG_PATH, 'DB_PATH': DB_PATH, 'PYTHONIOENCODING': 'utf-8',
@@ -239,6 +250,9 @@ if __name__ == '__main__':
     r = sub.add_parser('reimport')
     r.add_argument('edit_path')
     r.add_argument('colour')
+    rt = sub.add_parser('rate')
+    rt.add_argument('path')
+    rt.add_argument('stars', type=int)
     args = parser.parse_args()
     os.chdir(REPO)
     if args.cmd == 'seed':
@@ -247,5 +261,7 @@ if __name__ == '__main__':
         serve(args.port, args.edition_password)
     elif args.cmd == 'reset':
         reset(args.folder)
+    elif args.cmd == 'rate':
+        rate(args.path, args.stars)
     else:
         reimport(args.edit_path, args.colour)

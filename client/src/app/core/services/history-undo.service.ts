@@ -1,42 +1,37 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { firstValueFrom, Observable, Subject } from 'rxjs';
+import { firstValueFrom, from, Observable, of, Subject, timeout, TimeoutError } from 'rxjs';
 import { I18N } from '../i18n/keys';
+import { HISTORY_STEP_TIMEOUT_MS } from '../interceptors/history-step.interceptor';
 import { ApiService } from './api.service';
 import { AuthService } from './auth.service';
 import { I18nService } from './i18n.service';
-import { type OrganizationEntry, type OrganizationHistory, type OrganizationRevert, REVERT_ERROR_BY_STATUS } from './organization-history';
+import { type OrganizationStep, revertRefusal } from './organization-history';
 import { PhotoStackService } from './photo-stack.service';
 import { UndoService } from './undo.service';
 import { GalleryStore } from '../../features/gallery/gallery.store';
 
 export type HistoryDirection = 'undo' | 'redo';
 
-/** The entry Ctrl/Cmd+Z reverts, from `GET /api/organization_history` (newest
- *  first): the newest one not yet reverted that is not itself an undo. A redo
- *  counts as an action, so undoing after a redo undoes it again. A superseded
- *  entry is passed over: the server always refuses it, so it would hold every
- *  later press. */
-export function historyUndoTarget(entries: readonly OrganizationEntry[]): OrganizationEntry | null {
-  return entries.find(entry => !entry.reverted && !entry.superseded && entry.origin !== 'undo') ?? null;
-}
+/** Opens the organization history dialog; `tooOld` says there why the keys left the newest change alone. */
+export type OpenHistory = (tooOld?: boolean) => void;
 
-/** The entry Ctrl/Cmd+Shift+Z reverts: the newest undo not yet reverted, nor
- *  superseded. A revert records the state it replaced, so reverting an undo
- *  entry re-applies the change it undid. A new action ends the redo chain, as in
- *  any editor: an undo older than the newest action is never redone. */
-export function historyRedoTarget(entries: readonly OrganizationEntry[]): OrganizationEntry | null {
-  for (const entry of entries) {
-    if (entry.origin === 'action') return null;
-    if (entry.origin === 'undo' && !entry.reverted && !entry.superseded) return entry;
-  }
-  return null;
-}
+/** The 412 of the undo and redo routes: the change is older, or of an older version, than the keys take. */
+const TOO_OLD = 412;
+
+/** A key press waiting for its turn, with UndoService's count of changes when it was made. */
+interface Press { direction: HistoryDirection; owner: string; changes: number }
+
+/** The result of `writes`, or null when they are not all answered in time. */
+const inTime = (writes: Promise<boolean>): Promise<boolean | null> =>
+  firstValueFrom(from(writes).pipe(timeout({ first: HISTORY_STEP_TIMEOUT_MS, with: () => of(null) })));
 
 /**
  * The history half of Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (#476). UndoService owns
  * the keys and their context guards, takes back what its snackbar or a countdown
  * still offers when nothing was changed since, and hands every other press here.
+ * The server picks the change: the newest one, or none. One it cannot restore is
+ * never skipped for an older one, which would change photos nobody asked about.
  * Reverting needs editing rights, so in read-only mode the keys are left alone.
  */
 @Injectable({ providedIn: 'root' })
@@ -49,20 +44,18 @@ export class HistoryUndoService {
   private readonly snackBar = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
   private readonly revertedSubject = new Subject<string[]>();
-  /** The photo paths of each revert this service applied, for views that keep their own copy. */
+  /** The photo paths of each restore from the history, for views that keep their own copy. */
   readonly reverted$: Observable<string[]> = this.revertedSubject.asObservable();
+  private readonly presses: Press[] = [];
   private running: Promise<void> | null = null;
-  /** Entries the server refused since the last revert that worked. Something the history
-   *  does not record changed their photos, so the list never marks them as superseded. */
-  private readonly refused = new Set<number>();
   private readonly destroyRef = inject(DestroyRef);
-  private connected = false;
+  private openHistory: OpenHistory | null = null;
 
   /** Hands UndoService the keys it does not take itself. The app shell calls
    *  this once; views that only read `reverted$` inject the service without it. */
-  connect(): void {
-    if (this.connected) return;
-    this.connected = true;
+  connect(openHistory: OpenHistory): void {
+    if (this.openHistory) return;
+    this.openHistory = openHistory;
     this.undo.setHistoryStep(direction => this.onKey(direction));
     this.destroyRef.onDestroy(() => this.undo.setHistoryStep(null));
   }
@@ -76,61 +69,108 @@ export class HistoryUndoService {
     return true;
   }
 
-  /** Reverts the history's undo or redo target. While one revert is in flight,
-   *  another call starts nothing and returns the one already running. */
+  /** Runs one press after those already waiting, and resolves once none is left.
+   *  A press that restores nothing drops the ones after it, and a change made
+   *  after a press drops that press, which was not about it. */
   step(direction: HistoryDirection): Promise<void> {
-    this.running ??= this.run(direction).finally(() => { this.running = null; });
+    this.presses.push({ direction, owner: this.auth.identity(), changes: this.undo.changeCount() });
+    this.running ??= this.drain();
     return this.running;
   }
 
-  private async run(direction: HistoryDirection): Promise<void> {
-    const owner = this.auth.identity();
-    const current = () => this.auth.identity() === owner && this.auth.isEdition();
-    if (!current()) return;
-    let target: OrganizationEntry | null = null;
+  private async drain(): Promise<void> {
     try {
-      // A write still on its way must reach the history before it is read. One that failed has
-      // told the user so: there is nothing of it to undo, and an older change is not what was asked.
-      if (!await this.undo.settle() || !current()) return;
-      // Picking the entry needs none of its changes, and a batch lists up to 1000 of them.
-      const history = await firstValueFrom(this.api.get<OrganizationHistory>('/organization_history', { max_changes: 1 }));
-      if (!current()) return;
-      const entries = history.entries.map(entry => this.refused.has(entry.id) ? { ...entry, superseded: true } : entry);
-      target = direction === 'undo' ? historyUndoTarget(entries) : historyRedoTarget(entries);
-      if (!target) {
-        this.say(this.i18n.t(direction === 'undo' ? I18N.undo.history_nothing_to_undo : I18N.undo.history_nothing_to_redo));
-        return;
+      for (let press = this.presses.shift(); press; press = this.presses.shift()) {
+        if (!await this.run(press)) this.presses.length = 0;
       }
-      const path = `/organization_history/${target.id}/revert`;
-      // A stack revert goes through PhotoStackService so open stack views reload.
-      const { paths } = await firstValueFrom(target.kind === 'stack' ? this.stacks.revert(target.id) : this.api.post<OrganizationRevert>(path, {}));
-      if (!current()) return;
-      // This revert may have removed what blocked those entries. No press can hang on one: a
-      // second refusal puts it back, and the press after that goes on to an older entry.
-      this.refused.clear();
-      if (direction === 'undo') this.undo.passEntry(target.id);
-      void this.store.refreshPaths(null);
-      this.store.notifyOrganizationRestored();
-      this.revertedSubject.next(paths);
-      const params = { kind: this.i18n.t(I18N.organization_history[target.kind]), count: target.photos };
-      const done = this.i18n.t(direction === 'undo' ? I18N.undo.history_undone : I18N.undo.history_redone, params);
-      this.say(target.parts > 1
-        ? `${done} · ${this.i18n.t(I18N.organization_history.part, { part: target.part, parts: target.parts, count: target.photos })}`
-        : done);
+    } finally { this.running = null; }
+  }
+
+  /** Whether the next press may run: this one did what it asked for, or a newer change dropped it. */
+  private async run({ direction, owner, changes }: Press): Promise<boolean> {
+    const current = () => this.auth.identity() === owner && this.auth.isEdition();
+    const outdated = () => this.undo.changeCount() !== changes;
+    if (!current()) return false;
+    if (outdated()) return true;
+    // The press before this one may have left an offer as the newest change.
+    if (direction === 'undo' ? this.undo.takeBackNewest() : this.undo.isOffering()) return direction === 'undo';
+    try {
+      // A write still on its way must reach the history first. One that failed has told the
+      // user so: there is nothing of it to undo, and an older change is not what was asked.
+      const settled = await inTime(this.undo.settle());
+      if (!current()) return false;
+      if (settled === null) this.say(this.i18n.t(I18N.organization_history.error));
+      if (!settled) return false;
+      if (outdated()) return true;
+      const step = await firstValueFrom(this.api.post<OrganizationStep>(`/organization_history/${direction}`, {}));
+      if (!current()) return false;
+      if (step.kind === 'stack') this.stacks.changed();
+      if (direction === 'undo') this.undo.passEntry(step.id);
+      // A change made meanwhile was held back until now: a view read again before it is saved would show the old value.
+      // One that is not answered in time must not keep the outcome of this undo from the user.
+      const saved = this.undo.saved();
+      const answered = await inTime(saved) !== null;
+      if (!current()) return false;
+      this.refreshViews(step.paths);
+      // The views just read the values from before that change, so they read again once it is answered.
+      if (!answered) void saved.then(() => { if (current() && !this.destroyRef.destroyed) this.refreshViews(step.paths); });
+      this.say(this.restoredText(direction, step), step.unavailable || step.stays_reviewed ? 7000 : 3000);
+      return true;
     } catch (failure) {
-      if (!current()) return;
-      const refusal = REVERT_ERROR_BY_STATUS[(failure as { status?: number }).status ?? 0];
-      if (refusal && target) {
-        this.refused.add(target.id);
-        if (direction === 'undo') this.undo.passEntry(target.id);
-      }
-      this.say(this.i18n.t(I18N.organization_history[refusal ?? 'error']));
+      if (current()) this.explain(direction, failure, current);
+      return false;
     }
+  }
+
+  private refreshViews(paths: string[]): void {
+    void this.store.refreshPaths(null);
+    this.announce(paths);
+  }
+
+  /** Tells the open views which photos a restore from the history changed. */
+  announce(paths: string[]): void {
+    this.store.notifyOrganizationRestored();
+    this.revertedSubject.next(paths);
+  }
+
+  private restoredText(direction: HistoryDirection, step: OrganizationStep): string {
+    const count = (value: number) => new Intl.NumberFormat(this.i18n.locale()).format(value);
+    const params = { kind: this.i18n.t(I18N.organization_history[step.kind]), count: count(step.changed) };
+    const parts = [this.i18n.t(direction === 'undo' ? I18N.undo.history_undone : I18N.undo.history_redone, params)];
+    if (step.unavailable) parts.push(this.i18n.t(I18N.organization_history.unavailable_photos, { count: count(step.unavailable) }));
+    if (step.stays_reviewed) parts.push(this.i18n.t(I18N.organization_history.stays_reviewed));
+    if (step.remaining) parts.push(this.i18n.t(I18N.undo.history_more, { count: count(step.remaining) }));
+    return parts.join(' · ');
+  }
+
+  private explain(direction: HistoryDirection, failure: unknown, current: () => boolean): void {
+    if ((failure as { status?: number }).status === TOO_OLD) {
+      this.openHistory?.(true);
+      return;
+    }
+    const refusal = revertRefusal(failure);
+    if (refusal === 'unavailable') {
+      this.say(this.i18n.t(direction === 'undo' ? I18N.undo.history_nothing_to_undo : I18N.undo.history_nothing_to_redo));
+    } else if (refusal) {
+      this.offerHistory(I18N.organization_history[refusal], current);
+    } else if (failure instanceof TimeoutError) {
+      this.offerHistory(direction === 'undo' ? I18N.undo.history_undo_unknown : I18N.undo.history_redo_unknown, current);
+    } else this.say(this.i18n.t(I18N.organization_history.error));
+  }
+
+  /** Says why the key did not do what was asked, with a way to the list. Worth
+   *  waiting for the Undo bar on screen to close. */
+  private offerHistory(key: string, current: () => boolean): void {
+    this.undo.whenNotShowing(() => {
+      if (!current()) return;
+      this.snackBar.open(this.i18n.t(key), this.i18n.t(I18N.undo.history_show), { duration: 7000 })
+        .onAction().subscribe(() => this.openHistory?.());
+    });
   }
 
   /** A notice must not replace an Undo snackbar the user opened meanwhile: that
    *  would commit its deferred action and take its Undo away. */
-  private say(message: string): void {
-    if (!this.undo.isShowing()) this.snackBar.open(message, '', { duration: 3000 });
+  private say(message: string, duration = 3000): void {
+    if (!this.undo.isShowing()) this.snackBar.open(message, '', { duration });
   }
 }

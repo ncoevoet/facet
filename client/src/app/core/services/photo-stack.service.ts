@@ -25,7 +25,8 @@ export class PhotoStackService {
   private readonly location = inject(Location);
   private navigation = 0;
   readonly revision = signal(0);
-  private changed = () => this.revision.update(value => value + 1);
+  /** Makes open stack views reload. */
+  readonly changed = () => this.revision.update(value => value + 1);
 
   constructor() {
     this.router.events.subscribe(event => { if (event instanceof NavigationStart) this.navigation++; });

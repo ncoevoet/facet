@@ -131,16 +131,17 @@ def resolve(asset_id, owner, file_labels, members, source_path, overrides, revis
 
 
 
-def read(conn, asset_id, owner, file_labels):
-    """Resolve sparse overrides from currently authorized labels in one transaction."""
+def read(conn, asset_id, owner, file_labels, overrides=None):
+    """Resolve sparse overrides, the stored ones by default, from currently authorized labels in one transaction."""
     if not conn.in_transaction:
         raise AssetConflict('A catalog read transaction is required')
     if not isinstance(owner, str):
         raise AssetConflict('Choose an account review scope')
     members = {row[0] for row in conn.execute('SELECT photo_path FROM logical_asset_members WHERE asset_id=?', (asset_id,))}
     seed_row = conn.execute('SELECT photo_path FROM logical_review_seeds WHERE asset_id=?', (asset_id,)).fetchone()
-    overrides = [tuple(row) for row in conn.execute(
-        'SELECT field,value,origin FROM logical_review_fields WHERE asset_id=? AND owner=? ORDER BY field', (asset_id, owner))]
+    if overrides is None:
+        overrides = [tuple(row) for row in conn.execute(
+            'SELECT field,value,origin FROM logical_review_fields WHERE asset_id=? AND owner=? ORDER BY field', (asset_id, owner))]
     version = conn.execute('SELECT revision FROM logical_review_versions WHERE asset_id=? AND owner=?', (asset_id, owner)).fetchone()
     filename = next(row[2] for row in conn.execute('PRAGMA database_list') if row[1] == 'main')
     group = conn.execute('SELECT primary_path,revision FROM logical_assets WHERE id=?', (asset_id,)).fetchone()

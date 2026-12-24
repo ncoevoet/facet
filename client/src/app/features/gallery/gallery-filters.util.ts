@@ -620,7 +620,7 @@ export function loadDisplayOptionsFromStorage(): Partial<DisplayOptions> {
   return {};
 }
 
-export function saveDisplayOptionsToStorage(filters: GalleryFilters): void {
+export function saveDisplayOptionsToStorage(filters: Partial<GalleryFilters>): void {
   try {
     const opts: Partial<DisplayOptions> = {};
     for (const key of DISPLAY_OPTION_KEYS) {

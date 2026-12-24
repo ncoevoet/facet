@@ -311,7 +311,7 @@ class TestUndo:
         assert row["sample_paths"] == P[:2]
         assert row["after"]["gps_latitude"] == HOME[0] and row["before"]["gps_latitude"] is None
         undone = edition.call("undo_change", entry_id=row["entry_id"])
-        assert undone["data"] == {"affected": 2} and place(P[0]) == (None, None, 0)
+        assert undone["data"] == {"affected": 2, "unavailable": 0, "stays_reviewed": False} and place(P[0]) == (None, None, 0)
         newest, older = self.changes(edition)
         assert (older["entry_id"], older["undoable"], older["reverted"]) == (row["entry_id"], False, True)
         assert edition.call("undo_change", entry_id=newest["entry_id"])["ok"] and place(P[0]) == (*HOME, 1)
@@ -327,6 +327,13 @@ class TestUndo:
         assert stack["before"] == {}, "the photo was in no stack"
         assert (stack["after"]["cover_path"], stack["after"]["position"]) == (P[0], 0) and stack["after"]["stack_id"]
 
+    def test_the_deleted_cover_of_a_stack_is_not_named(self, edition):
+        assert edition.call("create_photo_stack", paths=P[:2], cover_path=P[1])["ok"]
+        agent_db("DELETE FROM photos WHERE path = ?", P[1])
+        stack, = self.changes(edition)
+        assert (stack["sample_paths"], stack["unavailable"], stack["undoable"]) == (P[:1], 1, False)
+        assert (stack["after"]["cover_path"], stack["after"]["position"]) == (None, 0)
+
     def test_a_large_change_names_a_few_photos_and_counts_them_all(self, edition, monkeypatch):
         monkeypatch.setattr("api.agent.tools_organize.SAMPLE_PATHS", 3)
         confirmed(edition.call, "set_location", paths=P, only_missing=False, **TestSetLocation.POINT)
@@ -341,6 +348,25 @@ class TestUndo:
         assert edition.call("undo_change", entry_id=entry)["error"] == "conflict"
         assert place(P[1]) == (*HOME, 1)
 
+    def test_deleted_photos_are_counted_and_left_out_of_the_undo(self, edition):
+        confirmed(edition.call, "set_location", paths=P[:2], **TestSetLocation.POINT)
+        agent_db("DELETE FROM photos WHERE path = ?", P[1])
+        row, = self.changes(edition)
+        assert (row["photos"], row["unavailable"], row["sample_paths"], row["undoable"]) == (2, 1, P[:1], True)
+        undone = edition.call("undo_change", entry_id=row["entry_id"])
+        assert undone["data"] == {"affected": 1, "unavailable": 1, "stays_reviewed": False}
+        agent_db("DELETE FROM photos WHERE path = ?", P[0])
+        row = self.changes(edition)[-1]
+        assert (row["unavailable"], row["sample_paths"], row["undoable"]) == (2, [], False)
+        assert (row["before"], row["after"]) == ({}, {})
+
+    def test_an_undone_culling_confirm_says_that_the_group_stays_reviewed(self, edition):
+        assert edition.call("set_rating", paths=P[:1], rating=4)["ok"]
+        agent_db("UPDATE organization_history SET stays_reviewed = 1")
+        row, = self.changes(edition)
+        assert row["stays_reviewed"] is True
+        assert edition.call("undo_change", entry_id=row["entry_id"])["data"]["stays_reviewed"] is True
+
     def test_an_unknown_entry_is_not_found_and_the_list_holds_its_limit(self, edition):
         assert edition.call("undo_change", entry_id=999999999)["error"] == "not_found"
         for offset in (60, 120, 180):
@@ -354,7 +380,7 @@ class TestUndo:
         rows = self.changes(edition)
         assert sorted((r["part"], r["parts"], r["photos"]) for r in rows) == [(1, 2, 2), (2, 2, 2)]
         for row in rows:
-            assert edition.call("undo_change", entry_id=row["entry_id"])["data"] == {"affected": 2}
+            assert edition.call("undo_change", entry_id=row["entry_id"])["data"]["affected"] == 2
         assert [place(path)[0] for path in P] == [None, None, 1.0, None]
 
     def test_one_account_never_sees_or_undoes_anothers_change(self, agent_app, photos, monkeypatch):

@@ -82,6 +82,8 @@ FACET_E2E_PYTHON=../venv/bin/python npm run e2e
 | `30-photo-source-readout` | At Fit the photo page asks for the preview only, never the original; desktop and phone source-information preference, persistence, floating zoom/Fit bounds and source-failure retry while hidden |
 | `33-app-update` | With the service worker on, a new build is applied by a reload without a click once the tab is shown again; once the page is in use it waits, a gallery left scrolled down is not reloaded, and the next change of page through the main menu or the header's Reload button applies it. The flow marks the served `index.html` as a new build and restores `dist/` afterwards |
 | `32-album-switch` | Opening an album on a slow network (its config and album reads held back) never shows a photo of the view before it, or "No photos found" |
+| `35-keyboard-undo` | Two quick `Ctrl+Z` undo the last two ratings and `Ctrl+Shift+Z` redoes one. When the newest rating cannot be undone (its photo changed since), a press changes nothing: the older rating stays, the snackbar says why, and Show history opens the list |
+| `36-gallery-header` | With 2,000 photos scrolled to the middle, in mosaic and grid, desktop and phone: closing Display, Review and the sort menu, choosing an option and tabbing along the header leave the photos in place, and the arrow keys still stop below the header. A Display choice made before the first answer keeps the filters of the address |
 
 Not covered yet: merge suggestions and the other persons tabs (the unnamed seed cluster does not reach "Needs naming"),
 starting a scan (it would run the scoring models), the library export, and settings beyond the Display switches.

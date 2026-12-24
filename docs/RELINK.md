@@ -66,12 +66,12 @@ These keep their association with the photo:
 - overrides, fixed album membership, covers and client picks
 - extraction snapshots and vector embeddings
 - burst, duplicate and sequence group values
+- the undo history. An entry that longer paths would push over 1 MiB keeps the old paths, so it can no longer be undone for the moved photos
 
 Derived statistics are invalidated; training state stays.
 
 What does not change:
 
-- **Undo history** keeps its old paths. An entry for the old path may no longer appear or be revertable after relinking.
 - **Manual face rectangles** are kept but marked `relink_unverified`. Open the editor and save each rectangle against the new frame before it can export or suppress detections.
 - **Immich** push and pending state stay as they were; no remote rating, album or UUID is relinked. Check the remote mapping yourself before syncing.
 - **Scan-failure history, smart album filters and sequence group keys** are not rewritten.

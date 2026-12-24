@@ -2967,6 +2967,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/organization_history/redo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redo Newest
+         * @description Redo the newest undo, unless something was changed since.
+         */
+        post: operations["redo_newest_api_organization_history_redo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/organization_history/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Newest
+         * @description Undo the newest change that is not undone, or none: a change it cannot undo is never skipped.
+         */
+        post: operations["undo_newest_api_organization_history_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/organization_history/{entry_id}/revert": {
         parameters: {
             query?: never;
@@ -9633,13 +9673,31 @@ export interface components {
             parts: number;
             /**
              * Photos
-             * @description How many photos the entry changed, whatever `max_changes` returns of them.
+             * @description How many photos the entry changed, whatever `changes` lists of them.
              */
             photos: number;
+            /**
+             * Restorable
+             * @description Whether the history knows of nothing that refuses a restore; the restore checks again.
+             */
+            restorable: boolean;
             /** Reverted */
             reverted: boolean;
-            /** Superseded */
+            /**
+             * Stays Reviewed
+             * @description Whether undoing the entry leaves culling groups marked as reviewed, so that they do not come back to the culling feed.
+             */
+            stays_reviewed: boolean;
+            /**
+             * Superseded
+             * @description The entry was restored, or a later change to one of its photos still stands.
+             */
             superseded: boolean;
+            /**
+             * Unavailable
+             * @description How many of those photos were deleted or are hidden from the account, or were a grouped photo since split up.
+             */
+            unavailable: number;
         };
         /** OrganizationHistory */
         OrganizationHistory: {
@@ -9655,6 +9713,48 @@ export interface components {
              * @description The restored photos; a visible member for each grouped photo.
              */
             paths: string[];
+            /**
+             * Stays Reviewed
+             * @description Whether this undo left culling groups marked as reviewed.
+             */
+            stays_reviewed: boolean;
+            /**
+             * Unavailable
+             * @description How many photos of the entry were not restored, for the reasons `unavailable` of a listed entry counts.
+             */
+            unavailable: number;
+        };
+        /** OrganizationStep */
+        OrganizationStep: {
+            /** Changed */
+            changed: number;
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "gps" | "date" | "review" | "stack" | "logical_review";
+            /**
+             * Paths
+             * @description The restored photos; a visible member for each grouped photo.
+             */
+            paths: string[];
+            /**
+             * Remaining
+             * @description How many photos of the same action the next presses still restore, when it was recorded in parts.
+             */
+            remaining: number;
+            /**
+             * Stays Reviewed
+             * @description Whether this undo left culling groups marked as reviewed.
+             */
+            stays_reviewed: boolean;
+            /**
+             * Unavailable
+             * @description How many photos of the entry were not restored, for the reasons `unavailable` of a listed entry counts.
+             */
+            unavailable: number;
         };
         /** OverrideCategoryBody */
         OverrideCategoryBody: {
@@ -17240,6 +17340,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    redo_newest_api_organization_history_redo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationStep"];
+                };
+            };
+        };
+    };
+    undo_newest_api_organization_history_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationStep"];
                 };
             };
         };

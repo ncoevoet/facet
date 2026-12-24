@@ -1,68 +1,35 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { provideHttpClient, withXhr } from '@angular/common/http';
+import { HttpClient, provideHttpClient, withInterceptors, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { Subject } from 'rxjs';
-import { HistoryUndoService, historyRedoTarget, historyUndoTarget } from './history-undo.service';
+import { firstValueFrom, Subject } from 'rxjs';
+import { HISTORY_STEP_TIMEOUT_MS, historyStepInterceptor } from '../interceptors/history-step.interceptor';
+import { HistoryUndoService } from './history-undo.service';
 import { UndoService } from './undo.service';
 import { AuthService } from './auth.service';
 import { I18nService } from './i18n.service';
-import type { OrganizationEntry, OrganizationRevert } from './organization-history';
+import type { OrganizationStep } from './organization-history';
 import { PhotoStackService } from './photo-stack.service';
 import { GalleryStore } from '../../features/gallery/gallery.store';
 
-const entry = (id: number, overrides: Partial<OrganizationEntry> = {}): OrganizationEntry => ({
-  id, kind: 'review', created_at: '2026-11-11T10:00:00Z', part: 1, parts: 1, reverted: false, superseded: false,
-  origin: 'action', photos: 1, changes: [{ path: `/p/${id}.jpg`, before: [0, 0, 0, 0], after: [0, 0, 0, 1], revision: id }], ...overrides,
+/** The answer of the undo and redo routes for the entry `id`. */
+const restored = (id: number, overrides: Partial<OrganizationStep> = {}): OrganizationStep => ({
+  id, kind: 'review', changed: 1, unavailable: 0, stays_reviewed: false, remaining: 0, paths: [`/p/${id}.jpg`], ...overrides,
 });
-
-const restored = (...paths: string[]): OrganizationRevert => ({ changed: paths.length, paths });
 
 /** Lets every pending microtask (and the HTTP fake's handlers) run. */
 const settle = () => new Promise<void>(resolve => setTimeout(resolve));
-
-describe('history undo/redo targets', () => {
-  it('undo picks the newest entry not yet reverted, skipping undo entries', () => {
-    // Newest first: an undo of #3 (#4), #3 itself (reverted), then #2.
-    const entries = [entry(4, { origin: 'undo' }), entry(3, { reverted: true }), entry(2), entry(1)];
-    expect(historyUndoTarget(entries)?.id).toBe(2);
-  });
-
-  it('undo treats a redo like an action, so undoing after a redo undoes it again', () => {
-    expect(historyUndoTarget([entry(5, { origin: 'redo' }), entry(4, { origin: 'undo', reverted: true }), entry(3, { reverted: true })])?.id).toBe(5);
-  });
-
-  it('redo picks the newest undo not yet reverted, in reverse order of the undos', () => {
-    const entries = [entry(6, { origin: 'undo' }), entry(5, { origin: 'undo' }), entry(4, { reverted: true }), entry(3, { reverted: true })];
-    expect(historyRedoTarget(entries)?.id).toBe(6);
-    expect(historyRedoTarget([entry(7, { origin: 'redo' }), entry(6, { origin: 'undo', reverted: true }), ...entries.slice(1)])?.id).toBe(5);
-  });
-
-  it('a new action ends the redo chain', () => {
-    expect(historyRedoTarget([entry(7), entry(6, { origin: 'undo' }), entry(5, { reverted: true })])).toBeNull();
-  });
-
-  it('passes over superseded entries, which the server always refuses', () => {
-    expect(historyUndoTarget([entry(3, { superseded: true }), entry(2)])?.id).toBe(2);
-    expect(historyRedoTarget([entry(6, { origin: 'undo', superseded: true }), entry(5, { origin: 'undo' })])?.id).toBe(5);
-    // A superseded action is still a newer action: it ends the redo chain.
-    expect(historyRedoTarget([entry(7, { superseded: true }), entry(6, { origin: 'undo' })])).toBeNull();
-  });
-
-  it('finds nothing in an empty or fully reverted history', () => {
-    expect(historyUndoTarget([])).toBeNull();
-    expect(historyRedoTarget([])).toBeNull();
-    expect(historyUndoTarget([entry(2, { origin: 'undo', reverted: true }), entry(1, { reverted: true })])).toBeNull();
-  });
-});
 
 describe('HistoryUndoService', () => {
   let service: HistoryUndoService;
   let undo: UndoService;
   let http: HttpTestingController;
   let messages: string[];
+  let actions: string[];
+  let durations: number[];
+  const openHistory = vi.fn();
   let snackRefs: { onAction: Subject<void>; afterDismissed: Subject<void> }[];
   let store: { refreshPaths: ReturnType<typeof vi.fn>; notifyOrganizationRestored: ReturnType<typeof vi.fn> };
   const isEdition = signal(true);
@@ -73,23 +40,37 @@ describe('HistoryUndoService', () => {
     target.dispatchEvent(event);
     return event;
   };
-  const expectList = () => http.expectOne(r => r.method === 'GET' && r.url === '/api/organization_history' && r.params.get('max_changes') === '1');
-  const expectRevert = (id: number) => http.expectOne(r => r.method === 'POST' && r.url === `/api/organization_history/${id}/revert`);
+  /** The one request a press may send: it names no entry, the server picks it. */
+  const expectStep = (direction: 'undo' | 'redo') => {
+    const request = http.expectOne(() => true);
+    expect([request.request.method, request.request.url, request.request.body]).toEqual(['POST', `/api/organization_history/${direction}`, {}]);
+    return request;
+  };
+  const refuse = (request: ReturnType<typeof expectStep>, status: number, detail: string) =>
+    request.flush({ detail }, { status, statusText: 'Refused' });
+
+  /** What a press leaves in the browser when the user rates a photo: the write itself, tracked by UndoService. */
+  const rate = () => undo.track(firstValueFrom(TestBed.inject(HttpClient).post('/api/photo/set_rating', {})));
 
   beforeEach(() => {
     messages = [];
+    actions = [];
+    durations = [];
+    openHistory.mockReset();
     snackRefs = [];
     isEdition.set(true);
     identity.set('1|alice');
     store = { refreshPaths: vi.fn(() => Promise.resolve()), notifyOrganizationRestored: vi.fn() };
     TestBed.configureTestingModule({
       providers: [
-        provideHttpClient(withXhr()), provideHttpClientTesting(), provideRouter([]),
+        provideHttpClient(withXhr(), withInterceptors([historyStepInterceptor])), provideHttpClientTesting(), provideRouter([]),
         { provide: AuthService, useValue: { isEdition, identity } },
         { provide: GalleryStore, useValue: store },
-        { provide: I18nService, useValue: { t: (k: string, vars?: Record<string, unknown>) => vars ? `${k} ${JSON.stringify(vars)}` : k } },
-        { provide: MatSnackBar, useValue: { open: (message: string) => {
+        { provide: I18nService, useValue: { locale: () => 'en', t: (k: string, vars?: Record<string, unknown>) => vars ? `${k} ${JSON.stringify(vars)}` : k } },
+        { provide: MatSnackBar, useValue: { open: (message: string, action: string, config: { duration: number }) => {
           messages.push(message);
+          durations.push(config.duration);
+          actions.push(action);
           const ref = { onAction: new Subject<void>(), afterDismissed: new Subject<void>() };
           snackRefs.push(ref);
           return {
@@ -102,7 +83,7 @@ describe('HistoryUndoService', () => {
       ],
     });
     service = TestBed.inject(HistoryUndoService);
-    service.connect();
+    service.connect(openHistory);
     undo = TestBed.inject(UndoService);
     http = TestBed.inject(HttpTestingController);
   });
@@ -111,38 +92,30 @@ describe('HistoryUndoService', () => {
     try { http.verify(); } finally { TestBed.resetTestingModule(); }
   });
 
-  it('Ctrl+Z with no snackbar reverts the newest action, then refreshes the gallery and open views', async () => {
+  it('Ctrl+Z with no snackbar asks the server for the newest change, then refreshes the gallery and open views', async () => {
     const paths: string[][] = [];
     service.reverted$.subscribe(p => paths.push(p));
     const event = press({ ctrlKey: true });
     expect(event.defaultPrevented).toBe(true);
     await settle();
-    // The list carries one change of the batch; the count and the paths of the others come from elsewhere.
-    const target = entry(8, { kind: 'gps', photos: 2, changes: [{ path: '/a.jpg', before: [1, 2, 0], after: [3, 4, 1], revision: 9 }] });
-    expectList().flush({ entries: [entry(9, { origin: 'undo' }), target, entry(7)] });
-    await settle();
-    const revert = expectRevert(8);
-    expect(revert.request.body).toEqual({});
-    revert.flush(restored('/a.jpg', '/b.jpg'));
+    expectStep('undo').flush(restored(8, { kind: 'gps', changed: 2, paths: ['/a.jpg', '/b.jpg'] }));
     await settle();
     expect(store.refreshPaths).toHaveBeenCalledWith(null);
     expect(store.notifyOrganizationRestored).toHaveBeenCalledTimes(1);
     expect(paths).toEqual([['/a.jpg', '/b.jpg']]);
-    expect(messages).toEqual(['undo.history_undone {"kind":"organization_history.gps","count":2}']);
+    expect(messages).toEqual(['undo.history_undone {"kind":"organization_history.gps","count":"2"}']);
   });
 
   it('Ctrl+Shift+Z redoes the newest undo', async () => {
     press({ ctrlKey: true, shiftKey: true });
     await settle();
-    expectList().flush({ entries: [entry(12, { origin: 'undo' }), entry(11, { reverted: true })] });
+    expectStep('redo').flush(restored(12));
     await settle();
-    expectRevert(12).flush(restored('/a.jpg'));
-    await settle();
-    expect(messages).toEqual(['undo.history_redone {"kind":"organization_history.review","count":1}']);
+    expect(messages).toEqual(['undo.history_redone {"kind":"organization_history.review","count":"1"}']);
     expect(store.refreshPaths).toHaveBeenCalledWith(null);
   });
 
-  it('commits a pending deferred action, and waits for it, before reading the history', async () => {
+  it('commits a pending deferred action, and waits for it, before asking the history', async () => {
     let finishCommit!: () => void;
     const commit = vi.fn(() => new Promise<void>(resolve => { finishCommit = resolve; }));
     undo.register({ labelKey: 'x', commit, undo: () => Promise.resolve() });
@@ -151,16 +124,14 @@ describe('HistoryUndoService', () => {
     expect(commit).toHaveBeenCalledTimes(1);
     press({ metaKey: true });
     await settle();
-    http.expectNone('/api/organization_history');
+    http.expectNone(() => true);
     finishCommit();
     await settle();
-    expectList().flush({ entries: [entry(3)] });
-    await settle();
-    expectRevert(3).flush(restored('/a.jpg'));
+    expectStep('undo').flush(restored(3));
     await settle();
   });
 
-  it('waits for a review write still on its way before reading the history', async () => {
+  it('waits for a review write still on its way before asking the history', async () => {
     let finish!: () => void;
     void undo.track(new Promise<void>(resolve => { finish = resolve; }));
     press({ ctrlKey: true });
@@ -168,9 +139,7 @@ describe('HistoryUndoService', () => {
     http.expectNone(() => true);
     finish();
     await settle();
-    expectList().flush({ entries: [entry(4), entry(3)] });
-    await settle();
-    expectRevert(4).flush(restored('/a.jpg'));
+    expectStep('undo').flush(restored(4));
     await settle();
   });
 
@@ -183,11 +152,11 @@ describe('HistoryUndoService', () => {
     fail(new Error('refused'));
     await settle();
     http.expectNone(() => true);
-    // The writer reported its own failure; the next press reads the history again.
+    // The writer reported its own failure; the next press asks the history.
     expect(messages).toEqual([]);
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [] });
+    expectStep('undo').flush(restored(3));
     await settle();
   });
 
@@ -202,62 +171,57 @@ describe('HistoryUndoService', () => {
     expect(messages).toEqual(['undo.restored']);
   });
 
-  it.each([[409, 'conflict'], [404, 'unavailable']])('passes over an entry the server refused with %i on the next press', async (status, message) => {
-    for (const next of [5, 4]) {
-      press({ ctrlKey: true });
-      await settle();
-      // The change that got in the way is not in the history, so #5 is never listed as superseded.
-      expectList().flush({ entries: [entry(5), entry(4)] });
-      await settle();
-      const revert = expectRevert(next);
-      if (next === 5) revert.flush({ detail: 'refused' }, { status, statusText: 'Refused' });
-      else revert.flush(restored('/p/4.jpg'));
-      await settle();
-    }
-    expect(messages).toEqual([`organization_history.${message}`, 'undo.history_undone {"kind":"organization_history.review","count":1}']);
+  it.each([
+    ['conflict', 'Photos changed since this action; nothing was restored'], ['too_large', 'too_large'],
+  ])('stops at a change that cannot be restored, says why (%s) and offers the history', async (reason, detail) => {
+    press({ ctrlKey: true });
+    await settle();
+    refuse(expectStep('undo'), 409, detail);
+    await settle();
+    expect(messages).toEqual([`organization_history.${reason}`]);
+    expect(actions).toEqual(['undo.history_show']);
+    expect(store.refreshPaths).not.toHaveBeenCalled();
+    expect(store.notifyOrganizationRestored).not.toHaveBeenCalled();
+    expect(openHistory).not.toHaveBeenCalled();
+    snackRefs[0].onAction.next();
+    expect(openHistory).toHaveBeenCalledExactlyOnceWith();
   });
 
-  it('tries a refused entry again once another change is undone, and never twice in a row', async () => {
-    const pressFor = async (entries: OrganizationEntry[], id: number, answer: 'undone' | 'refused') => {
-      press({ ctrlKey: true });
-      await settle();
-      expectList().flush({ entries });
-      await settle();
-      const revert = expectRevert(id);
-      if (answer === 'undone') revert.flush(restored(`/p/${id}.jpg`));
-      else revert.flush({ detail: 'refused' }, { status: 409, statusText: 'Conflict' });
-      await settle();
-    };
-    const undone = (id: number) => entry(id, { reverted: true });
-    await pressFor([entry(5), entry(4), entry(3), entry(2)], 5, 'refused');
-    await pressFor([entry(5), entry(4), entry(3), entry(2)], 4, 'undone');
-    // Undoing #4 may have removed what blocked #5. It did not, so the next press moves on again.
-    await pressFor([entry(5), undone(4), entry(3), entry(2)], 5, 'refused');
-    await pressFor([entry(5), undone(4), entry(3), entry(2)], 3, 'undone');
-    await pressFor([entry(5), undone(4), undone(3), entry(2)], 5, 'undone');
-    await pressFor([undone(5), undone(4), undone(3), entry(2)], 2, 'undone');
+  it('opens the history at a change too old for the keys, and restores nothing', async () => {
+    press({ ctrlKey: true });
+    await settle();
+    refuse(expectStep('undo'), 412, 'too_old');
+    await settle();
+    expect(openHistory).toHaveBeenCalledExactlyOnceWith(true);
+    expect(messages).toEqual([]);
+    expect(store.refreshPaths).not.toHaveBeenCalled();
   });
 
-  it('retries an entry whose revert failed for another reason', async () => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      press({ ctrlKey: true });
-      await settle();
-      expectList().flush({ entries: [entry(5), entry(4)] });
-      await settle();
-      expectRevert(5).flush({}, { status: 503, statusText: 'Unavailable' });
-      await settle();
-    }
-    expect(messages).toEqual(['organization_history.error', 'organization_history.error']);
+  it('says why it stopped once the Undo bar on screen has closed', async () => {
+    const reverse = vi.fn(() => Promise.resolve());
+    undo.register({ labelKey: 'batch', entryId: 7, undo: reverse });
+    await undo.track(Promise.resolve());
+    press({ ctrlKey: true });
+    await settle();
+    refuse(expectStep('undo'), 409, 'changed');
+    await settle();
+    // The refused change is still the newest: the next press does not take the older batch.
+    expect(messages).toEqual(['batch']);
+    press({ ctrlKey: true });
+    await settle();
+    expect(reverse).not.toHaveBeenCalled();
+    refuse(expectStep('undo'), 409, 'changed');
+    await settle();
+    snackRefs[0].afterDismissed.next();
+    expect(messages).toEqual(['batch', 'organization_history.conflict', 'organization_history.conflict']);
   });
 
   it('does not replace an Undo bar opened while the revert was in flight', async () => {
     const commit = vi.fn(() => Promise.resolve());
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(2)] });
-    await settle();
     undo.register({ labelKey: 'x', commit, undo: () => Promise.resolve() });
-    expectRevert(2).flush(restored('/p/2.jpg'));
+    expectStep('undo').flush(restored(2));
     await settle();
     expect(store.refreshPaths).toHaveBeenCalledWith(null);
     // Any other snackbar would close this one, which commits its action and takes its Undo away.
@@ -265,68 +229,290 @@ describe('HistoryUndoService', () => {
     expect(commit).not.toHaveBeenCalled();
   });
 
-  it('shows a 409 as "photos changed since", not as an error, and refreshes nothing', async () => {
+  it('says there is nothing to undo or redo, and reports a failed request apart from that', async () => {
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(5)] });
-    await settle();
-    expectRevert(5).flush({ detail: 'Photos changed since this action; nothing was restored' }, { status: 409, statusText: 'Conflict' });
-    await settle();
-    expect(messages).toEqual(['organization_history.conflict']);
-    expect(store.refreshPaths).not.toHaveBeenCalled();
-    expect(store.notifyOrganizationRestored).not.toHaveBeenCalled();
-  });
-
-  it('reports an entry gone (404) and a failed request (network error) apart from a conflict', async () => {
-    press({ ctrlKey: true });
-    await settle();
-    expectList().flush({ entries: [entry(5)] });
-    await settle();
-    expectRevert(5).flush({ detail: 'History entry not found' }, { status: 404, statusText: 'Not Found' });
-    await settle();
-    press({ ctrlKey: true });
-    await settle();
-    expectList().error(new ProgressEvent('error'));
-    await settle();
-    expect(messages).toEqual(['organization_history.unavailable', 'organization_history.error']);
-    expect(store.refreshPaths).not.toHaveBeenCalled();
-  });
-
-  it('says there is nothing to undo or redo, without posting', async () => {
-    press({ ctrlKey: true });
-    await settle();
-    expectList().flush({ entries: [] });
+    refuse(expectStep('undo'), 404, 'Nothing to restore');
     await settle();
     press({ ctrlKey: true, shiftKey: true });
     await settle();
-    expectList().flush({ entries: [entry(4), entry(3, { origin: 'undo' })] });
+    refuse(expectStep('redo'), 404, 'Nothing to restore');
     await settle();
-    expect(messages).toEqual(['undo.history_nothing_to_undo', 'undo.history_nothing_to_redo']);
+    press({ ctrlKey: true });
+    await settle();
+    expectStep('undo').error(new ProgressEvent('error'));
+    await settle();
+    expect(messages).toEqual(['undo.history_nothing_to_undo', 'undo.history_nothing_to_redo', 'organization_history.error']);
+    expect(store.refreshPaths).not.toHaveBeenCalled();
   });
 
-  it('a second Ctrl+Z while a revert is in flight starts no other revert', async () => {
+  it('three quick presses are three undos, one after the other', async () => {
+    for (let index = 0; index < 3; index++) expect(press({ ctrlKey: true }).defaultPrevented).toBe(true);
+    for (const id of [3, 2, 1]) {
+      await settle();
+      // expectStep fails on a second request: the next one waits for this answer.
+      expectStep('undo').flush(restored(id));
+    }
+    await settle();
+    expect(store.notifyOrganizationRestored).toHaveBeenCalledTimes(3);
+  });
+
+  it('runs a redo pressed during an undo after it', async () => {
+    press({ ctrlKey: true });
+    expect(press({ ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(true);
+    await settle();
+    expectStep('undo').flush(restored(3));
+    await settle();
+    expectStep('redo').flush(restored(4));
+    await settle();
+    expect(messages.map(message => message.split(' ')[0])).toEqual(['undo.history_undone', 'undo.history_redone']);
+  });
+
+  it.each([[409, 'changed'], [412, 'too_old'], [404, 'Nothing to restore'], [503, 'busy']])(
+    'drops the presses waiting behind one that restored nothing (%i)', async (status, detail) => {
+      press({ ctrlKey: true });
+      press({ ctrlKey: true });
+      press({ ctrlKey: true, shiftKey: true });
+      await settle();
+      refuse(expectStep('undo'), status, detail);
+      await settle();
+      http.expectNone(() => true);
+      // The next press is a new one.
+      press({ ctrlKey: true });
+      await settle();
+      expectStep('undo').flush(restored(1));
+      await settle();
+    });
+
+  it('drops the presses waiting behind it when the account changes', async () => {
+    press({ ctrlKey: true });
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(2), entry(1)] });
+    const first = expectStep('undo');
+    identity.set('2|bob');
+    first.flush(restored(2));
     await settle();
-    const first = expectRevert(2);
-    const again = press({ ctrlKey: true });
-    const redo = press({ ctrlKey: true, shiftKey: true });
-    // The key is still taken, so the browser does nothing either.
-    expect(again.defaultPrevented).toBe(true);
-    expect(redo.defaultPrevented).toBe(true);
+    http.expectNone(() => true);
+    expect(store.refreshPaths).not.toHaveBeenCalled();
+    expect(messages).toEqual([]);
+  });
+
+  it('a press waiting behind an undo takes back the batch whose bar that undo made the newest', async () => {
+    const reverse = vi.fn(() => Promise.resolve());
+    undo.register({ labelKey: 'batch', entryId: 7, undo: reverse });
+    await undo.track(Promise.resolve());
+    for (let index = 0; index < 3; index++) press({ ctrlKey: true });
     await settle();
-    http.expectNone('/api/organization_history');
-    first.flush(restored('/a.jpg'));
+    expect(reverse).not.toHaveBeenCalled();
+    expectStep('undo').flush(restored(8));
+    await settle();
+    expect(reverse).toHaveBeenCalledTimes(1);
+    expectStep('undo').flush(restored(6));
+    await settle();
+  });
+
+  it('a rating made during an undo is sent after it, and no press made before it undoes it', async () => {
+    press({ ctrlKey: true });
+    press({ ctrlKey: true });
+    await settle();
+    const first = expectStep('undo');
+    void rate();
+    // The change is newer than both presses: the one on its way must not find it in the history, the other is dropped.
+    http.expectNone('/api/photo/set_rating');
+    first.flush(restored(2));
+    await settle();
+    // The gallery would read the old rating while the new one is on its way.
+    expect(store.refreshPaths).not.toHaveBeenCalled();
+    http.expectOne('/api/photo/set_rating').flush({});
+    await settle();
+    expect(store.refreshPaths).toHaveBeenCalledTimes(1);
+    expect(messages).toHaveLength(1);
+    // The next press is newer than the rating.
+    press({ ctrlKey: true });
+    await settle();
+    expectStep('undo').flush(restored(3));
+    await settle();
+  });
+
+  it('drops a press that waits for a write while the user makes a new change', async () => {
+    let finish!: () => void;
+    void undo.track(new Promise<void>(resolve => { finish = resolve; }));
+    press({ ctrlKey: true });
+    await settle();
+    void undo.track(Promise.resolve());
+    finish();
+    await settle();
+    http.expectNone(() => true);
+    expect(messages).toEqual([]);
+  });
+
+  it('drops the presses still waiting for a held write that UndoService does not track', async () => {
+    press({ ctrlKey: true });
+    press({ ctrlKey: true });
+    await settle();
+    const first = expectStep('undo');
+    TestBed.inject(HttpClient).put('/api/photo/gps', {}).subscribe();
+    first.flush(restored(2));
+    await settle();
+    http.expectOne('/api/photo/gps').flush({});
     await settle();
     expect(messages).toHaveLength(1);
-    // Once it settled, the next press works again.
+  });
+
+  it('keeps the presses waiting when a view reads again, or when the undo saves an action first', async () => {
+    const client = TestBed.inject(HttpClient);
+    undo.register({ labelKey: 'x', commit: async () => { await firstValueFrom(client.post('/api/photos/batch_reject', {})); }, undo: () => Promise.resolve() });
+    await undo.track(Promise.resolve());
+    press({ ctrlKey: true });
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(13, { origin: 'undo' }), entry(2, { reverted: true }), entry(1)] });
+    http.expectOne('/api/photos/batch_reject').flush({});
+    // Its bar closes, so the second press goes to the history as well.
+    snackRefs[0].afterDismissed.next();
     await settle();
-    expectRevert(1).flush(restored('/a.jpg'));
+    const first = expectStep('undo');
+    client.post('/api/photos/by_paths', {}).subscribe();
+    http.expectOne('/api/photos/by_paths').flush({});
+    first.flush(restored(2));
     await settle();
+    expectStep('undo').flush(restored(1));
+    await settle();
+  });
+
+  it('saves an action still counting down when the page closes during an undo', async () => {
+    press({ ctrlKey: true });
+    await settle();
+    const first = expectStep('undo');
+    undo.register({
+      labelKey: 'x', undo: () => Promise.resolve(),
+      commit: async () => { await firstValueFrom(TestBed.inject(HttpClient).post('/api/photos/batch_reject', {})); },
+    });
+    window.dispatchEvent(new Event('pagehide'));
+    http.expectOne('/api/photos/batch_reject').flush({});
+    first.flush(restored(2));
+    await settle();
+  });
+
+  it.each([
+    ['undo', { ctrlKey: true }], ['redo', { ctrlKey: true, shiftKey: true }],
+  ] as const)('says it does not know the outcome of an unanswered %s, drops the waiting presses and sends the held write', async (direction, keys) => {
+    vi.useFakeTimers();
+    try {
+      press(keys);
+      press(keys);
+      await vi.advanceTimersByTimeAsync(0);
+      expectStep(direction);
+      void rate();
+      await vi.advanceTimersByTimeAsync(HISTORY_STEP_TIMEOUT_MS);
+      http.expectOne('/api/photo/set_rating').flush({});
+      await vi.advanceTimersByTimeAsync(0);
+      http.expectNone(() => true);
+      expect(messages).toEqual([`undo.history_${direction}_unknown`]);
+      expect(actions).toEqual(['undo.history_show']);
+      expect(store.refreshPaths).not.toHaveBeenCalled();
+      snackRefs[0].onAction.next();
+      expect(openHistory).toHaveBeenCalledExactlyOnceWith();
+      // The next press is a new one.
+      press(keys);
+      await vi.advanceTimersByTimeAsync(0);
+      expectStep(direction).flush(restored(1));
+      await vi.advanceTimersByTimeAsync(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('says what was undone and goes on when a write held meanwhile is never answered', async () => {
+    vi.useFakeTimers();
+    try {
+      const paths: string[][] = [];
+      service.reverted$.subscribe(p => paths.push(p));
+      press({ ctrlKey: true });
+      press({ ctrlKey: true });
+      await vi.advanceTimersByTimeAsync(0);
+      const first = expectStep('undo');
+      // The Undo of a bar is a restore, not a change, so the second press still waits.
+      void undo.waitFor(firstValueFrom(TestBed.inject(HttpClient).post('/api/organization_history/5/revert', {})));
+      first.flush(restored(2));
+      await vi.advanceTimersByTimeAsync(HISTORY_STEP_TIMEOUT_MS - 1);
+      const stuck = http.expectOne('/api/organization_history/5/revert');
+      expect(messages).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(messages).toEqual(['undo.history_undone {"kind":"organization_history.review","count":"1"}']);
+      expect(store.refreshPaths).toHaveBeenCalledExactlyOnceWith(null);
+      expect(paths).toEqual([['/p/2.jpg']]);
+      // The second press waits for that write as long, then undoes nothing and says so.
+      await vi.advanceTimersByTimeAsync(HISTORY_STEP_TIMEOUT_MS);
+      http.expectNone('/api/organization_history/undo');
+      expect(messages.slice(1)).toEqual(['organization_history.error']);
+      // Once the write is answered, the keys work again.
+      stuck.flush({});
+      press({ ctrlKey: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expectStep('undo').flush(restored(1));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(messages).toHaveLength(3);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    ['is saved after all', 'saved', () => { /* nothing else happens */ }, 2],
+    ['fails after all', 'refused', () => { /* nothing else happens */ }, 2],
+    ['is saved after another account signed in', 'saved', () => { identity.set('2|bob'); }, 1],
+    ['is saved after edition mode ended', 'saved', () => { isEdition.set(false); }, 1],
+    ['is saved after the app closed', 'saved', () => { TestBed.resetTestingModule(); }, 1],
+  ] as const)('reads the views again without a second message when a change that kept the undo waiting %s', async (_name, answer, meanwhile, refreshes) => {
+    vi.useFakeTimers();
+    try {
+      const paths: string[][] = [];
+      service.reverted$.subscribe(p => paths.push(p));
+      press({ ctrlKey: true });
+      await vi.advanceTimersByTimeAsync(0);
+      const saving = new Subject<void>();
+      undo.track(firstValueFrom(saving)).catch(() => undefined);
+      expectStep('undo').flush(restored(2));
+      await vi.advanceTimersByTimeAsync(HISTORY_STEP_TIMEOUT_MS);
+      expect(store.refreshPaths).toHaveBeenCalledTimes(1);
+      meanwhile();
+      if (answer === 'saved') saving.next();
+      else saving.error(new Error('refused'));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.refreshPaths.mock.calls).toEqual(Array(refreshes).fill([null]));
+      expect(store.notifyOrganizationRestored).toHaveBeenCalledTimes(refreshes);
+      expect(paths).toEqual(Array(refreshes).fill(['/p/2.jpg']));
+      expect(messages).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reads the views only once when the change made meanwhile is saved in time', async () => {
+    press({ ctrlKey: true });
+    await settle();
+    const saving = new Subject<void>();
+    void undo.track(firstValueFrom(saving));
+    expectStep('undo').flush(restored(2));
+    await settle();
+    expect(store.refreshPaths).not.toHaveBeenCalled();
+    saving.next();
+    await settle();
+    expect(store.refreshPaths).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it.each([
+    ['a culling countdown', (takeBack: () => void) => { undo.offer(takeBack); }],
+    ['an Undo bar', (takeBack: () => void) => { undo.register({ labelKey: 'hidden', undo: () => Promise.resolve(takeBack()) }); }],
+    ['an action saved when its Undo bar closes', (takeBack: () => void) => {
+      undo.register({ labelKey: 'later', commit: () => Promise.resolve(), undo: () => Promise.resolve(takeBack()) });
+    }],
+  ])('a waiting press does not take back %s started after it, the next press does', async (_name, start) => {
+    const takeBack = vi.fn();
+    press({ ctrlKey: true });
+    press({ ctrlKey: true });
+    await settle();
+    start(takeBack);
+    expectStep('undo').flush(restored(2));
+    await settle();
+    expect(takeBack).not.toHaveBeenCalled();
+    press({ ctrlKey: true });
+    await settle();
+    expect(takeBack).toHaveBeenCalledTimes(1);
   });
 
   it('takes no key until the app shell connects it', async () => {
@@ -369,7 +555,7 @@ describe('HistoryUndoService', () => {
     snackRefs[0].afterDismissed.next();
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [] });
+    expectStep('undo').flush(restored(1));
     await settle();
   });
 
@@ -379,9 +565,7 @@ describe('HistoryUndoService', () => {
     await undo.track(Promise.resolve());
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(8), entry(7)] });
-    await settle();
-    expectRevert(8).flush(restored('/p/8.jpg'));
+    expectStep('undo').flush(restored(8));
     await settle();
     expect(reverse).not.toHaveBeenCalled();
     press({ ctrlKey: true });
@@ -400,33 +584,34 @@ describe('HistoryUndoService', () => {
     finish();
     await settle();
     if (when === 'before') openBar();
-    expectList().flush({ entries: [entry(8), entry(7)] });
-    await settle();
-    expectRevert(8).flush(restored('/p/8.jpg'));
+    expectStep('undo').flush(restored(8));
     await settle();
     if (when === 'after') openBar();
-    expect(messages.at(-1)).toBe(when === 'before' ? 'undo.history_undone {"kind":"organization_history.review","count":1}' : 'first');
+    expect(messages.at(-1)).toBe(when === 'before' ? 'undo.history_undone {"kind":"organization_history.review","count":"1"}' : 'first');
     snackRefs[0].afterDismissed.next();
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(9, { origin: 'undo' }), entry(8, { reverted: true }), entry(7)] });
-    await settle();
-    expectRevert(7).flush(restored('/p/7.jpg'));
+    expectStep('undo').flush(restored(7));
     await settle();
     expect(reverse).not.toHaveBeenCalled();
   });
 
-  it('goes back to an action counting down once the server refused the newer change', async () => {
+  it('never goes back to an action counting down while the newer change cannot be restored', async () => {
     const cancel = vi.fn();
     undo.offer(cancel);
     await undo.track(Promise.resolve());
+    for (let attempt = 0; attempt < 2; attempt++) {
+      press({ ctrlKey: true });
+      await settle();
+      refuse(expectStep('undo'), 409, 'changed');
+      await settle();
+    }
+    expect(cancel).not.toHaveBeenCalled();
+    // Once the newer change is undone, the countdown is next.
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(8), entry(7)] });
+    expectStep('undo').flush(restored(8));
     await settle();
-    expectRevert(8).flush({ detail: 'refused' }, { status: 409, statusText: 'Conflict' });
-    await settle();
-    expect(cancel).not.toHaveBeenCalled();
     press({ ctrlKey: true });
     await settle();
     expect(cancel).toHaveBeenCalledTimes(1);
@@ -471,40 +656,56 @@ describe('HistoryUndoService', () => {
     press({ ctrlKey: true }, darkroom);
     darkroom.remove();
     await settle();
-    expectList().flush({ entries: [] });
+    expectStep('undo').flush(restored(1));
     await settle();
   });
 
-  it('reverts a stack entry through PhotoStackService, so stack views reload', async () => {
+  it('makes open stack views reload after a stack change', async () => {
     const stacks = TestBed.inject(PhotoStackService);
     const before = stacks.revision();
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(20, { kind: 'stack' })] });
+    expectStep('undo').flush(restored(19));
     await settle();
-    expectRevert(20).flush(restored('/a.jpg', '/b.jpg'));
+    expect(stacks.revision()).toBe(before);
+    press({ ctrlKey: true });
+    await settle();
+    expectStep('undo').flush(restored(20, { kind: 'stack' }));
     await settle();
     expect(stacks.revision()).toBe(before + 1);
   });
 
-  it('notes the part of a split entry it restored', async () => {
+  it('says how many photos of a change in parts the next presses still restore', async () => {
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(31, { part: 2, parts: 2 }), entry(30, { part: 1, parts: 2 })] });
+    expectStep('undo').flush(restored(31, { changed: 1000, remaining: 1500 }));
     await settle();
-    expectRevert(31).flush(restored('/a.jpg'));
+    expect(messages).toEqual(['undo.history_undone {"kind":"organization_history.review","count":"1,000"} · undo.history_more {"count":"1,500"}']);
+  });
+
+  it('says how many photos it had to leave out, and that a culling group stays reviewed', async () => {
+    press({ ctrlKey: true });
+    press({ ctrlKey: true });
     await settle();
-    expect(messages[0]).toContain('organization_history.part {"part":2,"parts":2,"count":1}');
+    expectStep('undo').flush(restored(31, { changed: 2, unavailable: 1200, stays_reviewed: true, remaining: 5 }));
+    await settle();
+    expectStep('undo').flush(restored(30));
+    await settle();
+    expect(messages).toEqual([
+      'undo.history_undone {"kind":"organization_history.review","count":"2"} · organization_history.unavailable_photos {"count":"1,200"}'
+        + ' · organization_history.stays_reviewed · undo.history_more {"count":"5"}',
+      'undo.history_undone {"kind":"organization_history.review","count":"1"}',
+    ]);
+    // Longer to read than the plain message.
+    expect(durations).toEqual([7000, 3000]);
   });
 
   it('drops the result when the account changed while the revert was in flight', async () => {
     press({ ctrlKey: true });
     await settle();
-    expectList().flush({ entries: [entry(2)] });
-    await settle();
-    const revert = expectRevert(2);
+    const step = expectStep('undo');
     identity.set('2|bob');
-    revert.flush(restored('/a.jpg'));
+    step.flush(restored(2));
     await settle();
     expect(store.refreshPaths).not.toHaveBeenCalled();
     expect(messages).toEqual([]);

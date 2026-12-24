@@ -11,7 +11,7 @@ const pipe = new HistoryDiffPipe();
 const text = (value: string): HistoryValue => ({ key: '', text: value });
 const key = (value: string): HistoryValue => ({ key: value, text: '' });
 function entry(kind: Entry['kind'], changes: [Snapshot, Snapshot][]): Entry {
-  return { id: 1, kind, created_at: '2026-11-10T10:00:00', part: 1, parts: 1, reverted: false, superseded: false, origin: 'action', photos: changes.length,
+  return { id: 1, kind, created_at: '2026-11-10T10:00:00', part: 1, parts: 1, reverted: false, superseded: false, restorable: true, origin: 'action', photos: changes.length, unavailable: 0, stays_reviewed: false,
     changes: changes.map(([before, after], index) => ({ path: `/p/${index}.jpg`, before, after, revision: 1 })) };
 }
 
@@ -82,5 +82,12 @@ describe('HistoryDiffPipe', () => {
       { label: I18N.stacks.position, before: key(H.unknown), after: text('1') },
     ]);
     expect(diff.summary).toEqual([{ label: I18N.stacks.stack_id, before: key(H.unknown), after: text('2') }]);
+  });
+
+  it('names no hidden stack cover, and no cover change between two hidden ones', () => {
+    const diff = pipe.transform(entry('stack', [[[1, null, 0], [1, '/a/new.jpg', 0]]]), 'en');
+    expect(diff.summary).toEqual([{ label: I18N.stacks.cover, before: key(H.unknown), after: text('new.jpg') }]);
+    const hidden = pipe.transform(entry('stack', [[[1, null, 0], [1, null, 0]]]), 'en');
+    expect(hidden).toEqual({ summary: [], photos: [{ path: '/p/0.jpg', changes: [] }] });
   });
 });

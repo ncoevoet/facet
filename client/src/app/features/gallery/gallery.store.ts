@@ -544,6 +544,44 @@ export class GalleryStore {
   readonly currentAlbum = signal<Album | null>(null);
   readonly temporaryReviewQueue = this.transientReviewStatus.asReadonly();
 
+  /** The filter changes made while a visit still reads its own filters, for as long as that visit is `current`. */
+  private readonly filterHold = signal<{ current: () => boolean; changes: (() => unknown)[] } | null>(null);
+  /** Whether `filters` still holds those of another view, because the visit has not read its own yet. */
+  readonly filtersHeld = computed(() => !!this.filterHold()?.current());
+  /** Set while the changes held back are made: they share one address write, and `list` tells that they ask for a listing. */
+  private release: { list: boolean } | null = null;
+
+  /** A visit starts. Until `releaseFilterChanges`, `filters` still holds those of another view: a change written to
+   *  the address now would replace the filters it carries. */
+  holdFilterChanges(current: () => boolean): void {
+    this.filterHold.set({ current, changes: [] });
+  }
+
+  /** The visit's own filters are known: make the changes held back, on top of them. A visit that ended drops them.
+   *  True when they ask for a listing, which the caller reads: once, however many changes there were. */
+  releaseFilterChanges(): boolean {
+    const hold = this.filterHold();
+    this.filterHold.set(null);
+    if (!hold?.changes.length || !hold.current()) return false;
+    const release = this.release = { list: false };
+    for (const change of hold.changes) void change();
+    this.release = null;
+    this.syncUrl();
+    return release.list;
+  }
+
+  /** Keep `change` for later when the visit's filters are not known yet. Its `updates`, with what they switch off,
+   *  show at once, and the display options among them are saved at once, so leaving the page does not lose them. */
+  private holdBack(change: () => unknown, updates: Partial<GalleryFilters> = {}, persist = true): boolean {
+    const hold = this.filterHold();
+    if (!hold?.current()) return false;
+    hold.changes.push(change);
+    const shown = this.normalizedFilterPatch(updates, this.filters());
+    this.filters.update(current => ({ ...current, ...shown }));
+    if (persist) saveDisplayOptionsToStorage({ ...loadDisplayOptionsFromStorage(), ...shown });
+    return true;
+  }
+
   async restoreAlbumRules(filters: GalleryFilters): Promise<void> {
     this.transientReviewStatus.set(false);
     const before = this.filters();
@@ -1355,6 +1393,7 @@ export class GalleryStore {
   /** Load photos based on current filters (replaces list) */
   async loadPhotos(acceptResult: () => boolean = () => true, { retainRows = false }: { retainRows?: boolean } = {}): Promise<void> {
     if (this.destroyRef.destroyed) return;
+    if (this.release) { this.release.list = true; return; }
     this.cancelRangeLoad();
     this.syncReadOwner();
     this.listingReadsActive = true;
@@ -1813,6 +1852,7 @@ export class GalleryStore {
     value: GalleryFilters[K],
     transientReview = false,
   ): Promise<void> {
+    if (this.holdBack(() => this.updateFilter(key, value, transientReview), { [key]: value })) return;
     const isDisplayOnly = this.isDisplayOnlyFilter(key);
     if (transientReview) this.transientReviewStatus.set(true);
     else if (!isDisplayOnly && !GalleryStore.SORT_KEYS.has(key)) this.leaveTemporaryReview();
@@ -1840,6 +1880,7 @@ export class GalleryStore {
 
   /** Update a range filter; reload is debounced so a slider drag fires one request. */
   updateFilterDebounced<K extends keyof GalleryFilters>(key: K, value: GalleryFilters[K]): void {
+    if (this.holdBack(() => this.updateFilterDebounced(key, value), { [key]: value })) return;
     this.leaveTemporaryReview();
     const before = this.filters();
     const update = { [key]: value } as Partial<GalleryFilters>;
@@ -1963,6 +2004,7 @@ export class GalleryStore {
   /** Update multiple filters; reload only when the query changes. `persist: false` leaves
    *  saved display preferences intact while sharing the preview normalization. */
   async updateFilters(updates: Partial<GalleryFilters>, options: { persist?: boolean } = {}): Promise<void> {
+    if (this.holdBack(() => this.updateFilters(updates, options), updates, options.persist)) return;
     const { before, next, isDisplayOnly, leaveReview } = this.prepareFilterUpdates(updates);
     if (leaveReview) this.transientReviewStatus.set(false);
     const keys = Object.keys(updates) as (keyof GalleryFilters)[];
@@ -2073,6 +2115,7 @@ export class GalleryStore {
 
   /** Reset all filters to config defaults */
   async resetFilters(): Promise<void> {
+    if (this.holdBack(() => this.resetFilters())) return;
     localSettings.removeItem(LAST_SORT_KEY);
     this.currentAlbum.set(null);
     this.journal.recordFilters({ reset: true });
@@ -3101,11 +3144,19 @@ export class GalleryStore {
 
   /** Sync current filters to URL query params */
   private syncUrl(): void {
+    if (this.release) return;
     this.saveSessionQuery();
+    if (this.leavingPage()) return;
     this.router.navigate([], {
       queryParams: this.galleryQueryParams(),
       replaceUrl: true,
     });
+  }
+
+  /** The router is on its way to another page: writing the address now would cancel that. */
+  private leavingPage(): boolean {
+    const target = this.router.currentNavigation?.()?.extractedUrl;
+    return !!target && pathOf(this.router.serializeUrl(target)) !== pathOf(this.router.url);
   }
 
   /**

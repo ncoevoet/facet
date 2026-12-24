@@ -3,12 +3,12 @@ import { I18nService } from '../../core/services/i18n.service';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NgTemplateOutlet, SlicePipe } from '@angular/common';
 import { NavigationStart, Router, RouterLink } from '@angular/router';
-import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
-import { type OrganizationEntry, type OrganizationHistory, type OrganizationRevert, REVERT_ERROR_BY_STATUS } from '../../core/services/organization-history';
+import { type OrganizationEntry, type OrganizationHistory, type OrganizationRevert, revertRefusal } from '../../core/services/organization-history';
 import { i18nKeys } from '../../core/i18n/keys';
 import { FilenamePipe } from '../../shared/pipes/filename.pipe';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
@@ -29,14 +29,19 @@ const PHOTO_PREVIEWS = 6;
   template: `
     <h2 mat-dialog-title>{{ I18N.organization_history.title | translate }}</h2>
     <mat-dialog-content>
+      @if (tooOld) { <p data-history-too-old role="status" class="mb-3 font-medium">{{ I18N.organization_history.too_old | translate }}</p> }
       <p class="text-sm mb-4">{{ I18N.organization_history.hint | translate }}</p>
       <details class="mb-3 text-sm"><summary class="cursor-pointer py-1">{{ I18N.organization_history.limits_title | translate }}</summary><p>{{ I18N.organization_history.limits | translate }}</p></details>
       <button mat-button data-history-reload [disabled]="busy()" (click)="load()">{{ I18N.organization_history.reload | translate }}</button>
       @if (busy()) { <p role="status">{{ I18N.ui.labels.loading | translate }}</p> }
       @if (error() && failedEntryId() === null) { <p role="alert" class="my-3">{{ I18N.organization_history[error()!] | translate }}</p> }
-      @if (changed() !== null) { <p role="status" class="my-3">{{ I18N.organization_history.success | translate:{ count: changed() ?? 0 } }}</p> }
+      @if (restored(); as result) {
+        <p role="status" data-history-restored class="my-3">{{ I18N.organization_history.success | translate:{ count: result.changed } }}@if (result.unavailable) { · {{ I18N.organization_history.unavailable_photos | translate:{ count: result.unavailable } }}}@if (result.stays_reviewed) { · {{ I18N.organization_history.stays_reviewed | translate }}}</p>
+      }
       @for (entry of entries(); track entry.id) {
         @let diff = entry | historyDiff: locale();
+        @let staysReviewed = entry.stays_reviewed && entry.restorable;
+        @let noted = !entry.reverted && (entry.superseded || entry.unavailable || staysReviewed);
         <section class="border border-current/20 rounded-lg p-3 mb-3">
           @if (failedEntryId() === entry.id && error(); as failure) { <p role="alert">{{ I18N.organization_history[failure] | translate }}</p> }
           <h3 class="font-medium">{{ I18N.organization_history[entry.kind] | translate }} · {{ entry.created_at | timestamp: locale() }}</h3>
@@ -44,6 +49,7 @@ const PHOTO_PREVIEWS = 6;
             <p data-history-summary class="text-sm mt-1 break-words">@for (change of diff.summary; track change.label; let last = $last) {<ng-container [ngTemplateOutlet]="changeText" [ngTemplateOutletContext]="{ $implicit: change }" />@if (!last) { · }}</p>
           }
           @if (entry.parts > 1) { <p class="text-sm mt-1">{{ I18N.organization_history.part | translate:{ part: entry.part, parts: entry.parts, count: entry.changes.length } }}</p> }
+          @if (diff.photos.length) {
           <div data-history-photos class="flex flex-wrap items-center gap-2 my-2">
             @for (photo of diff.photos | slice:0:previews; track photo.path) {
               <a data-history-photo routerLink="/photo" [queryParams]="{ path: photo.path }" target="_blank" rel="noopener" [title]="photo.path" [attr.aria-label]="I18N.organization_history.open_photo | translate:{ name: (photo.path | filename) }"
@@ -73,9 +79,16 @@ const PHOTO_PREVIEWS = 6;
               </ul>
             }
           </details>
-          <button mat-button [disabled]="busy() || entry.reverted || entry.superseded" [attr.aria-describedby]="entry.superseded && !entry.reverted ? 'history-superseded-' + entry.id : null" (click)="previewRestore(entry)"
+          }
+          <button mat-button [disabled]="busy() || !entry.restorable" [attr.aria-describedby]="noted ? 'history-notes-' + entry.id : null" (click)="previewRestore(entry)"
             [attr.aria-label]="I18N.organization_history.entry_action | translate:{ action: ((entry.reverted ? I18N.organization_history.reverted : I18N.organization_history.preview_action) | translate), kind: (I18N.organization_history[entry.kind] | translate), date: ((entry.created_at | timestamp: locale()) ?? ''), id: entry.id }">{{ (entry.reverted ? I18N.organization_history.reverted : I18N.organization_history.preview_action) | translate }}</button>
-          @if (entry.superseded && !entry.reverted) { <p data-history-superseded [id]="'history-superseded-' + entry.id" class="my-1 text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.organization_history.superseded | translate }}</p> }
+          @if (noted) {
+            <div [id]="'history-notes-' + entry.id" class="my-1 text-xs text-[var(--mat-sys-on-surface-variant)]">
+              @if (entry.superseded) { <p data-history-superseded>{{ I18N.organization_history.superseded | translate }}</p> }
+              @if (entry.unavailable) { <p data-history-unavailable>{{ I18N.organization_history.unavailable_photos | translate:{ count: entry.unavailable } }}</p> }
+              @if (staysReviewed) { <p data-history-stays-reviewed>{{ I18N.organization_history.stays_reviewed | translate }}</p> }
+            </div>
+          }
           @if (restorePlan()?.id === entry.id) {
             <section data-history-preview class="my-2 rounded border border-[var(--mat-sys-outline-variant)] p-3 text-sm">
               <p>{{ (entry.changes.length | pluralKey:I18N.organization_history.restore_preview:I18N.organization_history.restore_preview_plural) | translate:{ count: entry.changes.length } }}</p>
@@ -103,6 +116,8 @@ export class OrganizationHistoryDialogComponent implements OnInit {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialogRef<OrganizationHistoryDialogComponent>);
+  /** Ctrl/Cmd+Z opened the dialog instead of undoing a change it leaves alone. */
+  protected readonly tooOld = !!inject<{ tooOld?: boolean } | null>(MAT_DIALOG_DATA, { optional: true })?.tooOld;
   private readonly destroyRef = inject(DestroyRef);
   private readonly owner = this.auth.identity();
   private readonly url = this.router.url;
@@ -111,12 +126,15 @@ export class OrganizationHistoryDialogComponent implements OnInit {
   private ownerInvalidated = false;
   private pendingRestore: Promise<void> | null = null;
   readonly wasRestored = signal(false);
+  /** The photos the restores made here changed. */
+  readonly restoredPaths: string[] = [];
 
   whenSettled(): Promise<void> { return this.pendingRestore ?? Promise.resolve(); }
   readonly expanded = signal(new Set<number>());
   readonly entries = signal<OrganizationEntry[]>([]);
-  readonly changed = signal<number | null>(null);
-  readonly error = signal<'conflict' | 'unavailable' | 'error' | null>(null);
+  /** The answer of the last restore made here. */
+  readonly restored = signal<OrganizationRevert | null>(null);
+  readonly error = signal<NonNullable<ReturnType<typeof revertRefusal>> | 'error' | null>(null);
   readonly failedEntryId = signal<number | null>(null);
   readonly restorePlan = signal<OrganizationEntry | null>(null);
   private loadGeneration = 0;
@@ -173,7 +191,7 @@ export class OrganizationHistoryDialogComponent implements OnInit {
   }
 
   previewRestore(entry: OrganizationEntry): void {
-    if (this.current() && !this.busy() && !entry.reverted && !entry.superseded) this.restorePlan.set(structuredClone(entry));
+    if (this.current() && !this.busy() && entry.restorable) this.restorePlan.set(structuredClone(entry));
   }
 
   async confirmRestore(): Promise<void> {
@@ -184,7 +202,7 @@ export class OrganizationHistoryDialogComponent implements OnInit {
   }
 
   async revert(entry: OrganizationEntry): Promise<void> {
-    if (!this.current() || this.busy() || entry.reverted || entry.superseded) return;
+    if (!this.current() || this.busy() || !entry.restorable) return;
     this.pendingRestore = this.performRevert(entry);
     await this.pendingRestore;
   }
@@ -195,22 +213,22 @@ export class OrganizationHistoryDialogComponent implements OnInit {
       if (event instanceof NavigationStart) this.navigated = true;
     });
     const id = entry.id;
-    this.busy.set(true); this.error.set(null); this.changed.set(null);
+    this.busy.set(true); this.error.set(null); this.restored.set(null);
     this.failedEntryId.set(null);
     try {
       const result = await firstValueFrom(this.api.post<OrganizationRevert>(`/organization_history/${id}/revert`, {}));
       if (!this.sessionCurrent()) return;
       this.wasRestored.set(true);
+      this.restoredPaths.push(...result.paths);
       void this.store.refreshPaths(null);
       if (this.current()) {
-        this.changed.set(result.changed);
+        this.restored.set(result);
         await this.load();
       }
     } catch (failure) {
       if (this.current()) {
-        const status = (failure as { status?: number }).status;
         this.failedEntryId.set(id);
-        this.error.set((status !== undefined && REVERT_ERROR_BY_STATUS[status]) || 'error');
+        this.error.set(revertRefusal(failure) ?? 'error');
       }
     } finally {
       navigation.unsubscribe();
