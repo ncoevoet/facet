@@ -2321,6 +2321,7 @@
     "accept": "병합",
     "no_suggestions": "병합 제안이 없습니다",
     "batch_merged": "제안 {count}건을 병합했습니다",
+    "merged_left_out": "{count}건 병합됨, {skipped}건 제외됨: 인물이 이미 없습니다",
     "no_photos": "이 인물의 사진이 없습니다",
     "select_merge_target": "병합 대상 선택",
     "select_merge_target_desc": "모든 얼굴을 병합할 인물을 선택하세요:",

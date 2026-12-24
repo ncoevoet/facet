@@ -2321,6 +2321,7 @@
     "accept": "統合",
     "no_suggestions": "統合の候補が見つかりません",
     "batch_merged": "{count}件の候補を統合しました",
+    "merged_left_out": "{count}件を統合しました。{skipped}件は人物がすでに存在しないため対象外です",
     "no_photos": "この人物の写真が見つかりません",
     "select_merge_target": "統合先を選択",
     "select_merge_target_desc": "すべての顔を統合する人物を選択してください:",
