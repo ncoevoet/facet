@@ -46,11 +46,12 @@ from exiftool.exiftool_batch import EXIF_META_COLUMNS, clamp_exif_domains, clean
 from processing.progress import emit_progress
 from processing.edited_photos import shows_another_picture
 from processing.scan_state import filter_unscanned_paths
+from utils.cpu_limit import usable_cores
 from utils.histogram import unpack_histogram
 from utils.image_bounds import LIQE_MIN_SHORT_SIDE, liqe_input_too_small
 from utils.pil_preprocessing import keep_channels_last
 from utils.prepare_ahead import note_error
-from utils.selection import LEAD_SCORE_COLUMNS_SQL
+from utils.selection import LEAD_SCORE_COLUMNS_SQL, decisions_sql, maybe_decided_sql
 
 
 # The histogram's 256 levels on a 0-1 scale.
@@ -430,6 +431,9 @@ def _thumbnail_rows(conn: sqlite3.Connection, desc: str, only: str = "1") -> Ite
 _LEGACY_POWER_POINT_SQL = "power_point_score = 5.0 AND +date_added IS NULL"
 # A NULL power-point score alone is a result (no subject box), not a gap.
 _COMPOSITION_GAP_SQL = "comp_score IS NULL OR leading_lines_score IS NULL"
+# Photos per commit of the rule-based composition pass, written together: the library is locked for the
+# write of one block only.
+_COMPOSITION_COMMIT_BATCH = 500
 _COMPOSITION_REPLACE_SET = "comp_score = :comp, power_point_score = :power_point, leading_lines_score = :lines"
 _COMPOSITION_FILL_SET = (
     "comp_score = COALESCE(comp_score, :comp), "
@@ -1130,7 +1134,7 @@ CPU_DEVICE_LABEL = "CPU"
 _IQA_DECLINING_MODELS = {'face_quality_iqa': 'topiq_nr_face'}
 
 # Decode threads per IQA pass, and rowids per fetch query (SQLite < 3.32 caps IN (...) at 999 variables).
-_IQA_DECODE_WORKERS = min(4, os.cpu_count() or 1)
+_IQA_DECODE_WORKERS = min(4, usable_cores())
 _IQA_FETCH_CHUNK = 500
 
 
@@ -2254,7 +2258,8 @@ class Facet:
         Re-run composition analysis using stored thumbnails.
 
         This allows updating comp_score after changes to detect_subject_region()
-        without re-processing original images (much faster).
+        without re-processing original images (much faster). Photos are saved in
+        blocks, so an interrupted run keeps the blocks it saved.
 
         Args:
             missing_only: Fill what no scan measured and set the legacy power-point
@@ -2270,9 +2275,22 @@ class Facet:
             if missing_only:
                 cleared = conn.execute(
                     f"UPDATE photos SET power_point_score = NULL WHERE {_LEGACY_POWER_POINT_SQL}").rowcount
+                conn.commit()
                 logger.info("Cleared %s old power-point placeholders", cleared)
             updated = 0
             decode_failed = 0
+            measured: list[dict] = []
+            update_sql = (f"UPDATE photos SET {_COMPOSITION_FILL_SET if missing_only else _COMPOSITION_REPLACE_SET} "
+                          "WHERE path = :path")
+
+            def store_values():
+                """Save the measured photos, and return how many there were."""
+                conn.executemany(update_sql, measured)
+                conn.commit()
+                count = len(measured)
+                measured.clear()
+                return count
+
             for row in _thumbnail_rows(conn, "Recomputing composition",
                                        _COMPOSITION_GAP_SQL if missing_only else "1"):
                 path = row['path']
@@ -2308,16 +2326,14 @@ class Facet:
                 # None = no subject box: stored as NULL
                 new_power_point = comp_data.get('power_point_score', 5.0)
 
-                conn.execute(
-                    f"UPDATE photos SET {_COMPOSITION_FILL_SET if missing_only else _COMPOSITION_REPLACE_SET} "
-                    "WHERE path = :path",
+                measured.append(
                     {'comp': round(new_comp_score, 2),
                      'power_point': None if new_power_point is None else round(new_power_point, 2),
-                     'lines': round(leading_lines_data.get('leading_lines_score', 0), 2), 'path': path}
-                )
-                updated += 1
+                     'lines': round(leading_lines_data.get('leading_lines_score', 0), 2), 'path': path})
+                if len(measured) >= _COMPOSITION_COMMIT_BATCH:
+                    updated += store_values()
 
-            conn.commit()
+            updated += store_values()
 
         logger.info("Updated composition scores for %s photos", updated)
         if decode_failed > 0:
@@ -2734,13 +2750,11 @@ class Facet:
         )
 
     def _iqa_model_vram_gb(self, model_name):
-        """VRAM budget of one recompute-iqa model: pyiqa table, or the native Q-ReAlign size."""
+        """VRAM budget of one recompute-iqa model."""
         from models.model_manager import ModelManager
-        if model_name == 'qrealign':
-            return (ModelManager.QREALIGN_LITE_VRAM_GB if self.config.get_qrealign_size() == 'lite'
-                    else ModelManager.MODEL_VRAM_REQUIREMENTS['qrealign'])
-        from models.pyiqa_scorer import PYIQA_MODELS
-        return PYIQA_MODELS[model_name]['vram_gb']
+        if model_name == 'qrealign' and self.config.get_qrealign_size() == 'lite':
+            return ModelManager.QREALIGN_LITE_VRAM_GB
+        return ModelManager.MODEL_VRAM_REQUIREMENTS[model_name]
 
     def _make_iqa_scorer(self, model_name):
         """Loaded scorer for one recompute-iqa model; Q-ReAlign is native, the rest pyiqa."""
@@ -2823,7 +2837,7 @@ class Facet:
                                 "scan_fingerprint = excluded.scan_fingerprint",
                                 declined)
                             counters['declined'] += len(declined)
-                    conn.commit()
+                        conn.commit()  # before the next model runs: the viewer cannot save while a write is open
 
                 def _process(chunk, pool):
                     fetched = []
@@ -3080,6 +3094,9 @@ class Facet:
             edited_paths = {res['path'] for res in results if shows_another_picture(
                 conn, res['path'], res.get('file_size'), (res['image_width'], res['image_height']),
                 functools.partial(res.get, 'thumbnail'))}
+            # Preparing the INSERT below reads the search index. After a read SQLite refuses a busy
+            # library at once; asked for first, the write lock waits for a viewer that is saving.
+            conn.execute('BEGIN IMMEDIATE')
             forget_face_places(conn, edited_paths & unknown_faces)
             apply_review_states(conn, review_states)
             # A file can still hold a correction its photo no longer has: such a photo keeps its
@@ -3250,6 +3267,7 @@ class Facet:
         with get_connection(self.db_path, row_factory=False) as conn:
             edited_paths = {res['path'] for res, photo, _ in batch if refresh_faces and shows_another_picture(
                 conn, res['path'], res.get('file_size'), photo.size, functools.partial(thumbnail, res, photo))}
+            conn.execute('BEGIN IMMEDIATE')  # as in save_photos_batch
             apply_review_states(conn, review_states)
             for res, _, computed_columns in batch:
                 # A caller that never read the file metadata binds NULL for it.
@@ -3316,6 +3334,14 @@ _BURST_ROWS_SQL = (
     + LEAD_SCORE_COLUMNS_SQL + " FROM photos"
 )
 
+# The decisions, which ``idx_post_scan`` does not hold: ``idx_burst_reviewed`` and ``idx_review_progress`` answer
+# these two. A photo row is only read for joined files.
+_REVIEWED_ROWS_SQL = "SELECT rowid FROM photos WHERE burst_reviewed = 1"
+
+
+def _decided_rows_sql(accounts):
+    return f"SELECT rowid, {decisions_sql(accounts)} FROM photos WHERE {maybe_decided_sql(accounts)}"
+
 
 # A frame joins the series of one of this many frames before it. With 1, one odd frame ends a
 # series; the further back, the more often two different scenes are joined.
@@ -3352,12 +3378,13 @@ def _ai_edits_by_original(conn, photos):
 
 
 def process_bursts(db_path, config_path=None):
-    """Flags the highest-scoring image in groups of visually similar photos.
+    """Flags the best image in groups of visually similar photos: the one ``pick_burst_lead`` chooses.
 
     Reads every row once, groups the rows that carry a phash in memory, and writes ONLY the
     rows whose ``(is_burst_lead, burst_group_id)`` pair differs from the stored one, so a
     second run on an unchanged library writes nothing. Rows without a phash take no part in
     grouping: they are standalone (``is_burst_lead = 1``) and keep their ``burst_group_id``.
+    The photos kept when a burst was culled stay its leads.
     """
     # Load burst detection settings from config
     config = ScoringConfig(config_path)
@@ -3377,11 +3404,17 @@ def process_bursts(db_path, config_path=None):
         f", cosine>={embedding_cosine_threshold:.2f}" if embedding_cosine_threshold > 0 else "",
     )
 
+    from db.connection import accounts_in_use
+    from db.file_state import gone_paths, reassign_gone_leads
     from utils.date_utils import parse_date
-    from utils.selection import pick_lead
+    from utils.selection import pick_burst_lead, pick_burst_leads
 
     with get_connection(db_path) as conn:
         rows = conn.execute(_BURST_ROWS_SQL).fetchall()
+        gone = gone_paths(conn)
+        reviewed = {rid for (rid,) in conn.execute(_REVIEWED_ROWS_SQL)}
+        decided = {rid: (kept, rejected) for rid, kept, rejected
+                   in conn.execute(_decided_rows_sql(accounts_in_use()))}
 
         # Photos without phash are not part of burst detection.
         photos = [dict(r) for r in rows if r['phash'] is not None]
@@ -3400,6 +3433,8 @@ def process_bursts(db_path, config_path=None):
         # Parsed once per photo, not once per pair.
         for p in photos:
             p['_date'] = parse_date(p['date_taken'])
+            p['burst_reviewed'] = p['rid'] in reviewed
+            p['kept'], p['rejected'] = decided.get(p['rid'], (0, 0))
 
         # An imported AI edit is a version of its original, not a frame to detect: it is taken
         # out of the time-ordered grouping (where an edit's changed phash, or a date unlike its
@@ -3511,15 +3546,15 @@ def process_bursts(db_path, config_path=None):
             for p in burst:  # grows as it goes, so an edit of an edit comes along too
                 burst.extend(edits_of.get(p['rid'], ()))
             # Composite best-of: aggregate dominates, eyes-open / expression /
-            # sharpness break near-ties toward the better keeper frame.
-            winner = pick_lead(burst)
+            # sharpness break near-ties toward the better keeper frame. A photo whose file is
+            # gone leads only a burst with no file left.
+            on_disk = [p for p in burst if p['path'] not in gone] or burst
+            winner = pick_burst_lead(on_disk)
+            leads = {p['rid'] for p in pick_burst_leads(on_disk)}
             grouped = len(burst) >= 2
-            group_value = burst_id if grouped else None
-            wanted[winner['rid']] = (1, group_value)
+            for p in burst:
+                wanted[p['rid']] = (1 if p['rid'] in leads else 0, burst_id if grouped else None)
             if grouped:
-                for p in burst:
-                    if p is not winner:
-                        wanted[p['rid']] = (0, group_value)
                 burst_groups_for_emit.append({
                     'burst_group_id': burst_id,
                     'photo_count': len(burst),
@@ -3566,7 +3601,6 @@ def process_bursts(db_path, config_path=None):
         logger.info("Burst state: %d rows changed", len(changes))
         logger.info("Assigned %d burst groups", group_id)
 
-    from db.file_state import reassign_gone_leads
     reassign_gone_leads(db_path)
 
     # Emit plugin events for burst groups

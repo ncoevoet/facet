@@ -410,9 +410,10 @@ def get_or_load_saliency_scorer(failed=None):
         if _saliency_scorer not in (None, failed):
             return _saliency_scorer
 
-        from models.saliency_scorer import SaliencyScorer
+        from api.config import _FULL_CONFIG
+        from models.saliency_scorer import scorer_from_settings
 
-        scorer = SaliencyScorer()
+        scorer = scorer_from_settings(_FULL_CONFIG.get('models', {}).get('saliency', {}))
         scorer.switches_itself = False  # It would load a model inside ``model_run``.
         with accelerator_lock(scorer.device), model_load():
             scorer.load()

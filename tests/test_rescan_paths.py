@@ -588,6 +588,26 @@ def test_a_stored_folder_replaced_by_a_junction_is_resolved(scan, photos, tmp_pa
     assert sorted(again.scored) == [str(tmp_path / 'moved' / 'deep' / 'er' / 'y.jpg'), str(tmp_path / 'moved' / 'x.JPG')]
 
 
+@pytest.mark.parametrize('named', [False, True], ids=['in a folder', 'named on the command line'])
+def test_a_link_that_leads_back_to_itself_is_skipped(scan, photos, monkeypatch, caplog, named):
+    loop = _photo(photos / 'loop.jpg')
+    raw = _photo(photos / 'loop.cr2')   # no JPEG to stand beside: the link is no photo
+    expected = _reference([photos / 'b.jpg', raw])
+    resolve = Path.resolve
+
+    def refuse(self, strict=False):
+        if self == loop:
+            raise RuntimeError(f'Symlink loop from {str(self)!r}')   # what Python <= 3.12 raises
+        return resolve(self, strict)
+
+    monkeypatch.setattr(Path, 'resolve', refuse)
+    with caplog.at_level(logging.WARNING):
+        result = scan(*([loop, photos / 'b.jpg', raw] if named else [photos]))
+    assert set(expected) <= set(result.scored)
+    assert str(loop) not in result.scored
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING and 'loop.jpg' in r.getMessage()]) == 1
+
+
 # --- the walk itself ---------------------------------------------------------
 
 def test_the_walk_lists_what_os_walk_lists_in_the_same_order(photos, tmp_path, monkeypatch):

@@ -18,14 +18,17 @@ modified — only ``.xmp`` sidecars are written, or copies/symlinks created.
 """
 
 from contextlib import contextmanager
+import filecmp
 import functools
 import hashlib
+import itertools
 import json
 import logging
 import ntpath
 import os
 import shutil
 import sqlite3
+import stat
 import subprocess
 from typing import Literal, Optional
 
@@ -58,6 +61,9 @@ from api.models.export_preview import (
 )
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.raw_processing import find_companion_raw, windows_entry_path
+from api.related_files import (
+    FACET_SIDECAR, SIDECAR_EXTENSIONS, is_sidecar, numbered_name, sidecar_owners, sidecars_to_copy_last,
+)
 from comparison.training_scope import read_snapshot
 from db.file_state import FileState, mark_gone, on_disk_sql, reassign_removed_leads
 from db.maintenance import delete_photo_rows
@@ -261,7 +267,7 @@ class CullApplyRequest(_PathsOrFiltersRequest):
     action: Literal["copy_keeps", "trash_rejects", "move_rejects"]
     target_dir: Optional[str] = None
     # Off by default: rejecting a derived JPEG must not silently trash/move its
-    # untouched companion RAW or darktable .xmp. Opt in to keep a shot whole.
+    # untouched companion RAW or sidecar files. Opt in to keep a shot whole.
     include_companions: bool = False
     # Off by default too, for the same reason: a bracket/panorama sibling is a
     # separate photo row that the gallery hides by default, so silently
@@ -287,7 +293,7 @@ class PhotoDeleteRequest(BaseModel):
     # Never widens membership or touches originals/companions on disk.
     catalog_only: bool = False
     # Off by default: deleting a derived JPEG must not silently trash its
-    # untouched companion RAW or darktable .xmp. Opt in to remove a shot whole.
+    # untouched companion RAW or sidecar files. Opt in to remove a shot whole.
     include_companions: bool = False
     # Off by default too, for the same reason: a bracket/panorama sibling is a
     # separate photo row that the gallery hides by default, so silently
@@ -511,6 +517,7 @@ def _write_sidecars_for_paths(conn, paths, user_id, overwrite):
     rating_rows = _fetch_rating_rows(conn, paths, user_id)
     regions_map = _fetch_regions_map(conn, list(rating_rows.keys()))
     written = 0
+    unchanged = 0
     skipped = 0
     errors = 0
     first_error = None
@@ -529,7 +536,10 @@ def _write_sidecars_for_paths(conn, paths, user_id, overwrite):
         try:
             result = write_metadata(real_disk, _rating_from(row, regions_map),
                                     overwrite=overwrite, embed_original=False)
-            written += 1
+            if result.get("unchanged"):
+                unchanged += 1
+            else:
+                written += 1
             sidecars.append(result["sidecar"])
         except (OSError, RuntimeError) as ex:
             logger.exception("Failed to write metadata for %s", path)
@@ -546,6 +556,7 @@ def _write_sidecars_for_paths(conn, paths, user_id, overwrite):
     return {
         "ok": True,
         "written": written,
+        "unchanged": unchanged,
         "skipped": skipped,
         "errors": errors,
         "sidecars": sidecars,
@@ -656,7 +667,7 @@ def _copy_or_link_into(paths, target_dir, mode):
             if mode == "symlink":
                 os.symlink(real_disk, dest)
             else:
-                shutil.copy2(real_disk, dest)
+                _copy_file(real_disk, dest)
             copied += 1
         except OSError:
             logger.exception("Failed to %s %s into %s", mode, path, target_dir)
@@ -664,63 +675,154 @@ def _copy_or_link_into(paths, target_dir, mode):
     return copied, skipped, errors
 
 
-def _candidate_dests(target_dir, filename):
-    """Yield the destinations a copy of ``filename`` may take: ``name``, ``name_1``, ...
+def _is_copy(dest, src):
+    """True when ``dest`` is a copy of ``src`` that a previous run made.
 
-    Each is confined to ``target_dir``; the sequence never ends, so a caller stops
-    at the first one that suits it.
+    An equal size and whole-second mtime identify the copy of a photo. Both files are read when
+    only the size is equal, because some drives refuse the date of a copy or round it, and always
+    for an XMP sidecar, because an export can change one and leave its size and time as they were.
     """
-    stem, ext = os.path.splitext(filename)
-    yield _contained_dest(target_dir, filename)
-    i = 1
-    while True:
-        yield _contained_dest(target_dir, f"{stem}_{i}{ext}")
-        i += 1
+    try:
+        copy, original = os.stat(dest), os.stat(src)
+        return copy.st_size == original.st_size and (
+            not src.lower().endswith('.xmp') and int(copy.st_mtime) == int(original.st_mtime)
+            or filecmp.cmp(dest, src, shallow=False))
+    except OSError:
+        return False
 
 
-def _already_copied(target_dir, filename, src):
-    """True when ``target_dir`` already holds a copy of ``src`` under ``filename``.
+def _shot_bundles(files):
+    """``files`` in one list per shot (same folder, same name), each with its photos before its sidecars.
 
-    Walks the same names ``_unique_dest`` would try (``name``, ``name_1``, ...)
-    while they exist. ``shutil.copy2`` preserves mtime, so an equal size and
-    whole-second mtime identifies the file a previous run put there.
+    A sidecar is named after a photo, with or without the photo's extension:
+    ``shot.raf.xmp`` or ``shot.xmp``. ``shot.JPG`` and ``shot.jpg`` make two lists: on a drive
+    that ignores case they cannot have the same number. ``sidecars_to_copy_last`` come at the end.
     """
-    src_stat = os.stat(src)
-    for candidate in _candidate_dests(target_dir, filename):
-        if not os.path.exists(candidate):
-            return False
-        cand_stat = os.stat(candidate)
-        if (cand_stat.st_size == src_stat.st_size
-                and int(cand_stat.st_mtime) == int(src_stat.st_mtime)):
-            return True
+    last = sidecars_to_copy_last(files)
+    by_photo: dict[str, list[str]] = {}
+    shots: dict[str, list[list[str]]] = {}
+    for src in sorted(dict.fromkeys(files), key=lambda src: (is_sidecar(src), os.path.normcase(src) in last)):
+        shot = os.path.normcase(os.path.splitext(src)[0])
+        bundle = next((by_photo[name] for name in map(os.path.normcase, sidecar_owners(src)) if name in by_photo), None)
+        if bundle is None:
+            bundles = shots.setdefault(shot, [])
+            bundle = next((b for b in bundles if src.lower() not in map(str.lower, b)), None)
+            if bundle is None:
+                bundles.append(bundle := [])
+        bundle.append(src)
+        by_photo.setdefault(os.path.normcase(src), bundle)
+    return [bundle for bundles in shots.values() for bundle in bundles]
+
+
+def _bundle_dests(bundle, target_dir, *, reuse_copies=False):
+    """``{file: destination}`` for one of ``_shot_bundles``: free names, all with the same number.
+
+    ``shot.raf`` becomes ``shot_1.raf`` and its ``shot.raf.xmp`` becomes ``shot_1.raf.xmp``, because
+    other programs find a sidecar by the name of its photo. With ``reuse_copies``, a name that
+    holds a copy of the file counts as free.
+    """
+    def free(src, dest):
+        return not os.path.exists(dest) or (reuse_copies and _is_copy(dest, src))
+
+    length = len(os.path.splitext(os.path.basename(bundle[0]))[0])
+    for number in itertools.count():
+        dests = {}
+        for src in bundle:
+            name = os.path.basename(src)
+            dests[src] = _contained_dest(target_dir, numbered_name(name[:length], number, name[length:]))
+        if all(free(src, dest) for src, dest in dests.items()):
+            return dests
+
+
+def _with_their_photos(bundle, failed):
+    """Yield the files of one of ``_shot_bundles`` to copy, move or trash, sidecars after their photos.
+
+    A sidecar is left out when a photo it belongs to is in ``failed``, which the caller fills
+    meanwhile: a photo that stays where it is keeps its edits, and no sidecar arrives without it.
+    """
+    for src in bundle:
+        kept = {os.path.normcase(name) for photo in bundle if photo in failed and not is_sidecar(photo)
+                for name in (photo, os.path.splitext(photo)[0])}
+        if kept.isdisjoint(map(os.path.normcase, sidecar_owners(src))):
+            yield src
+
+
+def _trash_files(send2trash, files):
+    """Trash ``files``; returns the trashed ones and ``{file: error}`` for the others."""
+    trashed: set[str] = set()
+    errors: dict[str, str] = {}
+    for bundle in _shot_bundles(files):
+        for src in _with_their_photos(bundle, errors):
+            try:
+                send2trash.send2trash(src)
+                trashed.add(src)
+            except OSError as ex:
+                logger.exception("Failed to trash %s", src)
+                errors[src] = str(ex)
+    return trashed, errors
+
+
+def _refuse_to_overwrite(dest):
+    """The names of a shot are chosen together, so another request can have taken one by now."""
+    if os.path.exists(dest):
+        raise FileExistsError(dest)
+
+
+def _copy_file(src, dest):
+    """Copy ``src`` to the free name ``dest``, and leave nothing there when the copy fails.
+
+    A drive can take the photo and refuse its date. ``copy2`` does not tell which of the two failed,
+    so the photo is then copied again in two steps, of which only the first has to work.
+    """
+    _refuse_to_overwrite(dest)
+    try:
+        _copy_or_remove(shutil.copy2, src, dest)
+    except OSError:
+        _copy_or_remove(shutil.copyfile, src, dest)
+        try:
+            shutil.copystat(src, dest)
+        except OSError as ex:
+            logger.warning("Copied %s to %s without its date: %s", src, dest, ex)
+
+
+def _copy_or_remove(copy, src, dest):
+    try:
+        copy(src, dest)
+    except OSError:
+        if os.path.exists(dest):
+            _remove_copy(dest)
+        raise
 
 
 def _copy_files_into(files, target_dir, *, skip_identical=False):
     """Copy each file into the (already validated) ``target_dir``.
 
-    Colliding names get a numeric suffix. Returns ``(copied, errors,
-    already_present)``. ``skip_identical`` leaves a file alone when a previous
-    copy of it is already there, so re-running a copy into the same folder adds
-    nothing; it is off by default, which keeps the API's behaviour unchanged.
+    Colliding names get a numeric suffix, the same one for a photo and its
+    sidecars. Returns ``(copied, errors, already_present)``. ``skip_identical``
+    leaves a photo and its sidecars alone when copies of all of them are already
+    there; when one of them has changed, all are copied again under the next
+    number. It is off by default, which keeps the API's behaviour unchanged.
     """
     os.makedirs(target_dir, exist_ok=True)
-    copied = errors = already_present = 0
-    for src in files:
-        try:
-            name = os.path.basename(src)
-            if skip_identical and _already_copied(target_dir, name, src):
+    copied = already_present = 0
+    failed: set[str] = set()
+    for bundle in _shot_bundles(files):
+        dests = _bundle_dests(bundle, target_dir, reuse_copies=skip_identical)
+        for src in _with_their_photos(bundle, failed):
+            if skip_identical and _is_copy(dests[src], src):
                 already_present += 1
                 continue
-            shutil.copy2(src, _unique_dest(target_dir, name))
-            copied += 1
-        except OSError:
-            logger.exception("Failed to copy %s into %s", src, target_dir)
-            errors += 1
-    return copied, errors, already_present
+            try:
+                _copy_file(src, dests[src])
+                copied += 1
+            except OSError:
+                logger.exception("Failed to copy %s into %s", src, target_dir)
+                failed.add(src)
+    return copied, len(failed), already_present
 
 
 def _companion_files(disk_path):
-    """Sibling files that belong with a shot: its companion RAW and .xmp sidecar.
+    """Sibling files that belong with a shot: its companion RAW and the sidecar files of both.
 
     Keeps a "moved" shot whole rather than orphaning its RAW/metadata. Returns an
     ordered, de-duplicated list of existing paths (never the primary itself).
@@ -729,8 +831,13 @@ def _companion_files(disk_path):
     raw = find_companion_raw(disk_path)
     if raw and raw != disk_path:
         out.append(raw)
-    for sidecar in (disk_path + ".xmp", os.path.splitext(disk_path)[0] + ".xmp"):
-        if os.path.exists(sidecar):
+    photos = (disk_path, *out)  # the loop below adds to ``out``
+    bases = (disk_path, os.path.splitext(disk_path)[0], *out)
+    for sidecar in (*(base + extension for extension in SIDECAR_EXTENSIONS for base in bases),
+                    *(photo + FACET_SIDECAR for photo in photos)):
+        # IMG.CR2.xmp beside IMG.CR2.jpg is the sidecar of IMG.CR2 when that photo exists.
+        if os.path.exists(sidecar) and not any(
+                os.path.isfile(owner) for owner in sidecar_owners(sidecar) if owner not in photos):
             try:
                 sidecar = windows_entry_path(sidecar)
             except FileNotFoundError:
@@ -1118,31 +1225,61 @@ def _reject_state_map(conn, paths, user_id):
     return {path: bool(row['is_rejected']) for path, row in states.items()}
 
 
+def _move_file(src, dest):
+    """Move ``src`` to the free name ``dest``, and leave no copy there when ``src`` cannot be deleted.
+
+    On Windows an open or write-protected photo cannot be deleted, after the copy is made.
+    A drive that refuses the date of the photo gets no photo either: a move would lose the date.
+    """
+    _refuse_to_overwrite(dest)
+    try:
+        shutil.move(src, dest)
+    except OSError:
+        if os.path.exists(src) and os.path.exists(dest):
+            _remove_copy(dest)
+        raise
+
+
+def _remove_copy(path):
+    """Delete a copy made here, also one that is write-protected or locked like its photo."""
+    try:
+        os.remove(path)
+    except PermissionError:
+        if not os.path.islink(path):
+            if hasattr(os, 'chflags'):  # a Mac copies the lock of a photo too
+                os.chflags(path, 0)
+            os.chmod(path, stat.S_IWRITE)
+        os.remove(path)
+
+
 def _move_into(files, target_dir):
     """Move each file into the (already validated) ``target_dir``.
 
+    Names as in ``_copy_files_into``; a sidecar stays with a photo that cannot be moved.
     Returns ``(moved, errors, succeeded)`` where ``succeeded`` maps each
     source path that moved without error to its destination -- the caller uses
     it to tell which photos' primary file is gone from disk and where it went.
     """
     os.makedirs(target_dir, exist_ok=True)
-    moved = errors = 0
     succeeded = {}
-    for src in files:
-        try:
-            dest = _unique_dest(target_dir, os.path.basename(src))
-            shutil.move(src, dest)
-            moved += 1
-            succeeded[src] = dest
-        except (OSError, shutil.Error):
-            logger.exception("Failed to move %s into %s", src, target_dir)
-            errors += 1
-    return moved, errors, succeeded
+    failed = set()
+    for bundle in _shot_bundles(files):
+        dests = _bundle_dests(bundle, target_dir)
+        for src in _with_their_photos(bundle, failed):
+            try:
+                _move_file(src, dests[src])
+                succeeded[src] = dests[src]
+            except (OSError, shutil.Error):
+                logger.exception("Failed to move %s into %s", src, target_dir)
+                failed.add(src)
+    return len(succeeded), len(failed), succeeded
 
 
 def _unique_dest(target_dir, filename):
-    """Return a non-colliding destination path confined to ``target_dir``."""
-    return next(c for c in _candidate_dests(target_dir, filename) if not os.path.exists(c))
+    """Return the first free name of ``name``, ``name_1``, ... confined to ``target_dir``."""
+    stem, ext = os.path.splitext(filename)
+    dests = (_contained_dest(target_dir, numbered_name(stem, number, ext)) for number in itertools.count())
+    return next(dest for dest in dests if not os.path.exists(dest))
 
 
 def _write_photo_metadata(path, user_id, action, **options):
@@ -1445,7 +1582,7 @@ def api_cull_apply(
         if body.include_companions:
             _authorize_cull_companions(conn, items, user_id)
         details = _cull_item_details(conn, items) if body.dry_run else []
-    files = [f for _, fs in items for f in fs]
+    files = list(dict.fromkeys(f for _, fs in items for f in fs))
 
     preview_digest = None
 
@@ -1485,18 +1622,9 @@ def api_cull_apply(
     preview_digest = _check_cull_preview(body, files)
     if body.dry_run:
         return respond(True, [], would_trash=files)
-    trashed = errors = 0
-    succeeded = {}
-    for src in files:
-        try:
-            send2trash.send2trash(src)
-            trashed += 1
-            succeeded[src] = None
-        except OSError:
-            logger.exception("Failed to trash %s", src)
-            errors += 1
-    _after_files_removed(items, succeeded, user_id, FileState.TRASHED)
-    return respond(False, errors, trashed=trashed)
+    trashed, failed = _trash_files(send2trash, files)
+    _after_files_removed(items, dict.fromkeys(trashed), user_id, FileState.TRASHED)
+    return respond(False, len(failed), trashed=len(trashed))
 
 
 def _already_marked(conn, paths):
@@ -1590,7 +1718,7 @@ def api_photo_delete(
     re-derived here rather than trusted from the client, exactly as
     ``api_cull_apply`` does.
 
-    Default scope is the named file only: a companion RAW/XMP is reached only
+    Default scope is the named file only: a companion RAW or sidecar is reached only
     with ``include_companions``, and a sequence sibling only with
     ``include_sequence_siblings`` -- which behaves exactly as it does on
     ``POST /api/cull/apply``: every visible requested path widens to every
@@ -1714,7 +1842,7 @@ def api_photo_delete(
             raise
         finally:
             conn.execute('RELEASE companion_preflight')
-        files = [f for _, fs in items for f in fs]
+        files = list(dict.fromkeys(f for _, fs in items for f in fs))
 
         # With `remove_missing`, a skipped path (visible, in `photos`, file
         # already gone from disk) has its row removed in the same transaction
@@ -1734,15 +1862,7 @@ def api_photo_delete(
                 removed_missing=removed_missing, trashed=0, errors={},
             )
 
-        errors: dict[str, str] = {}
-        succeeded = set()
-        for src in files:
-            try:
-                send2trash.send2trash(src)
-                succeeded.add(src)
-            except OSError as ex:
-                logger.exception("Failed to trash %s", src)
-                errors[src] = str(ex)
+        succeeded, errors = _trash_files(send2trash, files)
 
         # Restricted to paths whose PRIMARY file actually trashed -- a path
         # whose trash failed keeps its row.

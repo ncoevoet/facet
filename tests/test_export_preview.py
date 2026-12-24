@@ -101,6 +101,21 @@ def test_current_packet_check_preserves_portable_collision_policy(tmp_path, sour
     assert not Path(packet).exists()
 
 
+def test_packet_check_accepts_other_owners_only_from_the_same_bundle(tmp_path):
+    from api import export_preview
+
+    source, raw, packet = (str(tmp_path / name) for name in ('shot.jpg', 'shot.dng', 'shot.acr'))
+    for path in (source, raw, packet):
+        Path(path).write_bytes(b'original')
+    directories: dict[str, dict[str, set[str]]] = {}
+    for check in (lambda bundle: export_preview._packet_ownership(source, [packet], directories, [20000], bundle),
+                  lambda bundle: export_preview._current_packet_ownership(source, [packet], bundle)):
+        check([raw, packet])
+        # The folder index is shared: what one bundle may own is not kept for the next.
+        with pytest.raises(HTTPException, match='shared or ambiguous'):
+            check([packet])
+
+
 def test_current_packet_check_ignores_a_matching_directory_but_refuses_a_link(tmp_path):
     from api.export_preview import _current_packet_ownership
 
@@ -165,6 +180,38 @@ def test_copy_preview_resolves_collisions_without_creating_target(edition_client
     assert bytes_in(target.parent) == before
 
 
+ignores_case = pytest.mark.skipif(os.name != 'nt', reason='two different names where case counts')
+
+
+@pytest.mark.parametrize('jpeg, photo, packet, own_time, read', [
+    ('alpha.jpg', 'alpha.jpg', '.xmp', 1_500_000_000, '.xmp'),
+    ('alpha.jpg', 'alpha.jpg', '.xmp', 1_500_000_009, '.facet.xmp'),
+    ('alpha.jpg', 'alpha.nef', '.xmp', 1_500_000_000, '.xmp'),
+    pytest.param('alpha.jpg', 'alpha.jpg', '.XMP', 1_500_000_000, '.XMP', marks=ignores_case),
+    pytest.param('ALPHA.jpg', 'alpha.nef', '.xmp', 1_500_000_000, '.xmp', marks=ignores_case),
+])
+def test_the_sidecar_an_import_reads_is_copied_last(edition_client, library, seed_photos_prefix, jpeg, photo, packet, own_time, read):
+    """On a drive that refuses dates each copy has the time it was made, and an import reads the newest.
+
+    The JPEG brings ``alpha.nef.xmp`` and the RAW its ``alpha.nef.facet.xmp``. The next shot waits
+    for both, so an export that stops half way leaves at most one shot unfinished.
+    """
+    paths, target = library
+    paths[0].rename(paths[0].with_name(jpeg))
+    raw = paths[0].with_name('alpha.nef')
+    raw.write_bytes(b'RAW fixture')
+    selected = [str(raw.with_name(name)) for name in (jpeg, raw.name, paths[1].name)]
+    for added in set(selected).difference(map(str, paths)):
+        seed_photos_prefix(added, [{'path': added, 'filename': Path(added).name}])
+    for suffix, stamp in ((packet, 1_500_000_000), ('.facet.xmp', own_time)):
+        sidecar = raw.with_name(photo + suffix)
+        sidecar.write_bytes(suffix.encode())
+        os.utime(sidecar, (stamp, stamp))
+    body = preview(edition_client, paths=selected, mode='copy', target_dir=str(target), include_companions=True)
+    names = [item['source_name'] for item in body['items']]
+    assert names[3:] == [photo + read, paths[1].name]
+
+
 def test_companion_bundle_collision_keeps_matching_names_together(edition_client, library):
     paths, target = library
     raw = paths[0].with_suffix('.CR2')
@@ -179,9 +226,9 @@ def test_companion_bundle_collision_keeps_matching_names_together(edition_client
     assert bytes_in(target.parent) == before
 
 
-def test_ambiguous_raw_jpeg_basename_xmp_refuses_without_writes(edition_client, library):
+def test_ambiguous_basename_xmp_refuses_without_writes(edition_client, library):
     paths, target = library
-    paths[0].with_suffix('.CR2').write_bytes(b'RAW fixture')
+    paths[0].with_suffix('.png').write_bytes(b'another image')
     paths[0].with_suffix('.xmp').write_text('<xmp/>', encoding='utf-8')
     before = bytes_in(target.parent)
     response = edition_client.post('/api/export/preview', json={

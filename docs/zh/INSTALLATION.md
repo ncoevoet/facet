@@ -553,7 +553,7 @@ FACET_VRAM_PROFILE=8gb python facet.py /path/to/photos
 
 ## 商业安装与受限软件包
 
-`insightface` 和 `pyiqa`（以及仅由它们使用的 `openai-clip`、`facexlib` 和 `onnxruntime`）附带的模型权重采用非商业条款。它们不属于基础安装。它们位于 `faces-insightface` 和 `iqa` 这两个 extra 中，以及 `requirements.restricted.txt`（Docker 另有 `requirements.restricted.lock.txt` 和 `requirements.legacy.restricted.lock.txt`）。
+`insightface` 和 `pyiqa`（以及仅由它们使用的 `facexlib` 和 `onnxruntime`）附带的模型权重采用非商业条款。它们不属于基础安装。它们位于 `faces-insightface` 和 `iqa` 这两个 extra 中，以及 `requirements.restricted.txt`（Docker 另有 `requirements.restricted.lock.txt` 和 `requirements.legacy.restricted.lock.txt`）。
 
 > **不兼容变更。** 单独执行 `pip install -e .` 或 `pip install -r requirements.txt` 不再包含 insightface 和 pyiqa。请使用 `pip install -e .[all]` 或 `pip install -r requirements.txt -r requirements.restricted.txt`。`install.sh` 和默认 Docker 镜像两者都会安装。
 

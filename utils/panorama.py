@@ -41,7 +41,6 @@ import hashlib
 import json
 import logging
 import multiprocessing
-import os
 import sqlite3
 import time
 from collections import defaultdict, deque
@@ -57,6 +56,7 @@ import numpy as np
 from db.connection import apply_pragmas, get_connection, read_only_uri
 from db.sequence_overrides import get_sequence_overrides
 from db.thumbnails import get_thumbnail
+from utils.cpu_limit import usable_cores
 from utils.date_utils import parse_date
 from utils.sequence import BRACKET, exposure_value, write_labels
 
@@ -646,7 +646,7 @@ def _analyse_runs(db_path: str, runs: Iterator[list[dict]], sift: Any, matcher: 
     """
     workers = settings.get('workers') or 0
     if workers <= 0:
-        workers = min(8, os.cpu_count() or 1)
+        workers = min(8, usable_cores())
     if workers < 2 or run_count < 2:
         with get_connection(db_path, read_only=True) as conn:
             for run in runs:

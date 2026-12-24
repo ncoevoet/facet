@@ -10,7 +10,7 @@ import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
 
-from config_resolve import default_config_path, load_resolved
+from config_resolve import account_names, default_config_path, load_resolved
 
 DEFAULT_DB_PATH = os.environ.get('DB_PATH', 'photo_scores_pro.db')
 
@@ -113,6 +113,27 @@ def get_pragma_values():
         # with no way back short of a restart.
         _pragma_cache = (stamp, values)
     return values
+
+
+_command_config_path = None
+
+
+def use_command_config(path):
+    """Tell ``accounts_in_use`` which config a command was started with: the viewer may read another one."""
+    global _command_config_path
+    _command_config_path = path
+
+
+def accounts_in_use():
+    """The names of the user accounts, by the config that the viewer reads and the one of the command."""
+    names = set()
+    for path in {_CONFIG_PATH, _command_config_path or _CONFIG_PATH}:
+        try:
+            names.update(account_names(load_resolved(path)))
+        except (OSError, ValueError):
+            logger.warning("Could not read the user accounts from %s: what they kept in Culling does not count", path)
+            logger.debug("Reading the user accounts failed", exc_info=True)
+    return sorted(names)
 
 
 def load_sqlite_vec(conn):

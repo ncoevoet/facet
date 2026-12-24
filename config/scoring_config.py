@@ -874,16 +874,16 @@ class ScoringConfig:
           (default False).
         - similarity_threshold_percent: strict pHash-only Hamming gate used when
           an embedding is missing for either photo (backward-compatible path).
-        - prefilter_hamming: looser Hamming gate for the stage-1 candidate set
-          when both photos have embeddings (recall); coerced to be >= the strict
-          gate so two-stage is never stricter than pHash-only.
+        - prefilter_hamming: Hamming gate for the stage-1 candidate set when
+          both photos have embeddings (default ``utils.duplicate.DEFAULT_PREFILTER_HAMMING``;
+          higher also finds crops); coerced to be >= the strict gate so two-stage
+          is never stricter than pHash-only.
         - embedding_cosine_threshold: stage-2 SigLIP/CLIP cosine gate (precision);
-          a loose-pHash candidate only merges if cosine >= this.
+          a stage-1 candidate only merges if cosine >= this.
         """
         return self.config.get('duplicate_detection', {
             'enabled': False,
             'similarity_threshold_percent': 90,
-            'prefilter_hamming': 12,
             'embedding_cosine_threshold': 0.90,
         })
 

@@ -1,6 +1,7 @@
 """Reconcile viewer annotations without treating independent numeric IDs as identity."""
 from db.person_carry_over import refresh_person_counts
 from db.manual_faces import prune_deleted_manual_faces, without_manual_overlaps
+from db.problems import ViewerExportError
 
 
 def _rows(conn, sql):
@@ -37,7 +38,7 @@ def prepare_person_sync(conn):
     if 'manual_key' in source_face_columns:
         if conn.execute('SELECT 1 FROM src.faces s JOIN main.faces d ON s.manual_key=d.manual_key '
                         'WHERE s.manual_key IS NOT NULL AND s.photo_path<>d.photo_path LIMIT 1').fetchone():
-            raise ValueError('Manual face key belongs to different photos')
+            raise ViewerExportError('Manual face key belongs to different photos')
 
     for person_id in detached:
         conn.execute('UPDATE main.persons SET person_key=lower(hex(randomblob(16))) WHERE id=?', (person_id,))

@@ -7,6 +7,13 @@
 ^nvidia-
 ^triton
 ^openvino
+# No pinned package asks for these
+^dnspython
+^lmdb
+^openai[-_]clip
+^python-etcd
+^typer-slim
+^yapf
 # Developer tools, needed by neither Facet nor any pinned package
 ^astunparse
 ^cfgv

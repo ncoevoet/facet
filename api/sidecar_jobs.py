@@ -314,7 +314,7 @@ def start(db_path, owner, paths, work, *, overwrite=False, job_id=None,
              'operation': operation, 'phase': 'validating' if preflight else 'writing',
              'confirmed': confirmation_digest is not None,
              'started_at': time.time(), 'total': len(paths), 'processed': 0,
-             'written': 0, 'skipped': 0, 'errors': 0, 'first_error': None, 'retry': []}
+             'written': 0, 'unchanged': 0, 'skipped': 0, 'errors': 0, 'first_error': None, 'retry': []}
     SidecarJobRecord.model_validate(state)
     initial = [_public(state, cancel_requested=False)]
     admitted = threading.Event()
@@ -387,8 +387,8 @@ def _run(path, state, paths, work, lock, preflight=None):
                 state['state'] = 'cancelled'
                 break
             result = work(photo)
-            for key in ('written', 'skipped', 'errors'):
-                state[key] += result[key]
+            for key in ('written', 'unchanged', 'skipped', 'errors'):
+                state[key] += result.get(key, 0)
             state['processed'] += 1
             if result['errors'] or result['skipped']:
                 state['retry'].append(index)

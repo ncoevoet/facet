@@ -38,7 +38,7 @@ from api.db_helpers import (
     get_cached_hidden_aggregates_async, snapshot_count_token, _add_tag_filter, _add_tag_groups,
     get_art_tags_from_config, build_hide_clauses, _manual_tag_match_key,
     hide_toggle_params,
-    split_photo_tags, attach_person_data_async, sanitize_float_values,
+    split_photo_tags, attach_person_data_async, sanitize_float_values, SEARCH_MODEL_BUSY,
     get_visibility_clause, get_photos_from_clause, get_preference_columns,
     build_photo_select_columns, album_filter_clause, folder_filter_clause,
     format_date, to_exif_date, paginate, person_unnamed_clause,
@@ -1535,7 +1535,7 @@ async def _apply_semantic_gate(conn, semantic_q, threshold, user_id, where_str, 
             candidates = await remap_candidates(conn, candidates, user_id, file_state=file_state)
     except AcceleratorBusy as ex:
         logger.warning("Semantic %s for %s gave up waiting: %s", label, semantic_q, ex)
-        raise HTTPException(status_code=503, detail="Search model is busy with another task, try again in a moment")
+        raise HTTPException(status_code=503, detail=SEARCH_MODEL_BUSY)
     except sqlite3.Error:
         raise
     except Exception:

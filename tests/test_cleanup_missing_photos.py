@@ -232,6 +232,7 @@ def _durable_keys():
     the preserved set.
     """
     from api.db_helpers import THUMBNAIL_DIMS_REPAIRED_KEY
+    from db.stats_cache import FACE_CLUSTERING_KEY
     from facet import REFRESH_THUMBNAILS_WATERMARK_KEY
     from optimization.keeper_head import keeper_head_key
     from optimization.personal_ranker import ranker_metrics_key
@@ -244,6 +245,7 @@ def _durable_keys():
         ranker_metrics_key(), ranker_metrics_key('alice', 'portrait'),
         REFRESH_THUMBNAILS_WATERMARK_KEY,
         THUMBNAIL_DIMS_REPAIRED_KEY,
+        FACE_CLUSTERING_KEY,
     }
 
 

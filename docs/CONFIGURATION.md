@@ -534,6 +534,7 @@ Selects which models are used per VRAM profile.
         "tagging_model": "qwen3.5-4b",
         "supplementary_pyiqa": ["topiq_iaa", "topiq_nr_face", "liqe"],
         "saliency_enabled": true,
+        "keep_loaded": ["samp_net", "insightface"],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-4B tagging (~18GB VRAM)"
       }
     },
@@ -570,7 +571,7 @@ Selects which models are used per VRAM profile.
     },
     "saliency": {
       "model": "ZhengPeng7/BiRefNet_dynamic",
-      "resolution": 1024,
+      "resolution": "auto",
       "mask_threshold": 0.3,
       "min_subject_pixels": 50
     },
@@ -588,7 +589,7 @@ Selects which models are used per VRAM profile.
 | `ram_cache_reserve_gb` | `4.0` (optional, not in the shipped file) | RAM (GB) to leave free beside a cached model under `"auto"` |
 | `profiles.*.supplementary_pyiqa` | `["topiq_iaa", "topiq_nr_face", "liqe"]` | PyIQA models to run for this profile (all four profiles run the full set) |
 | `profiles.*.saliency_enabled` | `true` (all profiles) | Run BiRefNet subject saliency for this profile |
-| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb), `["insightface"]` (8gb); absent in legacy and 24gb | Small models that stay on a CUDA card between chunks; `[]` switches it off (see the notes) |
+| `profiles.*.keep_loaded` | `["samp_net", "insightface"]` (12gb, 16gb, 24gb), `["insightface"]` (8gb); absent in legacy | Small models that stay on a CUDA card between chunks; `[]` switches it off (see the notes) |
 | `clip.model_name` | `"google/siglip2-so400m-patch16-naflex"` | SigLIP 2 NaFlex embedding model (12gb/16gb/24gb) |
 | `clip.backend` | `"transformers"` | `"transformers"` (SigLIP 2 NaFlex) or `"open_clip"` (legacy) |
 | `clip.embedding_dim` | `1152` | Embedding dimensions (1152 for SigLIP 2) |
@@ -607,14 +608,14 @@ Selects which models are used per VRAM profile.
 | `qwen2_5_vl_7b.model_path` | `"Qwen/Qwen2.5-VL-7B-Instruct"` | Older tagging model, used only when a profile sets `tagging_model: "qwen2.5-vl-7b"` (`vlm_batch_size` `2`). Deprecated: prefer `qwen3.5-2b` or `qwen3.5-4b` |
 | `qwen3_vl_2b.model_path` | `"Qwen/Qwen3-VL-2B-Instruct"` | Older tagging model, used when a profile sets `tagging_model: "qwen3-vl-2b"`, and by `--recompute-tags-vlm` on the profiles that tag with CLIP (`legacy`, `8gb`); `vlm_batch_size` `4`. Deprecated as well |
 | `saliency.model` | `"ZhengPeng7/BiRefNet_dynamic"` | BiRefNet saliency model |
-| `saliency.resolution` | `1024` | Inference resolution |
+| `saliency.resolution` | `"auto"` | Side in pixels of the square in which the model reads the photo. `"auto"`: `1024`, and `768` on the processor of an x86-64 Windows or Linux PC. `--recompute-saliency` reads stored thumbnails, always at `1024`. A number applies everywhere |
 | `saliency.mask_threshold` | `0.3` | Sigmoid threshold for the binary subject mask |
 | `saliency.min_subject_pixels` | `50` | Minimum subject pixels to count a subject as detected |
 | `samp_net.model_path` | `"pretrained_models/samp_net.pth"` | SAMP-Net weights. A value starting with `pretrained_models/` names the models folder (`FACET_MODELS_DIR`, default `<install>/pretrained_models`); absolute paths are used as is |
 
 Notes:
 - **`ram_cache_reserve_gb`:** a model is kept only while free RAM exceeds its size plus this reserve. On a CUDA GPU that size is the weights it held on the card; on CPU and Apple MPS it is the RAM the model needs to run there. Q-ReAlign is kept on a CUDA GPU; on CPU and MPS only in commercial licensing mode. `"always"` skips the check; `"never"` caches nothing. It must be a number >= 0, or the scan stops at startup. Under memory pressure the cache releases the model needed farthest in the future first (see [How Multi-Pass Works](#how-multi-pass-works)).
-- **`keep_loaded`:** CUDA only. These models stay on the card between chunks instead of being loaded for each one. Only models of the last pass can stay: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. The first chunk loads everything as usual and shows what each pass needs. The models stay only while every pass leaves a tenth of the card free beside them, at least 1.5 GiB, and a sixteenth of the card more to begin with. `nvidia-smi` is asked after every pass, so memory used by other programs counts. With too little room, without an answer from `nvidia-smi`, after any out-of-memory error or when a model does not load, they are unloaded and every chunk loads its models again for the rest of the scan; the log says why, once. Cards under 7 GB, the CPU and Apple MPS never keep a model on the card this way. A step that runs out of memory beside them starts again without them. Scores are the same either way.
+- **`keep_loaded`:** CUDA only. These models stay on the card between chunks instead of being loaded for each one. Only models of the last pass can stay: `samp_net`, `insightface`, `saliency`, `topiq_iaa`, `topiq_nr_face`, `liqe`. When the whole scan is planned as one pass, all of its models stay, the tagger too, unless the list is empty. The first chunk loads everything as usual and shows what each pass needs. The models stay only while every pass leaves a tenth of the card free beside them, at least 1.5 GiB, and a sixteenth of the card more to begin with. `nvidia-smi` is asked after every pass, so memory used by other programs counts. With too little room, without an answer from `nvidia-smi`, after any out-of-memory error or when a model does not load, they are unloaded and every chunk loads its models again for the rest of the scan; the log says why, once. A scan planned as one pass goes on with several passes in these cases, and also when there is too little room before its first load; there the listed models may stay loaded, except after an out-of-memory error or a failed load. An optional model that does not load alone on the card either is skipped and does not change the plan. Cards under 7 GB, the CPU and Apple MPS never keep a model on the card this way. A step that runs out of memory starts again without the other models in two cases: in a scan planned as one pass, and beside the kept models in any pass but the last. Scores are the same either way.
 - **Tag vs search thresholds:** `tag_threshold_percent` gates tagging (scan, `--recompute-tags`, `tag_existing.py`). `search_threshold_percent` is the default of the gallery's 0-50% search slider (`search_threshold_default` in `/api/config`). The SigLIP default `5` favours recall: on a 34-photo sample it kept all 21 true matches and let 3 of 13 non-matches through.
 
 **Semantic search and a library embedded under a different profile:** `GET /api/search` picks the text encoder and its `search_threshold_percent` from whichever of `clip` / `clip_legacy` matches the *stored* embedding dimension, not the active `vram_profile`. A library embedded with 768-dim CLIP and browsed on a 16gb box therefore searches with `clip_legacy`. If the stored dimension matches neither block, the active profile's block is used.
@@ -673,12 +674,12 @@ SRCC = Spearman Rank Correlation Coefficient on the KonIQ-10k benchmark (1.0 = p
 
 | Model | SRCC | VRAM | Notes |
 |-------|------|------|-------|
-| `topiq` | 0.93 | ~2GB | Default (`auto`); ResNet50 backbone with top-down attention |
-| `hyperiqa` | 0.90 | ~2GB | Hyper-network, content-adaptive |
-| `dbcnn` | 0.90 | ~2GB | Dual-branch CNN (synthetic + authentic distortions) |
-| `musiq` | 0.87 | ~2GB | Multi-scale transformer; handles any resolution |
-| `clipiqa+` | 0.86 | ~4GB | CLIP with learned quality prompts |
-| `clip-mlp` | 0.76 | ~4GB | Legacy CLIP ViT-L-14 + MLP head |
+| `topiq` | 0.93 | ~3.5GB | Default (`auto`); ResNet50 backbone with top-down attention |
+| `hyperiqa` | 0.90 | ~2.2GB | Hyper-network, content-adaptive |
+| `dbcnn` | 0.90 | ~3.7GB | Dual-branch CNN (synthetic + authentic distortions) |
+| `musiq` | 0.87 | ~0.8GB | Multi-scale transformer; handles any resolution |
+| `clipiqa+` | 0.86 | ~2.1GB | CLIP with learned quality prompts |
+| `clip-mlp` | 0.76 | ~4.3GB | Legacy CLIP ViT-L-14 + MLP head |
 
 ### Switching Quality Models
 
@@ -794,6 +795,7 @@ Each image is decoded once per chunk and shared by all passes. Passes are groupe
 - On a CUDA GPU, a chunk is decoded while the next models load, when free host memory allows and `keep_in_ram` is not `"never"`. Otherwise (and always on CPU and Apple MPS) it is decoded first. Results are identical either way. Once a chunk is decoded, the worker also decodes the first photos of the next chunk while this chunk's models run, as many as free memory, Windows commit headroom and the growth threshold allow (none for the first chunk, with auto-tuning on after a chunk shorter than the memory-monitor interval, with `keep_in_ram: "never"`, or when the RAM cache could not keep the chunk's models); see [COMMANDS.md](COMMANDS.md).
 - When memory runs short before a chunk, the RAM cache releases the model needed farthest in the future first, and keeps `ram_cache_reserve_gb` free.
 - On a CUDA GPU, the Qwen3-VL and Qwen3.5 taggers and subject saliency prepare the next batch of photos on a background thread while the GPU works on the current one, with at most 512 MiB of RAM beyond `ram_cache_reserve_gb`. A batch with a very large photo (about 77 MP or more, or about 20 MP for a PNG with a transparent colour) is not prepared ahead. When less RAM is free, after an out-of-memory error, or when a model fails to load, the rest of the scan prepares one batch at a time. CPU, Apple MPS and `keep_in_ram: "never"` always do. Results are identical either way.
+- On a CUDA GPU, when the photos are on a network drive (SMB or NFS), a background thread reads the next chunk's files while this chunk's models run, at most 1 GB per chunk, and keeps each file open until its photo is decoded. Until then, Windows lets another program write into such a file, but not rename, delete or replace it: a save by ExifTool, or by an editor that replaces the file, fails and the photo stays as it was. The data is in the system's file cache, not in Facet's own memory. Nothing is read ahead from a local drive, with less than 2 GB of memory available, or with `keep_in_ram: "never"`. Results are identical either way.
 - The scan summary reports `Plane rebuilds`, `I/O wait (scan thread blocked on decode)` and `Decode wall`.
 
 ### Auto-Tuning Behavior
@@ -813,15 +815,14 @@ Facet monitors resource usage and adjusts as follows. `memory_limit_percent` is 
 
 When VRAM allows, several models run in the same pass:
 
-| VRAM | Pass 1 | Pass 2 | Pass 3 | Pass 4 |
-|---|---|---|---|---|
-| 8GB (`8gb` profile) | CLIP | saliency + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net | InsightFace |
-| 12GB (`12gb` profile) | Qwen3.5 tagger + saliency | SigLIP + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - |
-| 16GB (`16gb` profile) | Qwen3.5 tagger + SigLIP + TOPIQ | saliency + TOPIQ IAA + TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 24GB (`24gb` profile) | Qwen3.5 4B tagger + SigLIP + saliency + TOPIQ + TOPIQ IAA | TOPIQ NR-Face + LIQE + SAMP-Net + InsightFace | - | - |
-| 32GB+ (`24gb` profile) | All models together (single pass) | - | - | - |
+| VRAM | Pass 1 | Pass 2 | Pass 3 |
+|---|---|---|---|
+| 8GB (`8gb` profile) | CLIP | saliency + TOPIQ IAA + LIQE | TOPIQ NR-Face + SAMP-Net + InsightFace |
+| 12GB (`12gb` profile) | Qwen3.5 tagger | SigLIP + saliency + TOPIQ + TOPIQ NR-Face | TOPIQ IAA + LIQE + SAMP-Net + InsightFace |
+| 16GB (`16gb` profile) | All models together, and they stay loaded | - | - |
+| 24GB (`24gb` profile) | All models together, and they stay loaded | - | - |
 
-The rows are the plans for cards reporting 8.0, 11.7, 15.99 and 23.99 GiB of total VRAM; 31.8 GiB or more plans a single pass. The planner keeps 1.3 GiB free for CUDA, ONNX Runtime and the desktop. A card reporting 11.5 to under 14 GiB is selected as `12gb` automatically (see [VRAM Auto-Detection](#vram-auto-detection)). The rows leave Q-ReAlign out, as by default; [switched on](#extended-iqa-tier-optional) it adds a model to the plan.
+The rows are the plans for cards reporting 8.0, 11.7, 15.99 and 23.99 GiB of total VRAM. Models of a pass run one after another, so a pass needs the weights of all its models and the working memory of one. When all models fit, the scan is one pass: from 10.6 GiB with the `8gb` profile, 15.3 GiB with `16gb` and 20.1 GiB with `24gb`. Otherwise no pass takes more than the heaviest model needs alone, in as few passes as that allows: cards from 14 to under 15.3 GiB run the passes of the 12GB row, and cards under 6.4 GiB need four or more. The planner keeps 3 GiB free for CUDA, ONNX Runtime, the desktop and other programs. Before a one-pass scan loads its first model, Facet asks `nvidia-smi` how much card memory is free. If less than a tenth of the card (at least 1.5 GiB) would stay free, or if memory runs out later, the scan goes on with several passes: three on a 16GB card, two on a 24GB card. The log says why. A card reporting 11.5 to under 14 GiB is selected as `12gb` automatically (see [VRAM Auto-Detection](#vram-auto-detection)). The rows leave Q-ReAlign out, as by default; [switched on](#extended-iqa-tier-optional) it adds a model to the plan, and a 16GB card then needs four passes.
 
 ### CLI Options
 
@@ -871,7 +872,7 @@ How RAW files are turned into pixels. Facet uses two profiles:
 | `bright` | `1.62` | Fixed exposure gain for every demosaic (`1.0` = LibRaw's own level; `1.62` ≈ darktable's +0.7 EV) |
 | `prefer_embedded_preview` | `true` | Show the camera preview when there is one; `false` demosaics everything (slower, no camera tone curve) |
 | `preview_min_sensor_ratio` | `0.5` | Share of the sensor a preview must cover for `/image` and the 1920 px `/thumbnail` to use it instead of demosaicing; stored thumbnails ignore it. When a JPEG preview passes and a browser shows it like the picture Facet would encode, `/image` sends the camera's file unchanged, with its metadata; shared albums are always re-encoded |
-| `viewer_concurrency` | `3` | Max simultaneous RAW demosaics for the viewer's `/image` and `/thumbnail`, separate from `processing.raw_decode_concurrency` |
+| `viewer_concurrency` | `3` | Max simultaneous RAW demosaics for the viewer's `/image` and `/thumbnail`, separate from `processing.raw_decode_concurrency`. The same number of full-size `/image` conversions of RAW files runs at once, those made from the embedded preview included |
 | `faithful_bracket_render` | `true` | Show bracketed frames with no correction (no preview, no `bright` gain); see [below](#bracketed-frames-render-uncorrected) |
 
 Notes:
@@ -880,7 +881,7 @@ Notes:
 
 ### Memory tradeoff
 
-`viewer_concurrency` and `processing.raw_decode_concurrency` are separate budgets. In the worst case both run at once, and each demosaic peaks at roughly 200-400MB. Lower `viewer_concurrency` on a memory-constrained host. In practice only Sony, Fuji, Olympus and DNG files use the viewer budget, because the others have a large enough preview.
+`viewer_concurrency` and `processing.raw_decode_concurrency` are separate budgets. In the worst case both run at once, and each demosaic peaks at roughly 200-400MB. Lower `viewer_concurrency` on a memory-constrained host. In practice only Sony, Fuji, Olympus and DNG files are demosaiced, because the others have a large enough preview: for those the limit only counts when `/image` converts that preview in full size.
 
 ### Why there is no auto-brightness
 
@@ -1163,13 +1164,13 @@ Which AI tools may import an edit with `import_ai_edit` (see [AI Agents](AGENTS.
 
 ## Duplicate Detection
 
-Finds duplicate photos across the whole library: loose pHash candidates, confirmed by an embedding similarity check.
+Finds duplicate photos across the whole library: photos with nearly the same pHash are candidates, and an embedding similarity check rejects those that look different.
 
 ```json
 {
   "duplicate_detection": {
     "similarity_threshold_percent": 90,
-    "prefilter_hamming": 12,
+    "prefilter_hamming": 6,
     "embedding_cosine_threshold": 0.90
   }
 }
@@ -1179,10 +1180,10 @@ Finds duplicate photos across the whole library: loose pHash candidates, confirm
 |---------|---------|-------------|
 | `enabled` | `false` | Optional (not in the shipped file). Run global near-duplicate detection at the end of each scan. Off by default: the pass reads every pHash and embedding in the library, and `hide_duplicates` is on by default, so enabling it hides photos on the next scan. `--detect-duplicates` runs it on demand |
 | `similarity_threshold_percent` | `90` | Strict pHash gate (90% = Hamming distance <= 6 of 64 bits); the only test when either photo lacks an embedding |
-| `prefilter_hamming` | `12` | Optional (not in the shipped file). Loose Hamming gate for candidates when both photos have embeddings (at least the strict gate) |
+| `prefilter_hamming` | `6` | Optional (not in the shipped file). Hamming gate for candidates when both photos have embeddings (at least the strict gate). A copy that was saved again, resized or converted differs by 0 to 2 bits from its original. A higher value also finds more cropped or framed versions, but hides different photos of one series |
 | `embedding_cosine_threshold` | `0.90` | Optional (not in the shipped file). A candidate merges only when SigLIP/CLIP cosine >= this |
 
-- `python facet.py --detect-duplicates` detects and groups duplicates.
+- `python facet.py --detect-duplicates` detects and groups duplicates. The photo that stays visible is the best-scored one among those with at least 90 % of the pixels of the largest, so a small copy does not hide its original. A copy you kept in Culling goes first, and a rejected one comes last (with user accounts, only kept copies count). A stored size of at most 640 pixels on the long side counts as unknown and excludes no photo. The marks in your library stay as they are until it runs again.
 - `python facet.py --sweep-dedup-thresholds [labels.json]` evaluates the cosine gate: with a labels JSON it prints precision/recall, otherwise the candidate-cosine distribution and how many strict-pHash matches the gate rejects.
 
 ---
@@ -1208,7 +1209,7 @@ Extra quality scorers that write their own columns; they never replace TOPIQ. Th
 
 | Setting | Default | Accepted values | Column | Description |
 |---------|---------|-----------------|--------|-------------|
-| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B aesthetic IQA (Apache-2.0, ~2-3GB VRAM/RAM, no pyiqa) |
+| `qrealign` | `"auto"` | `"auto"` · `true` · `false` | `qrealign_score` | Q-ReAlign-Mini 0.8B aesthetic IQA (Apache-2.0, ~3.4GB VRAM, ~5GB RAM, no pyiqa) |
 | `qrealign_size` | `"mini"` | `"mini"` · `"lite"` | - | `mini` (0.8B) or `lite` (4B); also the primary model in `licensing.mode: "commercial"` |
 | `aesthetic_v25` | `false` | `true` / `false` | `aesthetic_v25` | Aesthetic Predictor V2.5 (SigLIP head, ~2GB); **deprecated**, prefer `qrealign` |
 | `deqa` | `false` | `true` / `false` | `deqa_score` | DeQA-Score VLM IQA (16GB+ GPU; skipped & left NULL otherwise) |
@@ -1444,7 +1445,7 @@ General tagging settings. The tagging model is configured per-profile in `models
 | `enabled` | `true` | Enable tagging |
 | `max_tags` | `5` | Maximum tags per photo |
 
-The text vectors of the tag vocabulary and of the moment, junk and distortion prompts are kept in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`, `distortion_vectors_*.pt`) and reused by later scans (the distortion vectors by later runs of `--recompute-distortions`) on the CPU and on CUDA GPUs (not on Apple MPS). Facet encodes them again when the vocabulary, prompts, tokenizer, model, device type or `torch`, `open_clip` or `transformers` version changes, or a file is damaged; deleting the files is safe.
+The text vectors of the tag vocabulary and of the moment, junk and distortion prompts are kept in `pretrained_models/` (`tag_vectors_*.pt`, `moment_vectors_*.pt`, `junk_vectors_*.pt`, `distortion_vectors_*.pt`) and reused by later scans (the distortion vectors by later runs of `--recompute-distortions`) on the CPU and on CUDA GPUs (not on Apple MPS). Facet encodes them again when the vocabulary, prompts, tokenizer, model, device type or `torch`, `open_clip` or `transformers` version (for SigLIP 2 also `tokenizers`) changes, or a file is damaged; deleting the files is safe. A changed SigLIP 2 model is told by the path, size and time of its files, so sorting the tags of a vision model loads the text encoder of SigLIP 2 only when these vectors must be made.
 
 
 **Note:** The CLIP/SigLIP tag threshold is `tag_threshold_percent` in the active profile's block: `models.clip` for `12gb`/`16gb`/`24gb`, `models.clip_legacy` for `legacy`/`8gb`. The old `similarity_threshold_percent` key is no longer read. If you customised it, copy the value to `tag_threshold_percent`; the config load and `python facet.py --doctor` flag the old key.
@@ -1458,8 +1459,8 @@ Configured via `models.profiles.*.tagging_model`:
 | Model | VRAM | Tag Style | Notes |
 |-------|------|-----------|-------|
 | `clip` | 0 (reuses embeddings) | Mood/atmosphere (dramatic, golden_hour, vintage) | No extra model load; less literal object detection |
-| `qwen3.5-2b` | ~4GB | Structured scenes (landscape, architecture, reflection) | Requires transformers + extra VRAM |
-| `qwen3.5-4b` | ~8GB | Detailed scenes with nuance | Higher VRAM; slower inference |
+| `qwen3.5-2b` | ~5.3GB | Structured scenes (landscape, architecture, reflection) | Requires transformers + extra VRAM |
+| `qwen3.5-4b` | ~10.3GB | Detailed scenes with nuance | Higher VRAM; slower inference |
 
 ### Default Tagging Models per Profile
 

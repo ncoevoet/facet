@@ -71,37 +71,51 @@ def test_samp_skips_bad_first_thumbnail_and_keeps_inference_batches_across_pages
             -3: 0, -1: 4, 0: 5, 1: 0, 3: 0, 10: 6, 12: 7}
 
 
-def test_cpu_composition_keeps_its_single_transaction_across_pages(library, monkeypatch):
+@pytest.mark.parametrize('missing_only,second_run', [(False, 5), (True, 3)])
+def test_cpu_composition_commits_each_block_and_lets_the_viewer_save(library, monkeypatch, missing_only, second_run):
     pytest.importorskip('cv2')
     db, reads = library
+    monkeypatch.setattr(scorer, '_COMPOSITION_COMMIT_BATCH', 2)
     with get_connection(db) as conn:
         for i in range(5):
-            insert_photo(conn, {'path': str(i), 'filename': 'a.jpg', 'thumbnail': _jpeg(40 + i), 'comp_score': 0})
+            insert_photo(conn, {'path': str(i), 'filename': 'a.jpg', 'thumbnail': _jpeg(40 + i)})
         conn.commit()
 
     seen = []
+    interrupt_at = [4]
 
     def placement(*args):
+        with get_connection(db) as viewer:  # a save in the viewer must not wait for the run
+            viewer.execute('PRAGMA busy_timeout = 0')
+            viewer.execute("UPDATE photos SET star_rating = 1 WHERE path = '4'")
+            viewer.commit()
         seen.append(len(reads))
-        if len(seen) == 3:
-            raise RuntimeError('second page')
+        if len(seen) in interrupt_at:
+            raise RuntimeError('interrupted')
         return {'score': 8.0}
+
+    def recompute():
+        scorer.Facet.recompute_composition_scores(
+            SimpleNamespace(db_path=db, config=None), missing_only=missing_only)
+
+    def done():
+        with get_connection(db) as conn:
+            return [r[0] for r in conn.execute('SELECT path FROM photos WHERE comp_score = 8 ORDER BY path')]
 
     scorer._load_image_modules()
     monkeypatch.setattr(scorer, 'CompositionAnalyzer', SimpleNamespace(
         get_placement_data=placement, detect_leading_lines=lambda image: {}))
-    with pytest.raises(RuntimeError, match='second page'):
-        scorer.Facet.recompute_composition_scores(SimpleNamespace(db_path=db, config=None))
-    assert seen == [2, 2, 4]
-    with get_connection(db) as conn:
-        assert conn.execute('SELECT COUNT(*) FROM photos WHERE comp_score = 0').fetchone()[0] == 5
+    with pytest.raises(RuntimeError, match='interrupted'):
+        recompute()
+    assert seen == [2, 2, 4, 4]
+    assert done() == ['0', '1']
 
-    # Retry past the failed page and include the last, partial page.
-    reads.clear()
-    scorer.Facet.recompute_composition_scores(SimpleNamespace(db_path=db, config=None))
-    assert seen[3:] == [2, 2, 4, 4, 5]
-    with get_connection(db) as conn:
-        assert conn.execute('SELECT COUNT(*) FROM photos WHERE comp_score = 8').fetchone()[0] == 5
+    # A second run finishes: the backfill takes only what is left, last partial block included.
+    seen.clear()
+    interrupt_at.clear()
+    recompute()
+    assert len(seen) == second_run
+    assert done() == ['0', '1', '2', '3', '4']
 
 
 def test_rotation_interrupt_saves_progress_without_loading_the_rest(library, tmp_path, monkeypatch):

@@ -18,7 +18,7 @@ import secrets
 
 from config_resolve import (  # noqa: F401 - atomic_write_json is re-exported for tests that call it here
     _fsync_directory, _merge_into, _unlink_quietly, atomic_write_json,
-    default_config_path, defaults_path, delta_for_write, load_defaults,
+    account_names, default_config_path, defaults_path, delta_for_write, load_defaults,
     require_override_mapping, staged_config_copies, write_user_config,
 )
 
@@ -1424,10 +1424,14 @@ def get_xmp_export_config():
 
 # --- MULTI-USER SUPPORT ---
 
+def get_account_names():
+    """The names of the configured user accounts."""
+    return account_names(_FULL_CONFIG)
+
+
 def is_multi_user_enabled():
     """Check if multi-user mode is configured."""
-    users = _FULL_CONFIG.get('users', {})
-    return any(k != 'shared_directories' for k in users)
+    return bool(get_account_names())
 
 
 def get_user_config(username):

@@ -126,8 +126,8 @@ def _pyproject_declared() -> tuple[set[str], set[str]]:
 
 # Packages under non-commercial licence terms. They must live only in the
 # restricted extras / requirements.restricted*.txt so a commercial install
-# (licensing.mode = commercial) can omit them. openai-clip and setuptools are
-# installed alongside pyiqa for pyiqa's sake; onnxruntime serves insightface alone.
+# (licensing.mode = commercial) can omit them. openai-clip comes
+# with pyiqa up to 0.1.16 (0.1.17 ships its own CLIP); onnxruntime serves insightface alone.
 RESTRICTED_PACKAGES = {"insightface", "pyiqa", "openai-clip", "onnxruntime", "onnxruntime-gpu", "facexlib"}
 BASE_REQUIREMENT_FILES = ("requirements.txt", "requirements.lock.txt", "requirements.legacy.lock.txt")
 

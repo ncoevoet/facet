@@ -691,7 +691,7 @@ def test_a_sidecar_written_before_the_records_existed_is_reset_like_facets(tmp_p
 
 # --- Dates that must never become unrecoverable -----------------------------------------
 
-UNKNOWN_FORMS = ['circa 1950', '15.06.1987', '06/15/1987', '0000:00:00 00:00:00', '1987:06:01 10', '1987:13:01']
+UNKNOWN_FORMS = ['circa 1950', 'False', '0', '15.06.1987', '06/15/1987', '0000:00:00 00:00:00', '1987:06:01 10', '1987:13:01']
 EXACT_FORMS = ['1950', '1950:06', '1950:06:01', '1950:06:01 10:00', '1950:06:01 10:00:00', '1950:06:01 10:00:00.25',
                '1950:06:01 10:00:00Z', '1950:06:01 10:00:00.5+05:30', '1950:06:01 10:00Z',
                '2024-12-20T21:03-08:00']  # ISO, as XMP stores it: ExifTool shows 2024:12:20 21:03-08:00
@@ -738,13 +738,13 @@ def test_a_date_exiftool_cannot_write_back_is_never_replaced(tmp_path, exiftool,
         sidecar = write_metadata(image, XmpRating(), embed_original=embed)['sidecar']
         target = image if embed else sidecar
         _put_taken(exiftool, target, value)
-        assert _read(exiftool, target)['XMP-exif:DateTimeOriginal'] == value
+        assert str(_read(exiftool, target)['XMP-exif:DateTimeOriginal']) == value
         before = _bytes(image), _bytes(sidecar)
         with pytest.raises(MetadataPreconditionError, match=re.escape(f'"{value}"')):
             write_metadata(image, _rating(CORRECTED), embed_original=embed)
         assert (_bytes(image), _bytes(sidecar)) == before
         write_metadata(image, _rating(RESET), embed_original=embed)
-        assert _read(exiftool, target)['XMP-exif:DateTimeOriginal'] == value
+        assert str(_read(exiftool, target)['XMP-exif:DateTimeOriginal']) == value
 
 
 def test_a_reset_that_would_cut_the_kept_date_is_refused(tmp_path, exiftool):
@@ -992,7 +992,7 @@ class _Library:
         self.conn.commit()
 
     def export(self, embed, *, plain_xml=False):
-        """The date the export was refused for, or ``None`` when it was written; no other failure is accepted."""
+        """The date the export was refused for, or ``None`` when the file holds all of it; no other failure is accepted."""
         from processing import xmp_export
         with pytest.MonkeyPatch.context() as patch:
             if plain_xml:  # as on a computer without ExifTool
@@ -1008,7 +1008,7 @@ class _Library:
                     raise
             patch.setattr(xmp_export, 'write_metadata', recorded)
             result = xmp_export.export_sidecars(self.conn, embed_original=embed)
-            assert (result['written'], result['errors']) == (1 - len(refused), len(refused)), result
+            assert (result['written'] + result['unchanged'], result['errors']) == (1 - len(refused), len(refused)), result
             return refused[0] if refused else None
 
 

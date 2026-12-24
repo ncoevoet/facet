@@ -28,6 +28,7 @@ from config.scoring_config import (
     merge_hdr_pq_tonemap_settings,
 )
 from utils._lazy import ensure_cv2 as _ensure_cv2, ensure_pil as _ensure_pil
+from utils.cpu_limit import usable_cores
 from utils.image_transforms import generate_photo_thumbnail
 from utils.prepare_ahead import note_error
 
@@ -1395,8 +1396,7 @@ def _display_preview(photo_path, min_sensor_ratio, draft_edge=None):
 def _auto_decode_concurrency():
     """Pick a safe default RAW decode concurrency from CPU and available RAM."""
     from utils.system_memory import effective_memory
-    cpu = os.cpu_count() or 2
-    limit = max(1, min(4, cpu // 2))
+    limit = max(1, min(4, usable_cores() // 2))
     available_gb = effective_memory().available / 2 ** 30
     return max(1, min(limit, int(available_gb // 3)))
 
@@ -1459,8 +1459,7 @@ def configure_raw_decoding(concurrency=None, timeout_seconds=None):
             if _decode_executor is not None:
                 _decode_executor.shutdown(wait=False)
                 _decode_executor = None
-            _viewer_semaphore = threading.BoundedSemaphore(
-                max(1, int(get_raw_decode_settings()['viewer_concurrency'])))
+            _viewer_semaphore = viewer_raw_slots()
         if timeout_seconds is not None:
             _decode_timeout = max(0.0, float(timeout_seconds))
     logger.info(
@@ -1480,6 +1479,11 @@ def _get_decode_executor():
         return _decode_executor
 
 
+def viewer_raw_slots():
+    """A new semaphore with ``raw_decode.viewer_concurrency`` slots."""
+    return threading.BoundedSemaphore(max(1, int(get_raw_decode_settings()['viewer_concurrency'])))
+
+
 def _get_viewer_semaphore():
     """Lazily build the viewer decode budget from config on first real use.
 
@@ -1489,8 +1493,7 @@ def _get_viewer_semaphore():
     global _viewer_semaphore
     with _state_lock:
         if _viewer_semaphore is None:
-            _viewer_semaphore = threading.BoundedSemaphore(
-                max(1, int(get_raw_decode_settings()['viewer_concurrency'])))
+            _viewer_semaphore = viewer_raw_slots()
         return _viewer_semaphore
 
 

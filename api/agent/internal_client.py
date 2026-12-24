@@ -29,7 +29,7 @@ from api.access_key import ACCESS_KEY_ENV, ACCESS_KEY_HEADER
 from api.agent import tokens
 from api.agent.live_updates import LIVE_SINK_OVERRIDE
 from api.auth import create_access_token
-from api.db_helpers import LIBRARY_BUSY_DETAIL
+from api.db_helpers import LIBRARY_BUSY_DETAIL, RETRY_MARKER
 from api.types import FILTER_OPTIONS_OVERFLOW_HEADER
 
 logger = logging.getLogger(__name__)
@@ -194,8 +194,6 @@ def validation_issues(ex: ValidationError) -> list[dict]:
 CONFIG_REFUSAL_MARKERS = ("viewer.", "disabled", "not enabled")
 # A 412 whose detail names a server cap ("... over the ceiling of N; narrow ...") is a size refusal.
 TOO_LARGE_MARKER = "over the ceiling of"
-# A refusal that waiting solves, though nothing holds the library ("Search model is busy ...").
-RETRY_MARKER = "try again in a moment"
 
 
 def unavailable(message: str) -> dict:

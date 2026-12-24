@@ -97,10 +97,11 @@ def test_identity_survives_a_copy_to_another_host_path(identity_photo, tmp_path)
 def test_two_real_embed_exports_keep_the_manual_region(edition_client, identity_photo):
     path = identity_photo
     _mark(edition_client, path)
-    for _ in range(2):
+    for unchanged in (False, True):
         response = edition_client.post('/api/photo/embed_metadata', json={'path': path})
         assert response.status_code == 200, response.text
-        assert Path(response.json()['embedded']).samefile(path)
+        assert response.json()['unchanged'] is unchanged
+        assert unchanged or Path(response.json()['embedded']).samefile(path)
         assert _regions(edition_client, path)[0]['source_changed'] is False
         root = ET.parse(path + '.xmp').getroot()
         name_tag = '{http://www.metadataworkinggroup.com/schemas/regions/}Name'

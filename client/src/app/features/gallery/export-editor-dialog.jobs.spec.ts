@@ -112,6 +112,25 @@ describe('Export editor background jobs with HttpClient', () => {
     expect(close).not.toHaveBeenCalled();
   });
 
+  it('tells files that are up to date from written ones, before and after the export', async () => {
+    build({ paths: ['/a.jpg'] });
+    const previewing = component.previewExport();
+    http.expectOne('/api/export/preview').flush({ ...preview({ paths: ['/a.jpg'] }), unchanged: 2, items: [
+      { photo_path: '/a.jpg', source_name: 'a.jpg', target_name: 'a.jpg.xmp', state: 'ready', companion: false,
+        target_exists: true, unchanged: true, metadata: null },
+      { photo_path: '/b.jpg', source_name: 'b.jpg', target_name: 'b.jpg.xmp', state: 'ready', companion: false,
+        target_exists: true, unchanged: false, metadata: null }] });
+    await previewing; fixture!.detectChanges();
+    const summaries = [...fixture!.nativeElement.querySelectorAll('summary')].map(row => (row as HTMLElement).textContent);
+    expect(summaries.map(text => text!.includes('export.preview.unchanged'))).toEqual([true, false]);
+    expect(summaries[1]).toContain('export.preview.existing');
+    expect(fixture!.nativeElement.querySelector('[data-export-unchanged]')?.textContent).toBe('export.preview.unchanged_note {"count":2}');
+    const confirming = component.confirmPreview();
+    http.expectOne('/api/export/apply').flush(job({ state: 'failed', processed: 3, written: 1, unchanged: 1, errors: 1 }));
+    await confirming; fixture!.detectChanges();
+    expect(fixture!.nativeElement.textContent).toContain('export.jobs.counts {"written":1,"unchanged":1,"skipped":0,"errors":1}');
+  });
+
   it('opens the receipts workspace without export controls and retains a successful explicit retry receipt', async () => {
     build({ receiptsOnly: true, paths: ['/accidental.jpg'] }, false);
     const receipt = job({ state: 'completed', processed: 3, written: 2, skipped: 1 });

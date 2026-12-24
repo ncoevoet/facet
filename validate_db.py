@@ -12,6 +12,7 @@ import argparse
 import logging
 import sys
 
+import utils.cpu_limit  # noqa: F401  (before db, which loads NumPy)
 from db import DEFAULT_DB_PATH, get_connection
 from validation import DatabaseValidator
 from utils.exit_codes import AUTO_FIX_FAILED_EXIT_CODE, SUCCESS_EXIT_CODE, VALIDATION_ISSUES_EXIT_CODE

@@ -27,6 +27,8 @@ METRIC_RANGES_KEY = 'metric_ranges'
 # Library data rather than a derived count, so the stats_cache invalidations that
 # follow a photo delete keep it. Defined here because db cannot import config.
 PERCENTILES_SNAPSHOT_KEY = 'percentiles_snapshot'
+# Fingerprint of the library right after the last face clustering (faces.clustering_record).
+FACE_CLUSTERING_KEY = 'face_clustering'
 
 # The count only moves when a scan or a --refresh-thumbnails run writes, and the
 # banner it drives is advisory. An hour keeps the scan off every SPA startup

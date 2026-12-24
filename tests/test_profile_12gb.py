@@ -157,12 +157,12 @@ class TestPlanner:
         assert 'clip' in roster and 'topiq' in roster and 'samp_net' in roster
         bins = proc.model_manager.group_passes_by_vram(roster, 11.7)
         assert [set(b) for b in bins] == [
-            {'qwen3_5_tagger', 'saliency'}, {'clip', 'topiq', 'topiq_iaa'},
-            {'topiq_nr_face', 'liqe', 'samp_net', 'insightface'}]
+            {'qwen3_5_tagger'}, {'clip', 'topiq', 'saliency', 'topiq_nr_face'},
+            {'liqe', 'topiq_iaa', 'insightface', 'samp_net'}]
 
     @pytest.mark.parametrize('qrealign, vram_gb, passes', [
-        ('auto', 11.7, 3), ('auto', 11.79, 3), (True, 11.79, 4), (True, 11.8, 3)])
-    def test_qrealign_switched_on_steps_from_four_to_three_passes_at_11_8_gib(
+        ('auto', 11.7, 3), ('auto', 13.99, 3), (True, 11.7, 4), (True, 13.99, 4)])
+    def test_qrealign_switched_on_adds_a_pass_on_every_card_of_the_profile(
             self, tmp_path, qrealign, vram_gb, passes):
         from tests.test_multi_pass import _processor_for_shipped_profile
         document = json.loads((ROOT / 'config' / 'scoring_config.default.json').read_text(encoding='utf-8'))

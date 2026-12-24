@@ -17,8 +17,10 @@ from api.export_preview import (
 )
 from api.models.export_preview import ExportPreviewRequest
 from api.path_validation import resolve_photo_disk_path
+from api.related_files import is_sidecar
 from processing.xmp_export import (
-    DefectiveExifToolError, MetadataPreconditionError, preview_metadata_write, write_confirmed_metadata,
+    DefectiveExifToolError, MetadataPreconditionError, let_an_import_read, preview_metadata_write,
+    write_confirmed_metadata,
 )
 
 logger = logging.getLogger(__name__)
@@ -75,12 +77,15 @@ def _deliver(item, operation):
                         _changed()
                     # Windows open handles deny filename replacement; POSIX
                     # uses the pinned output descriptor for metadata as well.
-                    if os.name == 'nt':
-                        os.utime(target, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
-                        os.chmod(target, source_stat.st_mode & 0o777)
-                    else:
-                        os.utime(output.fileno(), ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
-                        os.fchmod(output.fileno(), source_stat.st_mode & 0o777)
+                    try:
+                        if os.name == 'nt':
+                            os.utime(target, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
+                            os.chmod(target, source_stat.st_mode & 0o777)
+                        else:
+                            os.utime(output.fileno(), ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns))
+                            os.fchmod(output.fileno(), source_stat.st_mode & 0o777)
+                    except OSError as ex:
+                        logger.warning("Copied %s to %s without its date: %s", source, target, ex)
         final = os.lstat(target)
         if (final.st_dev, final.st_ino) != (created.st_dev, created.st_ino):
             _changed()
@@ -111,7 +116,7 @@ class _Execution:
         # before every file, but derive unchanged generations only once.
         self._credential_generation = lru_cache(maxsize=3)(_credential_generation)
 
-    def check_packet_ownership(self, disk, packets):
+    def check_packet_ownership(self, disk, packets, companions=()):
         if not packets:
             return
         directory = os.path.dirname(disk)
@@ -123,12 +128,12 @@ class _Execution:
         if _WINDOWS or info.st_ctime_ns >= time.time_ns() - 2_000_000_000:
             self.naming_key = None
             self.naming_directories.clear()
-            _current_packet_ownership(disk, packets)
+            _current_packet_ownership(disk, packets, companions)
             return
         if key != self.naming_key:
             self.naming_directories.clear()
             self.naming_key = key
-        _packet_ownership(disk, packets, self.naming_directories, [20000])
+        _packet_ownership(disk, packets, self.naming_directories, [20000], companions)
         after = os.stat(directory, follow_symlinks=False)
         if identity != (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns):
             self.naming_key = None
@@ -183,7 +188,7 @@ class _Execution:
                     or _identity(item['target']) != item['target_identity']):
                 _changed()
             self.check_packet_ownership(original['path'], [item['target']])
-            return rating
+            return rating, planned['unchanged']
         if self.request.paths is None:
             from api.logical_export import representation
             if 'collection_guard' not in item or representation(conn, path, self.owner) != item['collection_guard']:
@@ -193,7 +198,8 @@ class _Execution:
             if item['source'] not in companions:
                 _changed()
             self.check_packet_ownership(original['path'],
-                                      [packet for packet in companions if packet.lower().endswith('.xmp')])
+                                      [packet for packet in companions if is_sidecar(packet)],
+                                      companions)
         if _validate_target_dir(self.request.target_dir) != self.snapshot['target_dir']:
             _changed()
         current = _identity(self.snapshot['target_dir'], directory=True)
@@ -203,7 +209,7 @@ class _Execution:
             _changed()
         if os.path.lexists(item['target']):
             _changed()
-        return None
+        return None, False
 
     def work(self, unit):
         item = self.units[int(unit)]
@@ -214,9 +220,12 @@ class _Execution:
                 with get_db() as conn:
                     conn.execute('PRAGMA query_only=ON')
                     conn.execute('BEGIN')
-                    rating = self._check(conn, item)
+                    rating, unchanged = self._check(conn, item)
             except (HTTPException, OSError, RuntimeError, ValueError) as exc:
                 raise sidecar_jobs.ExportConditionsChanged() from exc
+            if unchanged:
+                let_an_import_read(item['target'])
+                return {'written': 0, 'unchanged': 1, 'skipped': 0, 'errors': 0}
             if self.request.mode == 'sidecars':
                 original = self.snapshot['photo_sources'][item['photo_path']]['path']
                 write_confirmed_metadata(original, rating, target=item['target'], writer=item['writer'],

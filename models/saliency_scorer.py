@@ -13,7 +13,7 @@ import functools
 import logging
 import threading
 import numpy as np
-from typing import Optional
+from typing import Optional, Union
 
 from utils.photo_pixels import as_pil
 from utils.prepare_ahead import PrepareAhead, note_error
@@ -109,6 +109,29 @@ def _ensure_imports():
         cv2 = _cv2
 
 
+def scorer_from_settings(settings, device=None, auto_resolution=None):
+    """The scorer that ``models.saliency`` of the config describes, with ``auto_resolution`` where it says "auto"."""
+    return SaliencyScorer(device=device, model_name=settings.get('model'),
+                          resolution=_as_pixels(settings.get('resolution')) or auto_resolution,
+                          mask_threshold=settings.get('mask_threshold'),
+                          min_subject_pixels=settings.get('min_subject_pixels'))
+
+
+def _as_pixels(resolution) -> Optional[int]:
+    """The size that ``models.saliency.resolution`` asks for. None for 'auto' and, with a warning, for no size at all."""
+    if resolution in (None, 'auto'):
+        return None
+    try:
+        pixels = 0 if isinstance(resolution, bool) else int(resolution)
+    except (TypeError, ValueError, OverflowError):
+        pixels = 0
+    if pixels > 0:
+        return pixels
+    logger.warning("models.saliency.resolution is %r, which is neither \"auto\" nor a number of pixels: "
+                   "using \"auto\"", resolution)
+    return None
+
+
 class OpenVINOFailed(RuntimeError):
     """The converted model failed and is gone, and the caller loads another scorer (``switches_itself``)."""
 
@@ -118,6 +141,9 @@ class SaliencyScorer:
 
     DEFAULT_MODEL = 'ZhengPeng7/BiRefNet_dynamic'
     DEFAULT_RESOLUTION = 1024
+    # On the processor of a PC, in about half the time of 1024. Against masks made by people (288
+    # public photos) it does as well as 1024, while 640 and 512 lose parts of thin subjects.
+    CPU_RESOLUTION = 768
     DEFAULT_MASK_THRESHOLD = 0.3
     DEFAULT_MIN_SUBJECT_PIXELS = 50
     MIN_BATCH_SIZE = 1
@@ -135,14 +161,14 @@ class SaliencyScorer:
     HALF_PRECISION_DEVICES = ('cuda', 'mps')
 
     def __init__(self, device: Optional[str] = None, model_name: Optional[str] = None,
-                 resolution: Optional[int] = None, mask_threshold: Optional[float] = None,
+                 resolution: Union[int, str, None] = None, mask_threshold: Optional[float] = None,
                  min_subject_pixels: Optional[int] = None):
         """Initialize saliency scorer.
 
         Args:
             device: Device to use ('cuda', 'cpu', or None for auto)
             model_name: HuggingFace model ID (default: ZhengPeng7/BiRefNet_dynamic)
-            resolution: Input resolution for BiRefNet (default: 1024)
+            resolution: Input resolution for BiRefNet; None or 'auto' takes the one for the device
             mask_threshold: Sigmoid threshold for binary mask (default: 0.3)
             min_subject_pixels: Minimum pixels to consider a subject detected (default: 50)
         """
@@ -153,7 +179,7 @@ class SaliencyScorer:
         self.device = device
         self.ahead_gate = None  # set by a scan; see utils.prepare_ahead.PrepareAhead
         self.model_name = model_name or self.DEFAULT_MODEL
-        self.resolution = resolution or self.DEFAULT_RESOLUTION
+        self.resolution = _as_pixels(resolution) or self._device_resolution()
         self.mask_threshold = mask_threshold if mask_threshold is not None else self.DEFAULT_MASK_THRESHOLD
         self.min_subject_pixels = min_subject_pixels if min_subject_pixels is not None else self.DEFAULT_MIN_SUBJECT_PIXELS
         self.model = None
@@ -164,6 +190,11 @@ class SaliencyScorer:
         self._openvino_lock = threading.Lock()
         self.transform = None
         self._loaded = False
+
+    def _device_resolution(self):
+        from models import saliency_openvino
+
+        return self.CPU_RESOLUTION if saliency_openvino.applies(self.device) else self.DEFAULT_RESOLUTION
 
     def load(self):
         """Load BiRefNet, in float32 on CPU and the checkpoint's fp16 on CUDA and MPS.

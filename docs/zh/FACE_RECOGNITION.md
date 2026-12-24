@@ -187,6 +187,7 @@ pip install --extra-index-url https://pypi.nvidia.com/ "cuml-cu12"
 
 `--cluster-faces-incremental` 保留已有的人物记录，但不再有任何人脸的未命名人物除外；`--cluster-faces-incremental-named` 只保留已命名的；`--cluster-faces-force` 全部不保留。任何模式都会保留拥有手动添加人脸的人物。三种模式都会重新计算每一张人脸所属的人物，手动添加的人脸除外。
 
+- **没有变化就无需处理。**如果上次完整运行使用的是同一命令，且此后人脸、人物、更正和聚类设置都没有变化，`--cluster-faces-incremental` 和 `--cluster-faces-incremental-named` 会立即结束，只补上仍然缺少的人物图片。`--cluster-faces-force` 始终重新对所有人脸分组。
 - **中断是安全的。**更改在最后一步一次性写入；在此之前被中断的运行不会改变任何内容。
 - **运行期间在查看器中的修改。**在运行写入结果时（最后几秒）重新指派的人脸会保留你的选择，运行会记录它跳过了多少张。此时发出的保存请求会等待运行完成；等待超过 5 秒的请求会被以“library busy”拒绝，需要重新操作。更早的时候、人脸仍在聚类期间所做的修改会被覆盖。
 
@@ -244,7 +245,7 @@ pip install python-ofiq
 
 每张人脸存有两个 0-10 的分数，供选片界面的人脸面板和照片级分数使用：`eyes_open_score`（10 = 完全睁开，0 = 完全闭合）与 `smile_score`（5 = 中性，10 = 开怀大笑，0 = 皱眉）。
 
-照片自身的睁眼评分取其主要人脸中的最低值；主要人脸指高度不低于最高人脸 80% 的人脸。扫描时会保存该评分，并用于挑选连拍中的最佳照片。对于之前扫描的照片，请运行 `python facet.py --recompute-eyes-expression`，然后运行 `python facet.py --recompute-burst`。如果曾经运行过重复项检测，也请重新运行 `python facet.py --detect-duplicates`，它以同样的方式挑选最佳照片。如果当时未安装 MediaPipe，请先运行 `python facet.py --recompute-face-signals --force`：它会根据已存储的关键点重新计算每张人脸的评分，同时也会覆盖 MediaPipe 的评分。
+照片自身的睁眼评分取其主要人脸中的最低值；主要人脸指高度不低于最高人脸 80% 的人脸。扫描时会保存该评分，并用于挑选连拍中的最佳照片。对于之前扫描的照片，请运行 `python facet.py --recompute-eyes-expression`，然后运行 `python facet.py --recompute-burst`。如果曾经运行过重复项检测，也请重新运行 `python facet.py --detect-duplicates`，它以同样的方式在全分辨率副本中挑选最佳照片。如果当时未安装 MediaPipe，请先运行 `python facet.py --recompute-face-signals --force`：它会根据已存储的关键点重新计算每张人脸的评分，同时也会覆盖 MediaPipe 的评分。
 
 有两个后端按同一标度产生这些分数：
 
@@ -456,7 +457,7 @@ python facet.py --refill-face-thumbnails-force
 - 显示人脸特征向量相似、可能是同一个人的人物配对
 - **阈值滑块**——控制相似度门槛（越低建议越多）
 - **一键合并**——立即合并一对建议
-- **批量合并**——选择多条建议并一次性全部合并。优先保留有姓名的人物，否则保留人脸更多的人物
+- **批量合并**——选择多条建议并一次性全部合并。优先保留有姓名的人物，否则保留人脸更多的人物。单独合并一对后，其余配对会显示保留下来的人物。批量合并会跳过包含已不存在人物的配对，并显示跳过的数量
 
 ### 照片卡片
 

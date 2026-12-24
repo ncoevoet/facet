@@ -51,7 +51,7 @@ class TestConfigureRawDecoding:
         assert image_loading._raw_semaphore._value == 1
 
     def test_auto_concurrency_narrowed_by_tight_memory(self, monkeypatch):
-        monkeypatch.setattr(image_loading.os, "cpu_count", lambda: 8)
+        monkeypatch.setattr(image_loading, "usable_cores", lambda: 8)
         monkeypatch.setattr(
             system_memory, "effective_memory",
             lambda: EffectiveMemory(total=8 * GIB, used=5 * GIB, available=3 * GIB, percent=62.5),
@@ -59,7 +59,7 @@ class TestConfigureRawDecoding:
         assert image_loading._auto_decode_concurrency() == 1
 
     def test_auto_concurrency_reaches_cpu_ceiling_when_roomy(self, monkeypatch):
-        monkeypatch.setattr(image_loading.os, "cpu_count", lambda: 8)
+        monkeypatch.setattr(image_loading, "usable_cores", lambda: 8)
         monkeypatch.setattr(
             system_memory, "effective_memory",
             lambda: EffectiveMemory(total=128 * GIB, used=8 * GIB, available=120 * GIB, percent=6.25),

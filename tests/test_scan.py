@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from api import create_app
 from api.auth import CurrentUser, create_access_token, require_authenticated
 from api.routers.scan import SCAN_STREAM_PURPOSE
+from utils import network_files
 from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE
 
 _AUTH_MODULE = "api.auth"
@@ -536,7 +537,7 @@ class TestScanStreamAuth:
         viewer_cfg = _viewer_config_with_scan()
         token = create_access_token(
             {"sub": "sa1", "role": "superadmin", "purpose": SCAN_STREAM_PURPOSE},
-            expires_delta=timedelta(seconds=-1),
+            expires_delta=timedelta(seconds=-60),
         )
         with mock.patch(f"{_ROUTER_MODULE}.VIEWER_CONFIG", viewer_cfg):
             app = create_app()
@@ -1640,7 +1641,7 @@ class TestHostLocalLockWarning:
         db_dir.mkdir()
         db_path = str(db_dir / "photos.db")
         monkeypatch.setattr(
-            facet, "LIBRARY_LOCK_MOUNTS_PATH",
+            network_files, "MOUNTS_PATH",
             _fake_mount_table(tmp_path, [("/", "ext4"), (str(db_dir), "cifs")]))
         lock = facet.LibraryLock(db_path, kind="recompute")
         with caplog.at_level("WARNING"):
@@ -1661,7 +1662,7 @@ class TestHostLocalLockWarning:
         db_dir.mkdir()
         db_path = str(db_dir / "photos.db")
         monkeypatch.setattr(
-            facet, "LIBRARY_LOCK_MOUNTS_PATH",
+            network_files, "MOUNTS_PATH",
             _fake_mount_table(tmp_path, [("/", "ext4"), (str(db_dir), "smb3")]))
         with caplog.at_level("WARNING"):
             for _ in range(3):
@@ -1679,7 +1680,7 @@ class TestHostLocalLockWarning:
         db_dir = tmp_path / "library"
         db_dir.mkdir()
         monkeypatch.setattr(
-            facet, "LIBRARY_LOCK_MOUNTS_PATH",
+            network_files, "MOUNTS_PATH",
             _fake_mount_table(tmp_path, [("/", "ext4"), (str(db_dir), "nfs4")]))
         with caplog.at_level("WARNING"):
             facet.LibraryLock(str(db_dir / "photos.db"), kind="recompute").acquire().release()
@@ -1694,7 +1695,7 @@ class TestHostLocalLockWarning:
         db_dir = tmp_path / "library"
         db_dir.mkdir()
         db_path = str(db_dir / "photos.db")
-        monkeypatch.setattr(facet, "LIBRARY_LOCK_MOUNTS_PATH", str(tmp_path / "absent"))
+        monkeypatch.setattr(network_files, "MOUNTS_PATH", str(tmp_path / "absent"))
         lock = facet.LibraryLock(db_path, kind="recompute")
         with caplog.at_level("WARNING"):
             lock.acquire()
@@ -1708,26 +1709,22 @@ class TestHostLocalLockWarning:
     def test_the_longest_matching_mount_point_wins(self, tmp_path, monkeypatch):
         """A shorter prefix must not shadow the mount the path actually sits on
         -- in either direction, or the check either misses or cries wolf."""
-        import facet
-
         monkeypatch.setattr(
-            facet, "LIBRARY_LOCK_MOUNTS_PATH",
+            network_files, "MOUNTS_PATH",
             _fake_mount_table(tmp_path, [("/", "ext4"), ("/mnt/nas", "cifs")]))
 
-        assert facet._filesystem_type("/mnt/nas/photos/.facet_cache/library.lock") == "cifs"
-        assert facet._filesystem_type("/home/user/photos/.facet_cache/library.lock") == "ext4"
-        assert facet._filesystem_type("/mnt/nasty/photos") == "ext4"
+        assert network_files.filesystem_type("/mnt/nas/photos/.facet_cache/library.lock") == "cifs"
+        assert network_files.filesystem_type("/home/user/photos/.facet_cache/library.lock") == "ext4"
+        assert network_files.filesystem_type("/mnt/nasty/photos") == "ext4"
 
     def test_a_mount_point_containing_a_space_is_unescaped(self, tmp_path, monkeypatch):
         """The kernel writes it as \\040; matching the raw field would silently
         miss the SMB share and skip the warning."""
-        import facet
-
         monkeypatch.setattr(
-            facet, "LIBRARY_LOCK_MOUNTS_PATH",
+            network_files, "MOUNTS_PATH",
             _fake_mount_table(tmp_path, [("/", "ext4"), (r"/mnt/my\040nas", "cifs")]))
 
-        assert facet._filesystem_type("/mnt/my nas/photos") == "cifs"
+        assert network_files.filesystem_type("/mnt/my nas/photos") == "cifs"
 
 
 class TestUpgradeDbSchemaLock:

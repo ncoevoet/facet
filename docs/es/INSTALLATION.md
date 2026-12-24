@@ -577,7 +577,7 @@ Los umbrales que usa `auto` están en
 
 ## Instalación comercial y paquetes restringidos
 
-`insightface` y `pyiqa` (más `openai-clip`, `facexlib` y `onnxruntime`, que solo ellos
+`insightface` y `pyiqa` (más `facexlib` y `onnxruntime`, que solo ellos
 necesitan) distribuyen pesos de modelos bajo términos no comerciales. No están en la instalación base. Viven
 en los extras `faces-insightface` e `iqa` y en `requirements.restricted.txt` (más
 `requirements.restricted.lock.txt` y `requirements.legacy.restricted.lock.txt` para Docker).

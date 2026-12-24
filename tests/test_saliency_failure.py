@@ -53,6 +53,17 @@ def test_failed_photo_is_flagged_and_its_five_keys_stay_unset(seeded):
     assert not (SALIENCY_PASS_COLUMNS & results[path].keys())
 
 
+def test_a_failure_the_scorer_caught_itself_is_listed_for_retry(seeded):
+    path, facet, _ = seeded
+    proc = _processor(facet, [['saliency']])
+    listed = []
+    proc.on_error = lambda photo, stage, error: listed.append((photo, stage))
+    _run_pass(proc, path, [dict(_NO_SUBJECT)])
+    assert listed == []
+    _run_pass(proc, path, [dict(_FAILED)])
+    assert listed == [(path, 'saliency')]
+
+
 def test_successful_photo_keeps_its_values_including_a_legit_no_subject_result(seeded):
     path, facet, _ = seeded
     results = _run_pass(_processor(facet, [['saliency']]), path, [dict(_NO_SUBJECT)])

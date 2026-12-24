@@ -28,6 +28,7 @@ from packaging.version import Version
 from torch import nn
 
 from models.weights import pretrained_model_path, sha256_file
+from utils.cpu_limit import library_threads
 from utils.system_memory import release_freed_heap
 
 logger = logging.getLogger("facet.saliency")
@@ -40,6 +41,8 @@ CONVERSION = 2
 MODEL_FILE = "model.xml"
 UNFINISHED_PREFIX = "converting-"
 UNFINISHED_KEPT_SECONDS = 24 * 3600
+# How long a virus scanner may hold a new file before its folder gets its name.
+HELD_SECONDS = 10 if os.name == "nt" else 0
 SETTINGS = {
     # OpenVINO picks bf16 on processors that have it, which moves the scores.
     "INFERENCE_PRECISION_HINT": "f32",
@@ -47,12 +50,12 @@ SETTINGS = {
 }
 PREPARED_PREFIX = "prepared-"
 CHECKSUM_FILE = "sha256"
-#: The prepared model takes 593 MB. The rest is for the scan, which writes its database meanwhile.
+#: The prepared model takes about 0.6 GB. The rest is for the scan, which writes its database meanwhile.
 PREPARED_NEEDS_FREE_BYTES = 2 * 1024 ** 3
 
 # One failure settles it for this process: no second warning, no second conversion.
 _gave_up = False
-# The same for keeping a prepared model: each attempt writes 593 MB.
+# The same for keeping a prepared model: each attempt writes about 0.6 GB.
 _cannot_keep = False
 
 
@@ -143,8 +146,8 @@ def _convert(read_torch_model, resolution, folder):
     """Write the converted model to ``folder``, which only appears once it is complete.
 
     There is no check for free memory: a run that converts and then finds subjects peaks at
-    4.7 GiB for the whole process (working set, measured). That is 0.4 to 0.7 GiB more than one
-    with PyTorch, but only once for each model and library version.
+    3.8 GiB for the whole process at 768 pixels and 4.7 at 1024 (working set, measured), but only
+    once for each model, size and library version.
     """
     import openvino
 
@@ -168,7 +171,26 @@ def _convert(read_torch_model, resolution, folder):
         except OSError:
             if not (folder / MODEL_FILE).is_file():  # else another process converted it meanwhile
                 _delete(folder)
-                unfinished.rename(folder)
+                _rename(unfinished, folder, MODEL_FILE)
+
+
+def _rename(unfinished, folder, needed):
+    """Give ``unfinished`` its final name, unless another process finished ``folder`` meanwhile.
+
+    ``needed`` is a file of every finished one; what Windows could not delete of a damaged one lacks it.
+    Windows refuses a new name while a virus scanner still reads a new file in the folder.
+    """
+    give_up = time.monotonic() + HELD_SECONDS
+    while True:
+        try:
+            unfinished.rename(folder)
+            return
+        except OSError as ex:
+            if (folder / needed).is_file():
+                return
+            if not isinstance(ex, PermissionError) or time.monotonic() >= give_up:
+                raise
+            time.sleep(0.1)
 
 
 @contextlib.contextmanager
@@ -184,17 +206,22 @@ def _unfinished_folder(parent):
 
 
 def _clean_up(folder, replaced):
-    """Delete what killed conversions left beside ``folder`` and, if ``replaced``, the copies it replaces.
+    """Delete what killed conversions left and, if ``replaced``, the copies of this model that nothing reads any more.
 
-    ``folder`` is complete, so whatever cannot be deleted is only reported: as a warning after a
-    conversion, and quietly otherwise, because a scan can load the model again for every few photos.
+    Those of its other sizes too: a folder name holds the revision and the library versions, so a copy with the name
+    of ``folder`` is up to date. ``folder`` is complete, so whatever cannot be deleted is only reported: as a warning
+    after a conversion, and quietly otherwise, because a scan can load the model again for every few photos.
     """
-    for other in folder.parent.iterdir():
+    model = folder.parent.name.rpartition("-")[0]
+    for other in folder.parent.parent.glob("*/*"):
+        size = other.parent.name.removeprefix(f"{model}-")
+        if not size.isdecimal():
+            continue
         try:
             if other.name.startswith(UNFINISHED_PREFIX):
                 outdated = time.time() - other.stat().st_mtime >= UNFINISHED_KEPT_SECONDS
             else:
-                outdated = replaced and other != folder
+                outdated = replaced and other.name != folder.name
             if outdated:
                 _delete(other)
         except FileNotFoundError:
@@ -257,6 +284,12 @@ class _SubjectMap(nn.Module):
         return self.model(images)[-1].sigmoid()
 
 
+def _settings() -> dict:
+    """``SETTINGS``, and the number of threads where the process may not use every core."""
+    threads = library_threads()
+    return SETTINGS if threads is None else {**SETTINGS, "INFERENCE_NUM_THREADS": threads}
+
+
 def _prepare(folder):
     """The model in ``folder``, ready to run on this processor."""
     import openvino
@@ -264,7 +297,7 @@ def _prepare(folder):
     core = openvino.Core()
 
     def compile_model(**cache):
-        return core.compile_model(str(folder / MODEL_FILE), "CPU", {**SETTINGS, **cache})
+        return core.compile_model(str(folder / MODEL_FILE), "CPU", {**_settings(), **cache})
 
     try:
         return _prepare_once(core, folder, compile_model)
@@ -304,9 +337,9 @@ def _keep(blob, prepared):
     try:
         _make_writable(blob)
         (blob.parent / CHECKSUM_FILE).write_text(sha256_file(blob))
-        blob.parent.rename(prepared)
+        _rename(blob.parent, prepared, CHECKSUM_FILE)
     except OSError as ex:
-        if not prepared.exists():  # else another process kept its own meanwhile
+        if not (prepared / CHECKSUM_FILE).is_file():  # else another process kept its own meanwhile
             _cannot_keep = True
             logger.warning("Could not keep the subject model prepared for this processor. The scan goes on, "
                            "but each load of the model takes several seconds longer: %s", ex)
@@ -320,7 +353,7 @@ def _processor_and_settings(core) -> str:
     """
     processor = [core.get_property("CPU", name)
                  for name in ("FULL_DEVICE_NAME", "OPTIMIZATION_CAPABILITIES", "RANGE_FOR_STREAMS")]
-    return hashlib.sha256(repr((processor, SETTINGS)).encode()).hexdigest()[:12]
+    return hashlib.sha256(repr((processor, _settings())).encode()).hexdigest()[:12]
 
 
 def _is_undamaged(prepared) -> bool:

@@ -1177,6 +1177,19 @@ def ooms(monkeypatch):
     return errors
 
 
+@pytest.fixture()
+def accounts(request, monkeypatch):
+    """Whether the config that the library passes read has user accounts: parametrize it with ``indirect=True``."""
+    monkeypatch.setattr('db.connection.load_resolved', lambda _path: {'users': {'alice': {}} if request.param else {}})
+    return request.param
+
+
+@pytest.fixture(autouse=True)
+def _no_config_of_an_earlier_command(monkeypatch):
+    """A test that runs ``facet.main()`` leaves the accounts of its config behind."""
+    monkeypatch.setattr('db.connection._command_config_path', None)
+
+
 @pytest.fixture(autouse=True)
 def _isolated_warm_model_ledger(tmp_path, monkeypatch):
     """Keep ModelManager's warm-model ledger out of the checkout's pretrained_models/."""

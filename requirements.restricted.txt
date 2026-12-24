@@ -19,6 +19,7 @@ insightface>=0.7.0
 # See models/pyiqa_scorer.py PYIQA_MODELS for the registered models and their
 # score ranges. Q-ReAlign does not need pyiqa: it loads natively via transformers.
 pyiqa>=0.1.16
-# pyiqa's liqe/clipiqa archs depend on PyPI openai-clip, which still imports
-# pkg_resources at runtime (LIQE/CLIPIQA); setuptools 82 removed pkg_resources.
+# pyiqa 0.1.16 loads LIQE and CLIPIQA through PyPI openai-clip, which imports pkg_resources;
+# setuptools 82 removed it. pyiqa 0.1.17 ships its own CLIP and needs neither. The limit also
+# keeps a torch 2.11.0 in place, which requires setuptools<82 (see requirements.restricted.lock.txt).
 setuptools<82

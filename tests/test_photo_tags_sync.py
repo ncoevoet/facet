@@ -14,16 +14,19 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PIL import Image
 
 pytest.importorskip("imagehash")
 pytest.importorskip("cv2")
 
+from config.category_filter import SORTED_VISION_TAGS  # noqa: E402
 from db import get_connection, init_database  # noqa: E402
 import db.tags as db_tags  # noqa: E402
 from db.tags import migrate_tags_to_lookup  # noqa: E402
 from db.thumbnails import save_thumbnails  # noqa: E402
+from models.tagger import VisionTagSorter  # noqa: E402
 from processing.scorer import Facet, _load_image_modules  # noqa: E402
 
 _load_image_modules()
@@ -205,15 +208,52 @@ class _FakeClipFacet:
             model_name='ViT-L-14', get_tags_from_embedding=lambda *_a, **_k: ['cliptag'])
 
 
-def _scratch_config(tmp_path, tagging_model):
+def _scratch_config(tmp_path, tagging_model, siglip=False, vram_profile="legacy"):
+    """The legacy profile (no graphics card is looked for) with another tagger, or with SigLIP 2 too.
+
+    Another ``vram_profile`` is the shipped one, with vectors as long as ``_PHOTO_VECTOR``.
+    """
     import json
 
+    profile, clip = {"tagging_model": tagging_model}, {}
+    if siglip:
+        profile["clip_config"], clip["embedding_dim"] = "clip", len(_PHOTO_VECTOR)
     path = tmp_path / f"cfg_{tagging_model.replace('+', 'p').replace('.', '_')}.json"
     path.write_text(json.dumps({"models": {
-        "vram_profile": "legacy",
-        "profiles": {"legacy": {"tagging_model": tagging_model}},
+        "vram_profile": vram_profile, "clip": clip,
+        "profiles": {"legacy": profile} if vram_profile == "legacy" else {},
     }}), encoding="utf-8")
     return str(path)
+
+
+# The photos look like a sunset, a little like a beach and not at all like a dog.
+_PHOTO_VECTOR = np.array([1, 0.5, 0], dtype=np.float32)
+
+
+def _sorter():
+    return VisionTagSorter(["sunset", "beach", "dog"], np.eye(3, dtype=np.float32))
+
+
+def _run_facet(monkeypatch, *argv):
+    """``facet.py`` in this process; the library lock is released as at the end of a real run."""
+    import facet as facet_cli
+
+    locks, acquire = [], facet_cli._acquire_library_lock
+    with monkeypatch.context() as patch:
+        patch.delenv("FACET_VRAM_PROFILE", raising=False)
+        patch.setattr(sys, "argv", ["facet.py", *argv])
+        patch.setattr(facet_cli, "_acquire_library_lock", lambda *args: locks.append(acquire(*args)))
+        with pytest.raises(SystemExit) as raised:
+            facet_cli.main()
+    for lock in locks:
+        lock.release()
+    assert not raised.value.code
+
+
+def _stored(db):
+    with get_connection(db, row_factory=False) as conn:
+        return dict((path, (tags, model)) for path, tags, model in conn.execute(
+            "SELECT path, tags, tag_model FROM photos"))
 
 
 @pytest.mark.parametrize("flag, tagging_model, expected", [
@@ -223,10 +263,8 @@ def _scratch_config(tmp_path, tagging_model):
     ("--recompute-tags-vlm", "qwen3.5-2b", "vlmtag"),
 ])
 def test_recompute_tags_sites_sync(lib, monkeypatch, flag, tagging_model, expected):
-    import facet as facet_cli
     from utils.image_transforms import generate_photo_thumbnail
 
-    monkeypatch.delenv("FACET_VRAM_PROFILE", raising=False)
     _populate(lib)
     lib.facet.save_photos_batch([_result(lib.b, 'old')])
     with get_connection(lib.db, row_factory=False) as conn:
@@ -239,10 +277,7 @@ def test_recompute_tags_sites_sync(lib, monkeypatch, flag, tagging_model, expect
     monkeypatch.setattr("models.vlm_backend.create_remote_vlm_tagger",
                         lambda *_a, **_k: _FakeImageTagger())
     monkeypatch.setattr("utils.load_image_from_path", lambda _p, *a, **k: (_IMG, {}))
-    monkeypatch.setattr(sys, "argv", ["facet.py", flag, "--db", lib.db,
-                                      "--config", _scratch_config(lib.tmp, tagging_model)])
-    with pytest.raises(SystemExit):
-        facet_cli.main()
+    _run_facet(monkeypatch, flag, "--db", lib.db, "--config", _scratch_config(lib.tmp, tagging_model))
 
     assert _rows(lib.db) == {(lib.a, expected), (lib.b, expected)}
     assert _rows(lib.db) == _parsed(lib.db)
@@ -250,6 +285,164 @@ def test_recompute_tags_sites_sync(lib, monkeypatch, flag, tagging_model, expect
     ranked_by = 'ViT-L-14' if expected == 'cliptag' else None
     with get_connection(lib.db, row_factory=False) as conn:
         assert conn.execute("SELECT DISTINCT tag_model FROM photos").fetchall() == [(ranked_by,)]
+
+
+@pytest.fixture
+def text_half(monkeypatch):
+    """The real sorter and the real choice of the text encoder by profile, on a 16 GB card.
+
+    Only the models are stand-ins. Returns what was loaded and unloaded, in order.
+    """
+    torch = pytest.importorskip("torch")
+    from config.scoring_config import ScoringConfig
+    from models.model_manager import ModelManager
+
+    events = []
+
+    def load(_self, name):
+        events.append(f"load {name}")
+        return {"model": name}
+
+    def encode(model, _model_name, _backend, _device, _name, text_lists):
+        if model != "clip_text":
+            raise AttributeError(f"{model} has no get_text_features")
+        return [torch.tensor([[word in text for word in ("sunset", "beach", "dog")] for text in texts]).float()
+                for texts in text_lists]
+
+    monkeypatch.setattr(ScoringConfig, "detect_gpu_vram_gb", staticmethod(lambda: 16.0))
+    monkeypatch.setattr(ModelManager, "load_model_only", load)
+    monkeypatch.setattr(ModelManager, "unload_model", lambda _self, name, **_k: events.append(f"unload {name}"))
+    monkeypatch.setattr("models.tagger.stored_vocabulary", lambda *_a: None)
+    monkeypatch.setattr("models.tagger.encode_vocabulary", encode)
+    return events
+
+
+def _vision_tagger():
+    return SimpleNamespace(batch_size=4, tag_batch=lambda images, max_tags: [
+        ["dog", "beach", "harbour", "sunset"] for _ in images])
+
+
+def _seed_two_vectors(lib):
+    """Photo A with a vector SigLIP 2 can sort by, photo B with one of CLIP; what is stored after sorting."""
+    _populate(lib)
+    lib.facet.save_photos_batch([_result(lib.b, None)])
+    with get_connection(lib.db, row_factory=False) as conn:
+        for path, vector in ((lib.a, _PHOTO_VECTOR), (lib.b, np.ones(768, dtype=np.float32))):
+            conn.execute("UPDATE photos SET clip_embedding = ? WHERE path = ?", (vector.tobytes(), path))
+        conn.commit()
+    return {lib.a: ("sunset,beach,dog,harbour", SORTED_VISION_TAGS), lib.b: ("dog,beach,harbour,sunset", None)}
+
+
+@pytest.mark.parametrize("vram_profile", ["16gb", "auto"])
+def test_a_remote_vision_model_gets_its_tags_sorted(lib, monkeypatch, text_half, vram_profile):
+    expected = _seed_two_vectors(lib)
+    monkeypatch.setattr("models.vlm_backend.create_remote_vlm_tagger", lambda *_a: _vision_tagger())
+    monkeypatch.setattr("utils.load_image_from_path", lambda _p, *a, **k: (_IMG, {}))
+    _run_facet(monkeypatch, "--recompute-tags-vlm", "--db", lib.db, "--config",
+               _scratch_config(lib.tmp, "qwen3.5-2b", siglip=True, vram_profile=vram_profile))
+
+    assert text_half == ["load clip_text", "unload clip_text"]
+    assert _stored(lib.db) == expected
+    assert _rows(lib.db) == _parsed(lib.db)
+
+
+@pytest.mark.parametrize("flag", ["--recompute-tags", "--recompute-tags-vlm"])
+def test_recompute_tags_sorts_what_a_vision_model_wrote(lib, monkeypatch, flag):
+    expected = _seed_two_vectors(lib)
+    events = []
+
+    class Manager(_FakeModelManager):
+        def load_model_only(self, key):
+            events.append(key)
+            return _vision_tagger()
+
+    monkeypatch.setattr("models.model_manager.ModelManager", Manager)
+    monkeypatch.setattr("models.tagger.build_vision_tag_sorter", lambda *_a: events.append("sorter") or _sorter())
+    monkeypatch.setattr("utils.load_image_from_path", lambda _p, *a, **k: (_IMG, {}))
+    _run_facet(monkeypatch, flag, "--db", lib.db, "--config", _scratch_config(lib.tmp, "qwen3.5-2b", siglip=True))
+
+    assert events == ["sorter", "qwen3_5_tagger"]   # never both in memory
+    assert _stored(lib.db) == expected
+    assert _rows(lib.db) == _parsed(lib.db)
+
+
+def _seed_scanned_before(lib):
+    """Photos of every kind ``--tag-untagged`` meets; ``{path: (tags, tag_model)}`` and the sorted ones."""
+    fits, other = _PHOTO_VECTOR.tobytes(), np.ones(768, dtype=np.float32).tobytes()
+    rows = [("/old1.jpg", "dog,sunset", None, fits), ("/old2.jpg", "sunset,dog", None, fits),
+            ("/clip.jpg", "dog,sunset", "ViT-L-14", fits), ("/siglip.jpg", "dog,sunset", "google/siglip2", fits),
+            ("/768.jpg", "dog,sunset", None, other), ("/no_vector.jpg", "dog,sunset", None, None)]
+    with get_connection(lib.db, row_factory=False) as conn:
+        conn.executemany("INSERT INTO photos (path, tags, tag_model, clip_embedding) VALUES (?, ?, ?, ?)", rows)
+        conn.execute("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES ('/old1.jpg', 'grandma', 'user')")
+        conn.execute("CREATE TABLE written (path)")
+        conn.execute("CREATE TRIGGER note_writes AFTER UPDATE ON photos BEGIN "
+                     "INSERT INTO written VALUES (NEW.path); END")
+        conn.commit()
+    return {path: (tags, model) for path, tags, model, _ in rows}
+
+
+def _written(db):
+    with get_connection(db, row_factory=False) as conn:
+        return sorted(path for path, in conn.execute("SELECT path FROM written"))
+
+
+def test_tag_untagged_sorts_the_tags_of_photos_scanned_before(lib, monkeypatch):
+    before = _seed_scanned_before(lib)
+    migrate_tags_to_lookup(lib.db)
+    built = []
+    monkeypatch.setattr("models.model_manager.ModelManager", _FakeModelManager)
+    monkeypatch.setattr("tag_existing.build_vision_tag_sorter", lambda *_a: built.append(1) or _sorter())
+    monkeypatch.setattr("tag_existing._TAG_BATCH_SIZE", 1)
+    argv = ["--tag-untagged", "--db", lib.db, "--config", _scratch_config(lib.tmp, "qwen3.5-2b", siglip=True)]
+
+    _run_facet(monkeypatch, *argv)
+    after = before | {path: ("sunset,dog", SORTED_VISION_TAGS) for path in ("/old1.jpg", "/old2.jpg")}
+    assert _stored(lib.db) == after
+    assert _written(lib.db) == ["/old1.jpg", "/old2.jpg"]
+    assert _rows(lib.db) == _parsed(lib.db)
+    with get_connection(lib.db, row_factory=False) as conn:
+        assert conn.execute("SELECT photo_path, tag FROM photo_manual_tags").fetchall() == [("/old1.jpg", "grandma")]
+
+    _run_facet(monkeypatch, *argv)
+    assert _stored(lib.db) == after
+    assert _written(lib.db) == ["/old1.jpg", "/old2.jpg"]   # the second run wrote nothing
+    assert built == [1]                                     # and loaded nothing
+
+
+def test_tag_untagged_never_holds_two_text_encoders(lib, monkeypatch, text_half):
+    before = _seed_scanned_before(lib)
+    with get_connection(lib.db, row_factory=False) as conn:
+        conn.execute("INSERT INTO photos (path, clip_embedding) VALUES ('/new.jpg', ?)", (_PHOTO_VECTOR.tobytes(),))
+        conn.commit()
+
+    def build_clip_tagger(_config):
+        text_half.append("load for the untagged photo")
+        return SimpleNamespace(model_name="google/siglip2", get_tags_from_embedding=lambda *_a, **_k: ["beach"])
+
+    monkeypatch.setattr("tag_existing.build_clip_tagger", build_clip_tagger)
+    _run_facet(monkeypatch, "--tag-untagged", "--db", lib.db,
+               "--config", _scratch_config(lib.tmp, "qwen3.5-2b", siglip=True, vram_profile="16gb"))
+    assert text_half == ["load clip_text", "unload clip_text", "load for the untagged photo"]
+    assert _stored(lib.db) == before | {
+        path: ("sunset,dog", SORTED_VISION_TAGS) for path in ("/old1.jpg", "/old2.jpg")
+    } | {"/new.jpg": ("beach", "google/siglip2")}
+
+
+@pytest.mark.parametrize("tagging_model, siglip, sorter", [
+    ("clip", True, _sorter),            # its own tags, already sorted
+    ("qwen3.5-2b", False, _sorter),     # CLIP embeddings
+    ("qwen3.5-2b", True, lambda: None),  # the text half did not load
+    ("qwen3.5-2b", True, lambda: VisionTagSorter(["sunset", "dog"], np.eye(2))),  # vectors of another length
+])
+def test_tag_untagged_leaves_the_tags_when_they_cannot_be_sorted(lib, monkeypatch, tagging_model, siglip, sorter):
+    before = _seed_scanned_before(lib)
+    monkeypatch.setattr("models.model_manager.ModelManager", _FakeModelManager)
+    monkeypatch.setattr("tag_existing.build_vision_tag_sorter", lambda *_a: sorter())
+    _run_facet(monkeypatch, "--tag-untagged", "--db", lib.db,
+               "--config", _scratch_config(lib.tmp, tagging_model, siglip))
+    assert _stored(lib.db) == before
+    assert _written(lib.db) == []
 
 
 def test_photo_tags_equals_parsed_tags_after_mixed_writes(lib):

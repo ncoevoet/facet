@@ -579,7 +579,7 @@ Le soglie usate da `auto` sono in
 
 ## Installazione commerciale e pacchetti con restrizioni
 
-`insightface` e `pyiqa` (più `openai-clip`, `facexlib` e `onnxruntime`, che servono solo a
+`insightface` e `pyiqa` (più `facexlib` e `onnxruntime`, che servono solo a
 loro) distribuiscono pesi di modelli con termini non commerciali. Non sono nell'installazione di base. Stanno
 negli extra `faces-insightface` e `iqa` e in `requirements.restricted.txt` (più
 `requirements.restricted.lock.txt` e `requirements.legacy.restricted.lock.txt` per Docker).

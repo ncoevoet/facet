@@ -597,8 +597,8 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
                 return upstream
             data = upstream["data"] or {}
             sidecars = data.get("sidecars") or []
-            shaped = {"written": data.get("written", 0), "skipped": data.get("skipped", 0),
-                      "errors": data.get("errors", 0), "sidecars": sidecars[:EXPORT_SIDECARS_SHOWN],
+            shaped = {"written": data.get("written", 0), "unchanged": data.get("unchanged", 0),
+                      "skipped": data.get("skipped", 0), "errors": data.get("errors", 0), "sidecars": sidecars[:EXPORT_SIDECARS_SHOWN],
                       "sidecars_count": len(sidecars)}
             if data.get("first_error"):
                 shaped["first_error"] = data["first_error"]
@@ -611,7 +611,8 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         f"Write XMP sidecar files (rating, flags, tags, caption, faces) next to <={EXPORT_CAP} photos: "
         "`paths`, `filters` with `expected_count`, or `target: \"selection\"`. The original image files are "
         "never touched; existing sidecars are kept unless `overwrite`. The call can take minutes (the "
-        f"server waits up to {EXPORT_METADATA_TIMEOUT_S} s, so raise your client timeout). `skipped` counts photos with "
+        f"server waits up to {EXPORT_METADATA_TIMEOUT_S} s, so raise your client timeout). `unchanged` counts photos whose "
+        "sidecar already held everything and was left alone; `skipped` counts photos with "
         "no readable file on disk; `errors` counts failed writes with the first message in `first_error` "
         "(an exiftool 13.23 to 13.27 install refuses to write).", filtered=True)
 
@@ -875,7 +876,7 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
     add(cull_apply, "cull_apply",
         "Act on culling decisions: copy_keeps copies non-rejected photos into target_dir; move_rejects moves, "
         "and trash_rejects sends to the OS trash, ONLY photos the owner rejected (others are reported as "
-        "excluded_by_state). target_dir must be inside an allowed export location. Companion RAW/xmp files "
+        "excluded_by_state). target_dir must be inside an allowed export location. Companion RAW and sidecar files "
         "and bracket/panorama siblings are untouched unless include_companions / include_sequence_siblings "
         "is set. Target EITHER `paths` OR `filters` (+ required `expected_count`); the viewer's default hide "
         "toggles apply as in search_photos, so rejected photos are hidden from `filters` unless you pass "

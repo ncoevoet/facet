@@ -58,6 +58,8 @@ Other rules:
 - Stars written by a version before 1.34.0 carry no mark, so Facet takes them for somebody's rating: it neither updates nor removes them. One export with `only_when_unrated: false` refreshes and marks them, but it also replaces the ratings given in other programs, and those cannot be brought back. Use it only for folders that hold none.
 - Without ExifTool, an export set to overwrite existing sidecars replaces the whole file, these values included.
 - With ExifTool, export merges into existing sidecars. Without it, export leaves an existing editor sidecar intact and writes a fallback file.
+- **An export that would change nothing leaves the file alone**, with its time, and counts it as unchanged. This covers the sidecars and, with `--embed-originals`, the originals. One exception: an import reads the newer of a photo's two sidecars, `<image.ext>.xmp` and `<image.ext>.facet.xmp`. If that is not the exported one, the export writes it again, with a new date for your review. When ExifTool writes and you did not review the photo, `<image.ext>.facet.xmp` instead gets the file time of `<image.ext>.xmp`, so that a rating of somebody else does not look new.
+- **The date of a review.** An import takes `xmp:MetadataDate` as the time of the review, or the file's time when there is none. An ExifTool export renews that date only when it changes the stars, label or decision of a file that has one, and never adds one. When it changes only other fields (or stars made from the score) of a sidecar that holds a review but no such date, the file keeps its time, so an old rating does not look new to another account's import. A program that goes by file times only, like darktable's check at startup, does not notice such an export.
 - If ExifTool was killed while writing, the only copy of a sidecar can be left under a temporary name (`photo.jpg.xmp_exiftool_tmp`). Export then changes neither file. The command line skips that photo, names both files and exports the others. The viewer refuses the whole preview until the file is renamed, and the server log names both files. Rename the temporary one to the sidecar's name and export again.
 - ExifTool exports need Facet's bundled tag definitions. If they are missing, export stops before changing anything; reinstall Facet.
 
@@ -69,7 +71,7 @@ For JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` writes into the file instead. GI
 
 On import, choose the naming with `--import-sidecars --sidecar-naming full|basename|auto`:
 
-- `full` (default): read `<image.ext>.xmp` or `<image.ext>.facet.xmp`, whichever was modified last. The primary wins a tie.
+- `full` (default): read `<image.ext>.xmp` or `<image.ext>.facet.xmp`, whichever was modified last. The primary wins a tie. Without ExifTool, the export of a photo nobody reviewed leaves no review in `.facet.xmp`: stars, label and decision then come from `<image.ext>.xmp`, with that file's date.
 - `basename`: read `<image>.xmp` (only the last extension is stripped). Full-name sidecars are ignored.
 - `auto`: accept whichever kind exists. If both exist, the photo is skipped as ambiguous; pick `full` or `basename` instead.
 

@@ -58,6 +58,8 @@ Altre regole:
 - Le stelle scritte da una versione precedente alla 1.34.0 non hanno contrassegno, quindi Facet le considera la valutazione di una persona: non le aggiorna e non le toglie. Un'esportazione con `only_when_unrated: false` le aggiorna e le contrassegna, ma sostituisce anche le valutazioni date in altri programmi, e quelle non si possono recuperare. Usala solo per cartelle che non ne contengono.
 - Senza ExifTool, un'esportazione impostata per sovrascrivere i sidecar esistenti sostituisce l'intero file, compresi questi valori.
 - Con ExifTool, l'esportazione si fonde nei sidecar esistenti. Senza, l'esportazione lascia intatto un sidecar d'editor esistente e scrive un file di ripiego.
+- **Un'esportazione che non cambierebbe nulla lascia intatto il file**, con la sua data, e lo conta come invariato. Vale per i sidecar e, con `--embed-originals`, per gli originali. Un'eccezione: un'importazione legge il più recente dei due sidecar di una foto, `<image.ext>.xmp` e `<image.ext>.facet.xmp`. Se non è quello esportato, l'esportazione riscrive quest'ultimo, con una nuova data per la tua valutazione. Se scrive ExifTool e non hai valutato la foto, `<image.ext>.facet.xmp` riceve invece la data di file di `<image.ext>.xmp`, così la valutazione di un'altra persona non sembra nuova.
+- **La data di una valutazione.** Un'importazione prende `xmp:MetadataDate` come momento della valutazione, o la data del file se manca. Un'esportazione con ExifTool rinnova quella data solo quando cambia le stelle, l'etichetta o la decisione di un file che ne ha una, e non ne aggiunge mai una. Quando cambia solo altri campi (o stelle ricavate dal punteggio) di un sidecar che contiene una valutazione ma non quella data, il file mantiene la sua, così una vecchia valutazione non sembra nuova all'importazione di un altro account. Un programma che guarda solo le date dei file, come il controllo di darktable all'avvio, non nota un'esportazione del genere.
 - Se ExifTool è stato interrotto durante la scrittura, l'unica copia di un sidecar può restare con un nome temporaneo (`photo.jpg.xmp_exiftool_tmp`). L'esportazione non cambia allora nessuno dei due file. La riga di comando salta quella foto, indica entrambi i file ed esporta le altre. Il visualizzatore rifiuta l'intera anteprima finché il file non viene rinominato, e il log del server indica entrambi i file. Rinomina quello temporaneo con il nome del sidecar ed esporta di nuovo.
 - Le esportazioni con ExifTool richiedono le definizioni dei tag incluse in Facet. Se mancano, l'esportazione si interrompe prima di modificare qualsiasi cosa; reinstalla Facet.
 
@@ -69,7 +71,7 @@ Per JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` scrive invece nel file. GIF/WebP
 
 In importazione, scegli la convenzione dei nomi con `--import-sidecars --sidecar-naming full|basename|auto`:
 
-- `full` (predefinito): legge `<image.ext>.xmp` o `<image.ext>.facet.xmp`, quello modificato per ultimo. A parità vince il principale.
+- `full` (predefinito): legge `<image.ext>.xmp` o `<image.ext>.facet.xmp`, quello modificato per ultimo. A parità vince il principale. Senza ExifTool, l'esportazione di una foto che nessuno ha valutato non lascia alcuna valutazione in `.facet.xmp`: stelle, etichetta e decisione vengono allora da `<image.ext>.xmp`, con la data di quel file.
 - `basename`: legge `<image>.xmp` (viene tolta solo l'ultima estensione). I sidecar con nome completo vengono ignorati.
 - `auto`: accetta il tipo che esiste. Se esistono entrambi, la foto viene saltata perché ambigua; scegli invece `full` o `basename`.
 

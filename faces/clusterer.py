@@ -23,6 +23,7 @@ from utils import (
     load_image_for_face_crop,
 )
 from faces.blocked_hdbscan import cluster_labels
+from faces.clustering_record import ClusteringRecord
 from faces.processor import FaceProcessor, log_reattached
 
 import logging
@@ -129,6 +130,15 @@ class FaceClusterer:
         # 'auto' mode - use GPU if available
         return self._cuml_available
 
+    def _result_settings(self, preserve_named_only, use_gpu):
+        """The mode, the method and every setting that can change who ends up with whom."""
+        gpu_version = None
+        if use_gpu:
+            import cuml
+            gpu_version = cuml.__version__
+        return (preserve_named_only, gpu_version, self.embedding_model, self.min_faces, self.min_samples,
+                self.cluster_selection_epsilon, self.algorithm, self.leaf_size, self.merge_threshold)
+
     def load_embeddings(self):
         """Load face embeddings for this clusterer's recognition space only.
 
@@ -190,11 +200,23 @@ class FaceClusterer:
         """
         Run HDBSCAN clustering on face embeddings and update database.
 
+        Without ``force`` it groups nothing when nothing changed since the last run, and only makes
+        the person pictures that are missing.
+
         Args:
             force: If True, delete every person without a manually added face, named ones included.
                    If False (default), keep the existing persons and match the clusters to them.
             preserve_named_only: If True, only preserve named persons and those with a manually added face.
         """
+        use_gpu = self._should_use_gpu()
+        record = None if force else ClusteringRecord(
+            self.db_path, self._result_settings(preserve_named_only, use_gpu))
+        if record and record.unchanged():
+            logger.info("Nothing changed since the last face clustering: the persons stay as they are")
+            with get_connection(self.db_path, row_factory=False) as conn:
+                self._make_missing_pictures(conn)
+            return
+
         import hdbscan  # Use standalone library, not sklearn (sklearn has epsilon bug)
 
         if force:
@@ -228,7 +250,7 @@ class FaceClusterer:
             euclidean_epsilon = float(np.sqrt(2 * self.cluster_selection_epsilon))
 
         labels = None
-        if self._should_use_gpu():
+        if use_gpu:
             # Use cuML GPU clustering, falling back to CPU on any GPU failure so a
             # transient CUDA/cuML problem degrades gracefully instead of aborting.
             try:
@@ -247,6 +269,7 @@ class FaceClusterer:
             except Exception as e:
                 logger.warning("GPU clustering failed (%s); falling back to CPU HDBSCAN", e)
                 labels = None
+                record = None  # the GPU gives other persons, so the next run has to try it again
         if labels is None:
             logger.info("Step 3/4: Computing clusters on CPU (algorithm=%s, leaf_size=%s, min_cluster_size=%s, min_samples=%s)...", self.algorithm, self.leaf_size, self.min_faces, self.min_samples)
             if self.algorithm == 'best':
@@ -276,7 +299,7 @@ class FaceClusterer:
         logger.info("Step 4/4: Updating database with cluster assignments...")
         # Update database
         self._update_database(face_to_cluster, embeddings, face_ids,
-                             force=force, preserve_named_only=preserve_named_only)
+                             force=force, preserve_named_only=preserve_named_only, record=record)
         t4 = time.time()
         logger.info("Step 4/4: Done (%.1fs)", t4-t3)
 
@@ -288,7 +311,7 @@ class FaceClusterer:
         logger.info("Found %s person clusters, %s unclustered faces", n_clusters, n_noise)
 
     def _generate_face_thumbnail(self, conn, face_id):
-        """Generate a cropped face thumbnail for a representative face.
+        """The stored crop of a representative face, or one cut from its photo.
 
         Uses full RAW processing for higher quality thumbnails.
         Uses shared crop_face_with_padding() for consistency with FaceAnalyzer.
@@ -296,14 +319,16 @@ class FaceClusterer:
         """
         # Get face bbox and photo path
         face = conn.execute("""
-            SELECT f.photo_path, f.bbox_x1, f.bbox_y1, f.bbox_x2, f.bbox_y2
+            SELECT f.photo_path, f.bbox_x1, f.bbox_y1, f.bbox_x2, f.bbox_y2, f.face_thumbnail
             FROM faces f WHERE f.id = ?
         """, (face_id,)).fetchone()
 
         if not face:
             return None
 
-        photo_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2 = face
+        photo_path, bbox_x1, bbox_y1, bbox_x2, bbox_y2, stored_crop = face
+        if stored_crop:
+            return stored_crop
         if bbox_x1 is None:
             return None
 
@@ -473,7 +498,8 @@ class FaceClusterer:
             # centroid (tagged with its own model); never a mixed average.
             recompute_person_centroid(conn, pid, self.embedding_model)
 
-    def _update_database(self, face_to_cluster, embeddings, face_ids, force=False, preserve_named_only=False):
+    def _update_database(self, face_to_cluster, embeddings, face_ids, force=False, preserve_named_only=False,
+                         record=None):
         """
         Create person records and assign faces to persons.
 
@@ -483,6 +509,7 @@ class FaceClusterer:
             face_ids: List of face IDs corresponding to embeddings
             force: If True, delete every person without a manually added face. If False, keep them.
             preserve_named_only: If True, only preserve named persons and those with a manually added face.
+            record: ClusteringRecord to renew with the result
         """
         # Threshold for matching new cluster to existing person (cosine similarity)
         merge_threshold = self.merge_threshold
@@ -545,7 +572,6 @@ class FaceClusterer:
 
             cluster_items = list(clusters.items())
             logger.info("  Processing %s clusters...", len(cluster_items))
-            thumbnails_to_generate = []  # Defer thumbnail generation
 
             # Row position of every face id, built once. This loop visits every
             # clustered face, and `face_ids` is a list: a membership test and an
@@ -636,21 +662,12 @@ class FaceClusterer:
                     """, (representative_face_id,)).fetchone()
                     stored_thumbnail = thumb_row[0] if thumb_row and thumb_row[0] else None
 
-                    if stored_thumbnail:
-                        # Use pre-generated thumbnail from detection time
-                        cursor = conn.execute("""
-                            INSERT INTO persons (name, representative_face_id, face_count, centroid, centroid_model, auto_clustered, face_thumbnail)
-                            VALUES (NULL, ?, ?, ?, ?, 1, ?)
-                        """, (representative_face_id, len(cluster_face_ids), centroid_bytes,
-                              self.embedding_model, stored_thumbnail))
-                    else:
-                        # Defer thumbnail generation for faces without stored thumbnails (legacy data)
-                        thumbnails_to_generate.append(representative_face_id)
-                        cursor = conn.execute("""
-                            INSERT INTO persons (name, representative_face_id, face_count, centroid, centroid_model, auto_clustered, face_thumbnail)
-                            VALUES (NULL, ?, ?, ?, ?, 1, NULL)
-                        """, (representative_face_id, len(cluster_face_ids), centroid_bytes,
-                              self.embedding_model))
+                    # A face of an old library may have none: see _make_missing_pictures
+                    cursor = conn.execute("""
+                        INSERT INTO persons (name, representative_face_id, face_count, centroid, centroid_model, auto_clustered, face_thumbnail)
+                        VALUES (NULL, ?, ?, ?, ?, 1, ?)
+                    """, (representative_face_id, len(cluster_face_ids), centroid_bytes,
+                          self.embedding_model, stored_thumbnail))
                     person_id = cursor.lastrowid
 
                     # Faces get person_id when the difference is written below
@@ -696,6 +713,9 @@ class FaceClusterer:
             for pid in manual_persons:
                 recompute_person_centroid(conn, pid)
 
+            if record:
+                record.renew(conn)
+
             # ONE commit for the whole phase: the person inserts, the owner write,
             # the centroid/count update and the husk delete land together. The
             # connection closes without committing on an exception, so an interrupt
@@ -709,32 +729,36 @@ class FaceClusterer:
                             "which the centroid rule alone would have orphaned",
                             restored_by_history)
 
-            # Legacy faces without a stored thumbnail: decode the ORIGINAL photo
-            # (RAW included, read-only) with no transaction open, then write each
-            # batch in a short one. An interrupt here loses only thumbnails, which
-            # the next run regenerates.
-            if thumbnails_to_generate:
-                self._write_legacy_thumbnails(conn, thumbnails_to_generate)
+            self._make_missing_pictures(conn)
 
-    def _write_legacy_thumbnails(self, conn, representative_face_ids):
-        """Generate and store thumbnails for new persons whose representative face has none.
+    def _make_missing_pictures(self, conn):
+        """Give every person without a picture the one of their representative face.
+
+        Faces of old libraries have no stored thumbnail: theirs is cut from the ORIGINAL
+        photo (RAW included, read-only). Every run tries the ones that are still missing,
+        also when it groups nothing, so an interrupt or an unreadable photo costs no more.
 
         ``conn`` must have no open transaction. Each 10% batch is decoded first,
         with the connection idle, and only then written and committed, so the write
         lock is never held across the read of an original file.
         """
-        logger.info("  Generating %s thumbnails (legacy faces without stored thumbnails)...",
-                    len(representative_face_ids))
-        batch_size = max(1, len(representative_face_ids) // 10)
+        missing = conn.execute(
+            'SELECT id, representative_face_id FROM persons '
+            'WHERE face_thumbnail IS NULL AND representative_face_id IS NOT NULL').fetchall()
+        if not missing:
+            return
+        logger.info("  Making the pictures of %s persons without one...", len(missing))
+        batch_size = max(1, len(missing) // 10)
         decoded = []
-        for j, face_id in enumerate(tqdm(representative_face_ids, desc="  Thumbnails")):
+        for j, (person_id, face_id) in enumerate(tqdm(missing, desc="  Thumbnails")):
             thumbnail = self._generate_face_thumbnail(conn, face_id)
             if thumbnail:
-                decoded.append((thumbnail, face_id))
-            if (j + 1) % batch_size == 0 or j + 1 == len(representative_face_ids):
+                decoded.append((thumbnail, person_id, face_id))
+            if (j + 1) % batch_size == 0 or j + 1 == len(missing):
                 if decoded:
+                    # By id: the representative face has no index, so each one would read every person.
                     conn.executemany(
-                        "UPDATE persons SET face_thumbnail = ? WHERE representative_face_id = ?",
+                        "UPDATE persons SET face_thumbnail = ? WHERE id = ? AND representative_face_id = ?",
                         decoded)
                     conn.commit()
                     decoded = []

@@ -6,6 +6,7 @@ import errno
 import sqlite3
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -110,6 +111,46 @@ def test_watch_scan_defers_an_unsettled_file_in_the_same_directory(pipeline, tmp
     facet.main()  # The pipeline fixture asserts that only one.jpg reaches scoring.
     with sqlite3.connect(db) as conn:
         assert conn.execute('SELECT total_files, job_status FROM scan_runs').fetchone() == (1, 'completed')
+
+
+def test_a_watch_scan_looks_only_into_the_changed_folders_and_records_the_watched_ones(pipeline, tmp_path, monkeypatch):
+    from processing.watcher import WATCH_FOLDERS_ENV
+
+    db, _ = pipeline
+    elsewhere = tmp_path / 'elsewhere' / 'new.jpg'
+    elsewhere.parent.mkdir()
+    elsewhere.write_bytes(b'fixture')
+    manifest = tmp_path / 'folders.json'
+    manifest.write_text(json.dumps([str(tmp_path), str(tmp_path / 'deleted')]), encoding='utf-8')
+    monkeypatch.setenv(WATCH_FOLDERS_ENV, str(manifest))
+    monkeypatch.setattr(sys, 'argv', ['facet.py', str(tmp_path), '--db', str(db)])
+    facet.main()  # The pipeline fixture asserts that only one.jpg reaches scoring.
+    with sqlite3.connect(db) as conn:
+        total, status, args = conn.execute('SELECT total_files, job_status, args_json FROM scan_runs').fetchone()
+    assert (total, status) == (1, 'completed')
+    assert json.loads(args)['directories'] == [str(tmp_path)]
+
+
+def test_a_watch_scan_reports_what_it_could_not_read_and_skips_a_waiting_link_to_itself(
+        pipeline, tmp_path, monkeypatch):
+    from processing.watcher import WATCH_DEFERRED_PATHS_ENV, WATCH_UNREAD_ENV
+
+    db, _ = pipeline
+    gone, report, manifest = tmp_path / 'gone', tmp_path / 'unread.json', tmp_path / 'deferred.json'
+    manifest.write_text(json.dumps([str(tmp_path / 'loop.jpg')]), encoding='utf-8')
+    monkeypatch.setenv(WATCH_DEFERRED_PATHS_ENV, str(manifest))
+    monkeypatch.setenv(WATCH_UNREAD_ENV, str(report))
+    resolve = Path.resolve
+
+    def before_python_3_13(self, *args, **kwargs):
+        if self.name == 'loop.jpg':
+            raise RuntimeError('Symlink loop')
+        return resolve(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'resolve', before_python_3_13)
+    monkeypatch.setattr(sys, 'argv', ['facet.py', str(tmp_path), str(gone), '--db', str(db)])
+    facet.main()
+    assert json.loads(report.read_text(encoding='utf-8')) == [str(gone)]
 
 
 def test_pipeline_records_scoring_and_each_post_scan_duration(pipeline, monkeypatch):

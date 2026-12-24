@@ -148,7 +148,7 @@ def test_all_roots_missing_exits_scan_did_not_run(tmp_path, monkeypatch, caplog)
 @pytest.mark.timeout(30)
 def test_unreadable_root_counts_as_dead(tmp_path, monkeypatch, caplog):
     # A mount that exists but denies every listdir is not an empty library.
-    def denied_walk(top, skip_hidden, skip_globs, onerror):
+    def denied_walk(top, skip_hidden, skip_globs, onerror, enter=None):
         onerror(OSError(13, "Permission denied"))
         return iter(())
 
@@ -184,8 +184,8 @@ def test_unreadable_subfolder_under_a_readable_root_is_not_dead(tmp_path, monkey
     Image.new("RGB", (8, 8), (120, 120, 120)).save(lib / "a.jpg", "JPEG")
     real_walk = facet._walk_scan_folders
 
-    def walk_with_locked_subfolder(top, skip_hidden, skip_globs, onerror):
-        yield from real_walk(top, skip_hidden, skip_globs, onerror)
+    def walk_with_locked_subfolder(top, skip_hidden, skip_globs, onerror, enter=None):
+        yield from real_walk(top, skip_hidden, skip_globs, onerror, enter)
         onerror(PermissionError(13, "Permission denied", str(lib / "lost+found")))
 
     monkeypatch.setattr(facet, "_walk_scan_folders", walk_with_locked_subfolder)

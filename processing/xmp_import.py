@@ -15,7 +15,8 @@ Manual GPS overrides (including clears) import only where no manual override
 exists, unless the caller requests ``overwrite_manual_gps=True``; they never use
 scanned_at as a proxy for the time of a manual edit. Missing/invalid new fields
 preserve state. If both primary and fallback sidecars exist, read the most
-recently modified file.
+recently modified file. If that is ``<image>.facet.xmp`` and it holds no review, stars,
+label and decision come from ``<image>.xmp``, with their date (``_editor_review``).
 
 Conflict policy for untracked rows (no review edit receipt): ratings / labels
 apply **newest-wins** by ``xmp:MetadataDate`` (falling back to the sidecar file
@@ -83,6 +84,7 @@ from processing.xmp_export import (
     NS_XMP,
     _parse_xmp,
     is_score_rating,
+    newest_sidecar,
     sidecar_scope,
     valid_coordinate_pair,
 )
@@ -272,6 +274,41 @@ def _read_sidecar_snapshot(path: str) -> tuple[dict, float]:
     return parsed, opened.st_mtime
 
 
+def _holds_review(parsed: dict) -> bool:
+    return parsed["has_rating"] or parsed["review_decision"] is not None
+
+
+def _read_failure(ex: Exception) -> str:
+    """The diagnostic reason of a sidecar that ``_read_sidecar_snapshot`` could not read."""
+    if isinstance(ex, _SidecarChanged):
+        return "sidecar_changed_during_read"
+    return "sidecar_inspection_failed" if isinstance(ex, OSError) else "unparseable_sidecar"
+
+
+def _editor_review(image_path: str, sidecar: str, parsed: dict,
+                   diagnostics: list[dict]) -> tuple[dict, str, float] | None:
+    """The review of ``<image>.xmp`` where Facet's own newer ``sidecar`` holds none.
+
+    Without ExifTool, Facet writes ``<image>.facet.xmp`` beside an editor's sidecar and,
+    for a photo nobody reviewed, no review into it. That is no reason to pass over the
+    rating the editor's file still holds. None: there is none, or it cannot be read,
+    which ``diagnostics`` then tells.
+    """
+    if not sidecar.endswith(".facet.xmp") or _holds_review(parsed):
+        return None
+    editors = image_path + ".xmp"
+    try:
+        review, mtime = _read_sidecar_snapshot(editors)
+    except FileNotFoundError:
+        return None
+    except (ET.ParseError, OSError, _SidecarChanged) as ex:
+        reason = _read_failure(ex)
+        logger.warning("Importing %s without the review in %s (%s)", image_path, editors, reason)
+        diagnostics.append({"field": "review", "reason": reason, "sidecar": editors})
+        return None
+    return (review, editors, mtime) if _holds_review(review) else None
+
+
 def _person_names(conn, path: str) -> set[str]:
     """Normalized names of the persons recognised in one photo."""
     names: set[str] = set()
@@ -383,8 +420,7 @@ def _discover_sidecar(image_path: str, naming: str, shared_stems: set[str],
     name or fallback. Directory scans and full-policy notices are cached only
     for this import; inspection failures propagate for the caller to report.
     """
-    full = [image_path + suffix for suffix in (".xmp", ".facet.xmp")]
-    full = [path for path in full if os.path.exists(path)]
+    full = newest_sidecar(image_path)
     basename = os.path.splitext(image_path)[0] + ".xmp"
     has_basename = basename != image_path + ".xmp" and os.path.exists(basename)
     if full and has_basename and naming == "auto":
@@ -393,14 +429,12 @@ def _discover_sidecar(image_path: str, naming: str, shared_stems: set[str],
                              "select --sidecar-naming full or basename", image_path, full, basename)
         return None, "ambiguous"
     if naming != "basename" and full:
-        # Preserve the existing primary/fallback rule; list order breaks ties.
-        selected = max(full, key=os.path.getmtime)
         # IMG.CR2.xmp beside IMG.CR2.jpg is IMG.CR2's own full-name packet, not one ignored here.
         if has_basename and not os.path.exists(os.path.splitext(basename)[0]):
             _warn_discovery_once(reported, "full_naming", _FULL_NAMING_NOTICE,
-                                 image_path, selected, basename)
-            return selected, "basename_ignored"
-        return selected, None
+                                 image_path, full, basename)
+            return full, "basename_ignored"
+        return full, None
     if naming != "full" and has_basename:
         stem = _sidecar_stems(image_path)[0]
         directory = os.path.dirname(os.path.abspath(image_path))
@@ -621,12 +655,7 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
         try:
             parsed, packet_mtime = _read_sidecar_snapshot(sidecar)
         except (ET.ParseError, OSError, _SidecarChanged) as ex:
-            if isinstance(ex, _SidecarChanged):
-                diagnostic = "sidecar_changed_during_read"
-            elif isinstance(ex, OSError):
-                diagnostic = "sidecar_inspection_failed"
-            else:
-                diagnostic = "unparseable_sidecar"
+            diagnostic = _read_failure(ex)
             logger.warning("Skipping %s: %s (%s)", row["path"], sidecar, diagnostic)
             skipped += 1
             diagnostics.append({"reason": diagnostic})
@@ -686,7 +715,11 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
         held = tuple(original_review.values())
         untouched = not any(held)
 
-        metadata_epoch = _to_epoch(parsed["metadata_date"])
+        review, review_path = parsed, sidecar
+        if "review" in fields and (editors := _editor_review(row["path"], sidecar, parsed, diagnostics)):
+            review, review_path, packet_mtime = editors
+            diagnostics.append({"field": "review", "reason": "review_from_editor_sidecar", "sidecar": review_path})
+        metadata_epoch = _to_epoch(review["metadata_date"])
         sidecar_epoch = packet_mtime if metadata_epoch is None else metadata_epoch
         photo_epoch = _to_epoch(_parse_date(row["scanned_at"]))
         clock_scope = user_id if per_user else ''
@@ -697,9 +730,9 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
         # falls back to the legacy scan-time gate.
         sidecar_wins = (overwrite_review or bool(clocks) or untouched
                         or photo_epoch is None or sidecar_epoch >= photo_epoch)
-        proposed = _sidecar_review(parsed, held, sidecar_wins)
+        proposed = _sidecar_review(review, held, sidecar_wins)
         source_at = datetime.fromtimestamp(sidecar_epoch, timezone.utc).isoformat()
-        this_packet = ('xmp', sidecar, source_at)
+        this_packet = ('xmp', review_path, source_at)
         gps = parsed["gps"]
         manual_gps = row["gps_manually_set"]
         gps_changed = gps is not None and (
@@ -711,7 +744,7 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
                           for field in REVIEW_FIELDS if original_review[field] != proposed_review[field]}
         if "review" not in fields:
             review_changes = {}
-        elif parsed.get("invalid_rating"):
+        elif review["invalid_rating"]:
             diagnostics.append({"field": "review", "reason": "invalid_rating"})
             review_changes = {}
         elif review_changes:
@@ -729,12 +762,12 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
                 diagnostics.append({"field": "review", "reason": "untracked_legacy_edit"})
                 if not dry_run and legacy_review_warnings <= 20:
                     logger.warning("Review edit time is unknown for %s; applying the legacy scan-time policy. Preview first with --dry-run.", row["path"])
-        if (parsed['has_rating'] or parsed['review_decision'] is not None) and not sidecar_wins and "review" in fields:
+        if _holds_review(review) and not sidecar_wins and "review" in fields:
             # Counted only when the refusal kept something out: a sidecar that
             # says what Facet already holds lost nothing, and a rating that
             # cannot be read is not imported at any age.
-            if not parsed.get("invalid_rating"):
-                older_than_scan += _sidecar_review(parsed, held, True) != proposed
+            if not review["invalid_rating"]:
+                older_than_scan += _sidecar_review(review, held, True) != proposed
             diagnostics.append({"field": "review", "reason": "older_than_scan"})
         if "gps" not in fields:
             gps_changed = False
@@ -750,7 +783,7 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             changes['hierarchy'] = {'assigned': [raw for _, raw in hierarchy_plan]}
         _plan_entry(entries, row['path'], sidecar, changes, diagnostics[:100],
                     diagnostics_omitted=max(0, len(diagnostics) - 100),
-                    source={"metadata_date": parsed['metadata_date'].isoformat() if parsed['metadata_date'] else None,
+                    source={"metadata_date": review['metadata_date'].isoformat() if review['metadata_date'] else None,
                             "effective_at": source_at,
                             "clock": "metadata_date" if metadata_epoch is not None else "file_mtime"},
                     review_provenance=clocks)
@@ -773,7 +806,7 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             if review_changes:
                 upsert_rating_state(conn, row['path'], user_id, per_user=per_user,
                                     **{field: values['after'] for field, values in review_changes.items()})
-                record_sidecar_receipt(conn, row['path'], clock_scope, review_changes, sidecar, source_at)
+                record_sidecar_receipt(conn, row['path'], clock_scope, review_changes, review_path, source_at)
             if gps_changed:
                 conn.execute("UPDATE photos SET gps_latitude=?, gps_longitude=?, gps_manually_set=1 WHERE path=?",
                              (*gps, row['path']))

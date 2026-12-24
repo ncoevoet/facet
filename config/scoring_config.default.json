@@ -3328,6 +3328,10 @@
           "liqe"
         ],
         "saliency_enabled": true,
+        "keep_loaded": [
+          "samp_net",
+          "insightface"
+        ],
         "description": "TOPIQ aesthetic + SigLIP 2 embeddings + Qwen3.5-4B tagging (~18GB VRAM)"
       }
     },
@@ -3378,7 +3382,7 @@
     },
     "saliency": {
       "model": "ZhengPeng7/BiRefNet_dynamic",
-      "resolution": 1024,
+      "resolution": "auto",
       "mask_threshold": 0.3,
       "min_subject_pixels": 50,
       "description": "BiRefNet-dynamic subject saliency detection, multi-resolution (~2 GB VRAM)"

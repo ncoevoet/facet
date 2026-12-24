@@ -601,7 +601,7 @@ Die Schwellenwerte, die `auto` anwendet, stehen unter
 
 ## Kommerzielle Installation und die eingeschränkten Pakete
 
-`insightface` und `pyiqa` (mit `openai-clip`, `facexlib` und `onnxruntime`, die nur sie
+`insightface` und `pyiqa` (mit `facexlib` und `onnxruntime`, die nur sie
 benötigen) liefern Modellgewichte unter nichtkommerziellen Bedingungen. Sie gehören nicht
 zur Basisinstallation. Sie liegen in den Extras `faces-insightface` und `iqa` sowie in
 `requirements.restricted.txt` (plus `requirements.restricted.lock.txt` und

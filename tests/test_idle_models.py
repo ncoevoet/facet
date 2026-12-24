@@ -329,6 +329,9 @@ def test_the_subject_model_is_held_while_it_runs_and_loaded_again_later(cleared,
     class _Scorer:
         device = "cuda"
 
+        def __init__(self, **_settings):
+            pass
+
         def load(self):
             loads.append("load")
             during.append(model_cache.saliency_model.release())

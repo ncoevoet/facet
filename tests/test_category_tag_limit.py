@@ -1,7 +1,8 @@
-"""Only the strongest tags of a CLIP list decide the category.
+"""Only the strongest tags of a ranked list decide the category.
 
-CLIP always fills the tag list, so its last tags are weak guesses. ``photos.tag_model`` names
-the CLIP model that ranked a photo's tags; without it every tag counts, as for a vision model.
+CLIP always fills the tag list, so its last tags are weak guesses, and a vision model also names
+what is only in the background. ``photos.tag_model`` names what ranked a photo's tags; without it
+every tag counts.
 """
 
 import logging
@@ -17,7 +18,7 @@ pytest.importorskip("imagehash")
 from api.routers.critique import _build_category_reason
 from calibrate import _analyze_tag_filters, query_facet_db
 from config import ScoringConfig
-from config.category_filter import CategoryFilter, photo_tag_sets
+from config.category_filter import SORTED_VISION_TAGS, CategoryFilter, photo_tag_sets
 from config.percentile_normalizer import PercentileNormalizer
 from config_resolve import defaults_path
 from db.ai_edits import join_ai_edits_to_original_sets
@@ -41,10 +42,12 @@ def cfg():
 @pytest.mark.parametrize("tag_model, tags, expected", [
     (CLIP, TAGS, "landscape"),
     (CLIP, "landscape,aerial,mountain", "aerial"),
+    (SORTED_VISION_TAGS, TAGS, "landscape"),
+    (SORTED_VISION_TAGS, "landscape,aerial,mountain", "aerial"),
     (SIGLIP, TAGS, "aerial"),
     (None, TAGS, "aerial"),
 ])
-def test_the_first_two_clip_tags_decide(cfg, tag_model, tags, expected):
+def test_the_first_two_ranked_tags_decide(cfg, tag_model, tags, expected):
     assert Facet._determine_photo_category({"tags": tags, "tag_model": tag_model}, cfg) == expected
 
 

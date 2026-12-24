@@ -44,15 +44,19 @@ class TestWhichTextGoesToIptc:
     ARGS = ['-XMP-dc:Subject=Москва', '-IPTC:Keywords=', '-IPTC:Keywords=Москва', '-IPTC:Keywords=café',
             '-IPTC:Caption-Abstract=Озеро']
 
-    def _args(self, monkeypatch, answer):
+    def _args(self, monkeypatch, answer, declared=False):
         asked = []
         monkeypatch.setattr(xmp_export, '_iptc_takes_any_text', lambda *a, **k: asked.append(k) or answer)
-        return _iptc_text_args(list(self.ARGS), 'p.jpg', 'exiftool', timeout=5), asked
+        return _iptc_text_args(list(self.ARGS), 'p.jpg', 'exiftool', timeout=5, declared=declared), asked
 
     def test_a_block_that_takes_any_text_is_declared_utf8(self, monkeypatch):
         args, asked = self._args(monkeypatch, True)
         assert args == [*self.ARGS, '-IPTC:CodedCharacterSet=UTF8']
         assert asked == [{'replaced': {'Keywords', 'Caption-Abstract'}, 'timeout': 5}]
+
+    def test_a_block_that_declares_utf8_is_not_read_again(self, monkeypatch):
+        args, asked = self._args(monkeypatch, False, declared=True)
+        assert args == [*self.ARGS, '-IPTC:CodedCharacterSet=UTF8'] and asked == []
 
     def test_a_block_with_older_latin_text_takes_only_what_latin_holds(self, monkeypatch):
         assert self._args(monkeypatch, False)[0] == [
@@ -61,7 +65,7 @@ class TestWhichTextGoesToIptc:
     def test_text_that_latin_holds_asks_nothing(self, monkeypatch):
         monkeypatch.setattr(xmp_export, '_iptc_takes_any_text', lambda *a, **k: pytest.fail('read for nothing'))
         args = ['-IPTC:Keywords=', '-IPTC:Keywords=café €', '-XMP-dc:Subject=Москва']
-        assert _iptc_text_args(list(args), 'p.jpg', 'exiftool', timeout=5) == args
+        assert _iptc_text_args(list(args), 'p.jpg', 'exiftool', timeout=5, declared=False) == args
 
 
 class TestABlockThatCannotBeRead:

@@ -48,6 +48,16 @@ describe('ExportEditorDialogComponent', () => {
     component = TestBed.runInInjectionContext(() => new ExportEditorDialogComponent());
   }
 
+  it('says how many files were already up to date', async () => {
+    build();
+    applyExport.mockReturnValue(of({ id: 'job', state: 'completed', started_at: 1, total: 5, processed: 5, written: 2, unchanged: 3, skipped: 0, errors: 0 }));
+    const translate = vi.spyOn(TestBed.inject(I18nService), 't');
+    await component.previewExport();
+    await component.confirmPreview();
+    expect(translate).toHaveBeenCalledWith('export.jobs.counts', { written: 2, unchanged: 3, skipped: 0, errors: 0 });
+    expect(snackBarOpen).toHaveBeenCalledWith('export.jobs.counts', '', { duration: 2500 });
+  });
+
   it('clears errorDetail and closes on success', async () => {
     build();
     component.mode.set('copy');

@@ -306,6 +306,8 @@ export interface I18nKeys {
     readonly error_deleting: "notifications.error_deleting";
     readonly faces_assigned: "notifications.faces_assigned";
     readonly metadata_embedded: "notifications.metadata_embedded";
+    readonly metadata_unchanged: "notifications.metadata_unchanged";
+    readonly metadata_sidecar_only: "notifications.metadata_sidecar_only";
     readonly metadata_embed_failed: "notifications.metadata_embed_failed";
     readonly connection_error: "notifications.connection_error";
     readonly downloading_count: "notifications.downloading_count";
@@ -2336,6 +2338,7 @@ export interface I18nKeys {
     readonly accept: "persons.accept";
     readonly no_suggestions: "persons.no_suggestions";
     readonly batch_merged: "persons.batch_merged";
+    readonly merged_left_out: "persons.merged_left_out";
     readonly no_photos: "persons.no_photos";
     readonly select_merge_target: "persons.select_merge_target";
     readonly select_merge_target_desc: "persons.select_merge_target_desc";
@@ -3799,6 +3802,8 @@ export interface I18nKeys {
       readonly summary: "export.preview.summary";
       readonly unavailable: "export.preview.unavailable";
       readonly existing: "export.preview.existing";
+      readonly unchanged: "export.preview.unchanged";
+      readonly unchanged_note: "export.preview.unchanged_note";
       readonly companion: "export.preview.companion";
       readonly metadata: "export.preview.metadata";
       readonly rating: "export.preview.rating";
@@ -4404,6 +4409,8 @@ export interface I18nKeys {
     readonly xmp_full: "related_files.xmp_full";
     readonly xmp_basename: "related_files.xmp_basename";
     readonly xmp_fallback: "related_files.xmp_fallback";
+    readonly acr: "related_files.acr";
+    readonly dtdata: "related_files.dtdata";
     readonly available: "related_files.available";
     readonly missing: "related_files.missing";
     readonly unavailable: "related_files.unavailable";
@@ -4602,6 +4609,7 @@ export interface I18nKeys {
     readonly running: "library_upgrade.running";
     readonly waiting: "library_upgrade.waiting";
     readonly no_space: "library_upgrade.no_space";
+    readonly lock_folder: "library_upgrade.lock_folder";
     readonly failed: "library_upgrade.failed";
   };
   readonly photo_annotations: {
@@ -4880,6 +4888,8 @@ error_merging
 error_deleting
 faces_assigned
 metadata_embedded
+metadata_unchanged
+metadata_sidecar_only
 metadata_embed_failed
 connection_error
 downloading_count
@@ -6652,6 +6662,7 @@ confirm_merge_all_message
 accept
 no_suggestions
 batch_merged
+merged_left_out
 no_photos
 select_merge_target
 select_merge_target_desc
@@ -7964,6 +7975,8 @@ title
 summary
 unavailable
 existing
+unchanged
+unchanged_note
 companion
 metadata
 rating
@@ -8504,6 +8517,8 @@ jpeg
 xmp_full
 xmp_basename
 xmp_fallback
+acr
+dtdata
 available
 missing
 unavailable
@@ -8670,6 +8685,7 @@ library_upgrade{intro
 running
 waiting
 no_space
+lock_folder
 failed}
 photo_annotations{title
 show

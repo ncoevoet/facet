@@ -574,7 +574,7 @@ The thresholds `auto` uses are in
 
 ## Commercial install and the restricted packages
 
-`insightface` and `pyiqa` (plus `openai-clip`, `facexlib` and `onnxruntime`, which only they
+`insightface` and `pyiqa` (plus `facexlib` and `onnxruntime`, which only they
 need) ship model weights under non-commercial terms. They are not in the base install. They
 live in the `faces-insightface` and `iqa` extras and in `requirements.restricted.txt` (plus
 `requirements.restricted.lock.txt` and `requirements.legacy.restricted.lock.txt` for Docker).

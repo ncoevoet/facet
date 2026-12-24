@@ -61,7 +61,7 @@
 
 **供监控程序使用的退出码。** `0` 表示扫描已运行（或没有发现新内容）；`4` 表示有照片需要处理但一张也没有保存；`5` 表示它根本没有看到照片库——每个扫描根目录都缺失或无法读取（例如失效的网络挂载），因此定时扫描会明确失败，而不是报告“没有新文件”；`1` 也涵盖打分线程（scoring worker）中途崩溃——它未处理到的照片已记入扫描失败，用 `--retry-failed` 即可补完；`75` 表示照片库锁被另一个任务持有。`--watch` 既不把 `4` 视为成功，也不视为失败，除 `75` 外的其他所有非零退出码都会计入其连续失败后放弃的次数。 由文件变更触发的扫描若超过宽限的 6 小时超时，会被终止并计为一次失败，挂死的子进程不会让 watch 永远不放弃；初始扫描不受此限，因为首次监视大型图库（或初始 `--force`）本就可能耗时更久。`--watch` 会把 `--force-since`、`--single-pass` 和 `--pass` 转发给它启动的每一次扫描，而 `--force` 只转发给初始扫描（对每次由变更触发的扫描都强制执行，会每次都重新评分整个照片库）；一次性的工作清单 `--retry-failed` 和 `--retry-plan` 与 `--watch` 一起使用时会被拒绝，并且 `--watch` 还至少需要一个要监视的路径。 路径解析或权限错误只会将受影响的根目录标记为不可用。watch 的初次扫描遇到照片库忙锁时，会在 debounce 间隔后重试，无需等待文件事件，并保留包括 `--force` 在内的初始参数；后续文件事件触发的扫描仍为增量扫描。
 
-监视模式通过两种方式发现新照片。装有可选包 `watchdog` 时，系统会在更改发生时立即通知。网络驱动器（SMB、NFS，或 WSL 中的 Windows 驱动器）不会通知其他机器写入的内容，因此监视模式还会每 10 分钟列出一次文件夹：这类照片会在该时间内被发现。每张新照片都要等文件大小和日期在安静期内不再变化后才会扫描。`--watch-poll SECONDS` 可更改间隔；`0` 关闭列出，此时必须安装 `watchdog`。间隔越短，对服务器的请求越频繁，也可能让休眠的硬盘无法休眠。
+监视模式通过两种方式发现新照片。装有可选包 `watchdog` 时，系统会在更改发生时立即通知。网络驱动器（SMB、NFS，或 WSL 中的 Windows 驱动器）不会通知其他机器写入的内容，因此监视模式还会每 10 分钟列出一次文件夹：这类照片会在该时间内被发现。每张新照片都要等文件大小和日期在安静期内不再变化后才会扫描。`--watch-poll SECONDS` 可更改间隔；`0` 关闭列出，此时必须安装 `watchdog`。间隔越短，对服务器的请求越频繁，也可能让休眠的硬盘无法休眠。完成一次完整扫描后，后续每次扫描只查看包含新照片或已更改照片的文件夹；扫描后的步骤仍覆盖整个照片库。以下情况下，新照片或已更改的照片会再次触发对所有文件夹的扫描：上一次完整扫描已超过一天、某次扫描失败或没有保存任何照片，以及被监视的文件夹或包含已知照片的文件夹曾无法读取。因此，在其他机器上编辑过的照片，如果其文件夹中没有新照片，可能要等到那次扫描。使用 `--watch-poll 0` 时，每次扫描都会查看所有文件夹。
 
 没有 `watchdog` 时（例如在 Docker 镜像中），监视模式只靠列出文件夹工作，并在启动时说明。如果某个文件夹无法监视（例如达到系统的 inotify 上限），或监视后来停止，会报告其路径，并改由列出文件夹来发现照片；使用 `--watch-poll 0` 时，需重新启动监视模式才能再次监视该文件夹。文件夹消失后又恢复时，列出文件夹也会将其重新纳入，其中的旧照片不会被当作新照片；其间漏掉的新照片会由下一次启动的扫描读取。启动监视模式时仍在复制的照片视为已存在，因此第一次扫描可能读到不完整的文件。网络驱动器失去响应时，所有文件夹都要等到它恢复响应。启动时如果没有任何文件夹可读，监视模式以退出码 `1` 结束；使用 `--watch-poll 0` 时，不再有受监视的文件夹也会如此。
 
@@ -73,7 +73,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 ### 处理模式
 
-**多阶段（默认）：** 检测 VRAM 并按顺序加载模型。每个阶段加载自己的模型、处理全部照片，然后卸载，因此即使 VRAM 有限也能运行高质量模型。在有足够空闲显存的 CUDA GPU 上，InsightFace 等小模型会在分块之间保持加载（`keep_loaded`，见 [CONFIGURATION.md](CONFIGURATION.md)）。
+**多阶段（默认）：** 检测 VRAM 并按顺序加载模型。每个阶段加载自己的模型、处理全部照片，然后卸载，因此即使 VRAM 有限也能运行高质量模型。在有足够空闲显存的 CUDA GPU 上，InsightFace 等小模型，或只需一个阶段的扫描的所有模型，会在分块之间保持加载（`keep_loaded`，见 [CONFIGURATION.md](CONFIGURATION.md)）。
 
 **单阶段（`--single-pass`）：** 一次性加载全部模型。速度更快，但需要更多 VRAM。
 
@@ -88,14 +88,14 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 | 阶段 | 模型 | 输出 | VRAM |
 |------|-------|--------|------|
-| `quality` | TOPIQ | `aesthetic` 评分（0-10） | 约 2 GB |
-| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa`（艺术价值，基于 AVA 训练） | 与 TOPIQ 共用 |
-| `quality-face` | TOPIQ NR-Face | `face_quality_iqa`（人脸画质） | 与 TOPIQ 共用 |
-| `quality-liqe` | LIQE | `liqe_score` 加失真诊断（模糊、过曝、噪点） | 约 2 GB |
-| `tags` | CLIP / Qwen VLM | 来自所配置词表的语义标签 | 0-16 GB |
-| `composition` | SAMP-Net | `composition_pattern`（8 种模式）＋ `comp_score` | 约 2 GB |
-| `faces` | InsightFace buffalo_l | 人脸、关键点、闭眼、识别特征向量 | 约 2 GB |
-| `embeddings` | CLIP ViT-L-14 或 SigLIP 2 NaFlex | 用于相似度和标签标注的 `clip_embedding` | 4-5 GB |
+| `quality` | TOPIQ | `aesthetic` 评分（0-10） | 约 3.5 GB |
+| `quality-iaa` | TOPIQ IAA | `aesthetic_iaa`（艺术价值，基于 AVA 训练） | 约 1.4 GB |
+| `quality-face` | TOPIQ NR-Face | `face_quality_iqa`（人脸画质） | 约 1 GB |
+| `quality-liqe` | LIQE | `liqe_score` 加失真诊断（模糊、过曝、噪点） | 约 1.8 GB |
+| `tags` | CLIP / Qwen VLM | 来自所配置词表的语义标签 | 0-18 GB |
+| `composition` | SAMP-Net | `composition_pattern`（8 种模式）＋ `comp_score` | 约 0.8 GB |
+| `faces` | InsightFace buffalo_l | 人脸、关键点、闭眼、识别特征向量 | 约 1 GB |
+| `embeddings` | CLIP ViT-L-14 或 SigLIP 2 NaFlex | 用于相似度和标签标注的 `clip_embedding` | 3.5-4.3 GB |
 | `saliency` | BiRefNet_dynamic | `subject_sharpness`、`subject_prominence`、`subject_placement`、`bg_separation` | 约 3 GB |
 
 多遍扫描使用单调时钟。EXIF 批处理耗时是 exiftool 的执行秒数，主要在后台线程上，趁当前块处理时读取下一块的 EXIF（第 0 块以及预取遗漏的路径同步读取），因此不属于解码耗时；EXIF 等待是解码被阻塞于获取 EXIF 的时间，属于解码耗时的一部分，同时也计入 EXIF 批处理秒数。回退读取的工作线程累计秒数已包含在解码耗时中；并行回退可能重叠。聚合和保存是扫描线程上分别计时的区间；保存包括结果准备和提交，不仅是 SQL。完整扫描在解码照片的同一处、通过同一次打开文件来生成每张照片的缩略图（RAW 只打开一次），因此缩略图耗时是解码池的 worker 秒数（缩放和 JPEG 编码），不是扫描线程区间，而此前在扫描线程上读取内嵌预览的耗时现在计入解码耗时。受限遍次跳过聚合和照片缩略图。现有解码与模型加载的重叠以及嵌套的图像平面重建计时保持不变：请勿累加所有计时，也不要将 EXIF 工作线程秒数解释为总耗时百分比。单遍扫描不在本次计时范围内。收集基线时，将固定的 500 张 RAW/JPEG 副本扫描到临时数据库，保留最终摘要，并记录版本、配置档、工作线程数、分块大小、存储和缓存条件。在相同条件下重复以进行比较。未提供参考照片集或前后基准测试；不声称速度提升。
@@ -125,7 +125,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 | `python facet.py --import-sidecars /path --sidecar-fields keywords,gps` | 仅导入这些字段组：`review`（星级、收藏、淘汰、保留）、`gps`、`keywords`（默认：全部） |
 | `python facet.py --import-sidecars /path --overwrite-sidecar-review` | 即使存在较新的本地编辑（`newer_local_edit`）也应用审核字段；请先用 `--dry-run` 预览 |
 | `python facet.py --import-sidecars --user alice` | 多用户模式：把评分和保留/淘汰导入 Alice 的账户，仅限她可见的照片 |
-| `python facet.py --import-sidecars --sidecar-naming full` | 读取 `<image.ext>.xmp` / `<image.ext>.facet.xmp`（默认）；较新的文件优先 |
+| `python facet.py --import-sidecars --sidecar-naming full` | 读取 `<image.ext>.xmp` / `<image.ext>.facet.xmp`（默认）；较新的文件优先，但如果该 `.facet.xmp` 不含评价，则星级、标签和决定取自 `<image.ext>.xmp` |
 | `python facet.py --import-sidecars --sidecar-naming basename` | 读取 `<image>.xmp`（去掉扩展名）；拒绝共享基本名 |
 | `python facet.py --import-sidecars --sidecar-naming auto` | 两种命名都接受；两者同时存在的照片会被跳过 |
 | `python facet.py --import-sidecars --overwrite-manual-gps` | 用附属文件中的位置替换 Facet 中已设置的手动 GPS |
@@ -153,9 +153,10 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 **元数据双向同步。** Facet 会把评分、颜色标记、关键词、照片描述和已命名的人脸区域写入标准的 `<image>.xmp` 附属文件，Lightroom、darktable、digiKam、immich 等都能读取。
 
 - 除非你加上 `--embed-originals`（仅限 JPEG/HEIC/TIFF/PNG/DNG；RAW 绝不会被改动），否则原始文件永远不会被修改。
+- 如果文件已包含导出要写入的全部内容，则保持原样（包括文件时间），并计为 `unchanged`，但有[一个例外](INTEROP.md#哪些内容会流转)。使用 `--embed-originals` 时，原始文件也是如此。
 - 关键字是 AI 标签加上你的[手动标签](VIEWER.md#手动标签)。它们只会被添加，除非 `--reconcile-keywords` 移除 Facet 之前写入的关键字；外部关键字会保留。参见[手动标签与 XMP 关键字](INTEROP.md#手动标签与-xmp-关键字)。
 - 嵌入和关键字合并需要 **exiftool**。没有它时，Facet 会写入纯 XML 附属文件。
-- 摘要会统计已写入、已嵌入、缺失和失败的文件。任何写入错误都会以退出码 1 结束，包括部分成功的导出；已完成的文件仍保持写入。缺失的原始文件会被跳过并计数，单凭这一点不会使命令失败。选择为空时以 0 退出。
+- 摘要会统计已写入、未更改、已嵌入、缺失和失败的文件。任何写入错误都会以退出码 1 结束，包括部分成功的导出；已完成的文件仍保持写入。缺失的原始文件会被跳过并计数，单凭这一点不会使命令失败。选择为空时以 0 退出。
 
 **附属文件导入。**
 
@@ -201,7 +202,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 |---------|-------------|
 | `python facet.py --recompute-average` | 根据已存储的指标重新计算综合评分和类别（不重新读取任何图像） |
 | `python facet.py --recompute-category portrait` | 只重新计算单个类别的评分 |
-| `python facet.py --tag-untagged` | 只为尚无标签的照片打标签，使用已存储的特征向量 |
+| `python facet.py --tag-untagged` | 只为尚无标签的照片打标签，使用已存储的特征向量。在 `12gb`/`16gb`/`24gb` 上，还会对 Facet 引入排序之前视觉模型写出的标签进行排序；之后请运行 `--recompute-average` |
 | `python facet.py --recompute-tags` | 使用所配置的模型重新标注全部照片 |
 | `python facet.py --recompute-tags-vlm` | 使用 VLM 标注器重新标注全部照片 |
 | `python facet.py --detect-moments` | 为新照片标注其叙事时刻（每次扫描后运行） |
@@ -267,7 +268,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 **`--upgrade-db`** 迁移 schema 并运行：extract-gps、recompute-iqa、saliency、backfill-composition、face-signals、blinks、eyes-expression、burst、detect-sequences、average、detect-duplicates。它保留人脸已有的睁眼评分：对于旧版本在没有 MediaPipe 的情况下扫描的照片，请先运行 `--recompute-face-signals --force`；它会重新计算每张人脸，同时也会覆盖 MediaPipe 的评分。它可安全重复运行，绝不替换扫描测得的构图数值，并跳过生成描述等重步骤。它还会把被 pillow-heif 1.6 弄成横置的 HEIF 缩略图（连同其人脸）转回正向，并用简单规则重新计算其构图分数（`--recompute-composition-gpu` 可恢复 SAMP-Net 的分数）；原始文件绝不会被写入。无法读取的 HEIF 文件会在下一次运行时重试。
 
-**`--recompute-composition-cpu`** 会用简单规则取代 SAMP-Net 的评分，而这些规则与人的评价吻合得较差。对于已用 SAMP-Net 评分的图库，请使用 `--recompute-composition-gpu`。
+**`--recompute-composition-cpu`** 会用简单规则取代 SAMP-Net 的评分，而这些规则与人的评价吻合得较差。对于已用 SAMP-Net 评分的图库，请使用 `--recompute-composition-gpu`。该命令和 `--backfill-composition` 每处理 500 张照片保存一次：查看器中的保存不再需要等待整个任务结束，中断的任务也会保留已保存的结果。要完成任务，请再次运行同一命令；`--backfill-composition` 只处理剩余的照片，`--recompute-composition-cpu` 则从头开始。
 
 **`--recompute-silhouette`** 只读取数据库，按批提交，并遵循 `--dry-run`。
 
@@ -322,7 +323,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 所有档位都会运行显著性；`legacy` 在 CPU 上运行，较慢。`--recompute-saliency` 在照片库所在卷离线时也能运行，且可续跑。显卡（CUDA）和 CPU 每次处理一张照片：在 16 GB 显卡上对 96 张照片实测，每次一张时每张耗时 0.21 秒，预留显存峰值 2.32 GiB；每次四张时为 0.20 秒和 8.06 GiB。Apple 电脑一次最多处理两张；如果某一对照片内存不足，则逐张重新处理。
 
-**没有显卡时**，在支持 AVX2 且使用 Python 3.11 或更高版本的 x86-64 Windows 或 Linux 电脑上，该模型通过 OpenVINO 运行（`requirements.cpu.txt`，所有 CPU 安装都会包含）。首次运行会转换一次模型（在下述电脑上最多约 20 秒；此时 Facet 总共最多占用 4.7 GiB 内存），并把副本（467 MB）保存在 `pretrained_models/openvino`；模型修订版、OpenVINO 或 PyTorch 版本变化时会重新转换。在 6 核 Ryzen 5 7600X 上，Windows 下每张照片耗时 3.5 秒（20 张照片），Linux 下为 5.4 秒（WSL 2，16 张照片）。副本旁边的第二个文件（593 MB）保存已为处理器准备好的模型，因此在这台电脑上，之后启动时加载模型只需 2.9 秒，而不是 7.9 秒。每次加载都会检查该文件；文件损坏或更换处理器时会重新生成，并且只有磁盘至少有 2 GiB 可用空间时才会写入。如果 OpenVINO 缺失或报错，会有一条警告说明原因，并改由 PyTorch 完成：Windows 下 9.0 秒，Linux 下 9.4 秒（5 张照片），数值相同。Mac 始终使用 PyTorch。
+**没有显卡时**，在支持 AVX2 且使用 Python 3.11 或更高版本的 x86-64 Windows 或 Linux 电脑上，该模型通过 OpenVINO 运行（`requirements.cpu.txt`，所有 CPU 安装都会包含）。首次运行会转换一次模型（在下述电脑上最多约 20 秒；此时 Facet 总共最多占用 4.7 GiB 内存），并把副本（每种尺寸 467 MB）保存在 `pretrained_models/openvino`；模型修订版、OpenVINO 或 PyTorch 版本变化时会重新转换。此时扫描以 768 像素而不是 1024 像素读取照片，耗时减半，找到主体的效果同样好（288 张公开照片，与人工制作的蒙版对比）：在 6 核 Ryzen 5 7600X 的 Windows 上，每张照片 2.1 秒，而不是 4.3 秒（14 张照片，同时运行着其他程序）。`--recompute-saliency` 只有已保存的小缩略图可用，768 在这些图上的效果略差，因此它仍使用 1024，并转换自己的副本。`models.saliency.resolution` 中填写的数字对两者都有效。副本旁边的第二个文件（最多 593 MB）保存已为处理器准备好的模型，因此在这台电脑上，之后启动时加载模型只需 2.9 秒，而不是 7.9 秒（1024 像素时）。每次加载都会检查该文件；文件损坏或更换处理器时会重新生成，并且只有磁盘至少有 2 GiB 可用空间时才会写入。如果 OpenVINO 缺失或报错，会有一条警告说明原因，并改由 PyTorch 完成：Windows 下以 768 像素每张照片 3.9 秒（5 张照片），数值相同。Mac 始终使用 PyTorch。
 
 - **失败的照片**会记录一条 ERROR 且不写入任何内容。从未评分的照片保持 NULL，并会被下一次 `--recompute-saliency` 选中；已有显著性的照片保留其值，即使使用 `--recompute-saliency --force`。完整重新扫描（例如 `python facet.py --force`）则会为其存入 NULL。
 - **没有主体的照片**存入 NULL 的清晰度、位置和分离度，突出程度为 0.0，`subject_bbox` 为 NULL（构图步骤中的 `power_point_score` 也为 NULL）。这是最终结果，不会再次测量。
@@ -343,7 +344,7 @@ Facet 会记录每次扫描（状态、模式、目录、计数器）以及每�
 
 所有标注器都会把输出映射到所配置的标签词表。VLM 输出的词表外词语，仅当它是某个标签的不同写法（分隔符、单复数）时才会变为该标签；否则按原样保留，若是提示词中的分组标题“weather”或“other”则丢弃。用 `--recompute-tags` 以该档位的模型重新标注，或用 `--recompute-tags-vlm` 使用 VLM。
 
-**标签何时写入。** 在 CLIP 相似度档位（`legacy`/`8gb`，以及未安排 VLM 遍的 `12gb`/`16gb`/`24gb`）上，多阶段扫描在特征向量阶段就完成打标签，因此扫描时的类别和综合评分已经能看到标签。只带单个 `--pass` 的运行（例如 `--pass embeddings`）不写入标签。在 CLIP 档位上运行 `--pass tags` 会停止并指向 `--recompute-tags`。已有的行保留其类别，直到运行 `--recompute-average`。
+**标签何时写入。** 在 CLIP 相似度档位（`legacy`/`8gb`，以及未安排 VLM 遍的 `12gb`/`16gb`/`24gb`）上，多阶段扫描在特征向量阶段就完成打标签，因此扫描时的类别和综合评分已经能看到标签。在 `12gb`、`16gb` 和 `24gb` 上，由视觉模型写出标签时，SigLIP 2 会按标签与照片的契合程度排序，由前两个决定类别（见[评分](SCORING.md#标签缺失的陷阱)）；`--pass tags`、`--recompute-tags` 和 `--recompute-tags-vlm` 也会排序。只带其他单个 `--pass` 的运行（例如 `--pass embeddings`）不写入标签。在 CLIP 档位上运行 `--pass tags` 会停止并指向 `--recompute-tags`。已有的行保留其类别，直到运行 `--recompute-average`。
 
 ### 特征向量模型
 
@@ -581,11 +582,11 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 
 **`python database.py`** 还会构建缺失的图库索引（参见 [VIEWER.md](VIEWER.md#图库索引与计数缓存)）。在大型照片库上，请在启动查看器之前运行一次；可能需要约一分钟。否则查看器会在后台构建它们，并在此期间拒绝保存。
 
-**`--backup`** 会先以唯一的带时间戳名称发布一份完整的快照，再轮换旧快照。同一秒内的多次运行各自保留独立快照；复制失败不会影响之前的备份。目标文件系统必须支持硬链接。新快照始终占用一个保留名额。写入时间重叠时，可能暂时多保留几份副本，直到下一次备份。
+**`--backup`** 会先以唯一的带时间戳名称发布一份完整的快照，再轮换旧快照。同一秒内的多次运行各自保留独立快照；复制失败不会影响之前的备份。目标文件系统必须支持硬链接。新快照始终占用一个保留名额。写入时间重叠时，可能暂时多保留几份副本，直到下一次备份。已不存在的备份留下的 `-wal` 和 `-shm` 文件会被删除。
 
 **`--export-viewer-db`** 在增量同步时保留在查看器中做的这些编辑：评分、收藏、保留和拒绝决定、相册、堆叠、手动标签、手绘的人脸和物体标记、手动设置的位置和日期，以及私有地点。以下内容会被评分数据库覆盖，请在那里修改：人物（姓名、隐藏的人物、合并、检测到的人脸属于谁）、评分数据库中也有的照片描述、手动设置的类别、在**废片清理**中保留的照片，以及哪些筛选组已审阅。增量导出通常会丢弃在查看器中拒绝的合并，也不会复制在评分数据库中拒绝的合并。在任一端被标记为已移到废纸篓、已移动或已消失的照片，在查看器中仍保持隐藏。完整导出会省略源端已保存/最近使用的地点。有关发布、架构升级以及出错后的恢复，请参见[导出完成与重试](DEPLOYMENT.md#导出轻量数据库)。 导出会复制文件状态及其时间戳。移动目的地和操作人只保留在源端，增量导出会保留查看器自己记录的状态。 源端标记随扫描数据库同步。扫描或重新链接在源端找回文件后，下次增量导出会清除查看器中的源端标记。查看器自己设置的标记会保留。
 
-**`--shrink-face-thumbnails`** 在不需要原始照片的情况下转换数据库中已有的人脸裁剪图。被放大过的裁剪图会根据保存的人脸框恢复到原始尺寸，并以 `face_thumbnail_quality` 重新编码，人物缩略图同样处理。手动标注的人脸，或形状与人脸框不符的裁剪图，保持原像素尺寸。裁剪图绝不会被更大的数据替换，人脸框、关键点和识别数据不会改动。裁剪图不记录其留白比例，因此按 0.3 计算，若 `crop_padding` 更大则按它计算：如果有裁剪图是用比当前更大的 `crop_padding`（例如 0.5）生成的，请在运行前把该值改回去，否则它们会比原始尺寸小（0.5 对 0.3 时只有 80%）。`--dry-run` 报告将改变多少裁剪图以及节省的空间。处理按批次提交，可以中断后重新运行，第二次运行不做任何改动。查看器可以保持打开。之后运行 `--vacuum` 将空间归还磁盘；数据库所在磁盘需要约为数据大小 2.2 倍的可用空间。
+**`--shrink-face-thumbnails`** 在不需要原始照片的情况下转换数据库中已有的人脸裁剪图。被放大过的裁剪图会根据保存的人脸框恢复到原始尺寸，并以 `face_thumbnail_quality` 重新编码，人物缩略图同样处理。手动标注的人脸，或形状与人脸框不符的裁剪图，保持原像素尺寸。裁剪图绝不会被更大的数据替换，人脸框、关键点和识别数据不会改动。裁剪图不记录其留白比例，因此按 0.3 计算，若 `crop_padding` 更大则按它计算：如果有裁剪图是用比当前更大的 `crop_padding`（例如 0.5）生成的，请在运行前把该值改回去，否则它们会比原始尺寸小（0.5 对 0.3 时只有 80%）。`--dry-run` 报告将改变多少裁剪图以及节省的空间。处理按批次提交，可以中断后重新运行，第二次运行不做任何改动。查看器可以保持打开。之后运行 `--vacuum` 将空间归还磁盘；数据库所在磁盘需要约为数据大小 2.2 倍的可用空间。开始之前，日志会写明数据库旁边最新的 `--backup` 副本，或说明没有副本。
 
 **`--migrate-tags`** 只需运行一次。此后，扫描、`--recompute-tags`、`--recompute-tags-vlm` 和 `tag_existing.py` 会使该表保持最新。在它被填充之前，标签筛选使用较慢的 `LIKE` 搜索。
 
@@ -615,7 +616,7 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 | `python facet.py --auto-cull [PATH]` | 对数据库中 `PATH`（文件夹或文件；省略或 `all` ＝ 整个照片库）下的照片选片。**默认是试运行** |
 | `python facet.py /path --auto-cull` | 扫描 `/path`，然后对其下的照片选片 |
 | `--apply` | 写入选片结果：淘汰、已复核分组标记和 `source='culling'` 比较对 |
-| `--copy-keepers DIR` | 把范围内每张未被淘汰的照片，连同同名 RAW / `.xmp`，复制到 `DIR` |
+| `--copy-keepers DIR` | 把范围内每张未被淘汰的照片，连同同名 RAW / `.xmp` / `.acr` / `.dtdata`，复制到 `DIR` |
 | `--cull-strictness N` | 保留配额 0–100，越高每组保留得越少（默认：`auto_cull.default_strictness`） |
 | `--cull-min-keep N` | 每组至少保留的照片数（默认 `1`） |
 | `--cull-reconsider-existing` | 重新评估已有评分、收藏、保留或淘汰决定的照片（默认保留原决定）。 |
@@ -630,7 +631,7 @@ python /opt/facet/viewer.py      # 仍然读取 /opt/facet/scoring_config.json�
 - **配置。** [`auto_cull`](CONFIGURATION.md#自动选片)、`burst_scoring` 和 `similarity_groups` 设置来自**服务器**配置（`FACET_CONFIG` 或默认路径），而不是 `--config`。如果两者在多用户模式上不一致，命令会以退出码 1 退出。
 - **范围**按本地真实路径匹配，因此在设置 `path_mapping` 之前存储的行无法按文件夹限定范围：请使用 `all` 或重新扫描。部分位于范围之外的连拍、包围曝光或全景会整组跳过（`spanning_skipped`）。相似和场景分组在范围之内计算。
 - **`--cull-min-score`**（仅限命令行）绝不淘汰包围曝光或全景帧、未评分照片、收藏、已评星级或**已保留**的照片，也不会淘汰先前选片已判定过的照片，因此第二次运行不会再淘汰新的照片。它始终放过连拍成员。当分组找到相似分组的成员时，它会放过这些成员（它读取范围内最新的 `similarity_groups.max_photos` 张照片，默认 `10000`，并把超过 `similarity_groups.max_group_size`（默认 `50`）的分组以更严格的阈值拆成若干部分，每部分作为独立分组选片，因此长场景不再逃过选片）。只有在 `--cull-group-by scene` 下才会放过场景分组的成员。
-- **复制。** 被淘汰的照片及其配套文件绝不会被复制。来自不同文件夹的同名文件会加 `_1` 后缀；重新运行会跳过相同的文件（`already_present`）。`DIR` 不能是、不能包含，也不能位于范围、照片库或 Facet 扫描过的任何文件夹之内（退出码 1，试运行中同样检查）。文件必须位于扫描目录白名单之内（`users.*.directories` / `viewer.scan_directories`）；如果因此跳过了所有照片，命令以退出码 3 退出。
+- **复制。** 被淘汰的照片及其配套文件绝不会被复制。来自不同文件夹的同名文件会加 `_1` 后缀；重新运行时，如果一张照片及其所有配套文件都已原样存在，就会跳过（`already_present`）；只要其中一个有变化，就会以新的编号重新复制全部文件。`DIR` 不能是、不能包含，也不能位于范围、照片库或 Facet 扫描过的任何文件夹之内（退出码 1，试运行中同样检查）。文件必须位于扫描目录白名单之内（`users.*.directories` / `viewer.scan_directories`）；如果因此跳过了所有照片，命令以退出码 3 退出。
 - **用户。** 在多用户安装上必须指定 `--user`（缺少它或用户未知则退出码 1）。在单用户安装上 `--user` 会被忽略并给出警告，即使设置了查看器密码，命令也能看到所有照片。`--apply` 会获取照片库锁；试运行不会。
 - **用法错误（退出码 2）。** 没有 `--auto-cull` 而使用 `--apply`、`--copy-keepers` 或任何 `--cull-*`；`--auto-cull` 与 `--dry-run`、`--resume`、`--retry-failed` 或 `--watch` 同用；`--auto-cull PATH` 同时带有位置参数文件夹；严格程度超出 0–100；`--cull-min-keep` 小于 1。`--apply` 必须完整输入（它不再缩写 `--apply-recommendations`）。
 - **退出码。** `0` 成功（包括试运行或零个分组）；`1` 前置条件、配置或数据库失败；`2` 用法错误；`75` 照片库锁被另一个任务持有；`3` 选片成功但复制出错或什么都没复制（所有保留照片都会被跳过的试运行同样以 `3` 退出）。

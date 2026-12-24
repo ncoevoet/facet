@@ -8,9 +8,11 @@ hand-rolled ``CREATE TABLE photos``); the CLI cases shell out the way
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import sys
 from pathlib import Path
@@ -19,11 +21,12 @@ import numpy as np
 import pytest
 
 import api.config
+import api.routers.export as export_module
 from api.db_helpers import build_path_scope, scope_sql
 from api.routers.burst_culling import (
     list_keeper_paths, list_rejected_paths, reject_standalone_below, run_auto_cull,
 )
-from api.routers.export import _copy_files_into
+from api.routers.export import _copy_files_into, _move_into
 from api.similarity_groups import compute_similarity_groups
 from db.schema import init_database
 from tests.test_cli import _run
@@ -532,6 +535,165 @@ class TestCopyFilesInto:
         assert _copy_files_into(files, str(target), skip_identical=True) == (0, 0, 2)
         assert sorted(os.listdir(target)) == ['x.jpg', 'x_1.jpg']
 
+    def test_a_rerun_copies_a_shot_with_a_changed_sidecar_again_under_one_number(self, tmp_path):
+        one, two, target = tmp_path / 'one', tmp_path / 'second', tmp_path / 'out'
+        files = []
+        for folder in (one, two):
+            folder.mkdir()
+            for name in ('x.jpg', 'x.jpg.xmp'):
+                (folder / name).write_bytes(f'{folder.name} {name}'.encode())
+                files.append(str(folder / name))
+        assert _copy_files_into(files, str(target), skip_identical=True) == (4, 0, 0)
+        assert (target / 'x_1.jpg.xmp').read_bytes() == b'second x.jpg.xmp'
+        assert _copy_files_into(files, str(target), skip_identical=True) == (0, 0, 4)
+        (two / 'x.jpg.xmp').write_bytes(b'a new rating')
+        assert _copy_files_into(files, str(target), skip_identical=True) == (2, 0, 2)
+        assert (target / 'x_2.jpg').read_bytes() == b'second x.jpg'
+        assert (target / 'x_2.jpg.xmp').read_bytes() == b'a new rating'
+        assert _copy_files_into(files, str(target), skip_identical=True) == (0, 0, 4)
+
+    def test_a_sidecar_changed_without_a_new_size_or_time_is_copied_again(self, tmp_path):
+        """An export keeps the time of a sidecar whose review stays as it is, also with another caption."""
+        photo, sidecar, target = tmp_path / 'x.jpg', tmp_path / 'x.jpg.xmp', tmp_path / 'out'
+        photo.write_bytes(b'the photo')
+        for caption, outcome in ((b'a cat on a wall', (2, 0, 0)), (b'a dog on a wall', (2, 0, 0))):
+            sidecar.write_bytes(caption)
+            os.utime(sidecar, (1_500_000_000, 1_500_000_000))
+            assert _copy_files_into([str(photo), str(sidecar)], str(target), skip_identical=True) == outcome
+        assert (target / 'x_1.jpg.xmp').read_bytes() == b'a dog on a wall'
+
+    def test_only_an_xmp_sidecar_is_read_to_recognise_its_copy(self, tmp_path, monkeypatch):
+        """The masks Adobe keeps beside a photo (.acr) can be over 100 MB."""
+        files = [tmp_path / name for name in ('x.dng', 'x.acr', 'x.dtdata', 'x.xmp')]
+        for path in files:
+            path.write_bytes(path.name.encode())
+        read = []
+        same = export_module.filecmp.cmp
+        monkeypatch.setattr(export_module.filecmp, 'cmp',
+                            lambda copy, original, **kwargs: read.append(original) or same(copy, original, **kwargs))
+        for outcome in ((4, 0, 0), (0, 0, 4)):
+            assert _copy_files_into([str(path) for path in files], str(tmp_path / 'out'), skip_identical=True) == outcome
+        assert set(read) == {str(files[-1])}
+
+    def test_names_that_differ_only_in_case_are_two_shots(self, tmp_path, monkeypatch):
+        """On a target that ignores case, x.JPG and x.jpg can never have the same number."""
+        monkeypatch.setattr(os.path, 'normcase', os.fspath)  # a folder that tells them apart
+        names = ('x.JPG', 'x.jpg', 'x.raf', 'x.jpg.xmp', 'x.JPG.xmp', 'x.xmp')
+        bundles = export_module._shot_bundles([str(tmp_path / name) for name in names])
+        assert [[os.path.basename(src) for src in bundle] for bundle in bundles] == [
+            ['x.JPG', 'x.raf', 'x.JPG.xmp', 'x.xmp'], ['x.jpg', 'x.jpg.xmp']]
+
+    @pytest.mark.parametrize('taken', [4, 9])
+    @pytest.mark.parametrize('error', [OSError(errno.ENOSPC, 'the drive is full'),
+                                       PermissionError(errno.EACCES, 'the drive takes no more')])
+    @pytest.mark.parametrize('into', ['cull', 'album'])
+    def test_a_failed_copy_leaves_no_half_photo(self, tmp_path, monkeypatch, taken, error, into):
+        photo, target = tmp_path / 'x.jpg', tmp_path / 'out'
+        photo.write_bytes(b'the photo')
+        target.mkdir()
+
+        def stop_early(src, dest, **_):
+            Path(dest).write_bytes(Path(src).read_bytes()[:taken])
+            raise error
+
+        monkeypatch.setattr(shutil, 'copyfile', stop_early)
+        monkeypatch.setattr(shutil, 'copy2', stop_early)
+        if into == 'cull':
+            assert _copy_files_into([str(photo)], str(target)) == (0, 1, 0)
+        else:
+            monkeypatch.setattr(export_module, 'resolve_photo_disk_path', str)
+            assert export_module._copy_or_link_into([str(photo)], str(target), 'copy') == (0, 0, 1)
+        assert list(target.iterdir()) == []
+
+    @pytest.mark.parametrize('code', [errno.EPERM, errno.ENOTSUP, errno.EINVAL])
+    def test_a_drive_that_refuses_dates_gets_each_photo_once(self, tmp_path, monkeypatch, code):
+        photo, target = tmp_path / 'x.jpg', tmp_path / 'out'
+        photo.write_bytes(b'the photo')
+        os.utime(photo, (1_000_000_000, 1_000_000_000))
+
+        def refuse(src, dest, **_):
+            raise OSError(code, 'the drive keeps its own dates')
+
+        def copy2(src, dest):
+            shutil.copyfile(src, dest)
+            refuse(src, dest)
+
+        monkeypatch.setattr(shutil, 'copystat', refuse)
+        monkeypatch.setattr(shutil, 'copy2', copy2)
+        assert _copy_files_into([str(photo)], str(target), skip_identical=True) == (1, 0, 0)
+        assert _copy_files_into([str(photo)], str(target), skip_identical=True) == (0, 0, 1)
+        assert [p.read_bytes() for p in target.iterdir()] == [b'the photo']
+        photo.write_bytes(b'an edit !')  # as long as before
+        os.utime(photo, (1_100_000_000, 1_100_000_000))
+        assert _copy_files_into([str(photo)], str(target), skip_identical=True) == (1, 0, 0)
+        assert (target / 'x_1.jpg').read_bytes() == b'an edit !'
+
+    def test_a_move_to_a_drive_that_refuses_dates_keeps_the_photo(self, tmp_path, monkeypatch):
+        photo, target = tmp_path / 'x.jpg', tmp_path / 'out'
+        photo.write_bytes(b'the photo')
+
+        def refuse(*_, **__):
+            raise OSError(errno.ENOTSUP, 'another drive, which keeps its own dates')
+
+        def copy2(src, dest, **_):
+            shutil.copyfile(src, dest)
+            refuse()
+
+        monkeypatch.setattr(os, 'rename', refuse)
+        monkeypatch.setattr(shutil.move, '__defaults__', (copy2,))
+        assert _move_into([str(photo)], str(target)) == (0, 1, {})
+        assert photo.read_bytes() == b'the photo'
+        assert list(target.iterdir()) == []
+
+    def test_a_taken_sidecar_name_renames_the_photo_too(self, tmp_path):
+        target = tmp_path / 'out'
+        target.mkdir()
+        (target / 'shot.xmp').write_bytes(b'of another photo')
+        for name in ('shot.jpg', 'shot.xmp'):
+            (tmp_path / name).write_bytes(name.encode())
+        files = [str(tmp_path / 'shot.jpg'), str(tmp_path / 'shot.xmp')]
+        assert _copy_files_into(files, str(target), skip_identical=True) == (2, 0, 0)
+        assert {p.name: p.read_bytes() for p in target.iterdir()} == {
+            'shot.xmp': b'of another photo', 'shot_1.jpg': b'shot.jpg', 'shot_1.xmp': b'shot.xmp'}
+
+    def test_the_sidecars_of_a_photo_that_cannot_be_copied_stay_behind(self, tmp_path, monkeypatch):
+        files = []
+        for name in ('shot.jpg', 'shot.raf', 'shot.jpg.xmp', 'shot.raf.xmp', 'shot.raf.dtdata', 'shot.xmp'):
+            (tmp_path / name).write_bytes(name.encode())
+            files.append(str(tmp_path / name))
+        copy = shutil.copyfile
+
+        def copy_unless_locked(src, dest):
+            if src.endswith('.raf'):
+                raise PermissionError('in use')
+            return copy(src, dest)
+        monkeypatch.setattr(shutil, 'copy2', copy_unless_locked)
+        monkeypatch.setattr(shutil, 'copyfile', copy_unless_locked)
+        target = tmp_path / 'out'
+        assert _copy_files_into(files, str(target)) == (2, 1, 0)
+        assert sorted(p.name for p in target.iterdir()) == ['shot.jpg', 'shot.jpg.xmp']
+
+    @pytest.mark.parametrize('into', [_copy_files_into, _move_into])
+    def test_a_name_taken_meanwhile_is_not_overwritten(self, tmp_path, monkeypatch, into):
+        # Another request can write there: all names of a shot were free when chosen.
+        target = tmp_path / 'out'
+        target.mkdir()
+        for name in ('shot.jpg', 'shot.raf', 'shot.jpg.xmp', 'shot.raf.xmp'):
+            (tmp_path / name).write_bytes(name.encode())
+        files = [str(tmp_path / name) for name in ('shot.jpg', 'shot.raf', 'shot.jpg.xmp', 'shot.raf.xmp')]
+        choose = export_module._bundle_dests
+
+        def choose_then_lose_one(*args, **kwargs):
+            dests = choose(*args, **kwargs)
+            (target / 'shot.raf').write_bytes(b'of another photo')
+            return dests
+        monkeypatch.setattr(export_module, '_bundle_dests', choose_then_lose_one)
+        assert into(files, str(target))[:2] == (2, 1)
+        assert (target / 'shot.raf').read_bytes() == b'of another photo'
+        assert (tmp_path / 'shot.raf').read_bytes() == b'shot.raf'
+        assert (tmp_path / 'shot.raf.xmp').exists()
+        assert not (target / 'shot.raf.xmp').exists()
+
     def test_without_skip_identical_a_rerun_adds_suffixed_copies(self, tmp_path):
         (tmp_path / 'x.jpg').write_bytes(b'aaaa')
         files = [str(tmp_path / 'x.jpg')]
@@ -905,6 +1067,8 @@ class TestCliRegressions:
 
     def test_a_file_scope_never_copies_a_rejected_companion(self, tmp_path):
         lib = _Library(tmp_path)
+        for ending in ('.xmp', '.facet.xmp'):
+            (lib.root / f'a.cr2{ending}').write_bytes(b'the edits and ratings of the rejected RAW')
         target = tmp_path / 'keepers'
         proc = lib.run('--auto-cull', str(lib.real / 'a.jpg'), '--apply', '--copy-keepers', str(target))
         assert proc.returncode == 0, proc.stderr

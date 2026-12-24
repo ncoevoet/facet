@@ -21,6 +21,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 import library_telemetry  # noqa: E402,F401  (before any library that reads these variables)
+import utils.cpu_limit  # noqa: E402,F401  (before db, which loads NumPy)
 
 # scikit-image 0.26 deprecated SimilarityTransform.estimate() but InsightFace
 # 0.7.3 still calls it. Drop once upstream ships a fix.
@@ -792,7 +793,7 @@ def create_app() -> FastAPI:
         from api.agent.bridge import TabRegistry
         from api.agent.server import mount_agent
         from api.routers.mcp_bridge import router as mcp_bridge_router
-        from api.routers.mcp_inpage import router as mcp_inpage_router
+        from api.routers.mcp_inpage import router as mcp_inpage_router, ui_router as mcp_ui_router
     except ImportError as ex:
         logger.warning("Agent (MCP) endpoint unavailable: %s; run `pip install -r requirements.txt`", ex)
         set_mcp_available(False)
@@ -802,6 +803,7 @@ def create_app() -> FastAPI:
         app.state.tab_registry = TabRegistry()
         app.include_router(mcp_bridge_router)
         app.include_router(mcp_inpage_router)
+        app.include_router(mcp_ui_router)
         app.state.mcp_session_manager = mount_agent(app)
         agent_paths = (MCP_PATH,)
 

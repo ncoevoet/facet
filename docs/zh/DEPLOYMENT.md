@@ -459,7 +459,6 @@ v1 上是 `memory.limit_in_bytes`），而不是宿主机的内存。它据此�
   `8gb`（7.56 GB）都跑完了，对于 18-20 MP 的 JPEG，离上限只差约半个 GB。更大的画幅、RAW
   解码或更繁忙的宿主机需要更多，所以推荐 12 GB。
 - **`12gb`、`16gb` 和 `24gb` 没有实测。** 18 GB 是暂定的占位值。
-- **`12gb` 显存峰值：9.4–11.3 GiB（模拟）。** 在 11.7 与 12.0 GiB 上限下的整卡峰值，含约 2 GiB 桌面占用；PyTorch 峰值为已分配 6.3 GiB、已预留 8.8 GiB（Qwen3.5 标签 VLM 阶段，开启 Q-ReAlign 时测得）。 在 16 GB 显卡上以模拟的 12 GiB 上限测得；ONNX Runtime 模型（InsightFace）不受该上限约束；未在真实的 12 GB 显卡上测量。
 - **留意匿名内存。** `docker stats` 的 MemUsage 和 cgroup 的 `memory.current`
   都把可回收的页缓存算了进去，因此会产生误导。
 - **模型缓存。** 当 `models.keep_in_ram` 为 `"auto"` 时，只有该模型的大小加上
@@ -489,6 +488,25 @@ services:
   仅 `qwen3_5_4b_tagger`（`24gb`）就会规划出一趟 8.0 GB。
 
 > **警告：** 永远不要把容器配到比你所用配置档中最大的单个模型还小。
+
+## 容器 CPU 限制
+
+Facet 会读取容器的 CPU 限制（cgroup v2 的 `cpu.max`、v1 的 `cpu.cfs_quota_us`，以及 `cpuset` 指定的
+核心）。此时 NumPy、PyTorch、OpenVINO 和人脸检测启动的线程数都不会超过该限制，自动确定的 RAW 解码数量
+也会遵循它；半个核心按一个核心计算。没有限制时，各个库按计算机的核心数使用自己的默认值。
+
+`scoring_config.json` 中设置的线程数保持不变：图片加载器启动 `processing.num_workers` 个线程（默认 4 个），
+如果设置了 `processing.load_workers`，则使用该值。
+
+在 `docker-compose.yml`（或覆盖文件）中设置限制：
+
+```yaml
+services:
+  facet:
+    cpus: 2
+```
+
+如果想自己决定 NumPy 和 PyTorch 的线程数，请在 `environment:` 下设置 `OMP_NUM_THREADS`。
 
 ## Windows（WSL2）搭配 NVIDIA GPU
 
@@ -729,6 +747,9 @@ photos.yourdomain.com {
   `library_upgrade`（`state`：`waiting`、`running`、`no_space`、`failed` 或 `ready`；
   `progress` 为百分比）。
 - **中断了？** 下一次启动会从中断处继续。
+- **备份：** 开始之前，日志会写明数据库旁边最新的 `--backup` 副本，或说明没有副本。
+- **数据库正被使用、为只读，或磁盘已满？** 命令会以退出代码 1 结束，并用一句话说明该怎么做。
+  已完成的步骤会保留，再运行一次即可。如果查看器无法写入数据库旁边的 `.facet_cache`，它的页面会说明这一点。
 - **构图模式：** 同一步骤会在照片和智能相册中把 `global`、`horizontal`、`vertical`、`triangular` 改名为
   `top_bottom`、`left_right`、`diagonal_down`、`diagonal_up`。含旧名称的书签请自行修改：它现在找不到任何照片。
 - **构图分数：** 已评分照片的构图分数保持不变，直到你先运行 `python facet.py --recompute-composition-gpu`，再运行 `python facet.py --recompute-average`。第一条命令不需要原始照片，也不要求显卡；没有显卡只是更慢。

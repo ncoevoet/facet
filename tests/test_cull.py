@@ -10,7 +10,9 @@ disk (no scan dirs in tests -> file-exists check only).
 """
 
 import os
+import shutil
 import sqlite3
+import stat
 from pathlib import Path
 from contextlib import contextmanager
 from unittest import mock
@@ -19,6 +21,7 @@ import pytest
 
 from db.schema import init_database
 from db.thumbnails import save_thumbnails
+from api.routers import export
 from api.routers import gallery as gallery_module
 
 _EXPORT_MODULE = "api.routers.export"
@@ -350,6 +353,147 @@ class TestCullApply:
         assert resp.status_code == 200
         would = set(resp.json()["would_copy"])
         assert {path, raw, sidecar} <= would
+
+    @pytest.mark.parametrize("action, rejected", [("copy_keeps", 0), ("move_rejects", 1)])
+    def test_a_photo_and_its_sidecars_get_the_same_new_name(self, client, tmp_path, action, rejected):
+        """Another program finds `shot.raf.xmp` by the name of `shot.raf`: beside the `shot.raf` of
+        another photo it would give that photo these edits."""
+        source, target = tmp_path / "source", tmp_path / "target"
+        source.mkdir()
+        target.mkdir()
+        names = ("shot.jpg", "shot.raf", "shot.xmp", "shot.jpg.xmp", "shot.raf.xmp", "shot.raf.dtdata")
+        for name in names:
+            _make_file(source, name, name.encode())
+        other = _make_file(target, "shot.raf", b"another photo")
+        photo = str(source / "shot.jpg")
+        with (
+            mock.patch(f"{_EXPORT_MODULE}.get_db", _db_cm(_db(tmp_path, [(photo, rejected)]))),
+            mock.patch(f"{_EXPORT_MODULE}._allowed_export_roots", return_value=[str(tmp_path)]),
+        ):
+            resp = client.post("/api/cull/apply", json={
+                "paths": [photo], "action": action, "target_dir": str(target),
+                "dry_run": False, "include_companions": True,
+            })
+        assert resp.status_code == 200, resp.text
+        assert Path(other).read_bytes() == b"another photo"
+        assert {p.name: p.read_bytes() for p in target.iterdir() if str(p) != other} == {
+            name.replace("shot", "shot_1"): name.encode() for name in names}
+
+    @pytest.mark.parametrize("action", ["move_rejects", "trash_rejects", "delete"])
+    def test_a_raw_that_cannot_be_removed_keeps_its_sidecars(self, client, tmp_path, action):
+        """The RAW stays in the library (locked by another program), so its edits stay beside it."""
+        source, target = tmp_path / "source", tmp_path / "target"
+        source.mkdir()
+        target.mkdir()
+        for name in ("shot.jpg", "shot.raf", "shot.xmp", "shot.jpg.xmp", "shot.raf.xmp", "shot.raf.dtdata"):
+            _make_file(source, name)
+        photo = str(source / "shot.jpg")
+
+        def remove(src, dest=None):
+            if src.endswith(".raf"):
+                raise PermissionError("in use")
+            Path(src).replace(dest or target / Path(src).name)
+
+        body = {"paths": [photo], "dry_run": False, "include_companions": True}
+        if action != "delete":
+            body |= {"action": action, "target_dir": str(target)}
+        with (
+            mock.patch(f"{_EXPORT_MODULE}.get_db", _db_cm(_db(tmp_path, [(photo, 1)]))),
+            mock.patch(f"{_EXPORT_MODULE}.VIEWER_CONFIG", {"cull": {"allow_trash": True}}),
+            mock.patch(f"{_EXPORT_MODULE}._allowed_export_roots", return_value=[str(tmp_path)]),
+            mock.patch(f"{_EXPORT_MODULE}.shutil.move", side_effect=remove),
+            mock.patch.dict("sys.modules", {"send2trash": mock.Mock(send2trash=remove)}),
+        ):
+            resp = client.post("/api/photo/delete" if action == "delete" else "/api/cull/apply", json=body)
+        assert resp.status_code == 200, resp.text
+        result = resp.json()
+        assert result["moved" if action == "move_rejects" else "trashed"] == 2
+        assert result["errors"] == ({str(source / "shot.raf"): "in use"} if action == "delete" else 1)
+        assert sorted(p.name for p in target.iterdir()) == ["shot.jpg", "shot.jpg.xmp"]
+        assert sorted(p.name for p in source.iterdir()) == [
+            "shot.raf", "shot.raf.dtdata", "shot.raf.xmp", "shot.xmp"]
+
+    @pytest.mark.parametrize("action, rejected, stays", [
+        ("copy_keeps", 0, ["shot.acr", "shot.dtdata", "shot.raf", "shot.xmp"]),
+        ("trash_rejects", 1, ["shot.xmp"]),
+    ])
+    def test_a_locked_sidecar_does_not_hold_back_the_others(self, client, tmp_path, action, rejected, stays):
+        """All three are named after the photo without its extension; only the photo decides over them."""
+        source, target = tmp_path / "source", tmp_path / "target"
+        source.mkdir()
+        target.mkdir()
+        for name in ("shot.raf", "shot.acr", "shot.dtdata", "shot.xmp"):
+            _make_file(source, name)
+        photo = str(source / "shot.raf")
+        copy = shutil.copyfile
+
+        def refuse_xmp(src, dest=None):
+            if src.endswith(".xmp"):
+                raise PermissionError("in use")
+            copy(src, dest or target / os.path.basename(src))
+            if dest is None:
+                os.unlink(src)
+
+        with (
+            mock.patch(f"{_EXPORT_MODULE}.get_db", _db_cm(_db(tmp_path, [(photo, rejected)]))),
+            mock.patch(f"{_EXPORT_MODULE}.VIEWER_CONFIG", {"cull": {"allow_trash": True}}),
+            mock.patch(f"{_EXPORT_MODULE}._allowed_export_roots", return_value=[str(tmp_path)]),
+            mock.patch.multiple(f"{_EXPORT_MODULE}.shutil", copy2=refuse_xmp, copyfile=refuse_xmp),
+            mock.patch.dict("sys.modules", {"send2trash": mock.Mock(send2trash=refuse_xmp)}),
+        ):
+            resp = client.post("/api/cull/apply", json={
+                "paths": [photo], "action": action, "target_dir": str(target),
+                "dry_run": False, "include_companions": True,
+            })
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["errors"] == 1
+        assert sorted(p.name for p in target.iterdir()) == ["shot.acr", "shot.dtdata", "shot.raf"]
+        assert sorted(p.name for p in source.iterdir()) == stays
+
+    @pytest.mark.parametrize('protected', [False, True])
+    def test_a_photo_that_cannot_be_deleted_leaves_no_copy_in_the_target(self, client, tmp_path, protected):
+        """Windows, photo open in a program or write-protected: the move copies it and then cannot delete it."""
+        photo = _make_file(tmp_path, "open.jpg")
+        if protected:
+            os.chmod(photo, stat.S_IREAD)
+        target = tmp_path / "rejects"
+        with (
+            mock.patch(f"{_EXPORT_MODULE}.get_db", _db_cm(_db(tmp_path, [(photo, 1)]))),
+            mock.patch(f"{_EXPORT_MODULE}._allowed_export_roots", return_value=[str(tmp_path)]),
+            mock.patch("shutil.os.rename", side_effect=PermissionError("in use")),
+            mock.patch("shutil.os.unlink", side_effect=PermissionError("in use")),
+        ):
+            resp = client.post("/api/cull/apply", json={
+                "paths": [photo], "action": "move_rejects", "target_dir": str(target), "dry_run": False,
+            })
+        assert resp.status_code == 200, resp.text
+        assert (resp.json()["moved"], resp.json()["errors"]) == (0, 1)
+        assert Path(photo).read_bytes() == b"DATA"
+        assert list(target.iterdir()) == []
+
+    def test_the_copy_of_a_photo_locked_on_a_mac_is_deleted_too(self, tmp_path, monkeypatch):
+        copy, delete, locks = _make_file(tmp_path, "locked.jpg"), os.remove, ["uchg"]
+
+        def delete_unlocked(path):
+            if locks:
+                raise PermissionError("locked")
+            delete(path)
+        monkeypatch.setattr(os, "remove", delete_unlocked)
+        monkeypatch.setattr(os, "chflags", lambda path, flags: locks.clear(), raising=False)
+        export._remove_copy(copy)
+        assert not os.path.exists(copy)
+
+    def test_the_moved_photo_stays_when_the_move_fails_after_the_delete(self, tmp_path, monkeypatch):
+        photo, dest = Path(_make_file(tmp_path, "a.jpg")), tmp_path / "b.jpg"
+        move = shutil.move
+
+        def move_then_fail(src, target):
+            move(src, target)
+            raise OSError("lost the drive")
+        monkeypatch.setattr(shutil, "move", move_then_fail)
+        with pytest.raises(OSError, match="lost the drive"):
+            export._move_file(str(photo), str(dest))
+        assert (photo.exists(), dest.read_bytes()) == (False, b"DATA")
 
     def test_copy_keeps_excludes_rejected_photos(self, client, tmp_path):
         keep = _make_file(tmp_path, "keep.jpg")

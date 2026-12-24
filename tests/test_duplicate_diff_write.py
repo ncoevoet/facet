@@ -39,6 +39,14 @@ from utils.duplicate import (
 CONFIG = defaults_path()
 DIM = 16
 
+
+@pytest.fixture(autouse=True)
+def _loose_hash_gate(monkeypatch):
+    """The rows below need the hash gate for photos with embeddings to be looser than the strict one."""
+    monkeypatch.setattr("config.ScoringConfig.get_duplicate_detection_settings",
+                        lambda self: {"similarity_threshold_percent": 90, "prefilter_hamming": 12})
+
+
 _STALE = [(None, None), (None, 0), (99, 1), (3, 0), (1, 1), (7, None)]
 
 

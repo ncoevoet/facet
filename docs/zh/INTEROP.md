@@ -58,6 +58,8 @@ Facet 自己的 XMP 命名空间 `https://github.com/ncoevoet/facet/ns/1.0/` 增
 - 1.34.0 之前的版本写入的星级没有标记，Facet 会把它们当作某人评的星级：既不更新，也不移除。用 `only_when_unrated: false` 导出一次即可更新并标记它们，但这也会替换在其他程序中评的星级，而且无法恢复。请只对不含此类星级的文件夹使用。
 - 没有 ExifTool 时，设置为覆盖现有 sidecar 的导出会替换整个文件，这些值也包括在内。
 - 使用 ExifTool 时，导出会合并进现有 sidecar。没有它时，导出会保留现有的编辑器 sidecar，并写入回退文件。
+- **不会带来任何更改的导出不会动文件**，文件时间也保持不变，并计为未更改。这适用于 sidecar；使用 `--embed-originals` 时也适用于原始文件。有一个例外：导入会读取照片两个 sidecar（`<image.ext>.xmp` 和 `<image.ext>.facet.xmp`）中较新的一个。如果那不是导出的文件，导出会重新写入该文件，并更新你的评价日期。如果由 ExifTool 写入而你没有评价过这张照片，则改为把 `<image.ext>.facet.xmp` 的文件时间设为 `<image.ext>.xmp` 的时间，这样别人的评价就不会显得是新的。
+- **评分的日期。** 导入以 `xmp:MetadataDate` 作为评分时间；没有该字段时使用文件时间。使用 ExifTool 的导出只有在更改了已有该日期的文件中的星级、标签或决定时才会更新它，并且从不添加它。如果 sidecar 含有评分但没有该日期，而导出只更改其他字段（或由分数得出的星级），文件会保留原来的时间，这样旧评分在其他账户导入时就不会显得是新的。只看文件时间的程序（例如 darktable 启动时的检查）不会注意到这样的导出。
 - 如果 ExifTool 在写入时被中止，sidecar 的唯一副本可能留在一个临时文件名下（`photo.jpg.xmp_exiftool_tmp`）。此时导出不会改动这两个文件。命令行会跳过该照片，给出这两个文件，并导出其他照片。查看器会拒绝整个预览，直到文件改名为止，服务器日志会给出这两个文件。把临时文件改名为 sidecar 的文件名，然后重新导出。
 - ExifTool 导出需要 Facet 随附的标签定义。如果缺失，导出会在修改任何内容之前停止；请重新安装 Facet。
 
@@ -69,7 +71,7 @@ Facet 在 `IMG_1234.CR2` 旁导出 `IMG_1234.CR2.xmp`（darktable 的完整文�
 
 导入时，用 `--import-sidecars --sidecar-naming full|basename|auto` 选择命名方式：
 
-- `full`（默认）：读取 `<image.ext>.xmp` 或 `<image.ext>.facet.xmp` 中最后修改的一个；时间相同时优先使用前者。
+- `full`（默认）：读取 `<image.ext>.xmp` 或 `<image.ext>.facet.xmp` 中最后修改的一个；时间相同时优先使用前者。没有 ExifTool 时，导出一张无人评价过的照片不会在 `.facet.xmp` 中留下评价：此时星级、标签和决定取自 `<image.ext>.xmp`，并使用该文件的日期。
 - `basename`：读取 `<image>.xmp`（只去掉最后一个扩展名）。忽略完整名称的附属文件。
 - `auto`：接受存在的任一种。若两种同时存在，则该照片因歧义被跳过；请改选 `full` 或 `basename`。
 

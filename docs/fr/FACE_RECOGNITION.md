@@ -187,6 +187,7 @@ Le regroupement CPU avec un `algorithm` fixe est déterministe pour une même en
 
 `--cluster-faces-incremental` conserve les enregistrements de personnes existants, sauf un enregistrement sans nom qui n'a plus de visage ; `--cluster-faces-incremental-named` conserve seulement ceux qui ont un nom ; `--cluster-faces-force` n'en conserve aucun. Tous les modes conservent une personne qui a un visage ajouté manuellement. Les trois recalculent la personne de chaque visage, sauf ceux ajoutés manuellement.
 
+- **Rien de nouveau, rien à faire.** `--cluster-faces-incremental` et `--cluster-faces-incremental-named` s'arrêtent aussitôt si la dernière exécution complète utilisait la même commande et si, depuis, aucun visage, aucune personne, aucune correction ni aucun réglage de regroupement n'a changé. Elles ne créent alors que les images de personnes encore manquantes. `--cluster-faces-force` regroupe toujours tous les visages.
 - **Les interruptions sont sans danger.** Les changements sont écrits en une seule étape à la fin ; une exécution arrêtée avant cela ne change rien.
 - **Modifications dans la visionneuse pendant une exécution.** Un visage que vous réaffectez pendant que l'exécution écrit ses résultats (les dernières secondes) conserve votre choix, et l'exécution journalise combien elle en a ignorés. Un enregistrement envoyé à ce moment attend la fin de l'exécution ; s'il attend plus de 5 s, il est refusé avec « library busy » et doit être répété. Une modification faite plus tôt, pendant que les visages sont encore regroupés, est écrasée.
 
@@ -244,7 +245,7 @@ pip install python-ofiq
 
 Chaque visage stocke deux scores de 0 à 10, utilisés par le panneau de visages du tri et les scores au niveau de la photo : `eyes_open_score` (10 = grand ouvert, 0 = complètement fermé) et `smile_score` (5 = neutre, 10 = large sourire, 0 = moue).
 
-Le score yeux ouverts d'une photo est le plus bas de ses visages principaux, ceux qui font au moins 80 % de la hauteur du plus grand visage. Un scan l'enregistre, et le choix de la meilleure photo d'une rafale l'utilise. Pour les photos scannées auparavant, exécutez `python facet.py --recompute-eyes-expression`, puis `python facet.py --recompute-burst`. Si vous avez déjà lancé la détection des doublons, exécutez aussi de nouveau `python facet.py --detect-duplicates`, qui choisit sa meilleure photo de la même façon. Si elles ont été scannées sans MediaPipe, exécutez d'abord `python facet.py --recompute-face-signals --force` : la commande recalcule les scores de chaque visage à partir des points de repère stockés et remplace aussi ceux de MediaPipe.
+Le score yeux ouverts d'une photo est le plus bas de ses visages principaux, ceux qui font au moins 80 % de la hauteur du plus grand visage. Un scan l'enregistre, et le choix de la meilleure photo d'une rafale l'utilise. Pour les photos scannées auparavant, exécutez `python facet.py --recompute-eyes-expression`, puis `python facet.py --recompute-burst`. Si vous avez déjà lancé la détection des doublons, exécutez aussi de nouveau `python facet.py --detect-duplicates`, qui choisit sa meilleure photo de la même façon parmi les copies en pleine résolution. Si elles ont été scannées sans MediaPipe, exécutez d'abord `python facet.py --recompute-face-signals --force` : la commande recalcule les scores de chaque visage à partir des points de repère stockés et remplace aussi ceux de MediaPipe.
 
 Deux moteurs les produisent, sur la même échelle :
 
@@ -456,7 +457,7 @@ Accès via `/merge-suggestions` ou le bouton « Suggestions de fusion » de la
 - Présente des paires de personnes dont les visages se ressemblent
 - **Curseur de seuil** — seuil de similarité (plus bas = plus de suggestions)
 - **Fusion en un clic** — fusionne une paire suggérée
-- **Fusion par lot** — fusionne plusieurs suggestions à la fois. Une personne nommée est gardée plutôt qu'une personne sans nom, sinon celle qui a le plus de visages
+- **Fusion par lot** — fusionne plusieurs suggestions à la fois. Une personne nommée est gardée plutôt qu'une personne sans nom, sinon celle qui a le plus de visages. Après une fusion seule, les autres paires montrent la personne gardée. La fusion par lot ignore une paire dont une personne n'existe plus et indique combien ont été ignorées
 
 ### Cartes de photos
 

@@ -452,8 +452,8 @@ def test_real_numeric_keywords_survive_cli_writer_paths(tmp_path, embed, reconci
     try:
         conn.execute('INSERT INTO photos(path,tags) VALUES (?,?)', (str(image), 'facet-tag'))
         conn.commit()
-        for _ in range(2):
-            assert export_sidecars(conn, embed_original=embed, reconcile_keywords=reconcile)['written'] == 1
+        for outcome in ('written', 'unchanged'):
+            assert export_sidecars(conn, embed_original=embed, reconcile_keywords=reconcile)[outcome] == 1
             flat, hierarchy = xe._read_existing_metadata(str(target), xe._resolve_exiftool(), timeout=30, strict=True)
             assert flat == [*names, 'facet-tag']
             assert hierarchy == ['tRuE']

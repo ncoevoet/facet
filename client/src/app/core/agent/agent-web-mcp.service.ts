@@ -109,7 +109,7 @@ export class AgentWebMcpService {
       },
       execute: async (args: unknown) => {
         this.changes.noteCall(tool.name);
-        return JSON.stringify(await tool.execute(args));
+        return JSON.stringify(await (tool.executeInPage ?? tool.execute)(args));
       },
     });
   }

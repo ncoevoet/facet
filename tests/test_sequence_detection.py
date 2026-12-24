@@ -516,6 +516,8 @@ class TestDetectSequencesEndToEnd:
                 for where in (' AND '.join(build_hide_clauses('1', '1', '1', '1', '1')),
                               ' OR '.join((HIDDEN_BURST_SQL, HIDDEN_DUPLICATE_SQL, HIDDEN_BRACKET_SQL,
                                            HIDDEN_PANORAMA_SQL))))
+            burst_leads = conn.execute("SELECT path FROM photos WHERE is_burst_lead = 1").fetchall()
+        assert burst_leads == [('/b1.jpg',)], 'the base exposure still leads its burst'
         assert duplicates == [('/b0.jpg', 0), ('/b1.jpg', 0), ('/b2.jpg', 1)]
         assert shown == ['/b1.jpg']
         assert hidden == ['/b0.jpg', '/b2.jpg']
@@ -1209,7 +1211,7 @@ def test_bracket_leads_are_chosen_and_updated_in_batches(tmp_path):
                      "WHERE burst_group_id % 2 = 0")
         # On tied offsets prefer the smaller path; on tied scores prefer the
         # earlier frame. Only the personal score separates the last group.
-        conn.execute("UPDATE photos SET learned_score = 10 WHERE path = ?", (f'/{groups - 1}/1.jpg',))
+        conn.execute("INSERT INTO learned_scores (photo_path, learned_score) VALUES (?, 10)", (f'/{groups - 1}/1.jpg',))
         statements = set()
         conn.set_trace_callback(statements.add)
         assert _promote_bracket_leads(conn, set(range(groups))) == (groups // 2, groups // 2)
@@ -1223,6 +1225,45 @@ def test_bracket_leads_are_chosen_and_updated_in_batches(tmp_path):
         changes = conn.total_changes
         _promote_bracket_leads(conn, set(range(groups)))
         assert conn.total_changes == changes
+
+
+def test_a_lapsed_bracket_is_not_led_by_a_hidden_duplicate(tmp_path):
+    from utils.sequence import _promote_bracket_leads
+
+    db = tmp_path / 'lapsed.db'
+    _seed(db, _bracket_rows())
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("UPDATE photos SET duplicate_group_id = 1, is_duplicate_lead = (path = '/b0.jpg') WHERE path != '/b1.jpg'")
+        _promote_bracket_leads(conn, {1})
+        assert [row['path'] for row in conn.execute("SELECT path FROM photos WHERE is_burst_lead = 1")] == ['/b0.jpg']
+
+
+def test_a_lapsed_bracket_is_not_led_by_a_rejected_frame(tmp_path):
+    from utils.sequence import _promote_bracket_leads
+
+    db = tmp_path / 'lapsed.db'
+    _seed(db, _bracket_rows())
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("UPDATE photos SET is_rejected = (path != '/b0.jpg')")
+        _promote_bracket_leads(conn, {1})
+        assert [row['path'] for row in conn.execute("SELECT path FROM photos WHERE is_burst_lead = 1")] == ['/b0.jpg']
+
+
+@pytest.mark.parametrize('accounts', [False, True], ids=['one user', 'accounts'], indirect=True)
+def test_a_lapsed_bracket_is_led_by_the_frame_kept_in_culling(tmp_path, accounts):
+    from utils.sequence import _promote_bracket_leads
+
+    db = tmp_path / 'lapsed.db'
+    _seed(db, _bracket_rows())
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        by_an_account, by_the_one_user = ('/b2.jpg', '/b1.jpg') if accounts else ('/b1.jpg', '/b2.jpg')
+        conn.execute("INSERT INTO user_preferences (user_id, is_kept, photo_path) VALUES ('alice', 1, ?)", (by_an_account,))
+        conn.execute("UPDATE photos SET is_kept = 1 WHERE path = ?", (by_the_one_user,))
+        _promote_bracket_leads(conn, {1})
+        assert [row['path'] for row in conn.execute("SELECT path FROM photos WHERE is_burst_lead = 1")] == ['/b2.jpg']
 
 
 def test_a_disqualified_ladder_releases_frames_but_does_not_start_a_new_tail(monkeypatch):

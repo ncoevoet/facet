@@ -16,6 +16,7 @@ class SidecarJobStatus(BaseModel):
     total: int = Field(ge=0, le=40000)
     processed: int = Field(ge=0, le=40000)
     written: int = Field(ge=0, le=40000)
+    unchanged: int = Field(default=0, ge=0, le=40000)
     skipped: int = Field(ge=0, le=40000)
     errors: int = Field(ge=0, le=40000)
     first_error: str | None = None
@@ -31,7 +32,7 @@ class SidecarJobStatus(BaseModel):
     def consistent_counts(self):
         if self.operation == 'sidecars' and self.total > 10000:
             raise ValueError('Sidecar exports are capped at 10000 photos')
-        if self.processed > self.total or self.written + self.skipped + self.errors != self.processed:
+        if self.processed > self.total or self.written + self.unchanged + self.skipped + self.errors != self.processed:
             raise ValueError('Export progress counts are inconsistent')
         return self
 

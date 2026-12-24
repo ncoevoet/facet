@@ -105,7 +105,8 @@ send2trash>=1.8.0
 # exiftool, an optional external tool), but reads scene text markedly less well.
 
 # Vector search (sqlite-vec for CLIP/SigLIP embedding KNN queries)
-sqlite-vec>=0.1.6
+# 0.1.7 is the first release whose KNN takes a distance limit, which the search uses
+sqlite-vec>=0.1.7
 
 # Lightroom Classic 13+ "Merge to HDR/Panorama"/Enhance DNGs are JPEG XL
 # compressed (DNG 1.7, TIFF compression 52546) end to end, previews included,

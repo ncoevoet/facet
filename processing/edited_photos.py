@@ -215,6 +215,7 @@ def edited_photos(db_path: str, sizes: Mapping[str, int], dry_run: bool = False)
             for path, found, _ in checked:
                 paths_of[found].append(path)
             with get_connection(db_path, row_factory=False) as conn:
+                conn.execute('BEGIN IMMEDIATE')  # waits for a viewer that is saving, a later upgrade would not
                 conn.executemany("UPDATE photos SET file_size = ? WHERE path = ?",
                                  [(size, path) for path, found, size in checked if found is _Found.SAME])
                 conn.executemany(_FORGET_SQL, [(path,) for path, found, _ in checked if found is _Found.EDITED])

@@ -64,6 +64,16 @@ describe('PhotoActionsService', () => {
     service = TestBed.inject(PhotoActionsService);
   });
 
+  it.each([
+    [{ embedded: '/photos/test.jpg', unchanged: false }, 'notifications.metadata_embedded'],
+    [{ embedded: null, unchanged: false }, 'notifications.metadata_sidecar_only'],
+    [{ embedded: null, unchanged: true }, 'notifications.metadata_unchanged'],
+  ])('says which file the metadata went to: %o', (result, message) => {
+    vi.spyOn(TestBed.inject(ApiService), 'post').mockReturnValue(of({ ok: true, sidecar: '/photos/test.jpg.xmp', ...result }) as never);
+    service.embedMetadata(mockPhoto);
+    expect(mockSnackBar.open).toHaveBeenCalledWith(message, '', { duration: 2000 });
+  });
+
   describe('removeFromCatalog count wording', () => {
     const run = async (paths: string[]) => {
       mockStore.removePhotos = vi.fn();
@@ -101,6 +111,12 @@ describe('PhotoActionsService', () => {
       fail({ detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950', source_name: 'scan.jpg' });
       expect(mockI18n.t).toHaveBeenCalledWith('export.jobs.errors.unrestorable_date', { value: 'circa 1950', name: 'scan.jpg' });
       expect(mockSnackBar.open).toHaveBeenCalledExactlyOnceWith('export.jobs.errors.unrestorable_date', '', { duration: 8000 });
+    });
+
+    it('says nothing about a photo of an account that signed out meanwhile', () => {
+      vi.spyOn(TestBed.inject(AuthService), 'identity').mockReturnValueOnce('1|test').mockReturnValue('1|other');
+      fail({ detail: 'English server message', code: 'unrestorable_date', value: 'circa 1950', source_name: 'scan.jpg' });
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
     });
 
     it('keeps the general message for any other failure', () => {

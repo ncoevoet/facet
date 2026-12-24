@@ -137,7 +137,10 @@ PHOTOS_COLUMNS = [
     ('phash', 'TEXT'),
     ('config_version', 'TEXT'),
     ('tags', 'TEXT'),
-    ('tag_model', 'TEXT'),  # CLIP model that ranked `tags`; NULL = another tagger, or not recorded
+    # What ranked `tags`, best first (config.category_filter.CATEGORY_TAG_LIMITS): the CLIP/SigLIP
+    # model that chose them, or SORTED_VISION_TAGS. NULL = in the order another tagger wrote them,
+    # or not recorded.
+    ('tag_model', 'TEXT'),
     ('quality_score', 'REAL'),
     ('topiq_score', 'REAL'),
     ('composition_explanation', 'TEXT'),
@@ -571,10 +574,10 @@ INDEXES = [
      'render_version, thumbnail_bytes'),
     # Covering index for the post-scan phases that read the whole library by
     # perceptual hash: process_bursts (phash, date_taken, aggregate, face_count,
-    # eyes_open_score, expression_score, tech_sharpness, is_burst_lead,
-    # burst_group_id) and detect_duplicates (phash, aggregate, face_count,
-    # eyes_open_score, expression_score, tech_sharpness, duplicate_group_id,
-    # is_duplicate_lead). `path` is last so it adds no ordering. The column list IS
+    # eyes_open_score, expression_score, tech_sharpness) and detect_duplicates (the
+    # same without date_taken), both with is_burst_lead, burst_group_id,
+    # duplicate_group_id and is_duplicate_lead: each pass keeps the burst lead and the
+    # duplicate lead in step. `path` is last so it adds no ordering. The column list IS
     # the contract: a column added to either SELECT without being added here
     # silently turns the read back into a scan of the 16 GB table. The precedent
     # for this tone is idx_shoot_type_evidence above. No other index leads with
@@ -1857,6 +1860,14 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
                 AND (NEW.date_taken IS NOT OLD.date_taken OR COALESCE(NEW.date_manually_set, 0)=0) BEGIN
             INSERT OR IGNORE INTO photo_date_corrections(photo_path, corrected_date)
             VALUES (NEW.path, OLD.date_taken);
+            END""")
+
+        # An unchanged library is not clustered again. New and removed faces show in the ids; a
+        # vector replaced in place does not, whoever writes it.
+        from db.stats_cache import FACE_CLUSTERING_KEY
+        conn.execute(f"""CREATE TRIGGER IF NOT EXISTS faces_clustering_record
+            AFTER UPDATE OF embedding, embedding_model, is_manual ON faces BEGIN
+            DELETE FROM stats_cache WHERE key='{FACE_CLUSTERING_KEY}';
             END""")
 
         # A centroid that predates persons.centroid_model was averaged from ArcFace
