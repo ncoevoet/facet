@@ -30,6 +30,9 @@ import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { AssistantChangeBatch, AssistantChangesService } from '../../core/agent/assistant-changes.service';
 import { GalleryStore, GalleryFilters, DEFAULT_FILTERS } from './gallery.store';
 import { applyQueryParams, buildApiParams, buildSyncParams, DISPLAY_OPTIONS_KEY } from './gallery-filters.util';
+import { localSettings } from '../../shared/utils/local-settings';
+import type { GalleryPanel } from './panel-layout.util';
+import type { PanelSide } from '../../shared/utils/panel-width';
 import { ApiService } from '../../core/services/api.service';
 import { MAX_REFRESH_PATHS, PhotoActionsService } from '../../core/services/photo-actions.service';
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
@@ -247,6 +250,7 @@ describe('GalleryComponent', () => {
       config: signal(null),
       activeFilterCount: signal(0),
       filterDrawerOpen: signal(false),
+      panelSides: signal<Record<GalleryPanel, PanelSide>>({ filters: 'right', details: 'right' }),
       reviewProgressVisible: signal(true), setReviewProgressVisible: vi.fn(), viewChangeClears: signal(0),
       currentAlbum: signal(null),
       temporaryReviewQueue: signal(false),
@@ -3577,10 +3581,11 @@ describe('GalleryComponent', () => {
   describe('docked details panel (tooltip_mode = panel)', () => {
     const hoverEvent = { currentTarget: null } as unknown as MouseEvent;
 
-    /** Force the rail's width gate on, the way a >=1280px viewport would. */
-    function widenForRail() {
+    /** Force the rail's width gate on, the way a >=1280px viewport would. Without a pointer that hovers
+     *  the rail shares the end drawer with the filters instead of having its own panel. */
+    function widenForRail(hovers = true) {
       vi.stubGlobal('matchMedia', (media: string) => ({
-        matches: true, media, addEventListener() {}, removeEventListener() {},
+        matches: hovers || !media.includes('hover: hover'), media, addEventListener() {}, removeEventListener() {},
       }));
       (component as unknown as { railWide: { setup(): void } }).railWide.setup();
     }
@@ -3846,6 +3851,7 @@ describe('GalleryComponent', () => {
       });
 
       it('keeps the grid at full width until a photo is chosen, then opens the rail once and keeps it', () => {
+        widenForRail(false);
         const photo = makePhoto({ path: '/a.jpg', filename: 'a.jpg' });
         mockStore.photos.set([photo]);
         Object.assign(mockApi, { get: vi.fn(() => of({})) });
@@ -3878,6 +3884,7 @@ describe('GalleryComponent', () => {
       });
 
       it('a reload that drops the held photo keeps the rail open on its empty state, for a hovered photo and for the cursor', () => {
+        widenForRail(false);
         // Closing would widen the grid under a still pointer, and the card that lands under it would
         // reopen the rail on a photo nobody chose: two reflows for one re-sort.
         const a = makePhoto({ path: '/a.jpg', filename: 'a.jpg' });
@@ -3937,6 +3944,7 @@ describe('GalleryComponent', () => {
       });
 
       it('disableClose follows the rail: false while the filters occupy the drawer', () => {
+        widenForRail(false);
         mockStore.photos.set([makePhoto({ path: '/inspected.jpg', filename: 'inspected.jpg' })]);
         Object.assign(mockApi, { get: vi.fn(() => of({})) });
         const fixture = TestBed.createComponent(GalleryComponent);
@@ -3953,7 +3961,7 @@ describe('GalleryComponent', () => {
         fixture.destroy();
       });
 
-      describe('rail rendered with a held photo', () => {
+      describe.each([['in its own panel', true], ['in the end drawer', false]])('rail rendered with a held photo, %s', (_place, hovers) => {
         interface RailInstance {
           railWide: { setup(): void };
           hasActivePhoto(): boolean;
@@ -3964,6 +3972,7 @@ describe('GalleryComponent', () => {
         let rail: HTMLElement;
 
         beforeEach(() => {
+          widenForRail(hovers);
           const a = {
             path: '/a.jpg', filename: 'a.jpg', image_width: 4000, image_height: 3000, tags_list: [], persons: [],
           };
@@ -4003,7 +4012,8 @@ describe('GalleryComponent', () => {
           expect(instance.hasActivePhoto()).toBe(false);
           expect(fixture.componentInstance.detailsRailVisible()).toBe(false);
           expect(fixture.nativeElement.querySelector('[data-details-rail]')).toBeNull();
-          expect(close).toHaveBeenCalled();
+          // In its own panel the rail leaves the drawer alone.
+          expect(close.mock.calls.length > 0).toBe(!hovers);
           expect(open).not.toHaveBeenCalled();
         });
 
@@ -4087,6 +4097,256 @@ describe('GalleryComponent', () => {
       component['tooltipPhoto'].set(photo);
       component.hideTooltip();
       expect(component['tooltipPhoto']()).toBeNull();
+    });
+  });
+
+  describe('filters and photo details side by side (a wide window with a pointer that hovers)', () => {
+    const held = makePhoto({ path: '/held.jpg', filename: 'held.jpg' });
+    let fixture: ComponentFixture<GalleryComponent>;
+    const panels = () => Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('[data-side-panel]'));
+    const order = () => panels().map(panel => panel.dataset['sidePanel']);
+    const heldPath = () => (fixture.componentInstance as unknown as { panelPhoto(): Photo | null }).panelPhoto()?.path;
+    const handle = (panel: string) => fixture.nativeElement.querySelector(`[data-side-panel="${panel}"] [role="separator"]`) as HTMLElement;
+    const drawer = () => fixture.debugElement.query(By.directive(MatSidenav)).componentInstance as MatSidenav;
+    const press = (target: Element, key: string) => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true }));
+      fixture.detectChanges();
+    };
+    /** The row measures `width`, the way its ResizeObserver would report it. */
+    const resizeRow = (width: number) => {
+      (fixture.componentInstance as unknown as { panelRoom: WritableSignal<number> }).panelRoom.set(width);
+      fixture.detectChanges();
+    };
+    const widths = () => Object.fromEntries(panels().map(panel => [panel.dataset['sidePanel'], panel.style.width]));
+    let windowWidth: number, hovers: boolean;
+    let mediaChanged: (() => void)[];
+    const resizeWindow = (width: number) => {
+      windowWidth = width;
+      for (const listener of mediaChanged) listener();
+      fixture.detectChanges();
+    };
+
+    beforeEach(() => {
+      windowWidth = 1440; hovers = true; mediaChanged = [];
+      vi.stubGlobal('matchMedia', (media: string) => ({
+        get matches() {
+          const min = /min-width: (\d+)px/.exec(media);
+          return min ? windowWidth >= Number(min[1]) : hovers === !/hover: none|coarse/.test(media);
+        },
+        media,
+        addEventListener(_type: string, listener: (event: { matches: boolean }) => void) { mediaChanged.push(() => listener(this)); },
+        removeEventListener() {},
+      }));
+      Object.assign(mockApi, { get: vi.fn(() => of({})) });
+      mockStore.setFilterDrawerOpen.mockImplementation((open: boolean) => mockStore.filterDrawerOpen.set(open));
+      mockStore.filters.set({ ...DEFAULT_FILTERS, tooltip_mode: 'panel' });
+      mockStore.photos.set([held, makePhoto({ path: '/other.jpg', filename: 'other.jpg' })]);
+      mockStore.filterDrawerOpen.set(true);
+      fixture = TestBed.createComponent(GalleryComponent);
+      fixture.detectChanges();
+      fixture.componentInstance['setCursor'](0);
+      fixture.detectChanges();
+    });
+
+    afterEach(() => {
+      fixture.destroy();
+      for (const key of ['facet_gallery_filters_width', 'facet_gallery_details_width']) localSettings.removeItem(key);
+      mockStore.filterDrawerOpen.set(false);
+      mockStore.pinnedPaths.set(null);
+      mockStore.panelSides.set({ filters: 'right', details: 'right' });
+      vi.unstubAllGlobals();
+    });
+
+    it('shows both at once, the details next to the grid and the filters at the edge of the window', () => {
+      expect(order()).toEqual(['details', 'filters']);
+      expect(panels()[0].querySelector('[data-inspector-owner]')?.textContent).toContain('held.jpg');
+      expect(panels()[1].querySelector('[data-scroll]')).not.toBeNull();
+      expect(heldPath()).toBe('/held.jpg');
+    });
+
+    it('closing the filters leaves the details', () => {
+      (panels()[1].querySelector('[data-test="close"]') as HTMLButtonElement).click();
+      fixture.detectChanges();
+      expect(order()).toEqual(['details']);
+      expect(heldPath()).toBe('/held.jpg');
+    });
+
+    it('closing the details leaves the filters', () => {
+      fixture.componentInstance['deselectFromRail']();
+      fixture.detectChanges();
+      expect(order()).toEqual(['filters']);
+      expect(mockStore.filterDrawerOpen()).toBe(true);
+    });
+
+    it('leaves the end drawer shut, and a late report of its closing does not close the filters', () => {
+      expect(drawer().opened).toBe(false);
+      expect(fixture.nativeElement.querySelectorAll('[data-scroll]')).toHaveLength(1);
+      expect(fixture.nativeElement.querySelectorAll('[data-details-rail]')).toHaveLength(1);
+      fixture.componentInstance.onFilterDrawerChange(false);
+      expect(mockStore.filterDrawerOpen()).toBe(true);
+    });
+
+    it('a pinned list hides the filters and keeps the details, without touching the stored choice', () => {
+      mockStore.setFilterDrawerOpen.mockClear();
+      mockStore.pinnedPaths.set(['/held.jpg']);
+      fixture.detectChanges();
+      fixture.componentInstance['setCursor'](0);
+      fixture.detectChanges();
+      expect(order()).toEqual(['details']);
+      expect(drawer().opened).toBe(false);
+      expect(mockStore.filterDrawerOpen()).toBe(true);
+      expect(mockStore.setFilterDrawerOpen).not.toHaveBeenCalled();
+      mockStore.pinnedPaths.set(null);
+      fixture.detectChanges();
+      expect(order()).toContain('filters');
+    });
+
+    it('a window that narrows below 1280 px goes back to the one drawer, and a wide one brings both panels back', async () => {
+      resizeWindow(1279);
+      expect(order()).toEqual([]);
+      expect(drawer().opened).toBe(true);
+      expect(fixture.componentInstance.detailsRailVisible()).toBe(false);
+      fixture.componentInstance.onFilterDrawerChange(true);
+      for (const block of await fixture.getDeferBlocks()) await block.render(DeferBlockState.Complete);
+      expect(fixture.nativeElement.querySelectorAll('mat-sidenav [data-scroll]')).toHaveLength(1);
+      resizeWindow(1280);
+      expect(drawer().opened).toBe(false);
+      fixture.componentInstance.onFilterDrawerChange(false);
+      expect(mockStore.filterDrawerOpen()).toBe(true);
+      expect(fixture.nativeElement.querySelectorAll('[data-scroll]')).toHaveLength(1);
+      expect(order()).toContain('filters');
+      fixture.componentInstance['setCursor'](0);
+      fixture.detectChanges();
+      expect(order()).toEqual(['details', 'filters']);
+    });
+
+    it('a device that does not hover keeps the one drawer at any width', () => {
+      hovers = false;
+      resizeWindow(1440);
+      expect(order()).toEqual([]);
+      expect(fixture.nativeElement.querySelector('[role="separator"]')).toBeNull();
+      expect(drawer().opened).toBe(true);
+    });
+
+    it.each([
+      ['left', 'left', ['filters', 'details', 'photos']],
+      ['left', 'right', ['filters', 'photos', 'details']],
+      ['right', 'left', ['details', 'photos', 'filters']],
+      ['right', 'right', ['photos', 'details', 'filters']],
+    ] as const)('filters %s and details %s: the page order is the order on screen, each handle on the inner edge', (filters, details, expected) => {
+      mockStore.panelSides.set({ filters, details });
+      fixture.detectChanges();
+      const row = Array.from<HTMLElement>(fixture.nativeElement.querySelectorAll('[data-side-panel], mat-sidenav-container'));
+      expect(row.map(node => node.dataset['sidePanel'] ?? 'photos')).toEqual(expected);
+      for (const [panel, side] of [['filters', filters], ['details', details]]) {
+        const body = fixture.nativeElement.querySelector(`[data-side-panel="${panel}"] :is([data-scroll], [data-details-rail])`) as HTMLElement;
+        const bodyFirst = !!(body.compareDocumentPosition(handle(panel)) & Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(bodyFirst).toBe(side === 'left');
+      }
+      expect(heldPath()).toBe('/held.jpg');
+    });
+
+    it('a panel that changes sides keeps its scroll position', () => {
+      const scrolled = () => [fixture.nativeElement.querySelector('[data-scroll]'), fixture.nativeElement.querySelector('[data-details-scroll]')] as HTMLElement[];
+      const before = scrolled();
+      before[0].scrollTop = 240; before[1].scrollTop = 90;
+      mockStore.panelSides.set({ filters: 'left', details: 'left' });
+      fixture.detectChanges();
+      TestBed.tick();
+      expect(scrolled()[0]).not.toBe(before[0]);
+      expect(scrolled().map(node => node.scrollTop)).toEqual([240, 90]);
+    });
+
+    it('the held photo stays held while the user works in the filters or on a handle', () => {
+      const instance = fixture.componentInstance as unknown as { onGridFocusOut(event: FocusEvent): void; hasActivePhoto(): boolean };
+      for (const target of [panels()[1].querySelector('button'), panels()[1], handle('filters'), handle('details')]) {
+        expect(target).not.toBeNull();
+        instance.onGridFocusOut({ relatedTarget: target } as unknown as FocusEvent);
+        expect(instance.hasActivePhoto()).toBe(true);
+      }
+      press(handle('details'), 'ArrowLeft');
+      expect(widths()).toEqual({ details: '336px', filters: '320px' });
+      expect(localStorage.getItem('facet_gallery_details_width')).toBe('336');
+      expect(heldPath()).toBe('/held.jpg');
+      instance.onGridFocusOut({ relatedTarget: document.createElement('button') } as unknown as FocusEvent);
+      expect(instance.hasActivePhoto()).toBe(false);
+    });
+
+    it('Escape in the filters closes nothing and goes on to the list or menu it may be meant for', () => {
+      const onward = vi.fn();
+      fixture.nativeElement.addEventListener('keydown', onward);
+      for (const from of [panels()[1].querySelector('button') as HTMLElement, handle('filters')]) {
+        press(from, 'Escape');
+        expect((onward.mock.lastCall![0] as KeyboardEvent).defaultPrevented).toBe(false);
+      }
+      expect(onward).toHaveBeenCalledTimes(2);
+      expect(order()).toEqual(['details', 'filters']);
+      expect(heldPath()).toBe('/held.jpg');
+    });
+
+    it('filters closed while the focus is in them hand it to their button', () => {
+      document.body.appendChild(fixture.nativeElement);
+      (panels()[1].querySelector('button') as HTMLElement).focus();
+      mockStore.filterDrawerOpen.set(false);
+      fixture.detectChanges();
+      TestBed.tick();
+      expect(order()).toEqual(['details']);
+      expect((document.activeElement as HTMLElement).matches('[data-filters-toggle]')).toBe(true);
+    });
+
+    it('details on the left keep their column, so a photo that enters them moves no other photo', () => {
+      mockStore.filterDrawerOpen.set(false);
+      mockStore.panelSides.set({ filters: 'right', details: 'left' });
+      fixture.componentInstance['deselectFromRail']();
+      fixture.detectChanges();
+      expect(order()).toEqual(['details']);
+      press(handle('details'), 'Escape');
+      expect(order()).toEqual(['details']);
+      expect(fixture.componentInstance['hasActivePhoto']()).toBe(false);
+      mockStore.panelSides.set({ filters: 'right', details: 'right' });
+      fixture.detectChanges();
+      expect(order()).toEqual([]);
+      mockStore.panelSides.set({ filters: 'right', details: 'left' });
+      mockStore.filters.set({ ...DEFAULT_FILTERS, tooltip_mode: 'hover' });
+      fixture.detectChanges();
+      expect(order()).toEqual([]);
+    });
+
+    it('Escape on the handle of the details closes them, unless a drag is what it ends', () => {
+      const pointer = (type: string, clientX: number) => {
+        handle('details').dispatchEvent(new PointerEvent(type, { clientX, pointerId: 1, isPrimary: true, button: 0, bubbles: true, cancelable: true }));
+        fixture.detectChanges();
+      };
+      pointer('pointerdown', 500);
+      pointer('pointermove', 400);
+      press(handle('details'), 'Escape');
+      expect(widths()).toEqual({ details: '320px', filters: '320px' });
+      expect(heldPath()).toBe('/held.jpg');
+      press(handle('details'), 'Escape');
+      expect(order()).toEqual(['filters']);
+    });
+
+    it('holds the widths back in a small window, the details first, and gives them back with the room', () => {
+      resizeRow(1600);
+      press(handle('filters'), 'End');
+      press(handle('details'), 'End');
+      expect(widths()).toEqual({ details: '560px', filters: '480px' });
+      resizeRow(1280);
+      expect(widths()).toEqual({ details: '320px', filters: '480px' });
+      resizeRow(1040);
+      expect(widths()).toEqual({ details: '280px', filters: '280px' });
+      expect(['facet_gallery_filters_width', 'facet_gallery_details_width'].map(key => localStorage.getItem(key))).toEqual(['480', '560']);
+      resizeRow(1600);
+      expect(widths()).toEqual({ details: '560px', filters: '480px' });
+    });
+
+    it('Reset display brings both widths back', () => {
+      press(handle('filters'), 'End');
+      press(handle('details'), 'Home');
+      fixture.componentInstance['viewControls']()!.displayReset.emit();
+      fixture.detectChanges();
+      expect(widths()).toEqual({ details: '320px', filters: '320px' });
+      expect(localStorage.getItem('facet_gallery_filters_width')).toBeNull();
     });
   });
 
@@ -7776,7 +8036,8 @@ describe('GalleryComponent', () => {
       mockStore.photos.set([{ path: '/p0.jpg', filename: 'p0.jpg', image_width: 4000, image_height: 3000 }]);
       mockStore.total.set(1);
       mockStore.filterDrawerOpen.set(true);
-      vi.stubGlobal('matchMedia', (media: string) => ({ matches: true, media, addEventListener() {}, removeEventListener() {} }));
+      // A pointer that does not hover: the filters use the drawer at every width.
+      vi.stubGlobal('matchMedia', (media: string) => ({ matches: !media.includes('hover: hover'), media, addEventListener() {}, removeEventListener() {} }));
       fixture = TestBed.createComponent(GalleryComponent);
       (fixture.componentInstance as unknown as { desktop: { setup(): void } }).desktop.setup();
       fixture.detectChanges();

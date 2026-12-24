@@ -43,6 +43,8 @@ export const PANEL_ACTIVATIONS: readonly PanelActivation[] = ['hover', 'click', 
 
 export const GALLERY_MODE_KEY = 'facet_gallery_mode';
 export const DRAWER_STATE_KEY = 'facet_filter_drawer_open';
+/** The side of the window each side panel sits on. */
+export const PANEL_SIDE_KEYS = { filters: 'facet_gallery_filters_side', details: 'facet_gallery_details_side' } as const;
 export const DISPLAY_OPTIONS_KEY = 'facet_display_options';
 export const CARD_WIDTH_KEY = 'facet_card_width';
 /** The gallery's last synced query, for the nav-icon return from another page:

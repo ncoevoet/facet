@@ -18,6 +18,8 @@ import { GalleryFilters, GalleryStore } from './gallery.store';
 import { TILE_FITS, GalleryMode, PanelActivation, TooltipMode, inAlbum } from './gallery-filters.util';
 import { isTooltipPlaceAvailable, TOOLTIP_PLACE_LABELS } from './tooltip-place.util';
 import { closeOverlayDirectives } from '../../shared/utils/overlays';
+import type { PanelSide } from '../../shared/utils/panel-width';
+import type { GalleryPanel } from './panel-layout.util';
 import { sortLabelKey, sortOptionLabelKey } from '../../shared/utils/sort-label';
 import { AuthService } from '../../core/services/auth.service';
 import { GalleryReviewNavigationService } from './gallery-review-navigation.service';
@@ -38,6 +40,19 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
     @if (!portDisplay()) { <ng-container [ngTemplateOutlet]="layoutControls" [ngTemplateOutletContext]="{ $implicit: secondaryLayouts }" /> }
     @if (portDisplay()) {
       <ng-container [ngTemplateOutlet]="choiceRow" [ngTemplateOutletContext]="{ id: 'tooltip-mode', icon: tooltipIcon(), label: I18N.gallery.tooltip_mode.label, value: tooltipModeLabel(), menu: tooltipModeMenu, tip: I18N.gallery.display_tips.tooltip_mode, shortcut: 'tooltipPlace' }" />
+      @if (canDockDetails() && canHoverAtAll()) {
+        @for (panel of sidePanels(); track panel.id) {
+          <ng-container [ngTemplateOutlet]="choiceRow" [ngTemplateOutletContext]="{ id: panel.id + '-side', icon: panel.icon, label: panel.label, value: panelSideLabels[store.panelSides()[panel.id]], menu: panelSideMenu, tip: I18N.gallery.panel_side.tip }" />
+          <mat-menu #panelSideMenu="matMenu">
+            @for (side of panelSideOptions; track side) {
+              <button mat-menu-item role="menuitemradio" [attr.aria-checked]="store.panelSides()[panel.id] === side" (click)="setPanelSide(panel.id, side)">
+                <mat-icon>{{ store.panelSides()[panel.id] === side ? 'check' : side === 'left' ? 'align_horizontal_left' : 'align_horizontal_right' }}</mat-icon>
+                {{ panelSideLabels[side] | translate }}
+              </button>
+            }
+          </mat-menu>
+        }
+      }
       @if (store.galleryMode() === 'grid' && store.filters().hide_details) {
         <ng-container [ngTemplateOutlet]="choiceRow" [ngTemplateOutletContext]="{ id: 'tile-fit', icon: 'aspect_ratio', label: I18N.gallery.tile_fit.label, value: tileFitLabel(), menu: tileFitMenu, tip: I18N.gallery.display_tips.tile_fit }" />
       }
@@ -141,7 +156,7 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
     @if (!portPrimary()) { <ng-container [ngTemplateOutlet]="primaryControls" /> }
     <ng-template #filterControls>
       @if (!pinned()) {
-        <button mat-button class="!min-h-11 !min-w-11 !px-2 !text-[var(--mat-sys-on-surface)]" [class.!bg-[var(--mat-sys-secondary-container)]]="store.filterDrawerOpen()" (click)="toggleFilters()"
+        <button mat-button data-filters-toggle class="!min-h-11 !min-w-11 !px-2 !text-[var(--mat-sys-on-surface)]" [class.!bg-[var(--mat-sys-secondary-container)]]="store.filterDrawerOpen()" (click)="toggleFilters()"
                 [matBadge]="store.activeFilterCount() || null" matBadgeColor="primary" matBadgeSize="medium"
                 [matTooltip]="I18N.gallery.filters | translate | shortcutHint:'toggleSidebar'"
                 [attr.aria-label]="store.activeFilterCount() ? (I18N.gallery.sidebar.tabs.active_count | translate:{ label: (I18N.gallery.filters | translate), count: store.activeFilterCount() }) : (I18N.gallery.filters | translate)"
@@ -209,6 +224,7 @@ import { GalleryReviewNavigationService } from './gallery-review-navigation.serv
 export class GalleryViewControlsComponent {
   readonly portDisplay = input(false);
   readonly slideshowRequested = output<void>();
+  readonly displayReset = output<void>();
   readonly displayControls = viewChild<TemplateRef<unknown>>('displayControls');
   readonly portPrimary = input(false);
   readonly portFilters = input(false);
@@ -266,8 +282,22 @@ export class GalleryViewControlsComponent {
   ];
   protected readonly panelActivationIcon = computed(() =>
     this.panelActivationModes.find(mode => mode.id === this.store.filters().panel_activation)?.icon ?? 'swap_horiz');
+  private readonly bothSidePanels: { id: GalleryPanel; label: string; icon: string }[] = [
+    { id: 'filters', label: I18N.gallery.panel_side.filters, icon: 'filter_alt' },
+    { id: 'details', label: I18N.gallery.panel_side.details, icon: 'info' },
+  ];
+  /** The details are a panel only while they open in the side panel. */
+  protected readonly sidePanels = computed(() =>
+    this.bothSidePanels.filter(({ id }) => id === 'filters' || this.store.filters().tooltip_mode === 'panel'));
+  protected readonly panelSideOptions: PanelSide[] = ['left', 'right'];
+  protected readonly panelSideLabels: Record<PanelSide, string> = { left: I18N.gallery.panel_side.left, right: I18N.gallery.panel_side.right };
+  protected setPanelSide(panel: GalleryPanel, side: PanelSide): void {
+    if (this.canAct()) this.store.setPanelSide(panel, side);
+  }
   protected resetDisplay(): void {
-    if (this.canAct()) void this.store.resetDisplay();
+    if (!this.canAct()) return;
+    this.displayReset.emit();
+    void this.store.resetDisplay();
   }
   protected setLayout(mode: GalleryMode): void {
     if (this.canAct()) this.store.setGalleryMode(mode);

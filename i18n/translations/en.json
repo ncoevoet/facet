@@ -1292,6 +1292,15 @@
       "click": "Click",
       "both": "Hover or click"
     },
+    "panel_side": {
+      "filters": "Filters position",
+      "details": "Photo details position",
+      "left": "Left",
+      "right": "Right",
+      "tip": "The side of the window this panel opens on",
+      "resize_filters": "Resize the filters panel",
+      "resize_details": "Resize the photo details panel"
+    },
     "hide_blinks": "Hide Blinks",
     "hide_bursts": "Best of Burst",
     "hide_duplicates": "Hide Duplicates",
@@ -1863,7 +1872,7 @@
       "card_buttons": "Choose which buttons a photo card shows on hover, and in what order",
       "tooltip_mode": "How a photo's details open: on hover, on click, in the side panel, or not at all",
       "tile_fit": "Crop thumbnails to squares, or show each photo in its original aspect ratio",
-      "reset_display": "Restore the default layout, thumbnail size and photo details. Filters, sort and selection stay as they are."
+      "reset_display": "Restore the default layout, thumbnail size, photo details and side panels. Filters, sort and selection stay as they are."
     },
     "file_state": {
       "trashed": "In Trash",

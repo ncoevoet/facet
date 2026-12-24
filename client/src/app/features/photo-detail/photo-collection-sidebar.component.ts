@@ -4,13 +4,14 @@ import { Photo } from '../../shared/models/photo.model';
 import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { I18N } from '../../core/i18n/keys';
+import { PanelResizeHandleComponent } from '../../shared/components/panel-resize-handle/panel-resize-handle.component';
 import { PanelWidth } from '../../shared/utils/panel-width';
 import { rovingFocusKey } from '../../shared/utils/roving-focus';
 
 /** Reads the originating collection; never changes its query, selection or sort. */
 @Component({
   selector: 'app-photo-collection-sidebar',
-  imports: [MatIconModule, ThumbnailUrlPipe, TranslatePipe],
+  imports: [MatIconModule, PanelResizeHandleComponent, ThumbnailUrlPipe, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'relative hidden xl:flex shrink-0 min-h-0 border-r border-[var(--mat-sys-outline-variant)]', '[style.width.px]': 'collapsed() ? 52 : panel.width()' },
   template: `
@@ -51,12 +52,7 @@ import { rovingFocusKey } from '../../shared/utils/roving-focus';
               [disabled]="loading()" (click)="more.emit()">{{ (loading() ? I18N.ui.labels.loading : I18N.photo_detail.collection.more) | translate }}</button>
           }
         </div>
-        <div role="separator" tabindex="0" aria-orientation="vertical" [attr.aria-label]="I18N.photo_detail.collection.resize | translate"
-          [attr.aria-valuemin]="panel.min" [attr.aria-valuemax]="panel.max" [attr.aria-valuenow]="panel.width()"
-          class="absolute inset-y-0 -right-1 z-10 w-2 cursor-col-resize touch-none focus-visible:bg-[var(--mat-sys-primary)]"
-          [class.bg-[var(--mat-sys-primary)]]="panel.dragging()"
-          (pointerdown)="panel.start($event)" (pointermove)="panel.move($event)" (pointerup)="panel.finish($event)"
-          (pointercancel)="panel.finish($event, true)" (keydown)="panel.key($event)"></div>
+        <app-panel-resize-handle [panel]="panel" class="-right-1 w-2" [attr.aria-label]="I18N.photo_detail.collection.resize | translate" />
       }
     </aside>
   `,

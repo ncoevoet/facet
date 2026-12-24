@@ -1266,6 +1266,15 @@
       "click": "Clic",
       "both": "Hover o clic"
     },
+    "panel_side": {
+      "filters": "Posizione dei filtri",
+      "details": "Posizione dei dettagli della foto",
+      "left": "A sinistra",
+      "right": "A destra",
+      "tip": "Il lato della finestra in cui si apre questo pannello",
+      "resize_filters": "Ridimensiona il pannello dei filtri",
+      "resize_details": "Ridimensiona il pannello dei dettagli della foto"
+    },
     "hide_blinks": "Nascondi occhi chiusi",
     "hide_bursts": "Migliore della raffica",
     "hide_duplicates": "Nascondi duplicati",
@@ -1838,7 +1847,7 @@
       "card_buttons": "Scegli quali pulsanti mostra una scheda al passaggio del mouse, e in che ordine",
       "tooltip_mode": "Come si aprono i dettagli di una foto: al passaggio del mouse, al clic, nel pannello laterale o mai",
       "tile_fit": "Ritaglia le miniature a quadrato, o mostra ogni foto nelle sue proporzioni originali",
-      "reset_display": "Ripristina layout, dimensione delle miniature e dettagli delle foto predefiniti. Filtri, ordinamento e selezione restano invariati."
+      "reset_display": "Ripristina layout, dimensione delle miniature, dettagli delle foto e pannelli laterali predefiniti. Filtri, ordinamento e selezione restano invariati."
     },
     "file_state": {
       "trashed": "Nel cestino",
