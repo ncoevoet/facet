@@ -72,6 +72,16 @@ describe('Typed album rule values', () => {
     expect(pipe.transform('7, 99,8', 'person_id')).toBe('Alice, Person #99, Person #8');
   });
 
+  it('renders the file-type list and Has-RAW-companion choice as their translated labels', () => {
+    const pipe = make(en);
+    expect(pipe.transform('jpeg,raw', 'file_type')).toBe(`${en.gallery.file_types.jpeg}, ${en.gallery.file_types.raw}`);
+    expect(pipe.transform('heif, other', 'file_type')).toBe(`${en.gallery.file_types.heif}, ${en.gallery.file_types.other}`);
+    expect(pipe.transform('raw, JPEG', 'file_type')).toBe(`${en.gallery.file_types.raw}, ${en.gallery.file_types.jpeg}`);
+    expect(pipe.transform('jpeg,tiff', 'file_type')).toBe(`${en.gallery.file_types.jpeg}, tiff`);
+    expect(pipe.transform('yes', 'raw_companion')).toBe(en.gallery.raw_companions.yes);
+    expect(pipe.transform('no', 'raw_companion')).toBe(en.gallery.raw_companions.no);
+  });
+
   it('translates known choices only and preserves literal or unknown values', () => {
     const bundle = signal<object>(fr);
     TestBed.configureTestingModule({ providers: [

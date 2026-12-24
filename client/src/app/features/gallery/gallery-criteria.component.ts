@@ -23,7 +23,7 @@ import { isUnavailableKey, unavailableSet } from '../../shared/utils/unavailable
 import { formatCaptureDate } from '../../shared/utils/date-format';
 import { GalleryAlbumRulesComponent } from './gallery-album-rules.component';
 import { GalleryVisit, GalleryVisitHistoryService } from './gallery-visit-history.service';
-import { DEFAULT_FILTERS, filterUnit, hasZeroStarFilter } from './gallery-filters.util';
+import { DEFAULT_FILTERS, fileTypeLabels, filterUnit, hasZeroStarFilter } from './gallery-filters.util';
 import { galleryFilterLabel } from './gallery-filter-label.pipe';
 import { sortLabelKey } from '../../shared/utils/sort-label';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
@@ -423,6 +423,8 @@ protected readonly activeFilterChips = computed<{ id: string; labelKey: string; 
     if (f.quality_tier) chips.push({ id: 'quality_tier', labelKey: 'gallery.quality_tier', value: this.i18n.t('gallery.quality_tiers.' + f.quality_tier), clearKeys: ['quality_tier'] });
     if (f.color_temp) chips.push({ id: 'color_temp', labelKey: 'gallery.color_temp', value: this.i18n.t('gallery.color_temps.' + f.color_temp), clearKeys: ['color_temp'] });
     if (f.hue_bucket) chips.push({ id: 'hue_bucket', labelKey: 'gallery.hue', value: this.i18n.t('gallery.hue_buckets.' + f.hue_bucket), clearKeys: ['hue_bucket'] });
+    if (f.file_type) chips.push({ id: 'file_type', labelKey: 'gallery.file_type', value: fileTypeLabels(f.file_type, key => this.i18n.t(key)), clearKeys: ['file_type'] });
+    if (f.raw_companion) chips.push({ id: 'raw_companion', labelKey: 'gallery.raw_companion', value: this.i18n.t('gallery.raw_companions.' + f.raw_companion), clearKeys: ['raw_companion'] });
     if (f.path_prefix) chips.push({ id: 'path_prefix', labelKey: 'folders.title', value: folderDisplayName(f.path_prefix), clearKeys: ['path_prefix'] });
 
     // Person filter — one chip per selected person

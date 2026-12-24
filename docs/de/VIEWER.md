@@ -184,6 +184,8 @@ Im Tab Prüfen sind die Entscheidung und jede Gruppe (zum Beispiel Duplikate) ei
 | **Fototyp** | Beste Auswahl, Porträts, Personen in Szene, Landschaften, Architektur, Natur, Tiere, Kunst & Statuen, Schwarzweiß, Schwaches Licht, Silhouetten, Makro, Astrofotografie, Straßenfotografie, Langzeitbelichtung, Luftaufnahmen & Drohne, Konzerte |
 | **Qualitätsstufe** | Gut (6+), Sehr gut (7+), Hervorragend (8+), Beste (9+) |
 | **Kamera & Objektiv** | Filterung nach Ausrüstung |
+| **Dateityp** | JPEG, RAW, HEIF oder andere, nach der Dateiendung; wählen Sie mehrere, um jeden davon anzuzeigen (im Bereich Ausrüstung) |
+| **Mit RAW-Begleitdatei** | Ja / Nein: JPEG- und HEIF-Fotos mit einer gleichnamigen RAW-Datei im selben Ordner. Der Scan bewertet nur das JPEG/HEIF und überspringt diese RAW-Datei; so finden Sie die Aufnahmen, die Sie auch als RAW haben. Der EXIF-Tab der Detailansicht nennt die RAW-Datei; bei mehreren Benutzerkonten steht dort nur Ja. Ein geteilter Link erhält weder das eine noch das andere, und ein Freigabelink kann nicht nach RAW-Begleitdatei filtern. Wie bei der Paarung durch den Scan wird der Name ohne Rücksicht auf Groß- und Kleinschreibung verglichen (`img_1.jpg` und `IMG_1.ARW`). Auf einem Dateisystem, das Groß- und Kleinschreibung unterscheidet, etwa unter Linux, verlangt der RAW-Download auf der Fotoseite dieselbe Schreibweise im Namen und kann ein solches Paar daher übersehen. Ein noch nicht geprüftes Foto passt zu keiner der beiden Antworten. In einer bestehenden Bibliothek findet der Filter nichts, bis Sie Ihre Ordner erneut scannen oder einmal `python facet.py --backfill-raw-companions` ausführen |
 | **Person** | Nach erkannter Person filtern |
 | **Kategorie** | Nach Fotokategorie filtern |
 

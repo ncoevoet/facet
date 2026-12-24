@@ -75,9 +75,12 @@ QREALIGN_KEEP_SET = (
 
 def _manual_override_set(c):
     """``SET`` fragment for column ``c``: a hand-set GPS or capture date survives a rescan, and
-    ``date_added`` is only ever filled."""
+    ``date_added`` is only ever filled and an unknown ``raw_companion`` (the folder could not be
+    listed) leaves the known one."""
     if c == 'date_added':
         return DATE_ADDED_KEEP_SET
+    if c == 'raw_companion':
+        return f"{c}=COALESCE(excluded.{c}, photos.{c})"
     if c in ('gps_latitude', 'gps_longitude'):
         return f"{c}=CASE WHEN photos.gps_manually_set=1 THEN photos.{c} ELSE excluded.{c} END"
     if c in ('date_taken', 'date_manually_set'):
@@ -117,7 +120,7 @@ _PARTIAL_CORE_COLUMNS = (
     'focal_length', 'focal_length_35mm', 'gps_latitude', 'gps_longitude',
     'file_size', 'exposure_compensation', 'flash', 'white_balance', 'metering_mode',
     'artist', 'copyright',
-    'phash', 'config_version',
+    'phash', 'config_version', 'raw_companion',
 )
 
 
@@ -3014,6 +3017,20 @@ class Facet:
         clamp_exif_domains(exif_data)
         return _sanitize_exif_numeric(exif_data)
 
+    # {path: raw companion name | '' | None} the scan already listed from disk
+    # (facet._run_scan_pipeline sets it per scan); a save falls back to listing the folder.
+    raw_companion_hints = None
+
+    def raw_companions_for(self, paths):
+        """``{path: companion}`` for ``paths``: the scan's hints, else the folder listed once."""
+        from utils.file_types import find_raw_companions
+        hints = self.raw_companion_hints or {}
+        result = {p: hints[p] for p in paths if p in hints}
+        missing = [p for p in paths if p not in hints]
+        if missing:
+            result.update(find_raw_companions(missing))
+        return result
+
     def save_photos_batch(self, results):
         """
         Batch insert multiple photos in a single transaction for better performance.
@@ -3048,6 +3065,7 @@ class Facet:
                     face_records.append(face_upsert_row(res['path'], face, embedding_model))
 
         review_states = validate_review_paths(self.db_path, [res['path'] for res in results])
+        companions = self.raw_companions_for([res['path'] for res in results])
 
         # Phase 3: Fast DB inserts (short transaction)
         from analyzers.form_facet import FORM_METRIC_COLUMNS
@@ -3077,6 +3095,7 @@ class Facet:
                 res.setdefault('subject_bbox', None)
                 res.setdefault('tag_model', None)
                 res.setdefault('eyes_open_score', None)
+                res['raw_companion'] = companions.get(res['path'])
                 res.setdefault('channel_clip_shadow_pct', None)
                 res.setdefault('channel_clip_highlight_pct', None)
                 for exif_col in EXIF_META_COLUMNS:
@@ -3103,7 +3122,7 @@ class Facet:
                         qrealign_score, aesthetic_v25, deqa_score,
                         subject_sharpness, subject_prominence, subject_placement, bg_separation, subject_bbox,
                         form_symmetry, form_balance, form_edge_entropy, form_fractal, color_harmony,
-                        gps_latitude, gps_longitude,
+                        gps_latitude, gps_longitude, raw_companion,
                         file_size, exposure_compensation, flash, white_balance, metering_mode,
                         artist, copyright, scanned_at, render_version, date_added
                     )
@@ -3126,7 +3145,7 @@ class Facet:
                         :qrealign_score, :aesthetic_v25, :deqa_score,
                         :subject_sharpness, :subject_prominence, :subject_placement, :bg_separation, :subject_bbox,
                         :form_symmetry, :form_balance, :form_edge_entropy, :form_fractal, :color_harmony,
-                        :gps_latitude, :gps_longitude,
+                        :gps_latitude, :gps_longitude, :raw_companion,
                         :file_size, :exposure_compensation, :flash, :white_balance, :metering_mode,
                         :artist, :copyright, datetime('now'), {DISPLAY_RENDER_VERSION}, {DATE_ADDED_NOW_SQL}
                     )
@@ -3210,6 +3229,10 @@ class Facet:
 
         new_paths = filter_unscanned_paths(self.db_path, [res['path'] for res, _, _ in batch])
         new_thumbnails = [(res['path'], thumbnail(res, photo)) for res, photo, _ in batch if res['path'] in new_paths]
+        # Inserted for a new file only (a core column), so only new files need a listing.
+        companions = self.raw_companions_for(list(new_paths))
+        for res, _, _ in batch:
+            res['raw_companion'] = companions.get(res['path'])
 
         face_records = []
         if refresh_faces:

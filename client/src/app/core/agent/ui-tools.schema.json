@@ -906,6 +906,14 @@
                   "null"
                 ]
               },
+              "file_type": {
+                "description": "Any of, comma-separated: jpeg, raw, heif, other. Null clears.",
+                "maxLength": 4096,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "gps_lat": {
                 "maxLength": 4096,
                 "type": [
@@ -1683,6 +1691,18 @@
                   "null"
                 ]
               },
+              "raw_companion": {
+                "description": "A same-name RAW beside a JPEG or HEIF. Null clears.",
+                "enum": [
+                  "yes",
+                  "no",
+                  null
+                ],
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "review_status": {
                 "description": "Review decision: undecided, kept, or rejected; null clears the filter.",
                 "enum": [
@@ -2338,5 +2358,5 @@
       "name": "ui_show_comparison"
     }
   ],
-  "version": "bb20479c3f88065e"
+  "version": "b694b9871b56ad91"
 }

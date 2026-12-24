@@ -240,7 +240,8 @@
     "folder": "Ordner",
     "copy_folder": "Ordnerpfad kopieren",
     "artist": "Künstler",
-    "copyright": "Copyright"
+    "copyright": "Copyright",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "Metadaten in Datei schreiben",
@@ -1515,7 +1516,9 @@
         "star_rating_range": "Ihre Sternebewertung (0–5).",
         "quality_tier": "Qualitätsstufe, abgeleitet vom Aggregatwert: ausgezeichnet, gut, mittel oder schwach.",
         "color_temp": "Gesamter Farbstich des Fotos: warm, kühl oder neutral.",
-        "hue_bucket": "Vorherrschender Farbton des Fotos, in acht Farbfamilien gruppiert."
+        "hue_bucket": "Vorherrschender Farbton des Fotos, in acht Farbfamilien gruppiert.",
+        "file_type": "Das Dateiformat des Fotos, aus der Dateiendung gelesen. Wählen Sie mehrere, um jedes davon anzuzeigen.",
+        "raw_companion": "JPEG- und HEIF-Fotos mit einer gleichnamigen RAW-Datei im selben Ordner (der Scan bewertet nur JPEG/HEIF und überspringt diese RAW). Noch nicht geprüfte Fotos passen zu keiner Auswahl, bis ihr Ordner erneut gescannt oder --backfill-raw-companions ausgeführt wird."
       },
       "count_scope": "Bedeutung der Anzahlen",
       "count_scope_options": "Die Anzahlen für Kamera, Objektiv, Schlagwort, Person, Komposition und Farbe sind Fotohäufigkeiten in Ihrer zugänglichen Bibliothek. Sie werden durch die aktuelle Suche, den Ordner, das Album oder andere Filter nicht eingeschränkt.",
@@ -1599,6 +1602,18 @@
       "warm": "Warm",
       "cool": "Kühl",
       "neutral": "Neutral"
+    },
+    "file_type": "Dateityp",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "Andere"
+    },
+    "raw_companion": "Mit RAW-Begleitdatei",
+    "raw_companions": {
+      "yes": "Ja",
+      "no": "Nein"
     },
     "hue": "Farbton",
     "hue_buckets": {

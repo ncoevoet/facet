@@ -185,7 +185,9 @@ def find_companion_raw(disk_path: str) -> str | None:
     if p.suffix.lower() in RAW_EXTENSIONS:
         return disk_path
 
-    return _find_companion_raw_cached(p.stem, str(p.parent), RAW_EXTENSIONS)
+    # Sorted, as utils.file_types does, so that the badge names the RAW this returns
+    # when all of them are in the photo's letter case.
+    return _find_companion_raw_cached(p.stem, str(p.parent), sorted(RAW_EXTENSIONS))
 
 
 def windows_entry_path(candidate: str | os.PathLike) -> str:

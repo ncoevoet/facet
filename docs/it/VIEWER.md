@@ -184,6 +184,8 @@ Nella scheda Revisione, la decisione e ogni gruppo (ad esempio Duplicati) è una
 | **Tipo di foto** | Migliori scelte, Ritratti, Persone nella scena, Paesaggi, Architettura, Natura, Animali, Arte e statue, Bianco e nero, Poca luce, Silhouette, Macro, Astrofotografia, Street, Lunga esposizione, Aerea e drone, Concerti |
 | **Livello di qualità** | Buona (6+), Ottima (7+), Eccellente (8+), Migliore (9+) |
 | **Fotocamera e obiettivo** | Filtro basato sull'attrezzatura |
+| **Tipo di file** | JPEG, RAW, HEIF o altro, in base all'estensione del file; scegline più di uno per mostrarli tutti (nel pannello Attrezzatura) |
+| **Con RAW associato** | Sì / No: le foto JPEG e HEIF con un RAW con lo stesso nome nella stessa cartella. La scansione valuta solo il JPEG/HEIF e salta quel RAW, quindi è così che si trovano gli scatti che hai anche in RAW. La scheda EXIF del pannello di dettaglio indica il nome del file RAW; con più account utente dice solo Sì. Un link condiviso non riceve né l'uno né l'altro, e un link di condivisione non può filtrare per RAW associato. Come nell'abbinamento fatto dalla scansione, il nome viene confrontato senza distinguere maiuscole e minuscole (`img_1.jpg` e `IMG_1.ARW`). Su un file system che le distingue, come in Linux, il download del RAW dalla pagina della foto richiede le stesse maiuscole e minuscole nel nome, quindi può non trovare una coppia di questo tipo. Una foto non ancora controllata non corrisponde a nessuna delle due risposte. In una libreria che hai già, il filtro non trova nulla finché non scansioni di nuovo le cartelle o non esegui una volta `python facet.py --backfill-raw-companions` |
 | **Persona** | Filtra per persona riconosciuta |
 | **Categoria** | Filtra per categoria di foto |
 

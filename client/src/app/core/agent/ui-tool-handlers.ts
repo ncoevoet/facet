@@ -14,6 +14,8 @@ import {
   RELEVANCE_SORT,
   SEARCH_THRESHOLD_MAX,
   buildApiParams,
+  FILE_TYPES,
+  isFileType,
   seededSearchThreshold,
   smartAlbumFilterJson,
 } from '../../features/gallery/gallery-filters.util';
@@ -330,6 +332,11 @@ export function createUiToolHandlers(deps: UiToolDeps): Record<string, UiToolHan
           throw new UiToolError('invalid_input', `similarity_mode must be one of ${SIMILARITY_MODES.join(', ')}.`);
         }
         updates[clientKey] = String(value);
+      } else if (clientKey === 'file_type') {
+        if (typeof value !== 'string' || (value && !value.split(',').every(isFileType))) {
+          throw new UiToolError('invalid_input', `file_type must be a comma-separated list of ${FILE_TYPES.join(', ')}.`);
+        }
+        updates[clientKey] = value;
       } else if (typeof DEFAULT_FILTERS[clientKey] === 'boolean') {
         updates[clientKey] = toBoolean(contractKey, value);
       } else if (clientKey === 'sort_direction') {
