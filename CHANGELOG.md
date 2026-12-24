@@ -18,6 +18,7 @@ All notable changes to Facet are documented in this file.
 ### Fixed
 
 - **`End` and `Home` mark the last and the first photo of a long gallery.** The page scrolled there, but no photo was marked or had the keyboard focus.
+- **The gallery no longer flickers when the photos just fill the window.** Its scroll bar came and went in every frame; its place is now kept free.
 - **On a small window, `Escape` in the filters closes them, and so does a tap beside them below 768 px.** They closed and opened again at once; only the close button, the **Filters** button and its key worked.
 - **A key no longer reaches the page under an open dialog or menu.** In the comparison of **Weight Tuning**, `T` typed over the shortcuts help recorded a tie; the loupe key of the scenes and junk pages, `Esc` on a shared photo and the keys under an open menu had the same fault. Letters typed while a dialog is still opening now go into its first field; they acted on the photos. **Manage stack** left the focus on its button, so `Tab` went through the page behind the window. `Ctrl` / `Cmd` with `Z`, `A` or `Shift+S` now also work on a keyboard layout without Latin letters, such as Russian (#476).
 - **A form the browser fills in, such as a saved password, no longer sends a false error report to the server log.** Chrome sends a key event without a key then, and the undo keys stumbled over it.

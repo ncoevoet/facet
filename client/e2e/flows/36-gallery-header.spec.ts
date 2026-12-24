@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, folderUrl } from '../fixtures';
+import { test, expect, folderUrl, fakePhotos } from '../fixtures';
 
 // The gallery's header stays on screen while the photos scroll under it. Using it must not move the photos,
 // and must not take the filters of the address away.
@@ -18,25 +18,9 @@ async function clickAt(page: Page, target: Locator): Promise<void> {
 }
 
 test.describe('2,000 photos, scrolled to the middle', () => {
-  // The photos come from the flow, not from the seed: two thousand rows would show up in every other flow.
   test.use({ serviceWorkers: 'block' });
 
-  test.beforeEach(async ({ page }) => {
-    await page.route(/\/api\/photos\?/, async (route) => {
-      const answer = await route.fetch();
-      const body = await answer.json();
-      const shapes = [[1200, 800], [800, 1200], [1600, 900]];
-      const photos = Array.from({ length: 2000 }, (_, i) => ({
-        ...body.photos[i % body.photos.length], path: `/many/M${i}.jpg`, filename: `M${i}.jpg`,
-        image_width: shapes[i % 3][0], image_height: shapes[i % 3][1],
-      }));
-      await route.fulfill({ response: answer, json: { ...body, photos, total: 2000, total_pages: 1, has_more: false } });
-    });
-    await page.route('**/api/photos/keeper_hints', (route) => route.fulfill({ json: {} }));
-    await page.route(/\/thumbnail/, (route) => route.fulfill({
-      contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="#777"/></svg>',
-    }));
-  });
+  test.beforeEach(({ page }) => fakePhotos(page, 2000));
 
   const scrollTop = (page: Page) => content(page).evaluate((el) => el.scrollTop);
 

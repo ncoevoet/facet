@@ -53,6 +53,31 @@ export function folderUrl(folder: string, extra = ''): string {
   return `/?hide_bursts=false&path_prefix=${encodeURIComponent(path.join(WORK, 'library', folder))}${extra}`;
 }
 
+/**
+ * Answer the gallery's listing with `total` photos made from the seeded ones: a long list in the seed would show up in
+ * every other flow. The flow must block service workers, whose requests are not routed.
+ */
+export async function fakePhotos(page: Page, total: number, fields: object = {}): Promise<void> {
+  const shapes = [[1200, 800], [800, 1200], [1600, 900]];
+  let seeded = '';
+  await page.route(/\/api\/photos\?/, async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    seeded = encodeURIComponent(body.photos[0].path);
+    const photos = Array.from({ length: total }, (_, i) => ({
+      ...body.photos[i % body.photos.length], path: `/many/M${i}.jpg`, filename: `M${i}.jpg`,
+      image_width: shapes[i % 3][0], image_height: shapes[i % 3][1], ...fields,
+    }));
+    await route.fulfill({ response: answer, json: { ...body, photos, total, total_pages: 1, has_more: false } });
+  });
+  // The server knows none of these photos: the details read those of a seeded one.
+  await page.route(/\/api\/photo\/(histogram|set)\?/, (route) => route.continue({ url: route.request().url().replace(/path=[^&]+/, `path=${seeded}`) }));
+  await page.route('**/api/photos/keeper_hints', (route) => route.fulfill({ json: {} }));
+  await page.route(/\/thumbnail/, (route) => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="#777"/></svg>',
+  }));
+}
+
 /** The RGB of the middle pixel of a rendered <img>, read through a canvas. */
 export async function centrePixel(page: Page, selector: string): Promise<[number, number, number]> {
   return page.locator(selector).first().evaluate(async (img: HTMLImageElement) => {

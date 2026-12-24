@@ -1949,6 +1949,91 @@ describe('GalleryComponent', () => {
         expect(focused()).toBe('/p5.jpg');
       });
 
+      it('without a scroll while a panel moves, and once its card is drawn again', async () => {
+        renderOn(5, 'mosaic');
+        const gallery = inst() as any;
+        const scroll = vi.spyOn(gallery.scrollContent(), 'scrollTo');
+        const intoView = Element.prototype.scrollIntoView as Mock;
+        intoView.mockClear();
+        gallery.edgeAnchor = { path: '/p0.jpg', offset: 0, held: true, stop: vi.fn() };
+        inst().containerWidth.set(700);
+        await draw();
+        expect(focused()).toBe('/p5.jpg');
+        // The rows of the next width put the photo out of the drawn part for a moment.
+        gallery.relScrollTop.set(100_000);
+        inst().containerWidth.set(1200);
+        await draw();
+        expect(document.querySelector('[data-pidx="5"]')).toBeNull();
+        expect(focused()).toBeNull();
+        gallery.edgeAnchor = null;
+        gallery.relScrollTop.set(0);
+        await draw();
+        expect(focused()).toBe('/p5.jpg');
+        expect(scroll).not.toHaveBeenCalled();
+        expect(intoView).not.toHaveBeenCalled();
+      });
+
+      it('without a scroll at the top of the page too, which then stays there', async () => {
+        renderOn(5, 'mosaic');
+        const gallery = inst() as any;
+        const visible = vi.spyOn(gallery, 'visibleAnchor').mockReturnValue({ path: '/p0.jpg', offset: 0 });
+        const scroll = vi.spyOn(gallery.scrollContent(), 'scrollTo');
+        const intoView = Element.prototype.scrollIntoView as Mock;
+        intoView.mockClear();
+        gallery.keepAnchorDuring(true);
+        inst().containerWidth.set(700);
+        await draw();
+        expect(focused()).toBe('/p5.jpg');
+        expect(intoView).not.toHaveBeenCalled();
+        // The hold itself moves nothing, and another layout looks for a photo of its own to keep.
+        const rows = gallery.relScrollTop();
+        gallery.holdEdgeAnchor(gallery.edgeAnchor);
+        expect(gallery.relScrollTop()).toBe(rows);
+        expect(scroll).not.toHaveBeenCalled();
+        visible.mockClear();
+        gallery.preserveLayoutAnchor();
+        expect(visible).toHaveBeenCalledOnce();
+      });
+
+      it.each([
+        { what: 'without a scroll when more photos arrive only after the panel has moved', next: [...photos, makePhoto({ path: '/more.jpg' })], scrolls: false },
+        { what: 'with a scroll in another list that arrives after the panel has moved', next: without(1), scrolls: true },
+      ])('$what', async ({ next, scrolls }) => {
+        renderOn(5, 'mosaic');
+        const gallery = inst() as any;
+        const intoView = Element.prototype.scrollIntoView as Mock;
+        gallery.edgeAnchor = { path: '/p0.jpg', offset: 0, held: true, stop: vi.fn() };
+        mockStore.loading.set(true);
+        inst().containerWidth.set(700);
+        await draw();
+        expect(focused()).toBeNull();
+        if (scrolls) mockStore.photos.set([]);
+        gallery.edgeAnchor = null;
+        await draw();
+        intoView.mockClear();
+        mockStore.photos.set(next);
+        mockStore.loading.set(false);
+        await draw();
+        expect(focused()).toBe('/p5.jpg');
+        expect(intoView).toHaveBeenCalledTimes(scrolls ? 1 : 0);
+      });
+
+      it.each([true, false])('but not when a panel has moved its card out of the drawn part for good (blurred by the browser: %s)', async blurs => {
+        if (!blurs) Element.prototype.remove = remove;
+        renderOn(5, 'mosaic');
+        const gallery = inst() as any;
+        const scroll = vi.spyOn(gallery.scrollContent(), 'scrollTo');
+        gallery.edgeAnchor = { path: '/p50.jpg', offset: 0, held: true, stop: vi.fn() };
+        gallery.relScrollTop.set(100_000);
+        inst().containerWidth.set(700);
+        await draw();
+        gallery.edgeAnchor = null;
+        inst().containerWidth.set(701);
+        await draw();
+        expect(focused()).toBeNull();
+        expect(scroll).not.toHaveBeenCalled();
+      });
+
       it('when there are no rows until the width is known', async () => {
         renderOn(5, 'mosaic');
         inst().containerWidth.set(0);
@@ -9154,6 +9239,53 @@ describe('GalleryComponent', () => {
       outletMock.attachEvents.next(gallery);
       notify(800);
       expect(gallery.mosaicRows()).not.toBe(rows);
+    });
+
+    it('holds the photo at the top until the photos keep their width, not only until the drawer is in', () => {
+      let resize!: ResizeObserverCallback;
+      vi.spyOn(globalThis, 'ResizeObserver').mockImplementation(function (callback) {
+        resize = callback;
+        return { observe: vi.fn(), disconnect: vi.fn(), unobserve: vi.fn() };
+      });
+      const frames = new Map<number, FrameRequestCallback>();
+      let last = 0;
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { frames.set(++last, callback); return last; });
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id); });
+      const frame = () => { const due = [...frames]; frames.clear(); for (const [, callback] of due) callback(0); };
+      const component = gallery as any;
+      component.setupResizeObserver();
+      const notify = (width: number) => resize([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
+      const stop = vi.fn();
+      const hold = { path: mockStore.photos()[0].path, offset: 0, held: true, stop };
+      component.edgeAnchor = hold;
+      // The drawer still slides: nothing ends the hold.
+      for (const width of [1000, 950]) { notify(width); frame(); frame(); frame(); }
+      expect(component.edgeAnchor).toBe(hold);
+      component.keepAnchorDuring(false);
+      for (const width of [900, 850, 800]) { frame(); notify(width); }
+      expect(component.edgeAnchor).toBe(hold);
+      expect(stop).not.toHaveBeenCalled();
+      // The focus may wait for the end of the hold, and only a render lets it go on: the app draws none by itself.
+      const drawn = vi.spyOn(component.changeDetector, 'markForCheck').mockImplementation(() => expect(component.edgeAnchor).toBeNull());
+      frame();
+      frame();
+      expect(component.edgeAnchor).toBeNull();
+      expect(stop).toHaveBeenCalledOnce();
+      expect(drawn).toHaveBeenCalledOnce();
+      // Nothing is held: a width alone starts no hold.
+      const visible = vi.spyOn(component, 'visibleAnchor').mockReturnValue({ path: hold.path, offset: 0 });
+      notify(700);
+      expect(component.edgeAnchor).toBeNull();
+      // The user turned the wheel while the photos got narrower: no other hold follows.
+      const turned = { ...hold, stop: vi.fn() };
+      component.edgeAnchor = turned;
+      component.keepAnchorDuring(false);
+      turned.held = false;
+      notify(650);
+      frame();
+      frame();
+      expect(component.edgeAnchor).toBeNull();
+      expect(visible).not.toHaveBeenCalled();
     });
 
     it('ignores another gallery being attached and refreshes counts only on its own return', () => {

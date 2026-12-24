@@ -137,7 +137,7 @@ interface SidePanel {
   size: PanelWidth;
 }
 
-/** A photo to keep in place, and how far under the top of the view it starts. */
+/** A photo to keep in place, and how far under the top of the view it starts. No path: the page is at its top. */
 interface EdgeAnchor {
   path: string;
   offset: number;
@@ -300,7 +300,7 @@ interface EdgeAnchor {
            hides nothing from itself: with the padding, the browser takes its buttons for hidden ones and
            scrolls the photos each time a button gets the focus, for example when its menu closes. -->
       <mat-sidenav-content [style.scroll-padding-top.px]="collectionHeaderHeight()"
-          class="has-[header:focus-within]:scroll-pt-0! lg:has-[app-gallery-criteria:focus-within]:scroll-pt-0!">
+          class="[scrollbar-gutter:stable] has-[header:focus-within]:scroll-pt-0! lg:has-[app-gallery-criteria:focus-within]:scroll-pt-0!">
         <header #collectionHeader data-collection-header class="sticky top-0 z-40 @container border-b border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)] px-2 md:px-4">
           <div data-collection-bar class="-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1 bg-[var(--mat-sys-surface-container)] px-2 py-2 md:-mx-4 md:px-4 @min-[480px]:@max-[639px]:grid @min-[480px]:@max-[639px]:grid-cols-[minmax(0,1fr)_auto]">
           <div class="min-w-40 flex-1 @min-[960px]:max-w-52 @min-[960px]:min-w-32 @min-[960px]:basis-0 @min-[1280px]:max-w-64 @min-[480px]:@max-[639px]:col-start-1 @min-[480px]:@max-[639px]:col-span-2 @min-[480px]:@max-[639px]:row-start-1 @min-[480px]:@max-[639px]:pr-48">
@@ -2575,8 +2575,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
       this.edgeAnchor?.stop();
       this.edgeAnchor = null;
       const anchor = this.parked ? null : this.visibleAnchor(this.collectionHeaderHeight(), path);
-      // Unscrolled, the page keeps its top by itself.
-      if (!anchor || (this.scrollContent()?.measureScrollOffset('top') === 0 && anchor.path !== this.activePath())) return;
+      if (!anchor) return;
+      // Unscrolled, the page keeps its top by itself, as long as the focus does not scroll it: see `keepsCardFocus`.
+      if (this.scrollContent()?.measureScrollOffset('top') === 0 && anchor.path !== this.activePath()) anchor.path = '';
       const hold: EdgeAnchor = { ...anchor, held: true, stop: this.watchRestorationInput(() => { hold.held = false; }, ['wheel']) };
       this.edgeAnchor = hold;
     }
@@ -2589,6 +2590,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
         if (this.edgeAnchor) this.holdEdgeAnchor(this.edgeAnchor);
         this.edgeAnchor?.stop();
         this.edgeAnchor = null;
+        // One more render: the focus may still wait for its card, see `keepsCardFocus`.
+        this.changeDetector.markForCheck();
       });
     });
   }
@@ -2619,7 +2622,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (this.parked || this.store.initializing()) return;
     const content = this.scrollContent(); const viewport = content?.getElementRef().nativeElement;
     // Reset display can change the layout and the panels at once: one photo to hold for both.
-    const anchor = this.edgeAnchor?.held ? this.edgeAnchor : this.visibleAnchor();
+    const anchor = this.edgeAnchor?.held && this.edgeAnchor.path ? this.edgeAnchor : this.visibleAnchor();
     if (!content || !viewport || !anchor) return;
     const { path, offset } = anchor; const box = viewport.getBoundingClientRect(); const photos = this.store.photos();
     const active = this.activePath(); const mode = this.effectiveGalleryMode(); const navigation = this.resumeNavigation;
@@ -3635,7 +3638,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
       this.updateWindowPosition();
       // Not in here: a change to the layout inside its own observer makes the browser report a resize loop.
       const anchor = this.edgeAnchor;
-      if (anchor) requestAnimationFrame(() => this.holdEdgeAnchor(anchor));
+      if (!anchor) return;
+      requestAnimationFrame(() => this.holdEdgeAnchor(anchor));
+      // The photos can still be getting narrower when the drawer has arrived: the hold ends once their width stays.
+      if (anchor.held && this.edgeAnchorEnd !== null) this.keepAnchorDuring(false);
     });
     const row = this.panelRow()?.nativeElement;
     if (row) {
@@ -3762,8 +3768,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.setCursor(-1);
   }
 
-  /** The card that has the focus, as the last render left it, with the list and the rows it stood in. */
-  private focusedCard: { index: number; marked: boolean; revision: number; photos: Photo[]; rows: GalleryRow[] } | null = null;
+  /** The card that has the focus, as the last render left it, with the list and the rows it stood in. `noScroll`: it
+   *  was taken out while the panels moved, so the focus that goes back to it leaves the photos where they are. */
+  private focusedCard: { index: number; marked: boolean; revision: number; photos: Photo[]; rows: GalleryRow[]; noScroll?: boolean } | null = null;
   /** The list and the rows on screen: the signals may already hold the next ones when a card takes the focus. */
   private drawn: { photos: Photo[]; rows: GalleryRow[] } = { photos: [], rows: [] };
 
@@ -3782,27 +3789,37 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   /** Drawing the grid again (another filter, layout or width) takes the focused card out of the page, and the
    *  keyboard with it. The focus goes back to the same photo, or to the nearest one left when that photo is
-   *  gone now. It does not when the rows are the same: then the card was scrolled away, or left with the mouse. */
+   *  gone now. It does not when the rows are the same: then the card was scrolled away, or left with the mouse.
+   *  While `edgeAnchor` holds a photo in its place, the focus does not scroll, and waits for a card that is not drawn. */
   private readonly keepsCardFocus = afterEveryRender(() => {
     this.drawn = { photos: this.store.photos(), rows: this.rowsModel() };
     if (this.noteFocusedCard() || !this.focusedCard) return;
     const card = this.focusedCard;
     const dropped = this.document.activeElement === this.document.body
       && (card.photos !== this.drawn.photos || card.rows !== this.drawn.rows);
-    if (dropped && !this.parked && this.store.loading()) return;
+    // More photos at the end leave the photo where it is. In another list, the focus scrolls to it as ever.
+    const samePlace = this.drawn.photos[card.index]?.path === card.photos[card.index].path;
+    card.noScroll = samePlace && (card.noScroll || dropped && this.edgeAnchor !== null);
+    const waits = this.store.loading() || (card.noScroll && this.edgeAnchor !== null && !this.cardHost(card.index));
+    if (dropped && !this.parked && waits) return;
     this.focusedCard = null;
     if (!dropped || this.parked) return;
     // Not within the render: the focus has listeners, and what they change is drawn by the next one.
     queueMicrotask(() => {
       const next = this.nearestLeft(card.photos, card.index);
       if (next < 0 || this.destroyRef.destroyed || this.document.activeElement !== this.document.body) return;
+      if (card.noScroll && !this.cardHost(next)) {
+        // Not every browser blurs a card that is taken out: without its card, the marker goes here.
+        if (this.activeIndex() === next) this.setCursor(-1);
+        return;
+      }
       const path = this.store.photos()[next].path;
       // The browser blurs the card that is taken out, which clears the marker: `onGridFocusOut`. If that is
       // all that happened, a decision being saved goes on: `focusKept` checks that its photo has the focus.
       const onlyBlurred = this.activeIndex() < 0 && this.cursorRevision === card.revision + 1;
       if (card.marked && (this.activeIndex() !== next || this.activePath() !== path)) this.setCursor(next);
       if (onlyBlurred) this.cursorRevision = card.revision;
-      this.focusCard(next);
+      this.focusCard(next, !card.noScroll);
     });
   });
 

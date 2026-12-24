@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { test, expect, folderUrl } from '../fixtures';
+import { test, expect, folderUrl, fakePhotos } from '../fixtures';
 
 // #463: with "Side panel" details, the filters and the photo details are two panels beside the photos. They used to
 // share one drawer, so opening the filters hid the details. Each panel has its own side and its own width.
@@ -453,26 +453,7 @@ test.describe('a gallery of 2,000 photos', () => {
   // The photos come from the flow, not from the seed: two thousand rows would show up in every other flow.
   test.use({ serviceWorkers: 'block' });
 
-  test.beforeEach(async ({ page }) => {
-    let seeded = '';
-    await page.route(/\/api\/photos\?/, async (route) => {
-      const answer = await route.fetch();
-      const body = await answer.json();
-      const shapes = [[1200, 800], [800, 1200], [1600, 900]];
-      seeded = encodeURIComponent(body.photos[0].path);
-      body.photos = Array.from({ length: 2000 }, (_, i) => ({
-        ...body.photos[i % body.photos.length], path: `/many/M${i}.jpg`, filename: `M${i}.jpg`,
-        image_width: shapes[i % 3][0], image_height: shapes[i % 3][1], tags_list: ['market'],
-      }));
-      await route.fulfill({ response: answer, json: { ...body, total: 2000, total_pages: 1, has_more: false } });
-    });
-    // The server knows none of these photos: the details read those of a seeded one.
-    await page.route(/\/api\/photo\/(histogram|set)\?/, (route) => route.continue({ url: route.request().url().replace(/path=[^&]+/, `path=${seeded}`) }));
-    await page.route('**/api/photos/keeper_hints', (route) => route.fulfill({ json: {} }));
-    await page.route(/\/thumbnail/, (route) => route.fulfill({
-      contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="3" height="2"><rect width="3" height="2" fill="#777"/></svg>',
-    }));
-  });
+  test.beforeEach(({ page }) => fakePhotos(page, 2000, { tags_list: ['market'] }));
 
   /** The first photo below the header. */
   const top = (page: Page) => page.evaluate(() => {
@@ -598,6 +579,19 @@ test.describe('a gallery of 2,000 photos', () => {
         await page.getByRole('menuitemradio', { name: side }).click();
       });
 
+      /** Put the pointer on a photo in the middle, which opens the details. */
+      const hoverMiddle = async () => {
+        const middle = await page.evaluate(() => {
+          const cards = [...document.querySelectorAll('app-gallery [data-pidx]')].map((node) => ({ index: Number(node.getAttribute('data-pidx')), box: node.getBoundingClientRect() }));
+          const { index, box } = cards.find((card) => card.box.top > 400)!;
+          return { index, x: box.left + box.width / 2, y: box.top, height: box.height };
+        });
+        await page.mouse.move(middle.x, middle.y + middle.height / 2);
+        await expect(details(page)).toBeVisible();
+        await settled(page);
+        return middle;
+      };
+
       const filtersButton = page.getByRole('button', { name: /^Filters/ });
       await test.step('1. The Filters button opens and closes the filters', async () => {
         await holds(() => clickHere(filtersButton));
@@ -622,18 +616,9 @@ test.describe('a gallery of 2,000 photos', () => {
         await expect(details(page)).toHaveCount(0);
       });
       await test.step('5. A hover opens them again and holds the photo under the pointer', async () => {
-        const middle = await page.evaluate(() => {
-          const cards = [...document.querySelectorAll('app-gallery [data-pidx]')].map((node) => ({ index: Number(node.getAttribute('data-pidx')), box: node.getBoundingClientRect() }));
-          const { index, box } = cards.find((card) => card.box.top > 400)!;
-          return { index, x: box.left + box.width / 2, y: box.top, height: box.height };
-        });
-        await page.mouse.move(middle.x, middle.y + middle.height / 2);
-        await expect(details(page)).toBeVisible();
-        await settled(page);
-        expect(await drift(page, middle)).toBeLessThanOrEqual(8);
+        expect(await drift(page, await hoverMiddle())).toBeLessThanOrEqual(8);
       });
       await test.step('6. The window gets too narrow for two panels, then wide again', async () => {
-        await page.mouse.move(100, 60);
         // The drawer slides in and out for a moment: compare once the photos have their last width.
         const resize = async (window: number, column: number) => {
           const before = await top(page);
@@ -641,11 +626,18 @@ test.describe('a gallery of 2,000 photos', () => {
           await expect.poll(async () => (await photos(page).boundingBox())!.width).toBe(column);
           await expect.poll(() => drift(page, before)).toBeLessThanOrEqual(8);
         };
-        await resize(1279, 919);
-        await expect(page.locator('app-gallery mat-sidenav')).toBeVisible();
-        // The details come back with the next photo, the filters at once.
-        await resize(1440, 1120);
-        await expect(filters(page)).toBeVisible();
+        // On a slow computer the photos still get narrower when the drawer has arrived.
+        const browser = await page.context().newCDPSession(page);
+        for (const rate of [4, 1]) {
+          await hoverMiddle();
+          await page.mouse.move(100, 60);
+          await browser.send('Emulation.setCPUThrottlingRate', { rate });
+          await resize(1279, 919);
+          await expect(page.locator('app-gallery mat-sidenav')).toBeVisible();
+          // The details come back with the next photo, the filters at once.
+          await resize(1440, 1120);
+          await expect(filters(page)).toBeVisible();
+        }
       });
     });
   }
