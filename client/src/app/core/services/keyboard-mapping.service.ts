@@ -9,10 +9,16 @@ export const DEFAULT_KEYMAP = Object.fromEntries(
 
 const ACTION_IDS: ShortcutActionId[] = SHORTCUT_REGISTRY.map(a => a.id);
 
+/** The own letters of the pages that have no list of actions here: an action that works on every page may not take
+ *  them. `T` and `S` are tie and skip on the comparison page. `S`, `X` and `R` answer a suggested stack, and `Z` turns on
+ *  the loupe of the culling, scenes and junk pages. */
+const OTHER_PAGES_KEYS = ['r', 's', 't', 'x', 'z'];
+
 /** Whether `key` is held by an action other than `action` that shares a page with it.
  *  `H` and `Shift+H` are two keys; `/` and Shift with `/` are one, as Shift is not compared there. */
 function heldInScope(map: Partial<ShortcutKeys>, action: ShortcutActionId, key: string): boolean {
   const own = shortcutAction(action);
+  if (own.scopes.includes('global') && OTHER_PAGES_KEYS.includes(key)) return true;
   return ACTION_IDS.some(other => {
     const holder: ShortcutAction = shortcutAction(other);
     return other !== action && map[other] === key && needsShift(holder, key) === needsShift(own, key) && shareScope(own, holder);

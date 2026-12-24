@@ -3916,7 +3916,7 @@
     "details_panel": "Mostrar / ocultar o painel com os detalhes da foto",
     "tooltip_place": "Mudar onde os detalhes da foto aparecem: passar o mouse, clicar, painel lateral, desligado",
     "hide_bursts": "Mostrar uma foto por rajada ou todos os fotogramas",
-    "show_hidden": "Mostrar todas as fotos ocultas ou ocultá-las de novo",
+    "show_hidden": "Mostrar piscadas, rajadas, duplicatas, bracketings e panoramas ocultos, ou ocultá-los de novo",
     "face_boxes": "Alternar as molduras dos rostos: ao passar o mouse, sempre, desligadas",
     "swap_edit": "Alternar entre a edição por IA e o original",
     "set_previous": "Foto anterior do grupo",

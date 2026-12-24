@@ -1,4 +1,4 @@
-import { injectLazyAction } from '../../core/services/lazy-action';
+import { injectLazyDialog } from '../../core/services/lazy-action';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
 import { I18nService } from '../../core/services/i18n.service';
 import { LogicalAssetApplied } from '../../shared/models/logical-asset-change';
@@ -822,7 +822,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   protected readonly auth = inject(AuthService);
   protected readonly store = inject(GalleryStore);
   private readonly dialog = inject(MatDialog);
-  private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private readonly snackBar = inject(MatSnackBar);
   private readonly destroyRef = inject(DestroyRef);
   private readonly staleness = inject(StalenessGuardFactory);
@@ -1698,15 +1698,11 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
    */
   protected async openManualFaces(p: Photo): Promise<void> {
     const path = p.path;
-    const loadedAction = await this.loadAction(() => import('./manual-face-dialog.component'));
-    if (!loadedAction) return;
-    const { ManualFaceDialogComponent } = loadedAction;
-    if (this.destroyRef.destroyed || this.photo()?.path !== path) return;
-    this.dialog.open(ManualFaceDialogComponent, {
+    await this.openDialog(() => import('./manual-face-dialog.component'), m => this.dialog.open(m.ManualFaceDialogComponent, {
       width: '800px', maxWidth: '96vw',
       data: { path, filename: p.filename, onCommitted: () => this.onPersonMenuChanged(path),
         onObjectsChanged: () => this.objectsRevision.update(n => n + 1) },
-    });
+    }), () => this.photo()?.path === path);
   }
 
   /**
@@ -2017,23 +2013,20 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.store.patchPhoto(p.path, { manual_tags: change(row?.manual_tags ?? p.manual_tags) });
   }
 
-  protected editCaption(p: Photo): void {
-    this.loadAction(() => import('./caption-edit-dialog.component')).then(m => {
-      if (!m) return;
-      const ref = this.dialog.open(m.CaptionEditDialogComponent, {
-        width: '95vw',
-        maxWidth: '500px',
-        data: { path: p.path, filename: p.filename, caption: p.caption || '' },
+  protected async editCaption(p: Photo): Promise<void> {
+    const ref = await this.openDialog(() => import('./caption-edit-dialog.component'), m => this.dialog.open(m.CaptionEditDialogComponent, {
+      width: '95vw',
+      maxWidth: '500px',
+      data: { path: p.path, filename: p.filename, caption: p.caption || '' },
+    }));
+    ref?.afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(result => {
+        if (result !== undefined) {
+          this.translatedCaption.set(null);
+          this.applyConfirmed(p, { caption: result || null, caption_translated: undefined });
+        }
       });
-      ref.afterClosed()
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe(result => {
-          if (result !== undefined) {
-            this.translatedCaption.set(null);
-            this.applyConfirmed(p, { caption: result || null, caption_translated: undefined });
-          }
-        });
-    });
   }
 
   protected openSimilar(photo: Photo, mode: 'visual' | 'color' | 'person'): void {
@@ -2058,7 +2051,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   }
 
   /** Open the trash dialog with sibling and bracket-lead information from the loaded set. */
-  protected deletePhoto(): void {
+  protected async deletePhoto(): Promise<void> {
     const p = this.photo();
     if (!p?.is_rejected || p.is_kept) return;
     const set = this.photoSet();
@@ -2067,10 +2060,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
       && (set.members.find(m => m.path === p.path)?.is_lead ?? false);
     const current = () => this.isCurrentViewer()
       && this.photo()?.path === p.path && !!this.photo()?.is_rejected && !this.photo()?.is_kept;
-    this.loadAction(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'), current).then(m => {
-      if (!m) return;
-      if (!current()) return;
-      const ref = this.dialog.open(m.PhotoDeleteDialogComponent, {
+    const ref = await this.openDialog(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'), m =>
+      this.dialog.open(m.PhotoDeleteDialogComponent, {
         width: '95vw',
         maxWidth: '28rem',
         data: {
@@ -2081,10 +2072,10 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
           hasSiblings,
           hasBracketLead,
         },
-      });
-      ref.afterClosed()
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe(async result => {
+      }), current);
+    ref?.afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(async result => {
         if (!result || !current()) return;
         const sameSession = captureSession(this.auth);
         const res = await this.photoActions.deletePhotos([p.path], result);
@@ -2102,23 +2093,19 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
           this.snackBar.open(this.i18n.t(I18N.photo_detail.delete.error), '', { duration: 3000 });
         }
       });
-    });
   }
 
-  protected openCategoryOverride(p: Photo): void {
-    this.loadAction(() => import('./category-override-dialog.component')).then(m => {
-      if (!m) return;
-      const ref = this.dialog.open(m.CategoryOverrideDialogComponent, {
-        width: '95vw',
-        maxWidth: '24rem',
-        data: { path: p.path, currentCategory: p.category },
+  protected async openCategoryOverride(p: Photo): Promise<void> {
+    const ref = await this.openDialog(() => import('./category-override-dialog.component'), m => this.dialog.open(m.CategoryOverrideDialogComponent, {
+      width: '95vw',
+      maxWidth: '24rem',
+      data: { path: p.path, currentCategory: p.category },
+    }));
+    ref?.afterClosed()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((result: CategoryOverrideResult | undefined) => {
+        if (result) this.applyConfirmed(p, { category: result.category, aggregate: result.aggregate });
       });
-      ref.afterClosed()
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe((result: CategoryOverrideResult | undefined) => {
-          if (result) this.applyConfirmed(p, { category: result.category, aggregate: result.aggregate });
-        });
-    });
   }
 
   protected async clearCategoryOverride(p: Photo): Promise<void> {
@@ -2157,7 +2144,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   }
 
   protected openAddPerson(photo: Photo): void {
-    this.photoActions.openAddPerson(photo, () => {
+    void this.photoActions.openAddPerson(photo, () => {
       this.photo.update(p => p?.path === photo.path ? { ...p, unassigned_faces: Math.max(0, p.unassigned_faces - 1) } : p);
     });
   }
@@ -2165,53 +2152,38 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   protected loadCaptureDateDialog() { return import('./capture-date-dialog.component'); }
 
   protected async editCaptureDate(p: Photo): Promise<void> {
-    let opened = false;
     const { current, dispose } = this.staleness.create(this.destroyRef, { valid: () => this.photo()?.path === p.path });
-    try {
-      const m = await this.loadAction(() => this.loadCaptureDateDialog(), current);
-      if (!m) return;
-      if (!current()) return;
-      const data = { paths: [p.path], count: 1, manuallySet: p.date_manually_set === 1, reference: p.date_taken ? { path: p.path, date: p.date_taken } : null };
-      const ref = this.dialog.open(m.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
-      opened = true;
-      ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef), finalize(dispose)).subscribe((result: import('./capture-date-dialog.component').CaptureDateResult | undefined) => {
-        // Cancel (`mat-dialog-close` with no value) closes with ''; only a reset or apply result is an object.
-        if (current() && result && typeof result === 'object') this.applyConfirmed(p, result);
-      });
-    } finally {
-      if (!opened) dispose();
-    }
+    const data = { paths: [p.path], count: 1, manuallySet: p.date_manually_set === 1, reference: p.date_taken ? { path: p.path, date: p.date_taken } : null };
+    const ref = await this.openDialog(() => this.loadCaptureDateDialog(),
+      m => this.dialog.open(m.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data }), current);
+    if (!ref) return dispose();
+    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef), finalize(dispose)).subscribe((result: import('./capture-date-dialog.component').CaptureDateResult | undefined) => {
+      // Cancel (`mat-dialog-close` with no value) closes with ''; only a reset or apply result is an object.
+      if (current() && result && typeof result === 'object') this.applyConfirmed(p, result);
+    });
   }
 
   protected loadGpsDialog() { return import('./gps-edit-dialog.component'); }
 
   protected async editGps(p: Photo): Promise<void> {
-    let opened = false;
     const { current, dispose } = this.staleness.create(this.destroyRef, { valid: () => this.photo()?.path === p.path });
-    try {
-      const m = await this.loadAction(() => this.loadGpsDialog(), current);
-      if (!m) return;
-      if (!current()) return;
-      const ref = this.dialog.open(m.GpsEditDialogComponent, {
-        width: '95vw',
-        maxWidth: '640px',
-        data: {
-          path: p.path,
-          filename: p.filename,
-          lat: p.gps_latitude ?? null,
-          lng: p.gps_longitude ?? null,
-          manuallySet: p.gps_manually_set === 1,
-        },
-      });
-      opened = true;
-      ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef), finalize(dispose)).subscribe((result: { gps_latitude: number | null; gps_longitude: number | null; gps_manually_set?: number } | undefined) => {
-        if (current() && result !== undefined) {
-          this.applyConfirmed(p, { gps_latitude: result.gps_latitude, gps_longitude: result.gps_longitude, gps_manually_set: result.gps_manually_set ?? 1 });
-          if (this.photo()?.path === p.path) this.locationName.set('');
-        }
-      });
-    } finally {
-      if (!opened) dispose();
-    }
+    const ref = await this.openDialog(() => this.loadGpsDialog(), m => this.dialog.open(m.GpsEditDialogComponent, {
+      width: '95vw',
+      maxWidth: '640px',
+      data: {
+        path: p.path,
+        filename: p.filename,
+        lat: p.gps_latitude ?? null,
+        lng: p.gps_longitude ?? null,
+        manuallySet: p.gps_manually_set === 1,
+      },
+    }), current);
+    if (!ref) return dispose();
+    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef), finalize(dispose)).subscribe((result: { gps_latitude: number | null; gps_longitude: number | null; gps_manually_set?: number } | undefined) => {
+      if (current() && result !== undefined) {
+        this.applyConfirmed(p, { gps_latitude: result.gps_latitude, gps_longitude: result.gps_longitude, gps_manually_set: result.gps_manually_set ?? 1 });
+        if (this.photo()?.path === p.path) this.locationName.set('');
+      }
+    });
   }
 }

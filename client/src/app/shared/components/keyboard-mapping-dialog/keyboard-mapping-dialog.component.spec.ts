@@ -118,6 +118,19 @@ describe('KeyboardMappingDialogComponent', () => {
     expect(row().querySelector('kbd')!.textContent!.trim()).toBe('Shift+Q');
   });
 
+  it('takes an accented letter for a Shift action only when Shift typed it', () => {
+    const root = render();
+    const row = (id: string) => root.querySelector<HTMLButtonElement>(`button[data-keymap-row="${id}"]`)!;
+    row('showHidden').click();
+    press('é');
+    expect(row('showHidden').textContent).toContain(I18N.shortcuts.press_key);
+    press('É', { shiftKey: true });
+    expect(row('showHidden').querySelector('kbd')!.textContent!.trim()).toBe('Shift+É');
+    row('hideBursts').click();
+    press('è');
+    expect(row('hideBursts').querySelector('kbd')!.textContent!.trim()).toBe('È');
+  });
+
   it('lists the keys that cannot be changed as plain rows, following the go-to key', () => {
     const root = render();
     const rows = () => Array.from(root.querySelectorAll<HTMLElement>('[data-keymap-fixed]'));

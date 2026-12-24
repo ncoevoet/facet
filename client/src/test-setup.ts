@@ -57,6 +57,17 @@ afterEach(() => {
   }
 });
 
+// The keys typed while a dialog is on its way are kept from the page (held-keys.ts) until it closes or takes the
+// focus. The stand-in dialog of a test often does neither, and would keep the keys of the tests after it.
+afterEach(() => {
+  const dialog = document.createElement('mat-dialog-container');
+  dialog.tabIndex = -1;
+  document.body.append(dialog);
+  dialog.focus();
+  dialog.remove();
+  window.dispatchEvent(new Event('pointerdown'));
+});
+
 // jsdom does not implement window.matchMedia
 // A plain function, NOT a vi.fn(): vitest's restoreAllMocks/resetAllMocks
 // (called from other spec files' afterEach) would strip a vi.fn's

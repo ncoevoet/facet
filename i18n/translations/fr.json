@@ -3916,7 +3916,7 @@
     "details_panel": "Afficher / masquer le panneau des détails de la photo",
     "tooltip_place": "Changer l’endroit où s’ouvrent les détails : survol, clic, panneau latéral, désactivés",
     "hide_bursts": "Afficher une photo par rafale, ou toutes les images",
-    "show_hidden": "Afficher toutes les photos masquées, ou les masquer à nouveau",
+    "show_hidden": "Afficher les clignements, rafales, doublons, bracketings et panoramas masqués, ou les masquer à nouveau",
     "face_boxes": "Changer les cadres des visages : au survol, toujours, désactivés",
     "swap_edit": "Basculer entre la retouche IA et l’original",
     "set_previous": "Photo précédente du groupe",

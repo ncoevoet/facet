@@ -3916,7 +3916,7 @@
     "details_panel": "Seitenleiste mit den Fotodetails ein- / ausblenden",
     "tooltip_place": "Wechseln, wo Fotodetails erscheinen: Hover, Klick, Seitenleiste, aus",
     "hide_bursts": "Ein Foto pro Serie oder alle Bilder anzeigen",
-    "show_hidden": "Alle ausgeblendeten Fotos anzeigen oder wieder ausblenden",
+    "show_hidden": "Ausgeblendete Blinzler, Serien, Duplikate, Belichtungsreihen und Panoramen anzeigen oder wieder ausblenden",
     "face_boxes": "Gesichtsrahmen umschalten: beim Darüberfahren, immer, aus",
     "swap_edit": "Zwischen der KI-Bearbeitung und ihrem Original wechseln",
     "set_previous": "Vorheriges Foto der Gruppe",

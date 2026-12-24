@@ -1,4 +1,4 @@
-import { injectLazyAction } from './lazy-action';
+import { injectLazyDialog } from './lazy-action';
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -9,6 +9,7 @@ import { ExportService } from './export.service';
 import { I18nService } from './i18n.service';
 import { ApiService } from './api.service';
 import { unrestorableDate } from '../utils/http-error.util';
+import { closeHoldingKeys } from '../../shared/utils/held-keys';
 import { I18N } from '../i18n/keys';
 import { AuthService } from './auth.service';
 import { StalenessGuardFactory } from './staleness-guard.service';
@@ -38,7 +39,7 @@ export const MAX_REFRESH_PATHS = 100;
 @Injectable({ providedIn: 'root' })
 export class PhotoActionsService {
   private readonly dialog = inject(MatDialog);
-  private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private readonly store = inject(GalleryStore);
   private readonly snackBar = inject(MatSnackBar);
   private readonly exportService = inject(ExportService);
@@ -54,18 +55,15 @@ export class PhotoActionsService {
     const owner = this.auth.identity();
     const guard = this.staleness.create(this.destroyRef, { track: 'status', valid: () => this.auth.token === token });
     try {
-      const loadedAction = await this.loadAction(() => import('../../shared/components/confirm-dialog/confirm-dialog.component'), guard.current);
-      if (!loadedAction) return [];
-      const { ConfirmDialogComponent } = loadedAction;
-      if (!guard.current()) return [];
-      const ref = this.dialog.open(ConfirmDialogComponent, {
-        width: '95vw', maxWidth: '30rem', data: {
-          title: this.i18n.t(I18N.photo_detail.remove_catalog.title),
-          message: this.i18n.t(paths.length === 1 ? I18N.photo_detail.remove_catalog.confirm : I18N.photo_detail.remove_catalog.confirm_plural, { count: paths.length }),
-          confirmLabel: this.i18n.t(I18N.photo_detail.remove_catalog.action),
-        },
-      });
-      if (!await firstValueFrom(ref.afterClosed()) || !guard.current() || !canProceed()) return [];
+      const ref = await this.openDialog(() => import('../../shared/components/confirm-dialog/confirm-dialog.component'),
+        m => this.dialog.open(m.ConfirmDialogComponent, {
+          width: '95vw', maxWidth: '30rem', data: {
+            title: this.i18n.t(I18N.photo_detail.remove_catalog.title),
+            message: this.i18n.t(paths.length === 1 ? I18N.photo_detail.remove_catalog.confirm : I18N.photo_detail.remove_catalog.confirm_plural, { count: paths.length }),
+            confirmLabel: this.i18n.t(I18N.photo_detail.remove_catalog.action),
+          },
+        }), guard.current);
+      if (!ref || !await firstValueFrom(ref.afterClosed()) || !guard.current() || !canProceed()) return [];
       const result = await firstValueFrom(this.api.post<PhotoDeleteResponse>('/photo/delete', {
         paths, catalog_only: true, dry_run: false,
       }));
@@ -132,13 +130,10 @@ export class PhotoActionsService {
     const owner = this.auth.identity();
     const { current, dispose } = this.staleness.create(this.destroyRef);
     try {
-      const loadedAction = await this.loadAction(() => this.loadRefreshDialog(), current);
-      if (!loadedAction) return [];
-      const { PhotoRefreshDialogComponent } = loadedAction;
-      if (!current() || this.dialog.openDialogs.length) return [];
-      const ref = this.dialog.open(PhotoRefreshDialogComponent, {
+      const ref = await this.openDialog(() => this.loadRefreshDialog(), m => this.dialog.open(m.PhotoRefreshDialogComponent, {
         width: '95vw', maxWidth: '520px', closeOnNavigation: false, data: [...paths],
-      });
+      }), () => current() && !this.dialog.openDialogs.length);
+      if (!ref) return [];
       const completed = ref.componentInstance.completed;
       const refreshed: string[] = await firstValueFrom(ref.afterClosed()) ?? completed();
       if (owner !== this.auth.identity() || !this.auth.isEdition()) return [];
@@ -165,10 +160,9 @@ export class PhotoActionsService {
   }
 
   openCritique(photo: Photo): void {
-    this.loadAction(() => import('../../features/gallery/photo-critique-dialog.component')).then(m => {
-      if (!m) return;
+    void this.openDialog(() => import('../../features/gallery/photo-critique-dialog.component'), m => {
       const vlmAvailable = this.store.config()?.features?.show_vlm_critique ?? false;
-      this.dialog.open(m.PhotoCritiqueDialogComponent, {
+      return this.dialog.open(m.PhotoCritiqueDialogComponent, {
         data: { photoPath: photo.path, vlmAvailable },
         width: '95vw',
         maxWidth: '600px',
@@ -178,49 +172,29 @@ export class PhotoActionsService {
 
   protected loadPersonSelector() { return import('../../features/gallery/person-selector-dialog.component'); }
 
-  openAddPerson(photo: Photo, onAssigned?: () => void): void {
+  async openAddPerson(photo: Photo, onAssigned?: () => void): Promise<void> {
     const owner = this.auth.identity();
-    this.loadAction(() => import('../../features/gallery/face-selector-dialog.component')).then(m => {
-      if (!m) return;
-      if (this.auth.identity() !== owner) return;
-      const faceRef = this.dialog.open(m.FaceSelectorDialogComponent, {
-        data: { photoPath: photo.path },
-        width: '95vw',
-        maxWidth: '400px',
-      });
-      faceRef.afterClosed().subscribe(face => {
-        if (!face || this.auth.identity() !== owner) return;
-        this.loadAction(() => this.loadPersonSelector()).then(m2 => {
-          if (!m2) return;
-          if (this.auth.identity() !== owner) return;
-          const personRef = this.dialog.open(m2.PersonSelectorDialogComponent, {
-            width: '95vw',
-            maxWidth: '400px',
-          });
-          personRef.afterClosed().subscribe(async result => {
-            if (!result || this.auth.identity() !== owner) return;
-            if (result.kind === 'create') {
-              const created = await this.store.createPerson(result.name, [face.id], photo.path);
-              if (this.auth.identity() !== owner) return;
-              if (created) {
-                this.snackBar.open(this.i18n.t(I18N.notifications.faces_assigned), '', { duration: 2000 });
-                onAssigned?.();
-              } else {
-                this.snackBar.open(this.i18n.t(I18N.persons.create_error), '', { duration: 3000 });
-              }
-            } else if (result.kind === 'select') {
-              const assigned = await this.store.assignFace(face.id, result.person.id, photo.path, result.person.name);
-              if (this.auth.identity() !== owner) return;
-              if (assigned) {
-                this.snackBar.open(this.i18n.t(I18N.notifications.faces_assigned), '', { duration: 2000 });
-                onAssigned?.();
-              } else {
-                this.snackBar.open(this.i18n.t(I18N.errors.action_failed), '', { duration: 3000 });
-              }
-            }
-          });
-        });
-      });
+    const sameOwner = () => this.auth.identity() === owner;
+    const faces = await this.openDialog(() => import('../../features/gallery/face-selector-dialog.component'),
+      m => this.dialog.open(m.FaceSelectorDialogComponent, { data: { photoPath: photo.path }, width: '95vw', maxWidth: '400px' }), sameOwner);
+    // What is typed while the faces fade out is the name of the person.
+    if (faces) await closeHoldingKeys(faces, Boolean, async face => {
+      if (!face || !sameOwner()) return;
+      const personRef = await this.openDialog(() => this.loadPersonSelector(),
+        m => this.dialog.open(m.PersonSelectorDialogComponent, { width: '95vw', maxWidth: '400px' }), sameOwner);
+      const result = personRef && await firstValueFrom(personRef.afterClosed());
+      if (!result || !sameOwner()) return;
+      const creates = result.kind === 'create';
+      const assigned = creates
+        ? await this.store.createPerson(result.name, [face.id], photo.path)
+        : await this.store.assignFace(face.id, result.person.id, photo.path, result.person.name);
+      if (!sameOwner()) return;
+      if (assigned) {
+        this.snackBar.open(this.i18n.t(I18N.notifications.faces_assigned), '', { duration: 2000 });
+        onAssigned?.();
+      } else {
+        this.snackBar.open(this.i18n.t(creates ? I18N.persons.create_error : I18N.errors.action_failed), '', { duration: 3000 });
+      }
     });
   }
 }

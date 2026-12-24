@@ -4,6 +4,7 @@ import { i18nKeys } from '../../../core/i18n/keys';
 import { I18nService } from '../../../core/services/i18n.service';
 import type { PageCommand } from '../../../core/services/page-commands.service';
 import { TranslatePipe } from '../../pipes/translate.pipe';
+import { isPaletteChord } from '../../utils/keyboard';
 import { SearchListComponent, SearchListItem } from '../search-list/search-list.component';
 
 /**
@@ -14,6 +15,7 @@ import { SearchListComponent, SearchListItem } from '../search-list/search-list.
   selector: 'app-command-palette-dialog',
   imports: [MatDialogModule, SearchListComponent, TranslatePipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
+  host: { '(document:keydown)': 'onKeydown($event)' },
   template: `
     <mat-dialog-content class="!px-4 !py-4">
       <app-search-list [items]="lines" [label]="I18N.shortcuts.palette | translate"
@@ -28,4 +30,9 @@ export class CommandPaletteDialogComponent {
   protected readonly lines = inject<PageCommand[]>(MAT_DIALOG_DATA).map((command): SearchListItem & { command: PageCommand } => ({
     label: this.i18n.t(command.labelKey), detail: command.detail, icon: command.icon ?? 'keyboard', keys: command.keys, command,
   }));
+
+  /** Ctrl+K again, or held down, would leave the list for the search of the browser. */
+  protected onKeydown(event: KeyboardEvent): void {
+    if (isPaletteChord(event)) event.preventDefault();
+  }
 }

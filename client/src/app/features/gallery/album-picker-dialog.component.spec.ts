@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MatDialogRef } from '@angular/material/dialog';
 import { Subject } from 'rxjs';
@@ -8,16 +9,18 @@ import { AlbumPickerDialogComponent } from './album-picker-dialog.component';
 
 describe('AlbumPickerDialogComponent', () => {
   const close = vi.fn();
+  const identity = signal('nora');
   let albums: Subject<Album[]>;
 
   function open() {
     close.mockReset();
+    identity.set('nora');
     albums = new Subject();
     TestBed.configureTestingModule({
       providers: [
         { provide: MatDialogRef, useValue: { close } },
         { provide: AlbumService, useValue: { listNonSmart: () => albums } },
-        { provide: AuthService, useValue: { identity: () => 'nora' } },
+        { provide: AuthService, useValue: { identity } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: () => ({}) } },
       ],
     });
@@ -69,5 +72,13 @@ describe('AlbumPickerDialogComponent', () => {
     expect(dialog.element.querySelector('[role="alert"]')!.textContent).toBe('albums.list_load_error');
     (dialog.element.querySelector('[data-create-album]') as HTMLButtonElement).click();
     expect(close).toHaveBeenCalledExactlyOnceWith('create');
+  });
+
+  it('closes when another account signs in, whose albums these are not', () => {
+    open().load('Lisbon');
+    expect(close).not.toHaveBeenCalled();
+    identity.set('omar');
+    TestBed.tick();
+    expect(close).toHaveBeenCalledExactlyOnceWith();
   });
 });

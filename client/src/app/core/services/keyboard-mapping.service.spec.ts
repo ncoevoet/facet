@@ -98,6 +98,14 @@ describe('KeyboardMappingService', () => {
     expect(localStorage.getItem(KEYMAP_STORAGE_KEY)).toBeNull();
   });
 
+  it.each(['r', 's', 't', 'x', 'z'])('keeps %s for the pages that use it: refused for a key that works everywhere, free for the photo page', key => {
+    localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify({ tooltipPlace: 'q', stack: 'w', reject: 'y', zoomActual: 'u', goTo: key }));
+    const service = TestBed.inject(KeyboardMappingService);
+    expect(service.keymap().goTo).toBe('g');
+    expect(service.setKey('goTo', key)).toBe('in_use');
+    expect(service.setKey('zoomActual', key)).toBeNull();
+  });
+
   it('refuses a character that lowercases to more than one, instead of losing it on reload', () => {
     const service = TestBed.inject(KeyboardMappingService);
     expect(service.setKey('favourite', 'İ')).toBe('reserved');

@@ -6,6 +6,7 @@ import { AuthService, AuthStatus } from './auth.service';
 import { MatDialog } from '@angular/material/dialog';
 import { of, Subject } from 'rxjs';
 import { makeJwt } from '../../../testing/jwt';
+import { expectKeysKept } from '../../../testing/page-keys';
 
 class MockEventSource {
   static instances: MockEventSource[] = [];
@@ -690,6 +691,11 @@ describe('ScanService', () => {
       TestBed.inject(AuthService).status.set(authorizedStatus());
       return dialog;
     }
+
+    it('keeps the letters typed before the launcher is there from the page', async () => {
+      const dialog = withDialog(undefined);
+      await expectKeysKept(() => TestBed.inject(ScanService).openLauncher(), dialog.open);
+    });
 
     it('returns true when the launcher closes with a truthy result', async () => {
       const dialog = withDialog(true);

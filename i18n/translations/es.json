@@ -3916,7 +3916,7 @@
     "details_panel": "Mostrar / ocultar el panel con los detalles de la foto",
     "tooltip_place": "Cambiar dónde se abren los detalles de la foto: hover, clic, panel lateral, desactivados",
     "hide_bursts": "Mostrar una foto por ráfaga o todos los fotogramas",
-    "show_hidden": "Mostrar todas las fotos ocultas o volver a ocultarlas",
+    "show_hidden": "Mostrar parpadeos, ráfagas, duplicados, horquillados y panorámicas ocultos, o volver a ocultarlos",
     "face_boxes": "Cambiar los recuadros de caras: al pasar el ratón, siempre, desactivados",
     "swap_edit": "Alternar entre la edición con IA y su original",
     "set_previous": "Foto anterior del grupo",

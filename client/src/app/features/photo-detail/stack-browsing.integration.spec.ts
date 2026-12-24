@@ -19,6 +19,7 @@ import { PhotoStackService } from '../../core/services/photo-stack.service';
 import { GalleryStore } from '../gallery/gallery.store';
 import { makePhoto } from '../../../testing/photo.fixture';
 import { makeJwt } from '../../../testing/jwt';
+import { closesWith, expectKeysKept } from '../../../testing/page-keys';
 import { leafletMock } from '../../../testing/leaflet-mock';
 import { privateImageSessionKey, resetPrivateImageSession } from '../../shared/utils/private-image-session';
 
@@ -1048,6 +1049,16 @@ describe('manual stack browsing through rendered viewer, Router and HTTP', () =>
     expect(root().querySelector('[data-stack-position]')?.textContent).toContain('2 of 3');
   });
 
+  it('keeps the letters typed before the stack is there from the page', async () => {
+    await open();
+    const navigatorElement = harness.routeDebugElement!.query(By.directive(StackNavigatorComponent));
+    const opened = vi.spyOn(navigatorElement.injector.get(MatDialog), 'open').mockReturnValue(closesWith() as never);
+    await expectKeysKept(() => (navigatorElement.componentInstance as StackNavigatorComponent).manage(), opened);
+    // The letter typed after it had closed is the page's again: K keeps the photo.
+    http.expectOne('/api/photos/batch_review').flush({ count: 1 });
+    await membership();
+  });
+
   it('keeps the viewer open when Escape closes Manage, then Escape returns to its source gallery', async () => {
     await open();
     const navigatorElement = harness.routeDebugElement!.query(By.directive(StackNavigatorComponent));
@@ -1056,6 +1067,7 @@ describe('manual stack browsing through rendered viewer, Router and HTTP', () =>
     const opened = vi.spyOn(dialog, 'open');
     button('[data-stack-manage]').click(); await manage.mock.results[0].value;
     harness.detectChanges(); http.expectOne('/api/stacks/s1').flush(stack); await render();
+    expect(document.activeElement?.closest('mat-dialog-container')).not.toBeNull();
     const closedOrNavigation = firstValueFrom(merge(opened.mock.results[0].value.afterClosed(), router.events.pipe(filter(event => event instanceof NavigationEnd))).pipe(take(1)));
     const escape = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true });
     document.body.dispatchEvent(escape);

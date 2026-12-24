@@ -3941,7 +3941,7 @@
     "details_panel": "Show / hide the photo details panel",
     "tooltip_place": "Change where photo details open: hover, click, side panel, off",
     "hide_bursts": "Show one photo per burst, or every frame",
-    "show_hidden": "Show all hidden photos, or hide them again",
+    "show_hidden": "Show hidden blinks, bursts, duplicates, brackets and panoramas, or hide them again",
     "face_boxes": "Switch the face boxes: on hover, always, off",
     "swap_edit": "Switch between the AI edit and its original",
     "set_previous": "Previous photo of the set",

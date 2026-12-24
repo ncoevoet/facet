@@ -1,7 +1,7 @@
 import type { Photo } from '../../shared/models/photo.model';
 import type { Mock } from 'vitest';
 import { ComponentFixture, DeferBlockState, TestBed } from '@angular/core/testing';
-import { ChangeDetectorRef, Component, computed, DebugElement, DestroyRef, ErrorHandler, signal, WritableSignal } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, DebugElement, DestroyRef, ErrorHandler, signal, WritableSignal, NgZone } from '@angular/core';
 import { Location } from '@angular/common';
 import { provideLocationMocks } from '@angular/common/testing';
 import { RouterTestingHarness } from '@angular/router/testing';
@@ -1759,6 +1759,16 @@ describe('GalleryComponent', () => {
     });
 
     describe('the focus stays on the photo when the grid is drawn again', () => {
+      // Chrome blurs the focused element as it is taken out of the page; jsdom sends nothing.
+      const remove = Element.prototype.remove;
+      afterEach(() => { Element.prototype.remove = remove; });
+      beforeEach(() => {
+        Element.prototype.remove = function (this: Element) {
+          const active = document.activeElement;
+          if (active !== document.body && this.contains(active)) active!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+          remove.call(this);
+        };
+      });
       /** The photo whose card has the focus, which must be the marked one too. */
       const focused = () => {
         const index = document.activeElement?.closest<HTMLElement>('[data-pidx]')?.dataset['pidx'];
@@ -1826,6 +1836,108 @@ describe('GalleryComponent', () => {
         }
       });
 
+      /** Rates photo 5 with "Advance after saving" on. The rating is saved once the returned function is called. */
+      const rate = (marked = true, list = photos) => {
+        render('mosaic');
+        mockStore.filters.update((current: GalleryFilters) => ({ ...current, hide_bursts: false }));
+        mockStore.photos.set(list);
+        fixture.detectChanges();
+        inst().setCursor(4);
+        press('ArrowRight');
+        expect(focused()).toBe('/p5.jpg');
+        if (!marked) inst().setCursor(-1);
+        mockStore.config.set({ features: { show_rating_controls: true } });
+        (mockAuth as { isEdition: unknown }).isEdition = vi.fn(() => true);
+        TestBed.inject(GalleryReviewNavigationService).setEnabled(true);
+        let saved!: (accepted: boolean) => void;
+        mockStore.setRating.mockReturnValue(new Promise<boolean>(resolve => { saved = resolve; }));
+        const key = new KeyboardEvent('keydown', { key: '3', bubbles: true });
+        document.activeElement!.dispatchEvent(key);
+        expect(mockStore.setRating).toHaveBeenCalledWith('/p5.jpg', 3);
+        return async (beforeDraw?: () => void) => {
+          saved(true);
+          if (beforeDraw) {
+            await new Promise(resolve => { setTimeout(resolve); });
+            beforeDraw();
+          }
+          await draw();
+        };
+      };
+      const markedPhoto = () => mockStore.photos()[inst().activeIndex()]?.path;
+
+      it.each(['after', 'before'])('and a decided photo that leaves a queue goes on to the next one, not to the start of its burst (the list is drawn %s it is saved)', async drawn => {
+        // The queue shows every frame of a burst: 3, 4, 6 and 7 are still to be decided.
+        const queue = inBurst(7, 3, 4, 5, 6, 7);
+        const save = rate(true, queue);
+        mockStore.photos.set(queue.filter((_, n) => n !== 5));
+        if (drawn === 'before') await draw();
+        await save(drawn === 'after' ? () => expect(markedPhoto()).toBe('/p6.jpg') : undefined);
+        expect(focused()).toBe('/p6.jpg');
+      });
+
+      it('and leaves the focus to a field that was clicked before the next photo is drawn', async () => {
+        const save = rate();
+        mockStore.photos.set(without(5));
+        const search = fixture.nativeElement.querySelector('input') as HTMLInputElement;
+        await save(() => search.focus());
+        await draw();
+        expect(document.activeElement).toBe(search);
+      });
+
+      it.each(['', 'search', 'menu', 'button of the card'])('and a rating saved meanwhile goes on to the next photo, unless the focus went elsewhere (%s)', async elsewhere => {
+        const save = rate();
+        const card = document.activeElement;
+        inst().containerWidth.set(700);
+        await draw();
+        expect(focused()).toBe('/p5.jpg');
+        expect(card!.isConnected).toBe(false);
+        const menu = document.createElement('div');
+        menu.className = 'cdk-overlay-container';
+        menu.tabIndex = -1;
+        document.body.append(menu);
+        const other = elsewhere === 'menu' ? menu
+          : fixture.nativeElement.querySelector(elsewhere === 'search' ? 'input' : '[data-pidx="5"] button') as HTMLElement;
+        if (elsewhere) other.focus();
+        await save();
+        if (elsewhere) expect(document.activeElement).toBe(other);
+        else expect(focused()).toBe('/p6.jpg');
+        menu.remove();
+      });
+
+      it('and so does a rating of a photo that has the focus but no marker', async () => {
+        const save = rate(false);
+        inst().containerWidth.set(700);
+        await draw();
+        expect(inst().activeIndex()).toBe(-1);
+        expect(document.activeElement!.closest<HTMLElement>('[data-pidx]')!.dataset['pidx']).toBe('5');
+        await save();
+        expect(focused()).toBe('/p6.jpg');
+      });
+
+      it('but not when the user leaves the photo just before the grid is drawn again', async () => {
+        const save = rate();
+        // In one go: outside `run` the page would be drawn after the blur, as it is not in the app.
+        TestBed.inject(NgZone).run(() => {
+          (document.activeElement as HTMLElement).blur();
+          mockStore.photos.set(without(1));
+        });
+        await draw();
+        expect(focused()).toBeNull();
+        await save();
+        expect(focused()).toBeNull();
+      });
+
+      it.each([
+        { what: 'the marker was moved', next: photos, moved: true, stays: 5 },
+        { what: 'the rated photo is hidden', next: without(5, 6), moved: false, stays: 4 },
+      ])('but the rating does not go on when $what while the photos were loaded again', async ({ next, moved, stays }) => {
+        const save = rate();
+        await reload(next, () => { if (moved) inst().setCursor(-1); });
+        expect(focused()).toBe(`/p${stays}.jpg`);
+        await save();
+        expect(focused()).toBe(`/p${stays}.jpg`);
+      });
+
       it('when the width changes again before the first change has the focus back', async () => {
         renderOn(5, 'mosaic');
         // The page draws itself, as in the app: the second width is known but not drawn when the card takes the focus.
@@ -1844,6 +1956,49 @@ describe('GalleryComponent', () => {
         inst().containerWidth.set(700);
         await draw();
         expect(focused()).toBe('/p5.jpg');
+      });
+
+      it.each([0, 1, Infinity])('or goes to a photo that is not drawn yet, although the scroll takes the focused card away and is undone %d times', async undone => {
+        renderOn(5);
+        fixture.autoDetectChanges();
+        // The rows start 200 px down the page, and the page has become shorter since the last scroll.
+        let top = 300;
+        fixture.componentInstance['relScrollTop'].set(700);
+        const page = fixture.componentInstance['scrollContent']()!;
+        vi.spyOn(document.getElementById('gallery-rows-host')!, 'getBoundingClientRect').mockImplementation(() => ({ top: 200 - top }) as DOMRect);
+        vi.spyOn(page, 'measureScrollOffset').mockImplementation(() => top);
+        const scroll = vi.spyOn(page, 'scrollTo').mockImplementation(options => {
+          // Another layout keeps the photos in place that were on screen.
+          if (scroll.mock.calls.length > undone) top = (options as { top: number }).top;
+        });
+        expect(document.querySelector('[data-pidx="59"]')).toBeNull();
+        press('End');
+        // Without a marker, a rating key does not act on a photo that is not on screen.
+        await vi.waitFor(() => expect(focused()).toBe(undone > 1 ? null : '/p59.jpg'));
+        expect(scroll).toHaveBeenCalledTimes(Math.min(undone, 1) + 1);
+        expect(scroll).toHaveBeenLastCalledWith({ top: 200 + fixture.componentInstance.rowsModel().at(-1)!.offset });
+        expect(document.querySelector('[data-pidx="5"]') === null).toBe(undone <= 1);
+      });
+
+      it('and a photo that is still to be drawn leaves the focus to a field that took it meanwhile', async () => {
+        renderOn(5);
+        const page = fixture.componentInstance['scrollContent']()!;
+        const frames: FrameRequestCallback[] = [];
+        vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => frames.push(callback));
+        vi.spyOn(page, 'scrollTo').mockImplementation(() => fixture.componentInstance['relScrollTop'].set(100_000));
+        // The marker stays while the user is in a side panel.
+        const panel = document.createElement('div');
+        panel.setAttribute('data-side-panel', '');
+        panel.innerHTML = '<input>';
+        document.body.append(panel);
+        const field = panel.querySelector('input')!;
+        press('End');
+        field.focus();
+        expect(inst().activeIndex()).toBe(59);
+        while (frames.length) { frames.shift()!(0); await draw(); }
+        expect(document.querySelector('[data-pidx="59"]')).not.toBeNull();
+        expect(document.activeElement).toBe(field);
+        panel.remove();
       });
 
       it('but not when it was moved to something else meanwhile, or nothing is left', async () => {
@@ -1892,6 +2047,30 @@ describe('GalleryComponent', () => {
       press('PageDown');
       expect(inst().activeIndex()).toBe(59);
       expect(mockStore.nextPage).toHaveBeenCalledOnce();
+    });
+
+    it('with the focus on the photo area and no marker, the arrows start at the first photo on screen and a decision does nothing', () => {
+      render('list');
+      mockStore.config.set({ features: { show_rating_controls: true, show_albums: true } });
+      (mockAuth as { isEdition: unknown }).isEdition = vi.fn(() => true);
+      const pick = vi.spyOn(fixture.componentInstance.selectionActions, 'pickAlbumAndAdd').mockResolvedValue(undefined);
+      grid.focus();
+      expect(document.activeElement).toBe(grid);
+      expect(inst().activeIndex()).toBe(-1);
+      for (const key of ['3', 'x', 'k', 'f', 'a']) expect(press(key).defaultPrevented).toBe(false);
+      expect(mockStore.setRating).not.toHaveBeenCalled();
+      expect(mockStore.toggleRejected).not.toHaveBeenCalled();
+      expect(mockStore.toggleFavorite).not.toHaveBeenCalled();
+      expect(pick).not.toHaveBeenCalled();
+      // Scrolled: the photos 0 to 2 are above the view.
+      const content = fixture.componentInstance['scrollContent']()!.getElementRef().nativeElement;
+      vi.spyOn(content, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 900, height: 900 } as DOMRect);
+      for (const card of content.querySelectorAll<HTMLElement>('[data-pidx]')) {
+        const top = (Number(card.dataset['pidx']) - 3) * 200;
+        vi.spyOn(card, 'getBoundingClientRect').mockReturnValue({ top, bottom: top + 200, height: 200 } as DOMRect);
+      }
+      press('ArrowDown');
+      expect(inst().activeIndex()).toBe(4);
     });
 
     it('leaves Ctrl+PageDown to the browser', () => {
@@ -7992,6 +8171,10 @@ describe('GalleryComponent', () => {
           pressOn(key);
           expect(mockStore.clearSelection).not.toHaveBeenCalled();
           expect(inst().activeIndex()).toBe(1);
+          // The same key acts on the grid once the dialog is gone.
+          dialog.remove();
+          pressOn(key);
+          expect(key === 'Escape' ? mockStore.clearSelection.mock.calls.length : inst().activeIndex() - 1).toBeGreaterThan(0);
         } finally {
           dialog.remove();
           mockStore.selectedPaths.set(new Set());
@@ -10010,6 +10193,18 @@ describe('GalleryComponent', () => {
         expect(labels()).not.toContain(I18N.cull.action);
         mockStore.selectionCount.set(1);
         expect(labels()).toContain(I18N.cull.action);
+      });
+
+      it('runs the actions of the selection bar on the selection, and says how many photos it holds', () => {
+        const run = vi.spyOn(gallery as unknown as { runSelectionAction(action: unknown): Promise<void> }, 'runSelectionAction').mockResolvedValue(undefined);
+        mockStore.selectionCount.set(2);
+        const count = TestBed.inject(I18nService).t(I18N.gallery.selection.count, { count: 2 });
+        const line = (labelKey: string, start = '') => commands().find(command => command.labelKey === labelKey && command.detail?.startsWith(start))!;
+        expect(line(I18N.gallery.selection.rate, '3').detail).toBe(`3★ · ${count}`);
+        expect(line(I18N.review.keep, count).detail).toBe(count);
+        line(I18N.gallery.selection.rate, '3').run();
+        line(I18N.review.keep, count).run();
+        expect(run.mock.calls).toEqual([[{ kind: 'rate', rating: 3 }], [{ kind: 'review', decision: 'kept' }]]);
       });
 
       it('lists no write action in read-only mode', () => {

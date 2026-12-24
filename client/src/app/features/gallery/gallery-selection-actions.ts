@@ -1,4 +1,4 @@
-import { injectLazyAction } from '../../core/services/lazy-action';
+import { injectLazyAction, injectLazyDialog } from '../../core/services/lazy-action';
 import { DestroyRef, Injector, effect, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 import { MatDialog } from '@angular/material/dialog';
@@ -19,7 +19,7 @@ import { ConfirmDialogComponent } from '../../shared/components/confirm-dialog/c
 import { Photo } from '../../shared/models/photo.model';
 import { SEQUENCE_KINDS_KEPT_WHOLE } from '../../shared/pipes/sequence-kind.pipe';
 import { basename, copyLines } from '../../shared/utils/clipboard';
-import { openHoldingKeys } from '../../shared/utils/held-keys';
+import { closeHoldingKeys, openHoldingKeys } from '../../shared/utils/held-keys';
 import { isBracketLadderRejection } from '../../shared/utils/sequence-ladder';
 import { CreateAlbumDialogComponent } from '../albums/create-album-dialog.component';
 import { ExportEditorDialogComponent } from './export-editor-dialog.component';
@@ -57,6 +57,7 @@ export class GallerySelectionActions {
   private readonly albumService = inject(AlbumService);
   private readonly dialog = inject(MatDialog);
   private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private readonly snackBar = inject(MatSnackBar);
   private readonly i18n = inject(I18nService);
   private readonly journal = inject(UserActivityJournal);
@@ -258,26 +259,29 @@ export class GallerySelectionActions {
     const guard = this.staleness.create(this.destroyRef, { track: 'status', onNavigate: () => closePreview() });
     try {
       if (!guard.current()) return;
-      const paths = await this.resolveSelectionPaths(null);
-      if (!paths?.length || !guard.current() || !target.current() || this.auth.token !== token) return;
-      const selected = new Set(paths);
-      const observed = new Map<number, number>();
+      const allowed = () => guard.current() && target.current() && this.auth.token === token;
+      let paths: string[] = [];
       let loaded = 0;
-      for (const photo of this.store.photos()) {
-        if (!selected.has(photo.path)) continue;
-        if (!Object.hasOwn(photo, 'star_rating') || photo.star_rating === undefined) continue;
-        const value = photo.star_rating ?? 0;
-        if (!Number.isInteger(value) || value < 0 || value > 5) continue;
-        loaded++;
-        observed.set(value, (observed.get(value) ?? 0) + 1);
-      }
-      const loadedAction = await this.loadAction(() => import('./batch-rating-dialog.component'), guard.current);
-      if (!loadedAction) return;
-      const { BatchRatingDialogComponent } = loadedAction;
-      if (!guard.current() || !target.current() || this.auth.token !== token) return;
-      const ref = this.dialog.open(BatchRatingDialogComponent, { width: '95vw', maxWidth: '540px', data: {
-        paths, rating, loaded, wholeView: target.viewScoped, observed: [...observed].map(([rating, count]) => ({ rating, count })),
-      } });
+      const ref = await openHoldingKeys(async () => {
+        paths = await this.resolveSelectionPaths(null) ?? [];
+        if (!paths.length || !allowed()) return undefined;
+        const selected = new Set(paths);
+        const observed = new Map<number, number>();
+        for (const photo of this.store.photos()) {
+          if (!selected.has(photo.path)) continue;
+          if (!Object.hasOwn(photo, 'star_rating') || photo.star_rating === undefined) continue;
+          const value = photo.star_rating ?? 0;
+          if (!Number.isInteger(value) || value < 0 || value > 5) continue;
+          loaded++;
+          observed.set(value, (observed.get(value) ?? 0) + 1);
+        }
+        const loadedAction = await this.loadAction(() => import('./batch-rating-dialog.component'), guard.current);
+        if (!loadedAction || !allowed()) return undefined;
+        return () => this.dialog.open(loadedAction.BatchRatingDialogComponent, { width: '95vw', maxWidth: '540px', data: {
+          paths, rating, loaded, wholeView: target.viewScoped, observed: [...observed].map(([rating, count]) => ({ rating, count })),
+        } });
+      });
+      if (!ref) return;
       closePreview = () => ref.close();
       const watch = effect(() => {
         if (!guard.current() || this.auth.token !== token) ref.close();
@@ -355,14 +359,24 @@ export class GallerySelectionActions {
 
   async downloadSelected(type = 'original', profile?: string, explicitPaths?: string[]): Promise<void> {
     // Confirms below in its own words, against the count it actually resolved.
-    const paths = explicitPaths ?? await this.resolveSelectionPaths(null);
-    if (!paths?.length) return;
+    const resolved = explicitPaths ?? this.resolveSelectionPaths(null);
     // One blob fetch and one synthetic anchor click per photo, serially: past a
     // few dozen that is a browser-melting amount of work to start by accident,
     // and both "Keep top N%" and a whole-view selection reach thousands.
-    if (paths.length > GallerySelectionActions.DOWNLOAD_CONFIRM_PHOTOS && !await this.confirmDownload(paths.length)) {
-      return;
-    }
+    const asks = (count: number) => count > GallerySelectionActions.DOWNLOAD_CONFIRM_PHOTOS;
+    const question = await openHoldingKeys(async () => {
+      const count = (await resolved)?.length ?? 0;
+      return asks(count) ? () => this.dialog.open(ConfirmDialogComponent, {
+        data: {
+          title: this.i18n.t(I18N.gallery.selection.download_confirm_title, { count }),
+          message: this.i18n.t(I18N.gallery.selection.download_confirm_message, { count }),
+        },
+      }) : undefined;
+    });
+    // A click elsewhere ends the wait for the question, not a download that needs none.
+    const paths = await resolved;
+    if (!paths?.length) return;
+    if (asks(paths.length) && !(question && await firstValueFrom(question.afterClosed()))) return;
     this.downloading.set(true);
     try {
       await this.downloadProgress.run(paths.map(path => ({
@@ -372,16 +386,6 @@ export class GallerySelectionActions {
     } finally {
       this.downloading.set(false);
     }
-  }
-
-  private async confirmDownload(count: number): Promise<boolean> {
-    const ref = await openHoldingKeys(() => () => this.dialog.open(ConfirmDialogComponent, {
-      data: {
-        title: this.i18n.t(I18N.gallery.selection.download_confirm_title, { count }),
-        message: this.i18n.t(I18N.gallery.selection.download_confirm_message, { count }),
-      },
-    }));
-    return !!ref && !!await firstValueFrom(ref.afterClosed());
   }
 
   async addToAlbum(albumId: number, explicitPaths?: string[]): Promise<void> {
@@ -405,14 +409,15 @@ export class GallerySelectionActions {
     const target = this.captureSelectionContext();
     const guard = this.staleness.create(this.destroyRef, { track: 'status', valid: target.current });
     try {
-      const ref = await openHoldingKeys(async () => {
-        const loaded = await this.loadAction(() => import('./album-picker-dialog.component'), guard.current);
-        return loaded && (() => this.dialog.open<InstanceType<typeof loaded.AlbumPickerDialogComponent>, void, AlbumPickerResult>(
-          loaded.AlbumPickerDialogComponent, { width: '95vw', maxWidth: '440px' }));
+      const ref = await this.openDialog(() => import('./album-picker-dialog.component'),
+        m => this.dialog.open<InstanceType<typeof m.AlbumPickerDialogComponent>, void, AlbumPickerResult>(
+          m.AlbumPickerDialogComponent, { width: '95vw', maxWidth: '440px' }), guard.current);
+      // What is typed while the picker fades out is the name of the new album.
+      if (ref) await closeHoldingKeys(ref, album => album === 'create', async album => {
+        // Cancel closes with ''.
+        if (!album || !guard.current()) return;
+        await (album === 'create' ? this.createAlbumAndAdd(explicitPaths) : this.addToAlbum(album, explicitPaths));
       });
-      const album = ref && await firstValueFrom(ref.afterClosed());
-      if (album === undefined || !guard.current()) return;
-      await (album === 'create' ? this.createAlbumAndAdd(explicitPaths) : this.addToAlbum(album, explicitPaths));
     } finally { guard.dispose(); }
   }
 
@@ -454,11 +459,8 @@ export class GallerySelectionActions {
     if (!viewScoped && !data.paths.length) return;
     const liveness = this.staleness.create(this.destroyRef, { track: 'status' });
     try {
-      await openHoldingKeys(async () => {
-        const loaded = await this.loadAction(() => import('../photo-detail/capture-date-dialog.component'), liveness.current);
-        if (!loaded || !liveness.current()) return undefined;
-        return () => this.dialog.open(loaded.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data });
-      });
+      await this.openDialog(() => import('../photo-detail/capture-date-dialog.component'),
+        m => this.dialog.open(m.CaptureDateDialogComponent, { width: '95vw', maxWidth: '760px', data }), liveness.current);
     } finally { liveness.dispose(); }
   }
 
@@ -477,14 +479,10 @@ export class GallerySelectionActions {
       if (current() && selectionIdentity() === originalSelection) this.store.clearSelection();
     };
     try {
-      await openHoldingKeys(async () => {
-        const loaded = await this.loadAction(() => import('../photo-detail/gps-edit-dialog.component'), current);
-        if (!loaded || !current()) return undefined;
-        return () => this.dialog.open(loaded.GpsEditDialogComponent, {
-          width: '95vw', maxWidth: '640px',
-          data: { path: '', filename: this.i18n.t(I18N.photo_detail.gps.batch_title), lat: null, lng: null, batch, onBatchApplied },
-        });
-      });
+      await this.openDialog(() => import('../photo-detail/gps-edit-dialog.component'), m => this.dialog.open(m.GpsEditDialogComponent, {
+        width: '95vw', maxWidth: '640px',
+        data: { path: '', filename: this.i18n.t(I18N.photo_detail.gps.batch_title), lat: null, lng: null, batch, onBatchApplied },
+      }), current);
     } finally { dispose(); }
   }
 
@@ -556,24 +554,20 @@ export class GallerySelectionActions {
     try {
       // Taken before the dialog: the reload after a cull may drop these rows.
       const culled = explicit ? this.store.photos().filter(p => paths.includes(p.path)) : [];
-      const ref = await openHoldingKeys(async () => {
-        const loaded = await this.loadAction(() => import('./cull-dialog.component'), current);
-        if (!loaded || !current()) return undefined;
-        return () => this.dialog.open(loaded.CullDialogComponent, {
-          closeOnNavigation: false,
-          ...loaded.CULL_DIALOG_SIZE,
-          data: {
-            paths,
-            // Same trade as the export: the filter travels instead of the paths,
-            // and the server's 10,000 ceiling (412) applies to it just the same.
-            filters: viewScoped ? this.store.filterPayload() : null,
-            exclude: viewScoped ? [...this.excludedPaths()] : [],
-            count: explicit ? paths.length : this.selectionCount(),
-            trashAvailable: this.store.config()?.cull?.trash_available ?? false,
-            allowTrash: this.store.config()?.cull?.allow_trash ?? false,
-          },
-        });
-      });
+      const ref = await this.openDialog(() => import('./cull-dialog.component'), m => this.dialog.open(m.CullDialogComponent, {
+        closeOnNavigation: false,
+        ...m.CULL_DIALOG_SIZE,
+        data: {
+          paths,
+          // Same trade as the export: the filter travels instead of the paths,
+          // and the server's 10,000 ceiling (412) applies to it just the same.
+          filters: viewScoped ? this.store.filterPayload() : null,
+          exclude: viewScoped ? [...this.excludedPaths()] : [],
+          count: explicit ? paths.length : this.selectionCount(),
+          trashAvailable: this.store.config()?.cull?.trash_available ?? false,
+          allowTrash: this.store.config()?.cull?.allow_trash ?? false,
+        },
+      }), current);
       if (!ref) return;
       // Read before closing: the dialog's instance is released when it closes.
       const dialog = ref.componentInstance;
@@ -644,9 +638,8 @@ export class GallerySelectionActions {
     if (lone && !loaded.length) return;
     const hasSiblings = loaded.some(p =>
       !!p.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(p.sequence_kind));
-    const ref = await openHoldingKeys(async () => {
-      const loadedAction = await this.loadAction(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'));
-      return loadedAction && (() => this.dialog.open(loadedAction.PhotoDeleteDialogComponent, {
+    const ref = await this.openDialog(() => import('../../shared/components/photo-delete-dialog/photo-delete-dialog.component'), m =>
+      this.dialog.open(m.PhotoDeleteDialogComponent, {
         ...(lone ? { width: '95vw', maxWidth: '28rem' } : { width: '32rem' }),
         data: {
           surface: lone ? 'photo_detail' : 'bulk',
@@ -660,7 +653,6 @@ export class GallerySelectionActions {
           hasBracketLead: lone && loaded[0].sequence_kind === 'bracket' && loaded[0].sequence_ev_offset === 0,
         },
       }));
-    });
     const result = ref && await firstValueFrom(ref.afterClosed());
     if (!result) return;
     const res = await this.photoActions.deletePhotos(paths, result);

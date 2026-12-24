@@ -1,4 +1,4 @@
-import { injectLazyAction } from '../../core/services/lazy-action';
+import { injectLazyDialog } from '../../core/services/lazy-action';
 import { trackPendingNavigation } from '../../shared/utils/navigation-settled';
 import { afterNextRender, ChangeDetectionStrategy, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, input, signal, untracked, viewChild } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
@@ -190,7 +190,7 @@ export class FaceReviewQueueComponent {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
-  private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private readonly guards = inject(StalenessGuardFactory);
   private readonly destroyRef = inject(DestroyRef);
   private readonly injector = inject(Injector);
@@ -381,11 +381,9 @@ export class FaceReviewQueueComponent {
     const before = this.choices().get(face.face_id)?.personId;
     let moved = false;
     try {
-      const loadedAction = await this.loadAction(() => import('../gallery/person-selector-dialog.component'), guard.current);
-      if (!loadedAction) return;
-      const { PersonSelectorDialogComponent } = loadedAction;
-      if (!guard.current()) return;
-      const ref = this.dialog.open(PersonSelectorDialogComponent, { width: 'min(95vw, 28rem)', data: { allowCreate: false } });
+      const ref = await this.openDialog(() => import('../gallery/person-selector-dialog.component'),
+        m => this.dialog.open(m.PersonSelectorDialogComponent, { width: 'min(95vw, 28rem)', data: { allowCreate: false } }), guard.current);
+      if (!ref) return;
       this.chooser = ref;
       const result = await firstValueFrom(ref.afterClosed());
       if (guard.current() && result?.kind === 'select' && typeof result.person.name === 'string') {

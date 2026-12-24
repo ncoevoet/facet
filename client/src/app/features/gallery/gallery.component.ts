@@ -109,6 +109,11 @@ function assertNever(action: never): never {
   throw new Error(`Unhandled photo menu action: ${JSON.stringify(action)}`);
 }
 
+/** The part of a card that takes the focus. */
+function cardTile(card: HTMLElement): HTMLElement {
+  return card.querySelector<HTMLElement>('[tabindex]') ?? card;
+}
+
 /** Where the focused card sat in the viewport when the gallery parked. */
 interface ReturnAnchor { offset: number; width: number; height: number }
 
@@ -1566,7 +1571,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   /**
    * Whether the rail has been opened (on the left it does not need to be, see `detailsRailVisible`).
-   * The strip is 320px of the grid, so it stays
+   * The strip takes room from the grid, so it stays
    * closed until a photo first enters it (a hover or a click in panel mode) and then
    * stays until the user dismisses it or the view it belongs to is reset. The latch,
    * not the held photo, drives the drawer: a hover that crosses the gap between two
@@ -2528,9 +2533,13 @@ export class GalleryComponent implements OnInit, OnDestroy {
     return this.store.photos().findIndex(photo => photo.path === path);
   }
 
-  /** The rendered card's rect for a photo index, or null when it is not in the DOM. */
+  /** The rendered card of a photo index, or null when it is not in the DOM. */
+  private cardHost(index: number): HTMLElement | null {
+    return this.document.querySelector(`[data-pidx="${index}"]`);
+  }
+
   private cardRect(index: number): DOMRect | null {
-    return index >= 0 ? document.querySelector(`[data-pidx="${index}"]`)?.getBoundingClientRect() ?? null : null;
+    return this.cardHost(index)?.getBoundingClientRect() ?? null;
   }
 
   /** The photo to hold on to while the rows change: `path` (the current one) when it is in view, else the first one
@@ -2541,7 +2550,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const box = viewport.getBoundingClientRect();
     const candidates = [...viewport.querySelectorAll<HTMLElement>('[data-pidx]')]
       .filter(node => { const rect = node.getBoundingClientRect(); return rect.bottom > box.top + covered && rect.top < box.bottom; });
-    const pathOf = (node: HTMLElement | undefined) => this.store.photos()[Number(node?.dataset['pidx'])]?.path;
+    const pathOf = (node: HTMLElement | undefined) => this.store.photos()[this.indexOfCard(node ?? null)]?.path;
     const node = candidates.find(node => pathOf(node) === path) ?? candidates[0];
     const found = pathOf(node);
     return found && box.height > 0 ? { path: found, offset: node.getBoundingClientRect().top - box.top } : null;
@@ -2584,6 +2593,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
     });
   }
 
+  private scrollContentBy(content: MatSidenavContent, delta: number): void {
+    if (Math.abs(delta) >= 1) content.scrollTo({ top: Math.max(0, content.measureScrollOffset('top') + delta) });
+  }
+
   /** Lay the rows out for the new width and scroll the held photo back to its place, before the browser paints them. */
   private holdEdgeAnchor(anchor: EdgeAnchor): void {
     const index = anchor.held && !this.parked && !this.destroyRef.destroyed ? this.indexOfPath(anchor.path) : -1;
@@ -2596,7 +2609,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const card = this.cardRect(index);
     if (!card) return;
     const delta = card.top - content.getElementRef().nativeElement.getBoundingClientRect().top - anchor.offset;
-    if (Math.abs(delta) >= 1) content.scrollTo({ top: Math.max(0, content.measureScrollOffset('top') + delta) });
+    this.scrollContentBy(content, delta);
     this.updateWindowPosition();
   }
 
@@ -2635,7 +2648,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
           if (!rect || now.height <= 0) return;
           const targetOffset = Math.max(24 - rect.height, Math.min(offset, now.height - 24));
           const delta = rect.top - now.top - targetOffset;
-          if (Math.abs(delta) >= 1) content.scrollTo({ top: Math.max(0, content.measureScrollOffset('top') + delta) });
+          this.scrollContentBy(content, delta);
           if (active && this.activePath() === null) this.setCursor(this.indexOfPath(active));
         } finally { cleanup(); }
       });
@@ -2679,9 +2692,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
         const resized = viewport.width !== anchor.width || viewport.height !== anchor.height;
         const offset = resized ? Math.max(0, Math.min(anchor.offset, viewport.height - card.height)) : anchor.offset;
         const delta = card.top - viewport.top - offset;
-        if (Math.abs(delta) >= 1) content.scrollTo({ top: Math.max(0, content.measureScrollOffset('top') + delta) });
+        this.scrollContentBy(content, delta);
         this.setCursor(index);
-        this.focusCard(index, false, false);
+        this.focusCard(index, false);
       } finally { cleanup(); }
     }));
   }
@@ -2787,7 +2800,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
         const at = position.path === null ? -1 : this.indexOfPath(position.path);
         this.setCursor(at);
         if (at >= 0) {
-          this.focusCard(at, false, false);
+          this.focusCard(at, false);
           if (position.anchor) this.restoreReturnAnchor(position.path!, position.anchor, current);
         }
       });
@@ -2940,7 +2953,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private restoreCursorFocus(): void {
     if (!this.hasActivePhoto()) return;
     if (document.activeElement?.closest('[role="grid"], [data-photo-collection], [data-collection-header]')) return;
-    this.focusCard(this.activeIndex(), false, false);
+    this.focusCard(this.activeIndex(), false);
   }
 
   /**
@@ -3055,7 +3068,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *  focus back to the card. A backdrop click or Tab leaves focus where the
    *  user put it. */
   protected onPhotoMenuClosed(reason: 'click' | 'keydown' | 'tab' | void): void {
-    if (reason === 'keydown' || reason === 'click') this.focusCard(this.photoMenuIndex, false, false);
+    if (reason === 'keydown' || reason === 'click') this.focusCard(this.photoMenuIndex, false);
   }
 
   protected async onPhotoMenuAction(e: PhotoMenuActionEvent): Promise<void> {
@@ -3535,7 +3548,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     else this.store.showAllHidden();
   }
 
-  /** Typing contexts and open dialogs keep their keys, matching the select-all shortcut's guards, and so
+  /** Typing contexts and open dialogs keep their keys, and so
    *  does the slideshow: it is an inline overlay, not a MatDialog, so the dialog query cannot see it. */
   protected onGalleryShortcut(event: KeyboardEvent): void {
     if (this.parked || this.store.slideshowActive() || event.defaultPrevented) return;
@@ -3744,11 +3757,13 @@ export class GalleryComponent implements OnInit, OnDestroy {
   protected onGridFocusOut(event: FocusEvent): void {
     const next = event.relatedTarget as HTMLElement | null;
     if (next?.closest('[role="grid"], [data-photo-collection], [data-collection-header], [data-selection-bar], [data-details-rail], [data-side-panel], .cdk-overlay-container')) return;
+    // Nothing else is about to be drawn, so the card was left, not taken out: the focus does not come back to it.
+    if (this.drawn.photos === this.store.photos() && this.drawn.rows === this.rowsModel()) this.focusedCard = null;
     this.setCursor(-1);
   }
 
   /** The card that has the focus, as the last render left it, with the list and the rows it stood in. */
-  private focusedCard: { index: number; marked: boolean; photos: Photo[]; rows: GalleryRow[] } | null = null;
+  private focusedCard: { index: number; marked: boolean; revision: number; photos: Photo[]; rows: GalleryRow[] } | null = null;
   /** The list and the rows on screen: the signals may already hold the next ones when a card takes the focus. */
   private drawn: { photos: Photo[]; rows: GalleryRow[] } = { photos: [], rows: [] };
 
@@ -3758,16 +3773,16 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   private noteFocusedCard(): boolean {
-    const card = this.document.activeElement?.closest<HTMLElement>('[data-pidx]');
-    const index = Number(card?.dataset['pidx']);
-    if (!this.drawn.photos[index] || !this.noticeHost()?.nativeElement.contains(card!)) return false;
-    this.focusedCard = { index, marked: this.activeIndex() === index, ...this.drawn };
+    const focus = this.document.activeElement;
+    const index = this.indexOfCard(focus);
+    if (!this.drawn.photos[index] || !this.noticeHost()?.nativeElement.contains(focus)) return false;
+    this.focusedCard = { index, marked: this.activeIndex() === index, revision: this.cursorRevision, ...this.drawn };
     return true;
   }
 
   /** Drawing the grid again (another filter, layout or width) takes the focused card out of the page, and the
    *  keyboard with it. The focus goes back to the same photo, or to the nearest one left when that photo is
-   *  hidden now. It does not when the rows are the same: then the card was scrolled away, or left with the mouse. */
+   *  gone now. It does not when the rows are the same: then the card was scrolled away, or left with the mouse. */
   private readonly keepsCardFocus = afterEveryRender(() => {
     this.drawn = { photos: this.store.photos(), rows: this.rowsModel() };
     if (this.noteFocusedCard() || !this.focusedCard) return;
@@ -3781,19 +3796,24 @@ export class GalleryComponent implements OnInit, OnDestroy {
     queueMicrotask(() => {
       const next = this.nearestLeft(card.photos, card.index);
       if (next < 0 || this.destroyRef.destroyed || this.document.activeElement !== this.document.body) return;
-      if (card.marked) this.setCursor(next);
+      const path = this.store.photos()[next].path;
+      // The browser blurs the card that is taken out, which clears the marker: `onGridFocusOut`. If that is
+      // all that happened, a decision being saved goes on: `focusKept` checks that its photo has the focus.
+      const onlyBlurred = this.activeIndex() < 0 && this.cursorRevision === card.revision + 1;
+      if (card.marked && (this.activeIndex() !== next || this.activePath() !== path)) this.setCursor(next);
+      if (onlyBlurred) this.cursorRevision = card.revision;
       this.focusCard(next);
     });
   });
 
-  /** Where the photo that was at `index` of `before` is now. When it is hidden: where the frame left of its
-   *  burst is, else the photo that stood nearest to it, else the last one. -1 in an empty view. */
+  /** Where the photo that was at `index` of `before` is now. When it is gone: where the frame left of its burst
+   *  is if bursts are hidden, else the photo that stood nearest to it, else the last one. -1 in an empty view. */
   private nearestLeft(before: Photo[], index: number): number {
     const photos = this.store.photos();
     const at = new Map(photos.map((photo, position) => [photo.path, position]));
     const same = at.get(before[index].path);
     if (same !== undefined) return same;
-    const burst = before[index].burst_group_id ?? null;
+    const burst = this.burstFramesVisible() ? null : before[index].burst_group_id ?? null;
     const lead = burst === null ? -1 : photos.findIndex(photo => photo.burst_group_id === burst);
     if (lead >= 0) return lead;
     for (let distance = 1; distance < before.length; distance++) {
@@ -3860,7 +3880,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** The rail is closing with focus inside it: hand focus to the card of the photo it held, or, when that
    *  card is not in the DOM, to the photo collection itself, so it never drops to the page body. */
   private focusAfterRail(index: number): void {
-    this.focusCard(index, false, false);
+    this.focusCard(index, false);
     if (document.activeElement?.closest('app-photo-card')) return;
     this.photoGrid()?.focus({ preventScroll: true });
   }
@@ -3940,7 +3960,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     let to: number;
     if (this.effectiveGalleryMode() === 'grid' && !this.effectiveHideDetails()) {
       // The model only estimates the text under these cards, so measure one.
-      const height = this.document.querySelector<HTMLElement>(`[data-pidx="${index}"]`)?.offsetHeight || rows[at].height;
+      const height = this.cardHost(index)?.offsetHeight || rows[at].height;
       const count = Math.max(1, Math.floor((room + gap) / (height + gap)));
       to = Math.max(0, Math.min(rows.length - 1, at + dir * count));
     } else to = rowOneScreenAway(rows, at, dir, room, gap);
@@ -3973,11 +3993,17 @@ export class GalleryComponent implements OnInit, OnDestroy {
     return this.noticeHost()?.nativeElement.querySelector<HTMLElement>('[data-photo-collection]') ?? null;
   }
 
-  /** The photo index of the card an event came from (`data-pidx`), 0 when it came from none. */
+  /** The photo index of the card an event came from (`data-pidx`), -1 when it came from none. */
   private indexOfCard(target: EventTarget | null): number {
     const raw = (target as HTMLElement | null)?.closest?.('[data-pidx]')?.getAttribute('data-pidx');
     const parsed = raw == null ? NaN : Number(raw);
-    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : -1;
+  }
+
+  /** The first photo below the header, where the keys that move start while no card has the focus. */
+  private firstOnScreen(): number {
+    const anchor = this.visibleAnchor(this.collectionHeaderHeight());
+    return anchor ? this.indexOfPath(anchor.path) : 0;
   }
 
   protected onGridKeydown(event: KeyboardEvent): void {
@@ -3985,7 +4011,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (isShortcutContextBlocked(event)) return;
     const photos = this.store.photos();
     if (!photos.length) return;
-    const index = this.activeIndex() >= 0 ? this.activeIndex() : this.indexOfCard(event.target);
+    // -1 when the grid itself has the focus: a decision acts on no photo then.
+    const current = this.activeIndex() >= 0 ? this.activeIndex() : this.indexOfCard(event.target);
+    const index = current >= 0 ? current : this.firstOnScreen();
     let next: number | null = null;
 
     switch (event.key) {
@@ -4015,7 +4043,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
         }
         return;
       default:
-        this.handleRatingKey(event, photos, index);
+        this.handleRatingKey(event, photos, current);
         return;
     }
 
@@ -4080,11 +4108,17 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const filters = query();
     const cursor = this.cursorRevision;
     const focused = this.document.activeElement;
+    // Drawing the grid again replaces the card, and the focus is on the page or back on that photo: on the
+    // tile, as a button of the card has the focus only when the user went there.
+    const focusKept = () => {
+      const now = this.document.activeElement;
+      const card = now?.closest<HTMLElement>('[data-pidx]');
+      return focused === now || focused instanceof HTMLElement && !focused.isConnected
+        && (now === this.document.body || !!card && cardTile(card) === now && this.store.photos()[this.indexOfCard(card)]?.path === photo.path);
+    };
     const advance = this.reviewNavigation.capture();
     const guard = this.staleness.create(this.destroyRef, { track: 'status', valid: () =>
-      !this.parked && token === this.auth.token && filters === query()
-      && cursor === this.cursorRevision && (focused === this.document.activeElement
-        || (focused instanceof HTMLElement && !focused.isConnected && this.document.activeElement === this.document.body)) });
+      !this.parked && token === this.auth.token && filters === query() && cursor === this.cursorRevision && focusKept() });
     this.keyboardDecisionPending = true;
     void this.liveAnnouncer.announce(this.i18n.t(I18N.ui.buttons.saving));
     void (async () => {
@@ -4096,8 +4130,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
           // Keep the rated photo, even after a sort rebuild moved its DOM node.
           // If filtering removed it, repair at its former position without an extra skip.
           const at = this.store.photos().findIndex(item => item.path === photo.path);
-          const target = at >= 0 ? at : Math.min(index, this.store.photos().length - 1);
-          if (target >= 0) { this.setCursor(target); this.focusCard(target); }
+          this.moveOnTo(at >= 0 ? at : Math.min(index, this.store.photos().length - 1));
         }
       } finally {
         this.keyboardDecisionPending = false;
@@ -4113,12 +4146,28 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   private focusAfterDecision(photos: Photo[], index: number): void {
     const nextIndex = this.store.photos().findIndex(p => p.path === photos[index + 1]?.path);
-    const target = nextIndex >= 0 ? nextIndex : Math.min(index, this.store.photos().length - 1);
-    if (target >= 0) { this.setCursor(target); this.focusCard(target); }
+    this.moveOnTo(nextIndex >= 0 ? nextIndex : Math.min(index, this.store.photos().length - 1));
+  }
+
+  /** Marks the photo a decision goes on to, and gives it the focus. When the decision has changed the list, the
+   *  focus waits until the new one is drawn: the cards on screen are still those of the old list. */
+  private moveOnTo(index: number): void {
+    const path = this.store.photos()[index]?.path;
+    if (path === undefined) return;
+    this.setCursor(index);
+    if (this.drawn.photos === this.store.photos()) { this.focusCard(index); return; }
+    afterNextRender(() => {
+      const at = this.indexOfPath(path);
+      const now = this.document.activeElement;
+      if (at < 0 || this.parked || now !== this.document.body && !this.photoGrid()?.contains(now)) return;
+      this.setCursor(at);
+      this.focusCard(at);
+    }, { injector: this.injector });
   }
 
   /** Focus a card by photo index; if windowed out of the DOM, scroll its row
-   * into view first and retry once the window has rendered it.
+   * into view first and try again once the window has rendered it, `retries`
+   * times at most; then clear the marker.
    *
    * The tile inside the card takes the focus -- it is what carries the tabindex
    * -- but the card itself is what gets scrolled: `scroll-margin` does not
@@ -4128,35 +4177,47 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *
    * `scroll = false` places focus without moving the viewport, and gives up on
    * a card that is not in the DOM rather than paging it in. */
-  private focusCard(index: number, retried = false, scroll = true): void {
-    const host = document.querySelector(`[data-pidx="${index}"]`) as HTMLElement | null;
+  private focusCard(index: number, scroll = true, retries = 2): void {
+    const host = this.cardHost(index);
     if (host) {
-      const focusable = (host.querySelector('[tabindex]') as HTMLElement | null) ?? host;
       // Native focus scrolls toward the center first. Own the scroll once,
       // below, so moving the cursor cannot jump out and back into position.
-      focusable.focus({ preventScroll: true });
+      cardTile(host).focus({ preventScroll: true });
       if (scroll) host.scrollIntoView({ block: 'nearest' });
       return;
     }
-    if (retried || !scroll || !this.virtualOn()) return;
+    if (!scroll || !this.virtualOn()) return;
+    // The layout changed each time. Without the marker, the keys do not act on a photo that is not on screen.
+    if (!retries) { this.setCursor(-1); return; }
     const row = this.rowsModel().find(r =>
       index >= r.startIndex && index < r.startIndex + r.photos.length);
     const content = this.scrollContent();
     if (!row || !content) return;
+    // The rows may have changed since the last scroll, and with them the length of the page.
+    this.updateWindowPosition();
     // row.offset is relative to the rows host - convert to viewport scrollTop
     const absolute = content.measureScrollOffset('top') + row.offset - this.relScrollTop();
+    // Scrolling takes the card that has the focus out of the page, and its blur would clear the marker:
+    // the grid has the focus until the other card is drawn.
+    if (this.document.activeElement?.closest('[data-pidx]')) this.photoGrid()?.focus({ preventScroll: true });
     content.scrollTo({ top: Math.max(0, absolute) });
     const revision = this.cursorRevision;
     const path = this.store.photos()[index]?.path;
     const owner = this.auth.identity();
     const url = this.router.url;
+    const focused = this.document.activeElement;
+    // A field that takes the focus meanwhile keeps it: what is typed there must not reach the photos.
+    const focusFree = () => {
+      const now = this.document.activeElement;
+      return now === focused || now === this.document.body || !!this.photoGrid()?.contains(now);
+    };
     const current = () => !this.destroyRef.destroyed && !this.parked && !this.router.currentNavigation?.()
       && this.cursorRevision === revision && this.auth.identity() === owner && this.router.url === url
-      && this.store.photos()[index]?.path === path;
+      && this.store.photos()[index]?.path === path && focusFree();
     requestAnimationFrame(() => {
       if (!current()) return;
       this.updateWindowPosition();
-      requestAnimationFrame(() => { if (current()) this.focusCard(index, true); });
+      requestAnimationFrame(() => { if (current()) this.focusCard(index, true, retries - 1); });
     });
   }
 

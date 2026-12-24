@@ -40,6 +40,7 @@ import { privateImageSessionKey, resetPrivateImageSession } from '../../shared/u
 // flaky CI failure. The shared singleton keeps the real Leaflet out of the registry and
 // makes every leaflet-using spec's binding identical regardless of load order.
 import { leafletMock, leafletMockMap } from '../../../testing/leaflet-mock';
+import { expectKeysKept } from '../../../testing/page-keys';
 import { FACE_BOX_MODE_KEY } from './face-box-mode';
 
 vi.doMock('leaflet', () => leafletMock);
@@ -115,6 +116,14 @@ describe('PhotoDetailComponent', () => {
     prepare?.(TestBed.inject(GalleryStore));
     component = TestBed.inject(PhotoDetailComponent);
   }
+
+  it.each(['openManualFaces', 'editCaption', 'openCategoryOverride', 'editCaptureDate', 'editGps', 'deletePhoto'])(
+    'keeps the letters typed before the dialog of %s is there from the page', async action => {
+      createComponent();
+      component.photo.set(makePhoto({ path: '/a.jpg', is_rejected: true, is_kept: false }));
+      mockDialog.open.mockReturnValue({ afterClosed: () => of(undefined) });
+      await expectKeysKept(() => component[action](component.photo()), mockDialog.open);
+    });
 
   it('keeps a Timeline photo without advancing into the parked Gallery review queue', async () => {
     history.replaceState({ photoOrigin: 'timeline', photo: samplePhoto }, '', location.href);

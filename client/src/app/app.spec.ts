@@ -29,6 +29,7 @@ import { PageCommand, PageCommandsService } from './core/services/page-commands.
 import { FEATURE_MARK } from './shared/pipes/mark-tone.pipe';
 import { openHoldingKeys } from './shared/utils/held-keys';
 import { underDialog } from '../testing/layer.fixture';
+import { closesWith, expectKeysKept, fadingDialog } from '../testing/page-keys';
 
 @Component({ selector: 'app-navigation-fixture-page', template: '' })
 class NavigationFixturePage {}
@@ -159,7 +160,7 @@ describe('App', () => {
     /** The shell with its document listener, as Angular binds it once rendered. */
     function shell(url = '/', features = { show_albums: true, show_map: false }) {
       edition = signal(true);
-      dialog = { open: vi.fn(() => ({ beforeClosed: () => of(undefined), afterClosed: () => of(undefined) })), openDialogs: [] };
+      dialog = { open: vi.fn(() => closesWith()), openDialogs: [] };
       const created = createApp(url, [
         { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: () => true, isEdition: edition, isInstallAdmin: () => false, isMultiUser: () => false,
           hasFeature: () => false, editionPasswordRequired: () => true, status: signal(null), loadStatus: () => Promise.resolve() } },
@@ -289,13 +290,16 @@ describe('App', () => {
     it('? opens the reference, unless something is open over the page or a field has the focus', async () => {
       shell();
       const input = document.body.appendChild(document.createElement('input'));
-      underDialog(() => press({ key: '?', shiftKey: true }));
+      const refused: KeyboardEvent[] = [];
+      underDialog(() => refused.push(press({ key: '?', shiftKey: true })));
       const slideshow = document.body.appendChild(document.createElement('div'));
       slideshow.setAttribute('role', 'dialog');
       slideshow.setAttribute('aria-modal', 'true');
-      press({ key: '?', shiftKey: true });
+      refused.push(press({ key: '?', shiftKey: true }));
       slideshow.remove();
-      input.dispatchEvent(new KeyboardEvent('keydown', { key: '?', bubbles: true }));
+      const typed = new KeyboardEvent('keydown', { key: '?', bubbles: true, cancelable: true });
+      input.dispatchEvent(typed);
+      expect([...refused, typed].map(event => event.defaultPrevented)).toEqual([false, false, false]);
       await new Promise(resolve => { setTimeout(resolve); });
       expect(dialog.open).not.toHaveBeenCalled();
       expect(press({ key: '?', shiftKey: true }).defaultPrevented).toBe(true);
@@ -384,8 +388,8 @@ describe('App', () => {
       const choose = async (run: () => void) => {
         shell();
         TestBed.inject(PageCommandsService).provide(() => [{ labelKey: 'page.action', keys: [], run }]);
-        const closing = new Subject<PageCommand>(), closed = new Subject<PageCommand>();
-        dialog.open.mockReturnValue({ beforeClosed: () => closing, afterClosed: () => closed });
+        const { ref, closing, faded } = fadingDialog<PageCommand>();
+        dialog.open.mockReturnValue(ref);
         const [line] = await palette();
         const container = document.body.appendChild(document.createElement('mat-dialog-container'));
         container.appendChild(document.createElement('input')).focus();
@@ -394,7 +398,7 @@ describe('App', () => {
         container.remove();
         press({ key: 'x' });
         expect(page).not.toHaveBeenCalled();
-        closed.next(line);
+        faded.next(line);
       };
 
       it('is for the dialog that the line opens', async () => {
@@ -1333,6 +1337,15 @@ describe('App', () => {
       await opening;
       expect(TestBed.inject(MatDialog).open).not.toHaveBeenCalled();
     });
+
+    it.each(['openImmichDiagnostics', 'openOrganizationHistory', 'openProcessing', 'openShortcutsDialog', 'openCommandPalette', 'showConnectAssistantDialog'] as const)(
+      'keeps the letters typed before the dialog of %s is there from the page', async action => {
+        const { fixture } = render(true);
+        const app = fixture.componentInstance as unknown as Record<typeof action, () => unknown>;
+        const dialog = Object.assign(TestBed.inject(MatDialog), { openDialogs: [] }) as unknown as { open: Mock };
+        dialog.open.mockReturnValue(closesWith());
+        await expectKeysKept(() => app[action](), dialog.open);
+      });
 
     it('puts Logout last in the menu', () => {
       const { fixture, root } = render(false, true);

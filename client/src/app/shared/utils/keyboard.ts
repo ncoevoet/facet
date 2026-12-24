@@ -11,9 +11,13 @@ export function isTypingContext(event: Event): boolean {
     || !!target.closest?.('[role="combobox"], [role="listbox"], [role="option"], [role="menu"], [role="menubar"], [role^="menuitem"]');
 }
 
+/** The inputs nothing is typed into. */
+const INPUTS_WITHOUT_CARET = ['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit'];
+
 /** True for what text is typed into: it shows a caret, unlike the menus and lists of {@link isTypingContext}. */
 export function isTextField(target: EventTarget | null): target is HTMLElement {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLElement && target.isContentEditable;
+  if (target instanceof HTMLInputElement) return !INPUTS_WITHOUT_CARET.includes(target.type);
+  return target instanceof HTMLTextAreaElement || target instanceof HTMLElement && target.isContentEditable;
 }
 
 /**
@@ -45,19 +49,22 @@ export function chordLetter(event: KeyboardEvent): string {
   return /^Key([A-Z])$/.exec(event.code)?.[1].toLowerCase() ?? key;
 }
 
-/** True while Ctrl or Cmd is held, never both, and without Alt. Shift is left to the caller. */
+/**
+ * True while Ctrl or Cmd is held, never both, and without Alt. Shift is left to the caller. Ask it before the
+ * letter: Chrome sends a `keydown` without a key when it fills in a form.
+ */
 export function isCtrlOrCmd(event: KeyboardEvent): boolean {
   return event.ctrlKey !== event.metaKey && !event.altKey;
 }
 
 /** True for Ctrl+Z or Cmd+Z, without Shift. */
 export function isUndoChord(event: KeyboardEvent): boolean {
-  return chordLetter(event) === 'z' && isCtrlOrCmd(event) && !event.shiftKey;
+  return isCtrlOrCmd(event) && chordLetter(event) === 'z' && !event.shiftKey;
 }
 
 /** True for Ctrl+Shift+Z or Cmd+Shift+Z. */
 export function isRedoChord(event: KeyboardEvent): boolean {
-  return chordLetter(event) === 'z' && isCtrlOrCmd(event) && event.shiftKey;
+  return isCtrlOrCmd(event) && chordLetter(event) === 'z' && event.shiftKey;
 }
 
 /** What opens over a page and has the keys while it is there. A tooltip and a snackbar take none. */
@@ -111,19 +118,19 @@ export function isPageShortcutBlocked(event: KeyboardEvent): boolean {
   return isShortcutContextBlocked(event) || isCommandChord(event);
 }
 
-/** True for the chord that opens the command palette: Ctrl+K or Cmd+K, without Shift. */
+/**
+ * True for the chord that opens the command palette: Ctrl+K or Cmd+K, without Shift. It counts in a text field
+ * too, since nothing is typed with it, except Ctrl+K on a Mac, which deletes to the end of the line there.
+ */
 export function isPaletteChord(event: KeyboardEvent): boolean {
-  return chordLetter(event) === 'k' && isCtrlOrCmd(event) && !event.shiftKey;
+  return isCtrlOrCmd(event) && chordLetter(event) === 'k' && !event.shiftKey
+    && !(event.ctrlKey && isTextField(event.target) && /Mac/.test(navigator.userAgent));
 }
 
-/**
- * True when something is open over the page. A text field lets the chord through, since nothing is typed
- * with it, except Ctrl+K on a Mac, which deletes to the end of the line there.
- */
+/** True when something is open over the page, other than the suggestions of the text field in focus. */
 export function isPaletteChordBlocked(event: KeyboardEvent): boolean {
-  if (!isTextField(event.target)) return isLayerOpen();
-  const suggestions = event.target.getAttribute('aria-controls');
-  return isLayerOpen(suggestions ? `[id="${suggestions}"]` : '') || event.ctrlKey && /Mac/.test(navigator.userAgent);
+  const suggestions = isTextField(event.target) && event.target.getAttribute('aria-controls');
+  return isLayerOpen(suggestions ? `[id="${suggestions}"]` : '');
 }
 
 const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock'];

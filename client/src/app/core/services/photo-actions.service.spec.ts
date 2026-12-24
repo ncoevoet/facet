@@ -10,6 +10,7 @@ import { GalleryStore } from '../../features/gallery/gallery.store';
 import { PhotoActionsService } from './photo-actions.service';
 import { AuthService } from './auth.service';
 import type { Mock } from 'vitest';
+import { closesWith, dialogOnPage, expectKeysKept, fadingDialog, pageKeys } from '../../../testing/page-keys';
 
 const mockPhoto: any = { path: '/photos/test.jpg' };
 
@@ -35,7 +36,7 @@ describe('PhotoActionsService', () => {
   beforeEach(() => {
     mockDialog = {
       openDialogs: [],
-      open: vi.fn(() => ({ afterClosed: () => of(null) })),
+      open: vi.fn(() => closesWith(null)),
     };
     mockSnackBar = { open: vi.fn() };
     mockI18n = { t: vi.fn((key: string) => key) };
@@ -72,6 +73,16 @@ describe('PhotoActionsService', () => {
     vi.spyOn(TestBed.inject(ApiService), 'post').mockReturnValue(of({ ok: true, sidecar: '/photos/test.jpg.xmp', ...result }) as never);
     service.embedMetadata(mockPhoto);
     expect(mockSnackBar.open).toHaveBeenCalledWith(message, '', { duration: 2000 });
+  });
+
+  it.each([
+    ['the question before a removal', () => service.removeFromCatalog(['/a.jpg'])],
+    ['the refresh', () => service.refreshPhotos(['/a.jpg'])],
+    ['the critique', () => service.openCritique(mockPhoto)],
+    ['the choice of a face', () => service.openAddPerson(mockPhoto)],
+  ])('keeps the letters typed before %s is there from the page', async (_name, open) => {
+    mockDialog.open.mockReturnValue({ ...closesWith(undefined), componentInstance: { completed: () => [] } });
+    await expectKeysKept(open, mockDialog.open);
   });
 
   describe('removeFromCatalog count wording', () => {
@@ -204,7 +215,7 @@ describe('PhotoActionsService', () => {
       const report = vi.spyOn(TestBed.inject(ErrorHandler), 'handleError').mockImplementation(() => {});
       vi.spyOn(service as unknown as { loadPersonSelector(): Promise<unknown> }, 'loadPersonSelector')
         .mockRejectedValueOnce(failure);
-      mockDialog.open.mockReturnValueOnce({ afterClosed: () => of({ id: 10 }) });
+      mockDialog.open.mockReturnValueOnce(closesWith({ id: 10 }));
       service.openAddPerson(mockPhoto);
       await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(failure));
       expect(mockSnackBar.open).toHaveBeenCalledExactlyOnceWith('errors.action_load_failed', '', expect.anything());
@@ -216,7 +227,7 @@ describe('PhotoActionsService', () => {
     it('does not submit a selection captured before switching accounts', async () => {
       const selected = new Subject<unknown>();
       mockDialog.open
-        .mockReturnValueOnce({ afterClosed: () => of({ id: 10 }) })
+        .mockReturnValueOnce(closesWith({ id: 10 }))
         .mockReturnValueOnce({ afterClosed: () => selected });
       service.openAddPerson(mockPhoto);
       await vi.waitFor(() => expect(mockDialog.open).toHaveBeenCalledTimes(2));
@@ -225,6 +236,66 @@ describe('PhotoActionsService', () => {
       selected.complete();
       expect(mockStore.assignFace).not.toHaveBeenCalled();
       expect(mockStore.createPerson).not.toHaveBeenCalled();
+    });
+
+    it('writes what is typed after the choice of a face in the field of the person, not on the page', async () => {
+      const { page } = pageKeys();
+      const press = (key: string) => (document.activeElement ?? document.body)
+        .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      const { ref: faces, closing: chosen, faded } = fadingDialog();
+      const named = new Subject<unknown>();
+      let load!: (module: unknown) => void;
+      vi.spyOn(service as unknown as { loadPersonSelector(): Promise<unknown> }, 'loadPersonSelector')
+        .mockReturnValueOnce(new Promise(resolve => { load = resolve; }));
+      mockDialog.open
+        .mockReturnValueOnce(faces)
+        .mockReturnValueOnce({ afterClosed: () => named, getState: () => 0 });
+      const container = dialogOnPage();
+
+      const assigned = service.openAddPerson(mockPhoto);
+      await vi.waitFor(() => expect(mockDialog.open).toHaveBeenCalledOnce());
+      await new Promise<void>(resolve => { setTimeout(resolve); });
+      container.querySelector('button')!.focus();
+      chosen.next({ id: 10 });
+      container.querySelector('button')!.blur();
+      press('k');
+      faded.next({ id: 10 });
+      faded.complete();
+      await new Promise<void>(resolve => { setTimeout(resolve); });
+      press('i');
+      load({ PersonSelectorDialogComponent: class {} });
+      await vi.waitFor(() => expect(mockDialog.open).toHaveBeenCalledTimes(2));
+      press('m');
+      expect(page).not.toHaveBeenCalled();
+      const name = container.querySelector('input')!;
+      name.focus();
+      expect(name.value).toBe('kim');
+      named.next({ kind: 'create', name: 'Kim' });
+      named.complete();
+      await assigned;
+      expect(mockStore.createPerson).toHaveBeenCalledExactlyOnceWith('Kim', [10], '/photos/test.jpg');
+    });
+
+    it('gives the keys back to the page when the account changes while the faces fade out', async () => {
+      const { page, press } = pageKeys();
+      const { ref, closing: chosen, faded } = fadingDialog();
+      mockDialog.open.mockReturnValueOnce(ref);
+      const assigned = service.openAddPerson(mockPhoto);
+      await vi.waitFor(() => expect(mockDialog.open).toHaveBeenCalledOnce());
+      await new Promise<void>(resolve => { setTimeout(resolve); });
+      const faces = dialogOnPage();
+      faces.querySelector('button')!.focus();
+      chosen.next({ id: 10 });
+      faces.querySelector('button')!.blur();
+      press('k');
+      expect(page).not.toHaveBeenCalled();
+      vi.spyOn(TestBed.inject(AuthService), 'identity').mockReturnValue('1|other');
+      faded.next({ id: 10 });
+      faded.complete();
+      await assigned;
+      press('k');
+      expect(page).toHaveBeenCalledOnce();
+      expect(mockDialog.open).toHaveBeenCalledOnce();
     });
 
     it('should open FaceSelectorDialogComponent first', async () => {
@@ -245,8 +316,8 @@ describe('PhotoActionsService', () => {
       // Dialog 1 (face selector) returns a face
       // Dialog 2 (person selector) returns a person-select result
       mockDialog.open
-        .mockReturnValueOnce({ afterClosed: () => of(selectedFace) })
-        .mockReturnValueOnce({ afterClosed: () => of(selectedResult) });
+        .mockReturnValueOnce(closesWith(selectedFace))
+        .mockReturnValueOnce(closesWith(selectedResult));
 
       service.openAddPerson(mockPhoto, onAssigned);
       await vi.waitFor(() => expect(mockStore.assignFace).toHaveBeenCalled(), { timeout: 5000 });
@@ -262,8 +333,8 @@ describe('PhotoActionsService', () => {
       const onAssigned = vi.fn();
 
       mockDialog.open
-        .mockReturnValueOnce({ afterClosed: () => of(selectedFace) })
-        .mockReturnValueOnce({ afterClosed: () => of(selectedResult) });
+        .mockReturnValueOnce(closesWith(selectedFace))
+        .mockReturnValueOnce(closesWith(selectedResult));
 
       service.openAddPerson(mockPhoto, onAssigned);
       await vi.waitFor(() => expect(mockStore.assignFace).toHaveBeenCalled(), { timeout: 5000 });
@@ -279,8 +350,8 @@ describe('PhotoActionsService', () => {
       const onAssigned = vi.fn();
 
       mockDialog.open
-        .mockReturnValueOnce({ afterClosed: () => of(selectedFace) })
-        .mockReturnValueOnce({ afterClosed: () => of(createResult) });
+        .mockReturnValueOnce(closesWith(selectedFace))
+        .mockReturnValueOnce(closesWith(createResult));
 
       service.openAddPerson(mockPhoto, onAssigned);
       await vi.waitFor(() => expect(mockStore.createPerson).toHaveBeenCalled(), { timeout: 5000 });
@@ -291,7 +362,7 @@ describe('PhotoActionsService', () => {
     });
 
     it('should not open person selector when face dialog is cancelled', async () => {
-      mockDialog.open.mockReturnValue({ afterClosed: () => of(null) });
+      mockDialog.open.mockReturnValue(closesWith(null));
 
       service.openAddPerson(mockPhoto);
       await vi.waitFor(() => expect(mockDialog.open).toHaveBeenCalled(), { timeout: 5000 });
@@ -304,8 +375,8 @@ describe('PhotoActionsService', () => {
     it('opens the shared server-backed selector without a gallery dropdown snapshot', async () => {
       const selectedFace = { id: 10 };
       mockDialog.open
-        .mockReturnValueOnce({ afterClosed: () => of(selectedFace) })
-        .mockReturnValueOnce({ afterClosed: () => of(null) });
+        .mockReturnValueOnce(closesWith(selectedFace))
+        .mockReturnValueOnce(closesWith(null));
 
       service.openAddPerson(mockPhoto);
       await vi.waitFor(() => expect(mockDialog.open).toHaveBeenCalledTimes(2), { timeout: 5000 });

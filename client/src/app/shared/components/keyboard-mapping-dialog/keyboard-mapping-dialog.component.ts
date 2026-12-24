@@ -7,7 +7,7 @@ import { TranslatePipe } from '../../../shared/pipes/translate.pipe';
 import { i18nKeys, I18N } from '../../../core/i18n/keys';
 import { KeyboardMappingService } from '../../../core/services/keyboard-mapping.service';
 import {
-  actionKeys, FIXED_SHORTCUTS, fixedKeys, SHORTCUT_GROUPS, SHORTCUT_REGISTRY, ShortcutActionId, ShortcutScope,
+  actionKeys, FIXED_SHORTCUTS, fixedKeys, needsShift, SHORTCUT_GROUPS, SHORTCUT_REGISTRY, shortcutAction, ShortcutActionId, ShortcutScope,
 } from '../../../core/services/shortcut-registry';
 import { isCommandChord } from '../../utils/keyboard';
 
@@ -148,6 +148,8 @@ export class KeyboardMappingDialogComponent {
       return;
     }
     if (event.key.length !== 1 || isCommandChord(event)) return;
+    // Shift with the `é` key of a French keyboard types 2, so an accented letter counts for a Shift action only when Shift typed it.
+    if (needsShift(shortcutAction(action), event.key) && !event.shiftKey && !/[a-z]/i.test(event.key)) return;
     const refused = this.mapping.setKey(action, event.key);
     this.errorMessage.set(refused === 'reserved' ? I18N.shortcuts.key_reserved : refused === 'in_use' ? I18N.shortcuts.key_in_use : '');
     this.capturingAction.set(null);

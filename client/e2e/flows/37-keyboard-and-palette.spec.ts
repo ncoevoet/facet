@@ -561,6 +561,32 @@ test.describe('typing ahead of a dialog', () => {
     expect(writes).toEqual([]);
   });
 
+  test('the stack window takes the keyboard from the photo under it', async ({ page }) => {
+    seedTool('reset', 'filter');
+    await unlockEdition(page);
+    const headers = { Authorization: `Bearer ${await editionToken(page)}` };
+    const paths = ['IMG_0400.jpg', 'IMG_0401.jpg', 'IMG_0402.jpg'].map((name) => libraryPath('filter', name));
+    const { stack } = await (await page.request.post('/api/stacks', { headers, data: { paths, cover_path: paths[0] } })).json();
+    try {
+      await page.goto(`/photo?path=${encodeURIComponent(paths[0])}`);
+      const manage = page.getByRole('button', { name: 'Manage stack' });
+      await expect(manage).toBeVisible();
+      const writes = watchWrites(page);
+      await slow(page, '**/*.js', 600);
+      await manage.click();
+      // F and P would mark the photo of the page; the window has no such keys.
+      await page.keyboard.type('fp', { delay: 40 });
+      await expect(page.getByRole('heading', { name: 'Photo stack' })).toBeFocused();
+      await expect(page.locator('[data-stack-focus]')).toHaveCount(3);
+      await page.keyboard.press('ArrowRight');
+      await expect(page.locator('[data-stack-focus]').nth(1)).toBeFocused();
+      await leaveDialog(page);
+      expect(writes).toEqual([]);
+    } finally {
+      await page.request.delete(`/api/stacks/${stack.id}?expected_revision=${stack.revision}`, { headers });
+    }
+  });
+
   test('Backspace while the palette is on its way does not leave the photo', async ({ page }) => {
     await page.goto(folderUrl('filter'));
     await card(page, 'IMG_0401.jpg').click();
@@ -606,6 +632,101 @@ test('the focused photo stays marked when a key changes what the grid shows', as
       await on(lead);
     }
   });
+});
+
+// Only the rows near the visible part are in the page: the card that is asked for may not be drawn yet, and the one
+// that has the focus goes when the page scrolls.
+test('End and Home reach the photos a long list has not drawn yet', async ({ page }) => {
+  await page.setViewportSize({ width: 700, height: 420 });
+  await unlockEdition(page);
+  await page.goto('/?hide_bursts=false');
+  await expect(page.getByRole('gridcell').first()).toBeVisible();
+  await page.getByRole('grid').focus();
+  await page.keyboard.press('v');
+  await expect(page.getByRole('gridcell')).toHaveCount(0);
+  const cards = page.locator('[data-photo-collection] [data-pidx]');
+  const focused = cards.filter({ has: page.locator(':focus') });
+  const drawn = await cards.count();
+  await page.keyboard.press('Home');
+  await expect(focused).toHaveAttribute('data-pidx', '0');
+  await page.keyboard.press('End');
+  await expect.poll(async () => Number(await focused.getAttribute('data-pidx', { timeout: 500 }).catch(() => -1))).toBeGreaterThanOrEqual(drawn);
+  await expect(focused).toBeInViewport();
+  await page.keyboard.press('Home');
+  await expect(focused).toHaveAttribute('data-pidx', '0');
+  await expect(focused).toBeInViewport();
+});
+
+// Chrome blurs a card that leaves the page, which must not count as the user leaving the photo.
+test.describe('while a rating is saved', () => {
+  // The service worker would pass the rating on, past the route that holds it back.
+  test.use({ serviceWorkers: 'block' });
+
+  test('the next photo is marked once it is saved, also after V changed the layout', async ({ page }) => {
+    seedTool('reset', 'filter');
+    await unlockEdition(page);
+    await openOnCard(page, 'filter');
+    await page.getByRole('button', { name: 'Display' }).click();
+    await page.getByRole('checkbox', { name: 'Advance after saving' }).check();
+    await page.keyboard.press('Escape');
+    // The menu gives the focus back to its button as it closes.
+    await expect(page.getByRole('button', { name: 'Display', exact: true })).toBeFocused();
+    await page.getByRole('grid').focus();
+    await page.keyboard.press('Home');
+    const names = await cardNames(page);
+    const focused = page.locator('[data-photo-collection] [data-pidx] :focus');
+    const save = await stall(page, '**/api/photo/set_rating');
+    // From the list to the grid the cards leave the page for a moment; from the mosaic to the list they stay.
+    await page.keyboard.press('v');
+    await expect(page.getByRole('gridcell')).toHaveCount(0);
+    await page.keyboard.press('Home');
+    await expect(focused).toHaveAttribute('aria-label', names[0]);
+    const asked = page.waitForRequest('**/api/photo/set_rating');
+    await page.keyboard.press('3');
+    await asked;
+    await page.keyboard.press('v');
+    await expect(page.getByRole('gridcell').first()).toBeVisible();
+    await expect(focused).toHaveAttribute('aria-label', names[0]);
+    await save();
+    await expect(focused).toHaveAttribute('aria-label', names[1]);
+    seedTool('reset', 'filter');
+  });
+});
+
+// The queue shows every frame of a burst that is still to be decided: the marker goes on, not back to the first frame.
+for (const advance of [true, false]) {
+  test(`a reject in the queue goes on to the next frame of the burst (advance after saving: ${advance})`, async ({ page }) => {
+    seedTool('reset', 'cull');
+    await unlockEdition(page);
+    await page.goto(folderUrl('cull', '&review_status=undecided'));
+    await expect(page.getByRole('gridcell')).toHaveCount(3);
+    await page.getByRole('button', { name: 'Display' }).click();
+    await page.getByRole('checkbox', { name: 'Advance after saving' }).setChecked(advance);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Display', exact: true })).toBeFocused();
+    const names = await cardNames(page);
+    const focused = page.locator('[data-photo-collection] [data-pidx] :focus');
+    await page.getByRole('grid').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(focused).toHaveAttribute('aria-label', names[1]);
+    await page.keyboard.press('x');
+    await expect(page.getByRole('gridcell')).toHaveCount(2);
+    await expect(focused).toHaveAttribute('aria-label', names[2]);
+    seedTool('reset', 'cull');
+  });
+}
+
+test('Cancel in the album picker files nothing', async ({ page }) => {
+  await unlockEdition(page);
+  await openOnCard(page, 'filter');
+  const writes = watchWrites(page);
+  await page.keyboard.press('a');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('[role="gridcell"] :focus')).toHaveCount(1);
+  // The page is already quiet, so waiting for that proves nothing: give a wrong write the time to leave.
+  await page.waitForTimeout(500);
+  expect(writes).toEqual([]);
 });
 
 // The confirmation of a view key must not take the place of an Undo the user may still want.

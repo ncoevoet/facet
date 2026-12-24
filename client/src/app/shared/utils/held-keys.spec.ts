@@ -127,6 +127,32 @@ describe('openHoldingKeys', () => {
     expect(seen).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    [['a', 'b', 'ArrowLeft', 'c'], 'acb'],
+    [['a', 'b', 'Home', 'c', 'ArrowRight', 'd'], 'cadb'],
+    [['a', 'b', 'Home', 'Delete', 'End', 'c'], 'bc'],
+    [['😀', 'b', 'ArrowLeft', 'ArrowLeft', 'Delete', 'ArrowLeft', 'c'], 'cb'],
+  ])('moves the caret and deletes as the keys %j do', async (keys, value) => {
+    pending = openHoldingKeys(() => Promise.resolve(ref));
+    type(...keys);
+    await pending;
+    const field = dialog().querySelector('input')!;
+    field.focus();
+    expect(field.value).toBe(value);
+  });
+
+  it.each([
+    [['a', 'Enter', 'b', 'Home', 'c', 'ArrowLeft', 'ArrowLeft', 'd', 'Home', 'e'], 'ead\ncb'],
+    [['Enter', 'b', 'ArrowLeft', 'ArrowLeft', 'Home', 'c'], 'c\nb'],
+  ])('moves the caret within its line in a text area as the keys %j do', async (keys, value) => {
+    pending = openHoldingKeys(() => Promise.resolve(ref));
+    type(...keys);
+    await pending;
+    const field = dialog('<textarea></textarea>').querySelector('textarea')!;
+    field.focus();
+    expect(field.value).toBe(value);
+  });
+
   it('keeps the key code, which Material reads to close on Escape', async () => {
     pending = openHoldingKeys(() => Promise.resolve(ref));
     await pending;
@@ -191,6 +217,20 @@ describe('openHoldingKeys', () => {
     const field = dialog().querySelector('input')!;
     field.focus();
     expect(field.value).toBe('');
+  });
+
+  it('keeps the letters of Option and AltGr, but not a command of Alt', async () => {
+    pending = openHoldingKeys(() => Promise.resolve(ref));
+    const written = [press({ key: 'C' }), press({ key: 'œ', altKey: true }), press({ key: '@', altKey: true, ctrlKey: true, modifierAltGraph: true }),
+      press({ key: 'ł', altKey: true, ctrlKey: true, modifierAltGraph: true })];
+    expect(written.every(event => event.defaultPrevented)).toBe(true);
+    const commands = [press({ key: 'd', altKey: true }), press({ key: 'ArrowLeft', altKey: true }), press({ key: 'End', ctrlKey: true }), press({ key: '+', metaKey: true })];
+    expect(commands.some(event => event.defaultPrevented)).toBe(false);
+    expect(page).not.toHaveBeenCalled();
+    await pending;
+    const field = dialog().querySelector('input')!;
+    field.focus();
+    expect(field.value).toBe('Cœ@ł');
   });
 
   it.each([
@@ -355,6 +395,14 @@ describe('openHoldingKeys', () => {
       vi.advanceTimersByTime(10_000);
       expect(press({ key: 'Escape' }).defaultPrevented).toBe(false);
       await isOver(['Escape']);
+    });
+
+    it('is over after ten seconds for a click too, once a key was typed', async () => {
+      vi.useFakeTimers();
+      wait(new MouseEvent('click'));
+      type('m');
+      vi.advanceTimersByTime(10_000);
+      await isOver();
     });
 
     it('lets the keys go when the dialog is there but never takes the focus', async () => {

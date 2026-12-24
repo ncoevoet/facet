@@ -1316,14 +1316,14 @@ Os atalhos de uma tecla ficam inativos enquanto o foco está em um campo de text
 | `I` | Mostra / oculta o painel de detalhes da foto, se a janela for larga o bastante |
 | `T` | Muda onde os detalhes da foto abrem: ao passar o mouse, ao clicar, no painel lateral, desligado |
 | `H` | Mostra uma foto por rajada, ou todas as tomadas |
-| `Shift+H` | Mostra todas as fotos ocultas, ou as oculta de novo |
+| `Shift+H` | Mostra as piscadas, rajadas, duplicatas, bracketings e panoramas ocultos, ou os oculta de novo |
 | `Ctrl+K` / `Cmd+K` | Busca ações e páginas (em todas as páginas com o menu principal) |
 | `G`, depois `G` `P` `A` `M` `C` `S` | Vai para a galeria, as pessoas, os álbuns, o mapa, a seleção ou as estatísticas (em todas as páginas com o menu principal; pressione a segunda letra em até 1,5 segundo) |
 | `?` | Mostra a referência de atalhos de teclado (em todas as páginas, inclusive álbuns compartilhados; também no menu do usuário → Ajuda) |
 
 **Avançar após guardar**, nos controles de visualização, vem desativado. Ative-o para passar à próxima foto após salvar uma avaliação ou usar com sucesso os atalhos de manter ou rejeitar. A escolha vale para a sessão atual; mudar de foto, coleção ou conta durante o salvamento impede o avanço automático.
 
-**Remapear teclas.** Menu do usuário → **Personalizar atalhos** lista as ações por grupo. Clique em uma ação e pressione uma nova tecla (`Esc` ou `Tab` cancela). Dígitos, `Space` e `?` são reservados, e uma tecla já usada por outra ação na mesma página é recusada. Uma ação mostrada com `Shift` o mantém: só a letra muda. Teclas com nome, combinações com `Ctrl` / `Cmd` e as letras depois de `G` não podem ser mudadas. Se uma atualização traz uma ação cuja tecla você já usa, sua escolha fica e a nova ação começa *Não atribuído*. **Restaurar tudo** restaura os padrões. O mapeamento é salvo por navegador (`localStorage`). As dicas dos botões, a busca de ações e a referência `?` sempre mostram as teclas em vigor.
+**Remapear teclas.** Menu do usuário → **Personalizar atalhos** lista as ações por grupo. Clique em uma ação e pressione uma nova tecla (`Esc` ou `Tab` cancela). Dígitos, `Space` e `?` são reservados, e uma tecla já usada por outra ação na mesma página é recusada. `G` funciona em todas as páginas e não pode virar `R`, `S`, `T`, `X` nem `Z`: as páginas de comparação e de triagem usam essas teclas. Uma ação mostrada com `Shift` o mantém: só a letra muda. Teclas com nome, combinações com `Ctrl` / `Cmd` e as letras depois de `G` não podem ser mudadas. Se uma atualização traz uma ação cuja tecla você já usa, sua escolha fica e a nova ação começa *Não atribuído*. **Restaurar tudo** restaura os padrões. O mapeamento é salvo por navegador (`localStorage`). As dicas dos botões, a busca de ações e a referência `?` sempre mostram as teclas em vigor.
 
 **Buscar ações e páginas.** `Ctrl+K` (`Cmd+K` no Mac) abre uma lista do que você pode fazer agora: as ações da página aberta, as das fotos selecionadas e as páginas do menu, cada uma com sua tecla. Digite uma ou mais palavras, escolha com `↑` `↓` e pressione `Enter`. As ações que não são possíveis agora ficam de fora: no modo somente leitura não há nenhuma que altere fotos.
 

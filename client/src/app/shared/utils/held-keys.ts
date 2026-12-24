@@ -1,4 +1,5 @@
 import { MatDialogRef, MatDialogState } from '@angular/material/dialog';
+import { firstValueFrom } from 'rxjs';
 import { isCommandChord, isPaletteChord, isPrintedKey, isTextField } from './keyboard';
 
 /** The named keys a field or the dialog around it answers. */
@@ -81,7 +82,7 @@ class HeldKeys {
     if (this.cancellable() && (event.key === 'Tab' || this.expired || !this.wanted())) return this.end();
     event.stopImmediatePropagation();
     if (this.cancellable() && event.key === 'Escape') this.end();
-    else if (isPrintedKey(event) && !isCommandChord(event) || FIELD_KEYS.includes(event.key)) this.keys.push(event);
+    else if (writes(event) || FIELD_KEYS.includes(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) this.keys.push(event);
     else if (!isPaletteChord(event)) return;
     event.preventDefault();
   };
@@ -91,6 +92,13 @@ class HeldKeys {
   private readonly onFocus = (event: FocusEvent): void => {
     if (!this.give() && this.cancellable() && isTextField(event.target)) this.end();
   };
+}
+
+/** Whether the key writes a character in a field. Unlike a shortcut, a letter typed with AltGr or with Option on a Mac
+ *  does ("œ"); Alt with a plain letter or digit is a command of the browser. */
+function writes(event: KeyboardEvent): boolean {
+  return isPrintedKey(event) && (!isCommandChord(event) || event.getModifierState('AltGraph')
+    || event.altKey && !event.ctrlKey && !event.metaKey && !/[a-z0-9]/i.test(event.key));
 }
 
 type Open<T, R> = () => MatDialogRef<T, R> | undefined;
@@ -127,8 +135,20 @@ export function holdKeysAhead(): () => void {
   return () => { if (!held.claimed) held.end(); };
 }
 
+/**
+ * Waits until a dialog has closed and gives its answer to `then`. When the answer `leads` to another dialog, what is
+ * typed while this one fades out is for that one: see {@link holdKeysAhead}.
+ */
+export async function closeHoldingKeys<T, R>(ref: MatDialogRef<T, R>, leads: (answer: NoInfer<R> | undefined) => boolean,
+  then: (answer: NoInfer<R> | undefined) => unknown): Promise<void> {
+  let release = () => {};
+  ref.beforeClosed().subscribe(answer => { if (leads(answer)) release = holdKeysAhead(); });
+  try { await then(await firstValueFrom(ref.afterClosed())); } finally { release(); }
+}
+
 /** Does to `field` what a real key press would: its handlers see the key, and then a text field takes it. */
-function press(field: HTMLElement, { key, code, keyCode, shiftKey, repeat }: KeyboardEvent): void {
+function press(field: HTMLElement, event: KeyboardEvent): void {
+  const { key, code, keyCode, shiftKey, repeat } = event;
   const answered = !field.dispatchEvent(new KeyboardEvent('keydown', { key, code, keyCode, shiftKey, repeat, bubbles: true, cancelable: true }));
   if (answered || !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
   const { selectionStart: start, selectionEnd: end } = field;
@@ -136,12 +156,21 @@ function press(field: HTMLElement, { key, code, keyCode, shiftKey, repeat }: Key
     // A number or email field does not tell its caret, and setRangeText throws there. The browser's own editing
     // does what the key would, and refuses what the field does not take: every letter on a checkbox, for one.
     if (key === 'Backspace') document.execCommand?.('delete');
-    else if ([...key].length === 1) document.execCommand?.('insertText', false, key);
+    else if (isPrintedKey(event)) document.execCommand?.('insertText', false, key);
     return;
   }
-  if (key === 'Backspace') field.setRangeText('', start === end ? start - ([...field.value.slice(0, start)].at(-1)?.length ?? 0) : start, end, 'end');
+  const { value } = field;
+  const before = start - ([...value.slice(0, start)].at(-1)?.length ?? 0);
+  const after = end + ([...value.slice(end)][0]?.length ?? 0);
+  // The start and the end of the line, which is all of a one-line field.
+  const lineEnd = value.indexOf('\n', end);
+  const caret = { ArrowLeft: start === end ? before : start, ArrowRight: start === end ? after : end,
+    Home: value.slice(0, start).lastIndexOf('\n') + 1, End: lineEnd < 0 ? value.length : lineEnd }[key];
+  if (caret !== undefined) return field.setSelectionRange(caret, caret);
+  if (key === 'Backspace') field.setRangeText('', start === end ? before : start, end, 'end');
+  else if (key === 'Delete') field.setRangeText('', start, start === end ? after : end, 'end');
   else if (key === 'Enter' && field instanceof HTMLTextAreaElement) field.setRangeText('\n', start, end, 'end');
-  else if ([...key].length === 1) field.setRangeText(key, start, end, 'end');
+  else if (isPrintedKey(event)) field.setRangeText(key, start, end, 'end');
   else return;
   field.dispatchEvent(new InputEvent('input', { bubbles: true }));
 }

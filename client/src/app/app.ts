@@ -1,4 +1,4 @@
-import { injectLazyAction } from './core/services/lazy-action';
+import { injectLazyDialog } from './core/services/lazy-action';
 import { localSettings } from './shared/utils/local-settings';
 import { pathOf } from './shared/utils/url-path';
 import { Component, inject, computed, signal, effect, untracked, OnInit, ChangeDetectionStrategy, DestroyRef, ElementRef, viewChild, afterRenderEffect } from '@angular/core';
@@ -50,7 +50,7 @@ import { KeyboardMappingService } from './core/services/keyboard-mapping.service
 import { PageCommand, pageCommands, PageCommandsService, runPageAction } from './core/services/page-commands.service';
 import { GO_TO_PAGES, goToKeys } from './core/services/shortcut-registry';
 import { UndoService } from './core/services/undo.service';
-import { holdKeysAhead, openHoldingKeys } from './shared/utils/held-keys';
+import { closeHoldingKeys } from './shared/utils/held-keys';
 import { isImeOrRepeat, isPageShortcutBlocked, isPaletteChord, isPaletteChordBlocked, takeNextKey } from './shared/utils/keyboard';
 import { HistoryUndoService } from './core/services/history-undo.service';
 import { AssistantActivityChipComponent } from './features/agent/assistant-activity-chip.component';
@@ -116,7 +116,7 @@ export class App implements OnInit {
   protected readonly featureMark = FEATURE_MARK;
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
-  private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private readonly destroyRef = inject(DestroyRef);
   private readonly staleness = inject(StalenessGuardFactory);
   protected readonly scan = inject(ScanService);
@@ -137,10 +137,8 @@ export class App implements OnInit {
       valid: () => this.auth.isInstallAdmin(),
     });
     try {
-      const loadedAction = await this.loadAction(() => import('./features/immich/immich-diagnostics-dialog.component'), current);
-      if (!loadedAction) return;
-      const { ImmichDiagnosticsDialogComponent } = loadedAction;
-      if (current()) this.dialog.open(ImmichDiagnosticsDialogComponent, { width: '34rem', autoFocus: false });
+      await this.openDialog(() => import('./features/immich/immich-diagnostics-dialog.component'),
+        m => this.dialog.open(m.ImmichDiagnosticsDialogComponent, { width: '34rem', autoFocus: false }), current);
     } finally { dispose(); }
   }
 
@@ -332,25 +330,12 @@ export class App implements OnInit {
   }
 
   private async openCommandPalette(): Promise<void> {
-    let release = () => {};
-    const ref = await openHoldingKeys(async () => {
-      const loaded = await this.loadAction(() => import('./shared/components/command-palette/command-palette-dialog.component'), undefined, { sameAddress: false });
-      if (!loaded || this.dialog.openDialogs.length) return undefined;
-      return () => {
-        const palette = this.dialog.open<InstanceType<typeof loaded.CommandPaletteDialogComponent>, PageCommand[], PageCommand>(loaded.CommandPaletteDialogComponent, {
-          data: this.paletteLines(), width: '95vw', maxWidth: '600px', position: { top: '10vh' }, ariaLabel: this.i18n.t(I18N.shortcuts.palette),
-        });
-        // The line may open a dialog, but only once the palette has faded out: what is typed until then is for that dialog.
-        palette.beforeClosed().subscribe(command => { if (command) release = holdKeysAhead(); });
-        return palette;
-      };
-    });
-    const command = ref && await firstValueFrom(ref.afterClosed());
-    try {
-      command?.run();
-    } finally {
-      release();
-    }
+    const palette = await this.openDialog(() => import('./shared/components/command-palette/command-palette-dialog.component'),
+      m => this.dialog.open<InstanceType<typeof m.CommandPaletteDialogComponent>, PageCommand[], PageCommand>(m.CommandPaletteDialogComponent, {
+        data: this.paletteLines(), width: '95vw', maxWidth: '600px', position: { top: '10vh' }, ariaLabel: this.i18n.t(I18N.shortcuts.palette),
+      }), () => !this.dialog.openDialogs.length, { sameAddress: false });
+    // The line may open a dialog, but only once the palette has faded out.
+    if (palette) await closeHoldingKeys(palette, Boolean, command => { command?.run(); });
   }
 
   /** The palette lists what can run at the moment it opens: the actions of the page, the pages of the
@@ -372,10 +357,8 @@ export class App implements OnInit {
   }
 
   protected openShortcutsDialog(): void {
-    void openHoldingKeys(async () => {
-      const loaded = await this.loadAction(() => import('./shared/components/shortcuts-dialog/shortcuts-dialog.component'), undefined, { sameAddress: false });
-      return loaded && (() => this.dialog.open(loaded.ShortcutsDialogComponent, { autoFocus: false, data: { shared: this.isSharedRoute() } }));
-    });
+    void this.openDialog(() => import('./shared/components/shortcuts-dialog/shortcuts-dialog.component'),
+      m => this.dialog.open(m.ShortcutsDialogComponent, { autoFocus: false, data: { shared: this.isSharedRoute() } }), undefined, { sameAddress: false });
   }
 
   private readonly snackBar = inject(MatSnackBar);
@@ -550,10 +533,8 @@ export class App implements OnInit {
   }
 
   protected async showConnectAssistantDialog(): Promise<void> {
-    const loadedAction = await this.loadAction(() => import('./features/agent/connect-assistant-dialog.component'));
-    if (!loadedAction) return;
-    const { ConnectAssistantDialogComponent } = loadedAction;
-    this.dialog.open(ConnectAssistantDialogComponent, { id: CONNECT_ASSISTANT_DIALOG_ID, width: '95vw', maxWidth: '640px' });
+    await this.openDialog(() => import('./features/agent/connect-assistant-dialog.component'),
+      m => this.dialog.open(m.ConnectAssistantDialogComponent, { id: CONNECT_ASSISTANT_DIALOG_ID, width: '95vw', maxWidth: '640px' }));
   }
 
   protected showEditionDialog(): void {
@@ -583,13 +564,9 @@ export class App implements OnInit {
     if (!this.auth.isEdition()) return;
     const liveness = this.staleness.create(this.destroyRef);
     try {
-      const loadedAction = await this.loadAction(() => this.loadProcessingDialog(), liveness.current);
-      if (!loadedAction) return;
-      const { ExportEditorDialogComponent } = loadedAction;
-      if (!liveness.current()) return;
-      this.dialog.open(ExportEditorDialogComponent, {
+      await this.openDialog(() => this.loadProcessingDialog(), m => this.dialog.open(m.ExportEditorDialogComponent, {
         width: '95vw', maxWidth: '780px', data: { receiptsOnly: true },
-      });
+      }), liveness.current);
     } finally { liveness.dispose(); }
   }
 
@@ -599,11 +576,9 @@ export class App implements OnInit {
     if (!this.auth.isEdition()) return;
     const liveness = this.staleness.create(this.destroyRef);
     try {
-      const loadedAction = await this.loadAction(() => this.loadOrganizationHistoryDialog(), liveness.current);
-      if (!loadedAction) return;
-      const { OrganizationHistoryDialogComponent } = loadedAction;
-      if (!liveness.current()) return;
-      const ref = this.dialog.open(OrganizationHistoryDialogComponent, { width: '95vw', maxWidth: '820px', data: { tooOld } });
+      const ref = await this.openDialog(() => this.loadOrganizationHistoryDialog(),
+        m => this.dialog.open(m.OrganizationHistoryDialogComponent, { width: '95vw', maxWidth: '820px', data: { tooOld } }), liveness.current);
+      if (!ref) return;
       const history = ref.componentInstance;
       // A restore may rewrite photos an open detail page or the culling feed holds its own copy of.
       void firstValueFrom(ref.afterClosed()).then(() => history.whenSettled()).then(() => {

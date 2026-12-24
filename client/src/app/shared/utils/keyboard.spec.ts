@@ -1,4 +1,4 @@
-import { chordLetter, isLayerOpen, isPageShortcutBlocked, isPaletteChord, isRedoChord, isTypingContext, isUndoChord, isUndoContextBlocked } from './keyboard';
+import { chordLetter, isLayerOpen, isPageShortcutBlocked, isPaletteChord, isRedoChord, isTextField, isTypingContext, isUndoChord, isUndoContextBlocked } from './keyboard';
 
 function eventFrom(el: Partial<HTMLElement> | null): Event {
   return { target: el } as unknown as Event;
@@ -29,6 +29,22 @@ describe('isTypingContext', () => {
 
   it('is false when there is no target', () => {
     expect(isTypingContext(eventFrom(null))).toBe(false);
+  });
+});
+
+describe('isTextField', () => {
+  it.each([
+    ['text', true], ['search', true], ['number', true], ['password', true],
+    ['checkbox', false], ['radio', false], ['range', false], ['button', false],
+  ])('tells an input of type %s with a caret from one without: %s', (type, caret) => {
+    const input = document.createElement('input');
+    input.type = type;
+    expect(isTextField(input)).toBe(caret);
+  });
+
+  it('is true for a textarea, false for a button or nothing', () => {
+    expect(['textarea', 'button'].map(tag => !!isTextField(document.createElement(tag)))).toEqual([true, false]);
+    expect(isTextField(null)).toBe(false);
   });
 });
 
@@ -110,6 +126,11 @@ describe('isPaletteChord / chordLetter', () => {
     expect(isUndoChord(chord({ key: 'я', code: 'KeyZ', ctrlKey: true }))).toBe(true);
     expect(isRedoChord(chord({ key: 'Я', code: 'KeyZ', ctrlKey: true, shiftKey: true }))).toBe(true);
     expect(chordLetter(chord({ key: 'φ', code: 'KeyF' }))).toBe('f');
+  });
+
+  it('takes the keydown without a key that Chrome sends when it fills in a form', () => {
+    const filled = new Event('keydown') as KeyboardEvent;
+    expect([isPaletteChord, isUndoChord, isRedoChord].map(is => is(filled))).toEqual([false, false, false]);
   });
 
   it('keeps the letter a Latin keyboard prints, wherever its key is', () => {

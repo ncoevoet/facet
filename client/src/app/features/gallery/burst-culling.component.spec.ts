@@ -27,6 +27,7 @@ import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { LoupeDirective } from '../../shared/directives/loupe.directive';
 import { SwipeDecisionDirective, SWIPE_SETTLE_MS } from '../../shared/directives/swipe-decision.directive';
 import { underDialog } from '../../../testing/layer.fixture';
+import { closesWith, expectKeysKept } from '../../../testing/page-keys';
 
 let changes$ = new Subject<AssistantChangeBatch>();
 let reverted$ = new Subject<string[]>();
@@ -849,6 +850,11 @@ describe('BurstCullingComponent', () => {
       expect(component['zoom']()).toEqual({ scale: 1, tx: 0, ty: 0 });
       component['focusPhotoInLightbox'](0);
       expect(component['zoom']()).toEqual(crop);
+    });
+
+    it('culling feedback: keeps the letters typed before the question of Reject entire burst is there from the page', async () => {
+      const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(closesWith(false) as never);
+      await expectKeysKept(() => component['rejectEntireGroup'](store.groups()[0]), open);
     });
 
     it('culling feedback: Reject entire burst requires confirmation and refuses changed membership', async () => {
@@ -4126,6 +4132,12 @@ describe('BurstCullingComponent modals (rendered)', () => {
 
   const trashRef = (closed: Observable<unknown>, decisionsChanged = false) =>
     ({ afterClosed: () => closed, componentInstance: { decisionsChanged: () => decisionsChanged } }) as any;
+
+  it('keeps the letters typed before the trash of all rejects is there from the page', async () => {
+    vi.spyOn(TestBed.inject(GalleryStore), 'config').mockReturnValue({ cull: { trash_available: true } } as any);
+    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(trashRef(of(undefined)));
+    await expectKeysKept(() => component['openTrashRejects'](), open);
+  });
 
   it.each([
     ['an applied trash', true, false, true],

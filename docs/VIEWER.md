@@ -1320,14 +1320,14 @@ Single-key shortcuts are inactive while focus is in a text field, menu or list.
 | `I` | Show / hide the photo details panel, in a window wide enough for it |
 | `T` | Change where photo details open: hover, click, side panel, off |
 | `H` | Show one photo per burst, or every frame |
-| `Shift+H` | Show all hidden photos, or hide them again |
+| `Shift+H` | Show hidden blinks, bursts, duplicates, brackets and panoramas, or hide them again |
 | `Ctrl+K` / `Cmd+K` | Search actions and pages (every page with the main menu) |
 | `G`, then `G` `P` `A` `M` `C` `S` | Go to the gallery, the persons, the albums, the map, culling or the statistics (every page with the main menu; press the second letter within 1.5 seconds) |
 | `?` | Show the keyboard shortcuts reference (every page, shared albums included; also in user menu → Help) |
 
 **Advance after saving** in the view controls is off by default. Turn it on to move to the next photo after a successful rating, Keep or Reject shortcut. It applies to the current session; changing the photo, collection or account while saving prevents automatic advancement.
 
-**Remap keys.** User menu → **Customize shortcuts** lists the actions by group. Click an action and press a new key (`Esc` or `Tab` cancels). Digits, `Space` and `?` are reserved, and a key already in use by another action on the same page is refused. An action shown with `Shift` keeps it: only its letter changes. Named keys, `Ctrl` / `Cmd` combinations and the letters after `G` cannot be changed. If an update brings an action whose key you already use, your choice stays and the new action starts *Unassigned*. **Reset all** restores the defaults. The mapping is stored per browser (`localStorage`). Tooltips, the action search and the `?` reference always show the keys in effect.
+**Remap keys.** User menu → **Customize shortcuts** lists the actions by group. Click an action and press a new key (`Esc` or `Tab` cancels). Digits, `Space` and `?` are reserved, and a key already in use by another action on the same page is refused. `G`, which works on every page, cannot become `R`, `S`, `T`, `X` or `Z`: the comparison and culling pages use these keys. An action shown with `Shift` keeps it: only its letter changes. Named keys, `Ctrl` / `Cmd` combinations and the letters after `G` cannot be changed. If an update brings an action whose key you already use, your choice stays and the new action starts *Unassigned*. **Reset all** restores the defaults. The mapping is stored per browser (`localStorage`). Tooltips, the action search and the `?` reference always show the keys in effect.
 
 **Search actions and pages.** `Ctrl+K` (`Cmd+K` on a Mac) opens a list of what you can do now: the actions of the open page, those for the selected photos, and the pages of the menu, each with its key. Type one or more words, choose with `↑` `↓` and press `Enter`. Actions that are not possible now are left out, so read-only mode lists none that changes photos.
 

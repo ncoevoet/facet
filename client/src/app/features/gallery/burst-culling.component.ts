@@ -1,4 +1,4 @@
-import { injectLazyAction } from '../../core/services/lazy-action';
+import { injectLazyDialog } from '../../core/services/lazy-action';
 import { localSettings } from '../../shared/utils/local-settings';
 import { closeDetailsOnEscape } from '../../shared/utils/overlays';
 import { RecomputePoller } from '../../shared/utils/recompute-poller';
@@ -55,6 +55,7 @@ import { UndoService } from '../../core/services/undo.service';
 import { StackActionsService } from './stack-actions.service';
 import { stackEditorReturnUrl } from './stack-editor-history';
 import { stackDialogConfig } from './stack-dialog.config';
+import { SKIP_SUGGESTION } from './stack-editor-host';
 import { SequenceKindLabelPipe, SUPPRESSED_OVERRIDE } from '../../shared/pipes/sequence-kind.pipe';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AssistantChangesService } from '../../core/agent/assistant-changes.service';
@@ -1702,7 +1703,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected readonly auth = inject(AuthService);
   protected readonly store = inject(GalleryStore);
   private readonly dialog = inject(MatDialog);
-  private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private readonly pageContext = inject(PageContextService);
   private readonly destroyRef = inject(DestroyRef);
   private trashOpening = false;
@@ -1858,23 +1859,21 @@ export class BurstCullingComponent implements OnDestroy {
       && this.visibleGroups().some(item => this.cull.groupKey(item) === this.cull.groupKey(captured)
         && item.sequence_kind === captured.sequence_kind
         && photoSignature(item) === photoSignature(captured));
-    const loadedAction = await this.loadAction(() => import('../../shared/components/confirm-dialog/confirm-dialog.component'), current);
-    if (!loadedAction) return;
-    const { ConfirmDialogComponent } = loadedAction;
-    if (!current()) return;
     const wholeKind = wholeKindOf(captured);
     const memberKinds = captured.photos.flatMap(photo => photo.sequence_kind && SEQUENCE_KINDS_KEPT_WHOLE.includes(photo.sequence_kind) ? [photo.sequence_kind] : []);
     const sequenceCount = wholeKind ? captured.photos.length : memberKinds.length;
     const sequence = sequenceCount > 0;
     const kinds = [...new Set(wholeKind ? [wholeKind] : memberKinds)].sort().map(kind => this.i18n.t(SEQUENCE_KIND_LABELS[kind])).join(', ');
-    const ref = this.dialog.open(ConfirmDialogComponent, { width: '95vw', maxWidth: '30rem', data: {
+    const data = {
       title: this.i18n.t(sequence ? I18N.culling.workspace.reject_sequence_title : I18N.culling.workspace.reject_all_title),
       message: sequence
         ? this.i18n.t(I18N.culling.workspace.reject_sequence_body, { count: captured.photos.length, sequence_count: sequenceCount, kinds })
         : this.i18n.t(I18N.culling.workspace.reject_all_body, { count: captured.photos.length }),
       confirmLabel: this.i18n.t(sequence ? I18N.culling.workspace.reject_sequence_confirm : I18N.culling.workspace.reject_all),
-    } });
-    if (!await firstValueFrom(ref.afterClosed()) || !current()) return;
+    };
+    const ref = await this.openDialog(() => import('../../shared/components/confirm-dialog/confirm-dialog.component'),
+      m => this.dialog.open(m.ConfirmDialogComponent, { width: '95vw', maxWidth: '30rem', data }), current);
+    if (!ref || !await firstValueFrom(ref.afterClosed()) || !current()) return;
     if (this.cull.rejectEntireGroup(captured) && this.lightboxGroup()) {
       const next = this.nextUnconfirmedGroupAfter(captured);
       if (next) this.openLightbox(next, 0); else this.closeLightbox();
@@ -2733,17 +2732,13 @@ export class BurstCullingComponent implements OnDestroy {
     const navigation = this.trashNavigation;
     this.trashOpening = true;
     try {
-      const loadedAction = await this.loadAction(() => import('./cull-dialog.component'));
-      if (!loadedAction) return;
-      const { CullDialogComponent, CULL_DIALOG_SIZE, ALL_REJECTS_SCOPE } = loadedAction;
-      if (this.destroyRef.destroyed || owner !== this.auth.identity() || !this.auth.isEdition()
-        || url !== this.router.url || navigation !== this.trashNavigation
-        || !this.store.config()?.cull?.trash_available || this.dialog.openDialogs.length) return;
-      const ref = this.dialog.open(CullDialogComponent, {
+      const ref = await this.openDialog(() => import('./cull-dialog.component'), m => this.dialog.open(m.CullDialogComponent, {
         closeOnNavigation: false,
-        ...CULL_DIALOG_SIZE,
-        data: { paths: [], filters: ALL_REJECTS_SCOPE, trashAvailable: true, action: 'trash_rejects', allRejects: true },
-      });
+        ...m.CULL_DIALOG_SIZE,
+        data: { paths: [], filters: m.ALL_REJECTS_SCOPE, trashAvailable: true, action: 'trash_rejects', allRejects: true },
+      }), () => this.auth.isEdition() && url === this.router.url && navigation === this.trashNavigation
+        && !!this.store.config()?.cull?.trash_available && !this.dialog.openDialogs.length);
+      if (!ref) return;
       const dialog = ref.componentInstance;
       // Trashed photos leave the feed, and an undone reject changes a group's decisions.
       ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(applied => {
@@ -3361,18 +3356,15 @@ export class BurstCullingComponent implements OnDestroy {
   protected async editSuggestion(group: CullingGroup): Promise<void> {
     if (!this.stacksMode() || this.cull.stackBusy() || !this.auth.isEdition() || this.secondaryEditor || !this.cull.groups().includes(group)) return;
     const current = this.pageSession();
-    const loadedAction = await this.loadAction(() => Promise.all([
-      import('./stack-dialog.component'), import('./stack-editor-host'),
-    ]), current);
-    if (!loadedAction) return;
-    const [{ StackDialogComponent }, { SKIP_SUGGESTION }] = loadedAction;
-    if (!current() || this.dialog.openDialogs.length || !this.cull.groups().includes(group)) return;
-    const focused = this.lightboxGroupId() === this.cull.groupKey(group)
-      ? group.photos[this.effectiveLightboxIndex()]?.path : group.photos[this.selectedPhotoIndex()]?.path;
     const onUndone = () => { if (current()) this.cull.restoreStackSuggestion(group); };
-    const ref = this.dialog.open(StackDialogComponent, stackDialogConfig({
-      paths: group.photos.map(photo => photo.path), reviewDraft: this.cull.reviewDraft(group), activePath: focused, skippable: true, onUndone,
-    }));
+    const ref = await this.openDialog(() => import('./stack-dialog.component'), m => {
+      const focused = this.lightboxGroupId() === this.cull.groupKey(group)
+        ? group.photos[this.effectiveLightboxIndex()]?.path : group.photos[this.selectedPhotoIndex()]?.path;
+      return this.dialog.open(m.StackDialogComponent, stackDialogConfig({
+        paths: group.photos.map(photo => photo.path), reviewDraft: this.cull.reviewDraft(group), activePath: focused, skippable: true, onUndone,
+      }));
+    }, () => current() && !this.dialog.openDialogs.length && this.cull.groups().includes(group));
+    if (!ref) return;
     this.secondaryEditor = ref;
     const result = await firstValueFrom(ref.afterClosed());
     if (this.secondaryEditor === ref) this.secondaryEditor = null;

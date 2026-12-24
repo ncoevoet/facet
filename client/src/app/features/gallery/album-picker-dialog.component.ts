@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, DestroyRef, effect, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -51,6 +51,8 @@ export class AlbumPickerDialogComponent {
   constructor() {
     const auth = inject(AuthService);
     const owner = auth.identity();
+    // Another account signed in, in another tab: these are not its albums.
+    effect(() => { if (auth.identity() !== owner) this.dialogRef.close(); });
     inject(AlbumService).listNonSmart(() => auth.identity() === owner).pipe(takeUntilDestroyed(inject(DestroyRef))).subscribe({
       next: albums => this.albums.set(albums.map(album => ({ id: album.id, label: album.name, icon: 'photo_library' }))),
       error: () => { this.loading.set(false); this.failed.set(true); },

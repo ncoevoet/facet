@@ -1,4 +1,4 @@
-import { injectLazyAction } from '../../core/services/lazy-action';
+import { injectLazyDialog } from '../../core/services/lazy-action';
 import { stackDialogConfig } from '../gallery/stack-dialog.config';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, output, signal, viewChildren } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -68,7 +68,7 @@ export class StackNavigatorComponent {
   private readonly assistantChanges = inject(AssistantChangesService);
   private readonly router = inject(Router);
   private readonly dialog = inject(MatDialog);
-  private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private readonly store = inject(GalleryStore);
   private readonly destroyRef = inject(DestroyRef);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
@@ -197,12 +197,10 @@ export class StackNavigatorComponent {
     const group = this.stack();
     if (!group?.editable || !this.auth.isEdition()) return;
     const context = this.stacks.context();
-    const loadedAction = await this.loadAction(() => import('../gallery/stack-dialog.component'), () => context() && this.auth.isEdition() && this.stack() === group);
-    if (!loadedAction) return;
-    const { StackDialogComponent } = loadedAction;
-    if (this.destroyRef.destroyed || !context() || !this.auth.isEdition() || this.stack() !== group) return;
-    const ref = this.dialog.open(StackDialogComponent, stackDialogConfig({ stackId: group.id, selectedPaths: this.store.viewScopeSelected() ? [] : [...this.store.selectedPaths()] }));
-    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+    const ref = await this.openDialog(() => import('../gallery/stack-dialog.component'),
+      m => this.dialog.open(m.StackDialogComponent, stackDialogConfig({ stackId: group.id, selectedPaths: this.store.viewScopeSelected() ? [] : [...this.store.selectedPaths()] })),
+      () => context() && this.auth.isEdition() && this.stack() === group);
+    ref?.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       if (context()) this.retry();
     });
   }
