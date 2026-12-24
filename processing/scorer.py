@@ -28,7 +28,6 @@ import re as _re
 from operator import mul
 from pathlib import Path
 import licensing
-from analyzers.main_faces import face_frame_ratio
 from int_affinity import storable_int
 from licensing import LicenceError
 from db import init_database, get_connection
@@ -1854,6 +1853,7 @@ class Facet:
             face_res = self.face_analyzer.analyze_faces(img_cv)
 
             # 5. Composition with power points and leading lines
+            from analyzers.main_faces import face_frame_ratio
             face_ratio = face_frame_ratio(face_res, img_w, img_h)
             comp_data = CompositionAnalyzer.get_placement_data(
                 face_res.get('bbox'), img_w, img_h, self.config, img_cv, cache=cache
