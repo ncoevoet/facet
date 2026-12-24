@@ -13,13 +13,15 @@ path; the ``upload`` block is patched in place on ``api.config._FULL_CONFIG``
 (the object ``_upload_config`` reads at call time), never via ``mock.patch``.
 """
 
+import base64
 import os
 import sys
 import xml.etree.ElementTree as ET
 
 import pytest
+from fastapi import HTTPException, Request
 
-from api.routers.webdav import _TMP_PREFIX, _TMP_SUFFIX
+from api.routers.webdav import _TMP_PREFIX, _TMP_SUFFIX, _gate
 
 USER = "phone"
 PASSWORD = "s3cret-upload-pass"
@@ -370,14 +372,23 @@ class TestContainment:
 
     @pytest.mark.parametrize("method", ["OPTIONS", "PROPFIND", "MKCOL", "PUT", "MOVE", "DELETE", "GET", "HEAD"])
     @pytest.mark.parametrize("path", ["/dav/a.jpg%0A", "/dav%0A"])
-    def test_a_line_break_at_the_end_of_the_url_400(self, client, inbox, method, path):
-        """The router drops it, so the request reached ``a.jpg``."""
+    def test_a_line_break_at_the_end_of_the_url_is_refused(self, client, inbox, method, path):
+        """An older router drops it, so the request reached ``a.jpg``; a newer one has no route for it (404)."""
         (inbox / "a.jpg").write_bytes(b"payload")
         resp = client.request(method, path, auth=AUTH, content=b"x",
                               headers={"Destination": "http://testserver/dav/b.jpg"})
-        assert resp.status_code == 400
+        assert resp.status_code in (400, 404)
         assert os.listdir(inbox) == ["a.jpg"]
         assert (inbox / "a.jpg").read_bytes() == b"payload"
+
+    def test_the_path_is_refused_as_requested_whatever_the_router_made_of_it(self, inbox):
+        """The test above passes on a newer router without this check; an install may have an older one."""
+        credentials = base64.b64encode(f"{USER}:{PASSWORD}".encode())
+        request = Request({"type": "http", "method": "PUT", "path": "/dav/a.jpg\n",
+                           "headers": [(b"authorization", b"Basic " + credentials)]})
+        with pytest.raises(HTTPException) as refused:
+            _gate(request)
+        assert refused.value.status_code == 400
 
 
 # --- GET / HEAD ------------------------------------------------------------

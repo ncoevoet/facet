@@ -307,11 +307,13 @@ def test_force_scores_a_raw_again_that_was_scanned_before_its_jpeg_came(scan, pa
     _photo(pairs / 'lone.jpg')
     assert _below(pairs, scan(pairs).scored) == {'lone.jpg'}
     _sql(scan, "UPDATE photos SET scanned_at = iif(filename = 'lone.arw', ?, '2021-01-01')", last_scan)
+    caplog.clear()
     with caplog.at_level(logging.INFO, logger='facet'):
         forced = scan(pairs, flags=flags.split())
     # The three RAWs without a row of their own stay out.
     assert _below(pairs, forced.scored) == scored
-    assert f"{'RAW paired w/ JPEG (skipped):':<28} 3" in caplog.text
+    said = f"{'RAW paired w/ JPEG (skipped):':<28} 3" if scored else 'No new files to process.'
+    assert said in caplog.text
 
 
 def test_a_new_raw_without_a_jpeg_is_resolved_and_scanned(scan, pairs):

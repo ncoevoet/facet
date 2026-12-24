@@ -156,6 +156,20 @@ def test_a_location_set_over_a_changed_one_keeps_the_changed_one(photo, export):
     assert _place(photo) == pytest.approx(changed, abs=1e-8)
 
 
+@pytest.mark.parametrize('later', [_set(OTHER), CLEARED], ids=['another location', 'a clear'])
+def test_a_location_replaced_before_another_program_removed_ours_does_not_come_back(photo, export, later):
+    _write_packet(photo, **FOREIGN)
+    export(_set(PLACE))
+    ours = _held(photo)
+    _write_packet(photo, facet_GPSState='set', facet_GPSWritten=xmp_export._gps_text(ours.written),
+                  facet_GPSReplaced=xmp_export._gps_text(ours.replaced))
+    assert _held(photo) == ours._replace(latitude=None, longitude=None, place=None)
+    export(later)
+    assert _held(photo).replaced is None
+    export(_undone(PLACE, OTHER, (None, None)))
+    assert _held(photo) == xmp_export.TargetGps()
+
+
 def test_a_location_added_after_a_clear_stays(photo, export):
     export(CLEARED)
     _write_packet(photo, facet_GPSState='cleared', **FOREIGN)

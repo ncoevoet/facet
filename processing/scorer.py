@@ -1162,6 +1162,22 @@ def raw_measures(sharpness, color, histogram, composition, faces):
     }
 
 
+def measured_scores(sharpness, color, faces, metrics):
+    """The stored scores of the faces, sharpness, colours and exposure.
+
+    ``metrics`` holds the exposure as the category rules left it: a silhouette loses nothing for its dark parts.
+    """
+    return {
+        'face_count': faces['face_count'],
+        'face_quality': faces['face_quality'],
+        'eye_sharpness': faces['eye_sharpness'],
+        'face_sharpness': faces['face_sharpness'],
+        'tech_sharpness': round(sharpness['normalized'], 2),
+        'color_score': round(color['normalized'], 2),
+        'exposure_score': round(metrics['exposure_score'], 2),
+    }
+
+
 def _decode_iqa_thumbnail(blob, null_cols):
     """Decode one stored thumbnail for the IQA pass.
 
@@ -1962,14 +1978,8 @@ class Facet:
                 'image_width': img_w,
                 'image_height': img_h,
                 'aesthetic': None if aesthetic is None else round(aesthetic, 2),
-                'face_count': face_res['face_count'],
-                'face_quality': face_res['face_quality'],
-                'eye_sharpness': face_res['eye_sharpness'],
-                'face_sharpness': face_res['face_sharpness'],
                 'face_ratio': face_ratio,
-                'tech_sharpness': round(sharpness_data['normalized'], 2),
-                'color_score': round(color_data['normalized'], 2),
-                'exposure_score': round(metrics['exposure_score'], 2),
+                **measured_scores(sharpness_data, color_data, face_res, metrics),
                 'comp_score': round(final_comp, 2),
                 'isolation_bonus': round(isolation_bonus, 2),
                 'is_blink': is_blink,
@@ -2659,7 +2669,7 @@ class Facet:
         photo is selected again next run.
         """
         import time
-        from models.model_manager import ModelManager
+        from models.model_manager import ModelManager, card_gb
 
         columns = [col for _, col in self._IQA_MODELS]
         if not columns:
@@ -2691,8 +2701,7 @@ class Facet:
 
         # Auto-detect VRAM and group models into passes
         accelerator = ModelManager.detect_accelerator()
-        # detect_vram() reports the card also when FACET_DEVICE=cpu keeps the models off it.
-        vram_gb = ModelManager.detect_vram() if accelerator == 'cuda' else 0.0
+        vram_gb = card_gb(ModelManager, accelerator)
         model_names = [m for m, _ in self._IQA_MODELS]
         total_model_vram = sum(self._iqa_model_vram_gb(m) for m in model_names)
 

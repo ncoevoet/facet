@@ -22,7 +22,7 @@ from analyzers.main_faces import face_frame_ratio
 from db.scoring_overrides import get_photo_scoring_overrides
 import licensing
 from db.person_centroids import flush_centroids_safely
-from processing.scorer import build_scoring_metrics, raw_measures
+from processing.scorer import build_scoring_metrics, measured_scores, raw_measures
 from utils import (
     load_image_and_thumbnail, get_tag_params, detect_silhouette,
     tags_to_string
@@ -527,14 +527,8 @@ class BatchProcessor:
                     'image_width': img_w,
                     'image_height': img_h,
                     'aesthetic': round(aesthetic, 2),
-                    'face_count': face_res['face_count'],
-                    'face_quality': face_res['face_quality'],
-                    'eye_sharpness': face_res['eye_sharpness'],
-                    'face_sharpness': face_res['face_sharpness'],
                     'face_ratio': face_ratio,
-                    'tech_sharpness': round(sharpness_data['normalized'], 2),
-                    'color_score': round(color_data['normalized'], 2),
-                    'exposure_score': round(metrics['exposure_score'], 2),
+                    **measured_scores(sharpness_data, color_data, face_res, metrics),
                     'comp_score': round(comp_data['score'], 2),
                     'isolation_bonus': round(isolation_bonus, 2),
                     'is_blink': is_blink,

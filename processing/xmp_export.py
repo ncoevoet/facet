@@ -247,6 +247,24 @@ def _gps_ref(value: float, axis: str) -> tuple[float, str]:
     return abs(value), axis[0] if value >= 0 else axis[1]
 
 
+def coordinate_degrees(raw: str | None, axis: str) -> float | None:
+    """Parse standard XMP degrees/minutes[/seconds] plus a hemisphere of ``axis`` ("NS" or "EW").
+
+    Range is checked on the pair by ``valid_coordinate_pair``.
+    """
+    if not raw:
+        return None
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?(?:,(\d+(?:\.\d+)?))?([NSEW])\s*", raw)
+    if not match:
+        return None
+    degrees, minutes, seconds, direction = match.groups()
+    d, m, sec = float(degrees), float(minutes or 0), float(seconds or 0)
+    value = d + m / 60 + sec / 3600
+    if not math.isfinite(value) or m >= 60 or sec >= 60 or direction not in axis:
+        return None
+    return -value if direction in "SW" else value
+
+
 @dataclass
 class XmpRating:
     """The Facet rating fields written into a sidecar."""
@@ -725,6 +743,9 @@ def _gps_changes(rating: XmpRating, held: TargetGps) -> dict[str, tuple[float, f
     if held.place and (not (facets_own or uncopied) or not (
             held.replaced or known(held.place) or place and _same_place(held.place, place))):
         changes["replaced"] = held.place
+    elif held.replaced and held.state == "set" and not held.place:
+        # Another program removed the location since: the one before it must not come back.
+        changes["replaced"] = None
     return changes
 
 
@@ -789,10 +810,9 @@ def _sidecar_values(sidecar: str, tags: tuple[str, ...]) -> list[str | None]:
 
 def _sidecar_held(sidecar: str) -> tuple[TargetDates, TargetGps]:
     """The capture-time and location fields of a sidecar about to be rebuilt."""
-    from processing.xmp_import import _coordinate  # it imports this module
     values = _sidecar_values(sidecar, _TARGET_DATE_TAGS + _TARGET_GPS_TAGS)
     dates = len(_TARGET_DATE_TAGS)
-    return TargetDates(*values[:dates]), _target_gps(values[dates:], _coordinate)
+    return TargetDates(*values[:dates]), _target_gps(values[dates:], coordinate_degrees)
 
 
 def _apply_facet_nodes(desc, rating: XmpRating, held: TargetDates = TargetDates(),

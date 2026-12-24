@@ -138,7 +138,7 @@ def _refuse_control_characters(path: str) -> None:
 def _gate(request: Request):
     """Enforce feature enablement (404), Basic auth (401) and a clean path (400); return (cfg, root).
 
-    The path is checked as requested: the router drops a line break at its very end.
+    The path is checked as requested: an older Starlette drops a line break at its very end.
     """
     cfg = _upload_config()
     if not _feature_enabled(cfg):

@@ -534,6 +534,17 @@ def _fails_for(broken):
     return attempt
 
 
+def _one_photo_in_two_folders(tmp_path):
+    """The files of the same photo in ``one`` and in ``two``, each with the edits made there."""
+    files = []
+    for folder, sidecar in (('one', 'shot.xmp'), ('two', 'shot.jpg.xmp')):
+        (tmp_path / folder).mkdir()
+        for name, content in (('shot.jpg', 'the same photo'), (sidecar, f'edits of {folder}')):
+            (tmp_path / folder / name).write_text(content)
+            files.append(str(tmp_path / folder / name))
+    return files
+
+
 class TestCopyFilesInto:
     def test_same_named_files_both_arrive_and_a_rerun_copies_nothing(self, tmp_path):
         one, two, target = tmp_path / 'one', tmp_path / 'two', tmp_path / 'out'
@@ -565,12 +576,7 @@ class TestCopyFilesInto:
         assert _copy_files_into(files, str(target), skip_identical=True) == (0, 0, 4)
 
     def test_identical_photos_from_two_folders_each_keep_their_own_sidecar(self, tmp_path):
-        files, target = [], tmp_path / 'out'
-        for folder, sidecar in (('one', 'shot.xmp'), ('two', 'shot.jpg.xmp')):
-            (tmp_path / folder).mkdir()
-            for name, content in (('shot.jpg', 'the same photo'), (sidecar, f'edits of {folder}')):
-                (tmp_path / folder / name).write_text(content)
-                files.append(str(tmp_path / folder / name))
+        files, target = _one_photo_in_two_folders(tmp_path), tmp_path / 'out'
         for outcome in ((4, 0, 0), (0, 0, 4)):
             assert _copy_files_into(files, str(target), skip_identical=True) == outcome
             assert sorted(os.listdir(target)) == ['shot.jpg', 'shot.xmp', 'shot_1.jpg', 'shot_1.jpg.xmp']
@@ -599,12 +605,7 @@ class TestCopyFilesInto:
             assert set(os.listdir(target)) == {first + '.JPG', first + '.xmp', second, second + '.xmp'}
 
     def test_an_edit_of_one_of_them_does_not_join_the_other(self, tmp_path):
-        files, target = [], tmp_path / 'out'
-        for folder, sidecar in (('one', 'shot.xmp'), ('two', 'shot.jpg.xmp')):
-            (tmp_path / folder).mkdir()
-            for name, content in (('shot.jpg', 'the same photo'), (sidecar, f'edits of {folder}')):
-                (tmp_path / folder / name).write_text(content)
-                files.append(str(tmp_path / folder / name))
+        files, target = _one_photo_in_two_folders(tmp_path), tmp_path / 'out'
         _copy_files_into(files, str(target), skip_identical=True)
         (tmp_path / 'one' / 'shot.xmp').write_text('a later edit')
         for outcome in ((2, 0, 2), (0, 0, 4)):
@@ -637,7 +638,7 @@ class TestCopyFilesInto:
         """``shot.edit.xmp`` belongs to ``shot.edit.jpg``: ``shot.jpg`` keeps its number when it is rated later."""
         files, target = [str(tmp_path / name) for name in ('shot.jpg', 'shot.edit.jpg', 'shot.edit.xmp')], tmp_path / 'out'
         for file in files:
-            Path(file).write_text(file)
+            Path(file).write_text(file, encoding='utf-8')
         assert _copy_files_into(files, str(target), skip_identical=True) == (3, 0, 0)
         files.append(f'{files[0]}.xmp')
         Path(files[-1]).write_text('rated')
@@ -648,13 +649,13 @@ class TestCopyFilesInto:
         files, target = [tmp_path / name for name in ('one/été.jpg', 'one/été.xmp', 'two/été.jpg', 'two/été.jpg.xmp')], tmp_path / 'out'
         for file in files:
             file.parent.mkdir(exist_ok=True)
-            file.write_text(str(file.parent) if file.suffix == '.xmp' else 'the same photo')
+            file.write_text(str(file.parent) if file.suffix == '.xmp' else 'the same photo', encoding='utf-8')
         listed = os.listdir
         monkeypatch.setattr(export_module.os, 'listdir', lambda path: [unicodedata.normalize('NFD', name) for name in listed(path)])
         for outcome in ((2, 0, 0), (0, 0, 2)):
             assert _copy_files_into([str(file) for file in files[:2]], str(target), skip_identical=True) == outcome
         assert _copy_files_into([str(file) for file in files], str(target), skip_identical=True) == (2, 0, 2)
-        assert (target / 'été_1.jpg.xmp').read_text() == str(tmp_path / 'two')
+        assert (target / 'été_1.jpg.xmp').read_text(encoding='utf-8') == str(tmp_path / 'two')
 
     @pytest.mark.parametrize('skip_identical', [False, True])
     def test_a_copy_that_failed_leaves_its_name_to_the_next_photo(self, tmp_path, monkeypatch, skip_identical):

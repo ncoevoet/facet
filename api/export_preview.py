@@ -230,6 +230,11 @@ def export_metadata(conn, row, rating, user_id, *, planned):
     return metadata
 
 
+def location_history(rating):
+    """What the write may take out of the sidecar. The answer does not show it, but a change to it needs a new preview."""
+    return _digest(sorted(rating.past_locations, key=str))
+
+
 def _missing_retry_file(old):
     return {'photo_path': old['photo_path'], 'source_name': Path(old['source']).name,
             'target_name': Path(old['target']).name, 'state': 'missing',
@@ -376,7 +381,7 @@ def build_export_snapshot(conn, body: ExportPreviewRequest, user_id, *, stop_req
             item = {'photo_path': path, 'source': disk, 'source_identity': source_identity,
                     'target': target, 'target_identity': _identity(target), 'metadata': metadata,
                     'companion': False, 'unchanged': validated['unchanged'], 'writer': writer, 'tool_identity': validated.get('tool_identity'),
-                    'logical_review_guard': logical_guard(rows[path])}
+                    'logical_review_guard': logical_guard(rows[path]), 'location_history': location_history(rating)}
             if source_identity != _identity(disk):
                 raise HTTPException(409, 'A source file changed during preview')
             files.append(item)
