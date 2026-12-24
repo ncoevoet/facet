@@ -97,6 +97,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **On a small window or a phone, `Escape` or a tap beside the filters closes them.** They closed and opened again at once; only the close button, the **Filters** button and its key worked.
 - **The photos stay in place when you use the gallery header.** In a scrolled gallery, closing **Display**, **Review** or the sort menu, or moving through the header with `Tab`, moved the photos by up to half a screen.
 - **A choice made while the gallery is still loading no longer drops the filters of the address.** Choosing a **Display** option before the first photos arrived removed the folder, camera and other filters from the page's address. The filters stay now, and so does the choice.
 - **A key no longer reaches the page under an open dialog or menu.** In the comparison of **Weight Tuning**, `T` typed over the shortcuts help recorded a tie; the loupe key of the scenes and junk pages, `Esc` on a shared photo and the keys under an open menu had the same fault. `Ctrl` / `Cmd` with `Z`, `A` or `Shift+S` now also work on a keyboard layout without Latin letters, such as Russian (#476).

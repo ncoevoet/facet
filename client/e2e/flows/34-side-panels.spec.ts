@@ -297,6 +297,79 @@ test('below 1280 px the filters and the details take turns in one drawer on the 
   });
 });
 
+// Escape and a tap beside the drawer used to close the filters and open them again within a frame.
+test('in a small window Escape and a tap beside the filters close them for good', async ({ page }) => {
+  await withPanels(page, { facet_filter_drawer_open: 'false' });
+  await page.setViewportSize({ width: 700, height: 900 });
+  await page.goto(folderUrl('filter'));
+  const drawer = page.locator('app-gallery mat-sidenav');
+  const tab = (name: string) => drawer.getByRole('tab', { name });
+  const button = page.locator('[data-filters-toggle]');
+  const stored = () => page.evaluate(() => localStorage.getItem('facet_filter_drawer_open'));
+  // Over the photos, the drawer takes the focus once it is fully open.
+  const opened = () => expect(drawer.locator(':focus')).toHaveCount(1);
+  const closed = async () => {
+    await expect(button).toBeFocused();
+    await expect(drawer).toBeHidden();
+    await expect(button).toBeFocused();
+    expect(await stored()).toBe('false');
+  };
+
+  for (const windowWidth of [700, 390, 1024]) {
+    await test.step(`Escape at ${windowWidth} px, and the filters open again at once`, async () => {
+      await page.setViewportSize({ width: windowWidth, height: 900 });
+      await button.click();
+      await tab('Quality').focus();
+      await page.keyboard.press('Escape');
+      await expect(button).toBeFocused();
+      await expect.poll(stored).toBe('false');
+      await page.keyboard.press('Enter');
+      await expect.poll(stored).toBe('true');
+      await tab('Quality').focus();
+      await page.keyboard.press('Escape');
+      await closed();
+    });
+  }
+
+  for (const windowWidth of [700, 390]) {
+    await test.step(`A tap beside them at ${windowWidth} px`, async () => {
+      await page.setViewportSize({ width: windowWidth, height: 900 });
+      await button.click();
+      await opened();
+      await tab('Quality').focus();
+      await page.mouse.click(10, 500);
+      await closed();
+    });
+  }
+
+  await test.step('Escape in an open list closes the list only', async () => {
+    await button.click();
+    await opened();
+    await tab('Source').click();
+    const list = drawer.getByRole('combobox', { name: 'Camera' });
+    await list.click();
+    await expect(list).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(list).toHaveAttribute('aria-expanded', 'false');
+    // The list leaves a layer over the page for a moment, which would take the tap.
+    await expect(page.locator('.cdk-overlay-backdrop')).toHaveCount(0);
+    await expect(drawer).toBeVisible();
+    await page.mouse.click(10, 500);
+    await closed();
+  });
+
+  await test.step('A window that grows keeps the focus in the filters', async () => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await button.click();
+    await tab('Quality').focus();
+    await page.setViewportSize({ width: 1700, height: 900 });
+    await expect(filters(page)).toBeVisible();
+    await expect(filters(page)).toBeFocused();
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => !!document.activeElement!.closest('[data-side-panel="filters"]'))).toBe(true);
+  });
+});
+
 for (const [filtersSide, detailsSide] of SIDES) {
   test(`filters on the ${filtersSide} and details on the ${detailsSide}: nothing under a panel, Tab goes from left to right`, async ({ page }) => {
     await withPanels(page, { facet_gallery_filters_side: filtersSide, facet_gallery_details_side: detailsSide });

@@ -4410,6 +4410,82 @@ describe('GalleryComponent', () => {
       expect((document.activeElement as HTMLElement).matches('[data-filters-toggle]')).toBe(true);
     });
 
+    /** The filters open in the drawer of a smaller window, with the focus on a button of theirs. */
+    const filtersInDrawer = async (width: number) => {
+      useKeys('right');
+      mockStore.filterDrawerOpen.set(true);
+      resizeWindow(width);
+      for (const block of await fixture.getDeferBlocks()) await block.render(DeferBlockState.Complete);
+      const inside = fixture.nativeElement.querySelector('mat-sidenav [data-scroll] button') as HTMLElement;
+      inside.focus();
+      expect(document.activeElement).toBe(inside);
+      return inside;
+    };
+    // Material listens for the key code.
+    const escape = (target: Element) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true }));
+    const drawerMoved = async () => {
+      fixture.detectChanges();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      fixture.detectChanges();
+      TestBed.tick();
+    };
+
+    it.each([
+      ['Escape', 1200, (inside: HTMLElement) => escape(inside)],
+      ['Escape', 700, (inside: HTMLElement) => escape(inside)],
+      ['a tap beside them', 700, () => (fixture.nativeElement.querySelector('.mat-drawer-backdrop') as HTMLElement).click()],
+    ])('%s closes the filters in the drawer for good at %i px and hands the focus to their button', async (_how, width, close) => {
+      const inside = await filtersInDrawer(width);
+      close(inside);
+      await drawerMoved();
+      expect(drawer().opened).toBe(false);
+      expect(mockStore.filterDrawerOpen()).toBe(false);
+      expect((document.activeElement as HTMLElement).matches('[data-filters-toggle]')).toBe(true);
+      mockStore.filterDrawerOpen.set(true);
+      await drawerMoved();
+      expect(drawer().opened).toBe(true);
+    });
+
+    it('a close reported late does not undo the filters button pressed again meanwhile', async () => {
+      escape(await filtersInDrawer(700));
+      await drawerMoved();
+      expect(mockStore.filterDrawerOpen()).toBe(false);
+      mockStore.filterDrawerOpen.set(true);
+      // The drawer has not heard of it yet, and still reports its closing.
+      expect(drawer().opened).toBe(false);
+      fixture.componentInstance.onFilterDrawerChange(false);
+      expect(mockStore.filterDrawerOpen()).toBe(true);
+      await drawerMoved();
+      expect(drawer().opened).toBe(true);
+    });
+
+    it('Escape in an open list of the filters goes on to that list and leaves the drawer open, the next one closes it', async () => {
+      const inside = await filtersInDrawer(700);
+      const onward = vi.fn();
+      fixture.nativeElement.addEventListener('keydown', onward);
+      for (const [name, value] of [['role', 'combobox'], ['aria-haspopup', 'listbox'], ['aria-expanded', 'true']]) inside.setAttribute(name, value);
+      escape(inside);
+      await drawerMoved();
+      expect(onward).toHaveBeenCalledOnce();
+      expect(drawer().opened).toBe(true);
+      expect(mockStore.filterDrawerOpen()).toBe(true);
+      expect(drawer().disableClose).toBe(false);
+      inside.setAttribute('aria-expanded', 'false');
+      escape(inside);
+      await drawerMoved();
+      expect(onward).toHaveBeenCalledOnce();
+      expect(drawer().opened).toBe(false);
+    });
+
+    it('the focus stays in the filters when a wider window moves them from the drawer to their panel', async () => {
+      await filtersInDrawer(1200);
+      resizeWindow(1700);
+      TestBed.tick();
+      expect(order()).toContain('filters');
+      expect(document.activeElement?.closest('[data-side-panel="filters"]')).not.toBeNull();
+    });
+
     it('Escape on the handle of the details closes them, unless a drag is what it ends', () => {
       const pointer = (type: string, clientX: number) => {
         handle('details').dispatchEvent(new PointerEvent(type, { clientX, pointerId: 1, isPrimary: true, button: 0, bubbles: true, cancelable: true }));

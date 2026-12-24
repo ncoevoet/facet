@@ -276,14 +276,14 @@ interface EdgeAnchor {
          [layoutControls]="collectionViewControls.sidebarLayoutControls() ?? null"
          [displayExtras]="collectionViewControls.displayControls() ?? null" />
       <mat-sidenav #filterDrawer [disableClose]="detailsRailVisible()" [mode]="isDesktop() ? 'side' : 'over'" position="end" class="w-[min(320px,100vw)] p-0"
-        (openedChange)="onFilterDrawerChange($event)">
+        (closedStart)="onFilterDrawerChange(false)" (openedChange)="onFilterDrawerChange($event)">
         @if (!sideBySide()) {
           @if (detailsRailVisible()) {
             <ng-container [ngTemplateOutlet]="detailsBody" />
           } @else {
             <!-- Usually closed, and heavy enough that building it eagerly holds up the grid's first paint. -->
             @defer (on idle; when store.filterDrawerOpen()) {
-              <ng-container [ngTemplateOutlet]="collectionSettings.bodyContent()" />
+              <div class="contents" role="presentation" (keydown.escape)="onDrawerFiltersEscape($event)"><ng-container [ngTemplateOutlet]="collectionSettings.bodyContent()" /></div>
             }
           }
         }
@@ -1544,14 +1544,20 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (filters) this.filterScroll = filters.scrollTop;
     const detailsScroll = scroller('details')?.scrollTop ?? 0;
     const focused = this.document.activeElement;
-    const focusLost = focused?.closest('[data-side-panel="filters"]') ? !this.openPanels().filters
-      : !!focused?.closest('mat-sidenav') && !focused.closest('[data-details-rail]') && !this.filtersOpen();
+    const inDrawer = !!focused?.closest('mat-sidenav') && !focused.closest('[data-details-rail]');
+    const focusLost = focused?.closest('[data-side-panel="filters"]') ? !this.openPanels().filters : inDrawer && !this.filtersOpen();
+    const focusMoves = inDrawer && this.openPanels().filters;
     const restore = (element: Element | null, top: number) => { if (element) element.scrollTop = top; };
     afterNextRender(() => {
       restore(scroller('filters'), this.filterScroll);
       restore(scroller('details'), detailsScroll);
-      if (focusLost) row.querySelector<HTMLElement>('[data-filters-toggle]')?.focus({ preventScroll: true });
+      if (focusLost) this.focusFiltersToggle();
+      if (focusMoves) row.querySelector<HTMLElement>('[data-side-panel="filters"]')?.focus({ preventScroll: true });
     }, { injector: this.injector });
+  }
+
+  private focusFiltersToggle(): void {
+    this.panelRow()?.nativeElement.querySelector<HTMLElement>('[data-filters-toggle]')?.focus({ preventScroll: true });
   }
 
   /**
@@ -2324,7 +2330,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
       const open = !this.sideBySide() && (this.filtersOpen() || this.detailsRailVisible());
       const drawer = this.filterDrawer();
       if (!drawer) return;
-      const still = open ? drawer.open() : drawer.close();
+      this.drawerAskedOpen = open;
+      // Untracked: both read whether the drawer is open, and tracking that would undo a close of its own.
+      const still = untracked(() => open ? drawer.open() : drawer.close());
       const crossed = wide !== null && wide !== this.sideBySide();
       wide = this.sideBySide();
       if (!crossed) return;
@@ -2543,6 +2551,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private edgeAnchorEnd: number | null = null;
   /** The window went from two panels to the drawer or back: the photos change width until the drawer is in or out. */
   private readonly drawerSliding = signal(false);
+  /** Whether the store last asked for an open drawer. Closed all the same, the drawer did it by itself. */
+  private drawerAskedOpen = false;
 
   /** A panel opens, closes, changes sides or width: hold the photo at the top of the view (or the current one, or
    *  the one that opened the details) where it is, until the move is over and the last width is laid out. A wheel turn
@@ -2834,7 +2844,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
     return true;
   }
 
-  /** Save/restore sidebar scroll position on drawer open/close */
+  /** Tell the store what the drawer did: on Escape and on a tap beside it, it closes by itself. Heard as soon as
+   *  the closing starts, so the focus moves and the filters can open again at once.
+   *  Save/restore sidebar scroll position on drawer open/close */
   onFilterDrawerChange(open: boolean): void {
     // Side by side the drawer stays shut: what it still reports is its own closing, not the user's choice.
     if (this.sideBySide()) return;
@@ -2849,7 +2861,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (open && this.detailsRailVisible()) return;
     // A close caused by the pin is not the user's choice; keep the persisted flag.
     if (this.pinned()) return;
-    this.store.setFilterDrawerOpen(open);
+    // What the store asked for is no news to it: reported late, it would undo the filters button pressed meanwhile.
+    if (open !== this.drawerAskedOpen) {
+      this.store.setFilterDrawerOpen(open);
+      this.focusFiltersToggle();
+    }
     const sidebarEl = document.querySelector('app-gallery-filter-sidebar div[data-scroll]') as HTMLElement | null;
     if (!sidebarEl) return;
 
@@ -3863,6 +3879,15 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (this.selectionCount() || this.viewScoped()) this.clearSelection();
   }
 
+  /** Escape in the filters of the drawer closes it, and Material keeps the key there. While a list of theirs is
+   *  open the key is for that list, which hears it only further up the page: the drawer lets this one pass. */
+  protected onDrawerFiltersEscape(event: Event): void {
+    const drawer = this.filterDrawer();
+    if (!drawer || !(event.target as Element).closest('[aria-haspopup][aria-expanded="true"]')) return;
+    drawer.disableClose = true;
+    setTimeout(() => { drawer.disableClose = this.detailsRailVisible(); });
+  }
+
   /** Escape from inside the rail. The drawer is kept open by `disableClose` while the
    *  rail occupies it (it would otherwise close and be reopened by the open/close
    *  effect, a flicker and a focus jump); propagation is left alone so an open
@@ -3876,8 +3901,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.focusAfterRail(index);
   }
 
-  /** Escape on the handle of the details does what it does inside them (`onRailEscape`). The filters stay open on it,
-   *  as they do in the drawer, and let it through: an open list, menu or calendar of theirs closes on it, and hears it
+  /** Escape on the handle of the details does what it does inside them (`onRailEscape`). The filters stay open on it
+   *  and let it through: an open list, menu or calendar of theirs closes on it, and hears it
    *  only further up the page than this. */
   protected onPanelEscape(panel: GalleryPanel, event: Event): void {
     if (panel === 'details' && !event.defaultPrevented) this.onRailEscape(event);
