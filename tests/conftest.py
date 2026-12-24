@@ -16,11 +16,14 @@ mechanism that actually bypasses the captured reference.
 import contextlib
 import copy
 import gc
+import importlib
+import importlib.util
 import inspect
 import json
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 import time
 import typing
@@ -70,7 +73,30 @@ from api.auth import (  # noqa: E402
 from api.read_pool import close_read_pool  # noqa: E402
 from db.schema import init_database  # noqa: E402
 from db.thumbnails import save_thumbnails  # noqa: E402
-from tests._sharding import SHARD_ENV, files_for_shard, parse_shard  # noqa: E402
+from tests._sharding import SHARD_ENV, file_seconds, files_of_other_shards  # noqa: E402
+
+
+def _import_batch_processor_without_torch():
+    """The CI test jobs install no PyTorch, which ``processing.batch_processor`` imports at its top.
+
+    Many files test what reaches that module, so every job imports it here with a stand-in.
+    The stand-in goes at once: ``importorskip("torch")`` must still find no PyTorch.
+    """
+    missing = [name for name in ("torch", "imagehash") if importlib.util.find_spec(name) is None]
+    if not missing:
+        return
+    stubs = {name: mock.MagicMock() for name in missing}
+    if "torch" in stubs:
+        stubs["torch"].Tensor = type("Tensor", (), {})  # scipy.stats asks issubclass() of it at import
+    sys.modules.update(stubs)
+    try:
+        importlib.import_module("processing.batch_processor")
+    finally:
+        for name in stubs:
+            del sys.modules[name]
+
+
+_import_batch_processor_without_torch()
 
 
 def _classes(annotation):
@@ -165,18 +191,20 @@ def wait_until(predicate, timeout=5.0, interval=0.05, message="condition not met
     return value
 
 
-def pytest_collection_modifyitems(config, items):
-    """Keep only this CI slice's files when ``FACET_TEST_SHARD`` is set."""
-    value = os.environ.get(SHARD_ENV)
-    if not value:
-        return
-    index, total = parse_shard(value)
-    files = files_for_shard([item.nodeid for item in items], index, total)
-    kept = [item for item in items if item.nodeid.split("::", 1)[0] in files]
-    dropped = [item for item in items if item.nodeid.split("::", 1)[0] not in files]
-    if dropped:
-        config.hook.pytest_deselected(items=dropped)
-    items[:] = kept
+_FILES_OF_OTHER_SHARDS = files_of_other_shards(os.environ.get(SHARD_ENV))
+
+
+def pytest_ignore_collect(collection_path):
+    """Leave the test files of the other CI jobs out before anything imports them."""
+    return True if collection_path.name in _FILES_OF_OTHER_SHARDS else None
+
+
+def pytest_terminal_summary(terminalreporter):
+    """In a CI job, print what each test file took: the source of ``_sharding.SLOW_FILES``."""
+    if os.environ.get(SHARD_ENV):
+        terminalreporter.write_sep("=", "seconds per test file")
+        for line in file_seconds(report for reports in terminalreporter.stats.values() for report in reports):
+            terminalreporter.write_line(line)
 
 
 @pytest.fixture(autouse=True)
