@@ -264,7 +264,8 @@ Configuration:
     db_group.add_argument('--compute-recommendations', action='store_true',
                         help='Analyze database and show scoring recommendations')
     db_group.add_argument('--apply-recommendations', action='store_true',
-                        help='Apply scoring recommendations to config (requires --compute-recommendations)')
+                        help='Apply scoring recommendations to config, except those that are information only, such as '
+                             'the category averages (requires --compute-recommendations)')
     db_group.add_argument('--simulate', action='store_true',
                         help='Preview projected score changes without modifying config (use with --compute-recommendations)')
     db_group.add_argument('--verbose', '-v', action='store_true',
@@ -454,7 +455,8 @@ Configuration:
                              '(JPEG/HEIC/TIFF/PNG/DNG via exiftool); RAW originals are never modified')
     export_group.add_argument('--score-to-stars', action='store_true',
                         help='With --export-sidecars: derive xmp:Rating from the aggregate score for '
-                             'photos the user has not manually rated (overrides xmp_export config for this run)')
+                             'photos the user has not rated and whose file holds no rating of its own '
+                             '(overrides xmp_export config for this run)')
     export_group.add_argument('--user', type=str, default=None, metavar='USERNAME',
                         help='With --import-sidecars/--export-sidecars/--export-manifest/'
                              '--import-lightroom/--immich-sync/--auto-cull in '

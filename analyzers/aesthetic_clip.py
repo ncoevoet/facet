@@ -13,7 +13,7 @@ Why text-projection rather than a learned head:
 
 The catch: text-projection is a coarse signal. Expect ~0.35-0.55 SRCC against
 AVA mean-opinion scores — usable as a supplementary input or a fast filter, not
-a TOPIQ-IAA replacement (which sits around 0.94 SRCC). Benchmark with
+a TOPIQ-IAA replacement (0.79 SRCC on the AVA test photos). Benchmark with
 ``scripts/benchmark_aesthetic.py`` before promoting to a default.
 """
 

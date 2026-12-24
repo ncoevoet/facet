@@ -10,6 +10,7 @@ import sqlite3
 from unittest import mock
 
 import numpy as np
+import pytest
 
 from api.routers.persons import _resolve_merge_chains
 
@@ -71,6 +72,10 @@ class TestResolveMergeChains:
 
     def test_self_pair_ignored(self):
         assert _resolve_merge_chains([(5, 5)]) == {}
+
+    def test_a_source_with_two_targets_goes_to_the_first(self):
+        # An unnamed group between two named persons joins the closest one and leaves the other alone.
+        assert _resolve_merge_chains([(2, 1), (2, 3)]) == {1: {2}}
 
     def test_cycle_is_safe(self):
         # A contradictory 1<->2 cycle must terminate (not hang) and merge nothing.
@@ -178,6 +183,38 @@ class TestMergeBatchEndpoint:
             conn.close()
         finally:
             _cleanup([9010, 9011, 9012, 9013], prefix)
+
+    @pytest.mark.parametrize("url", ["/api/persons/merge", "/api/persons/merge_batch"])
+    @pytest.mark.parametrize("source, target, kept", [
+        ("Alice", None, "Alice"), ("Alice", " ", "Alice"), ("Alice", "Bob", "Bob"), (None, "Bob", "Bob"), (None, None, None)])
+    def test_the_only_name_survives(self, edition_client, seed_people, url, source, target, kept):
+        source_id, target_id = seed_people.person(source), seed_people.person(target)
+        for name, person_id in (("a.jpg", source_id), ("b.jpg", target_id), ("c.jpg", target_id)):
+            seed_people.face(seed_people.photo("mtest_name/", name), person_id)
+        pair = {"source_id": source_id, "target_id": target_id}
+
+        resp = edition_client.post(url, json={**pair, "merges": [pair]})
+
+        assert resp.status_code == 200, resp.text
+        conn = _db()
+        rows = conn.execute("SELECT id, name, face_count FROM persons WHERE id IN (?, ?)", (source_id, target_id)).fetchall()
+        conn.close()
+        assert rows == [(target_id, kept, 3)]
+        if url == "/api/persons/merge":
+            assert resp.json()["name"] == kept
+
+    def test_an_unnamed_target_takes_the_name_with_the_most_faces(self, edition_client, seed_people):
+        target_id, small, large = (seed_people.person(name) for name in (None, "Small", "Large"))
+        for name, person_id in (("a.jpg", small), ("b.jpg", large), ("c.jpg", large), ("d.jpg", target_id)):
+            seed_people.face(seed_people.photo("mtest_name/", name), person_id)
+
+        resp = edition_client.post("/api/persons/merge_batch", json={
+            "merges": [{"source_id": person_id, "target_id": target_id} for person_id in (small, large)]})
+
+        assert resp.status_code == 200, resp.text
+        conn = _db()
+        assert conn.execute("SELECT name FROM persons WHERE id = ?", (target_id,)).fetchone() == ("Large",)
+        conn.close()
 
     def test_empty_merges_returns_400(self, edition_client):
         resp = edition_client.post("/api/persons/merge_batch", json={"merges": []})

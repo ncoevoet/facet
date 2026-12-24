@@ -197,7 +197,7 @@ Die Ästhetikwertung ist modellbasiert und ungefähr; rechnen Sie damit, die Gew
 
 ## Schnellstart
 
-### Docker (empfohlen)
+### Docker (empfohlen für Linux, Windows und Intel-Macs)
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

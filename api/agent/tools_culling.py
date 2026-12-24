@@ -31,7 +31,9 @@ from api.agent.live_updates import WriteSink
 from api.agent.limits import encoded_size
 from api.agent.runtime import run_tool
 from api.agent.ui_tools import TAB_ID_PATTERN, UiShowCullingPlan
-from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, RowId, over_mcp, register_tool
+from api.agent.tools_common import (
+    DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, RowId, over_mcp, refuse_reversed_dates, register_tool,
+)
 from api.db_helpers import to_second_granularity
 from api.models.common import SQLITE_MAX_INT
 from api.models.culling import CullPlanRequest
@@ -187,6 +189,11 @@ class ConfirmGroup(BaseModel):
     keep_paths: Annotated[list[str], Field(max_length=1000)]
 
 
+def group_size(group: dict) -> int:
+    """How many photos a darkroom group has: the feed sends only the first ones of a large group."""
+    return max(group.get("count") or 0, len(group.get("photos") or []))
+
+
 def _compact_group(group: dict) -> dict:
     photos = group.get("photos") or []
     kind = group.get("sequence_kind")
@@ -198,7 +205,7 @@ def _compact_group(group: dict) -> dict:
         "sequence_kind": kind,
         "reason": group.get("reason"),
         "keeper_best_path": group.get("keeper_best_path"),
-        "photo_count": len(photos),
+        "photo_count": group_size(group),
         "photos": [{key: p.get(key) for key in GROUP_PHOTO_KEYS}
                    for p in photos[:GROUP_PHOTO_LIMIT]],
     }
@@ -236,8 +243,10 @@ def normalise_window(date_from: Optional[str], date_to: Optional[str]) -> tuple[
     Accepts ISO dates, ISO datetimes and EXIF forms; a date-only ``date_to`` becomes 23:59:59.
     """
     try:
-        return (to_second_granularity(date_from) if date_from is not None else None,
-                to_second_granularity(date_to, end_of_day=True) if date_to is not None else None, None)
+        since = to_second_granularity(date_from) if date_from is not None else None
+        until = to_second_granularity(date_to, end_of_day=True) if date_to is not None else None
+        refuse_reversed_dates(since, until)
+        return since, until, None
     except ValueError as ex:
         return None, None, err("invalid_input", f"date_from/date_to: {ex}")
 
@@ -594,7 +603,9 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
 
     add(list_culling_groups, "list_culling_groups",
         "List the darkroom's culling groups (burst, similar, lookalike, scene, bracket, panorama, "
-        "hdr_panorama), each with its photos and scores. A group is identified by the PAIR "
+        "hdr_panorama), each with at most " + str(GROUP_PHOTO_LIMIT) + " of its photos and their scores: "
+        "`photo_count` is the true size, and `photos_truncated` marks a cut list. An auto_cull dry run lists the "
+        "paths, except in a group it marks `paths_clipped`. A group is identified by the PAIR "
         "(type, group_id); bracket/panorama/hdr_panorama sets are kept whole by design, never "
         "culled frame by frame. Next page: the same query with `cursor` set to the result's `next_cursor`, "
         "until that is null. You may confirm groups in between; then read once more from the start, which lists any "
@@ -608,34 +619,30 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
         "Per-photo 'a better shot exists in this burst' hints for up to 100 paths. Empty when no "
         "keeper head is trained.")
     add(auto_cull, "auto_cull",
-        "Auto-cull a scope under a keeper budget. With neither `strictness` nor `profile` and a Facet tab "
-        "open, the plan uses that tab's /culling defaults (the slider's stored strictness, 100 when never "
-        "moved, plus the stored profile when set, which supplies its other settings such as the minimum keepers per group), reported as `knobs_from_tab`; with no tab the server default (50) "
-        "applies. Showing a plan moves the slider to the plan's strictness. The apply is "
-        "refused (confirmation_required) when the /culling page shows a plan that is neither this preview's nor "
-        "the one that tab showed at the preview (the user re-planned with the slider), so preview again. "
-        "dry_run=true (default) only previews the split "
-        "and returns a `confirm` value; show the user the counts, then call again with "
-        "dry_run=false and that `confirm` to reject the planned frames. The apply leaves out the photos "
-        "the user rated, favourited or rejected since the preview (`skipped_user_changed`, with "
-        "`skipped_user_changed_count`) and is refused when the plan changed for any other reason. The preview is paged by whole groups: repeat the call "
-        "with `cursor` set to the result's `next_cursor` and `plan_digest` set to the cursor-0 "
-        "page's `plan_digest` (required when cursor > 0; a changed plan is refused, restart from "
-        "cursor 0) until next_cursor is null; a page is cut by whole groups to fit the result size (a single group too big for it has its "
-        "path lists clipped: `paths_clipped`, with `keep_count` / `reject_count`). "
-        "`kept` and `rejected` cover the full plan, "
-        "and ONE confirm, issued on the cursor-0 page only and only when something is left to reject, covers all "
-        "of it (valid 300 s, single use). The apply returns counts only. The user's own Keep/Remove flips "
-        "are not read back: to honour them pass explicit lists (up to 1000 each; `ui_get_context` `culling.changed` "
-        "gives the paths), which replace the plan's decisions, never merged: paths outside the plan come back as "
-        "`ignored_overrides` (the first 20, "
-        "with `ignored_overrides_count`), and removing a frame of a bracket or panorama, emptying a group of "
-        "keepers or listing a path in both is refused. Explicit lists must be the SAME on the dry run that "
-        "issues the confirm and on the apply. "
-        "Brackets and panoramas are kept whole. date_from/date_to "
-        "accept 'YYYY-MM-DD' (date_to covers the whole day) or 'YYYY-MM-DD HH:MM:SS'. Cull a whole "
-        "range in ONE call: do not split it by month, because similar and scene groups depend on "
-        "the date range (see `scope_dependent_kinds` in the result)." + AUTO_CULL_SHOW + SEE_GROUP,
+        "Auto-cull a scope under a keeper budget. dry_run=true (default) only previews the split and returns a "
+        "`confirm` value; show the user the counts, then call again with dry_run=false and that `confirm` to reject "
+        "the planned frames. The first page is enough for that: `kept` and `rejected` cover the full plan, and its "
+        "ONE `confirm` (valid 300 s, single use, issued only when something is left to reject) covers all of it. Read "
+        "further pages only to discuss single groups: repeat the call with `cursor` set to the result's "
+        "`next_cursor` and `plan_digest` set to the cursor-0 page's `plan_digest` (required when cursor > 0; a "
+        "changed plan is refused, restart from cursor 0) until next_cursor is null. A page holds whole groups; a "
+        "single group too big for it has its path lists clipped (`paths_clipped`, with `keep_count` / "
+        "`reject_count`). The apply returns counts only. It leaves out the photos the user rated, favourited or "
+        "rejected since the preview (`skipped_user_changed`, `skipped_user_changed_count`) and is refused when the "
+        "plan changed for any other reason. "
+        "Cull a whole date range in ONE call, never by month: similar and scene groups depend on the range (see "
+        "`scope_dependent_kinds` in the result). date_from/date_to accept 'YYYY-MM-DD' (date_to covers the whole day) "
+        "or 'YYYY-MM-DD HH:MM:SS'. Brackets and panoramas are kept whole. "
+        "The user's own Keep/Remove flips are not read back: to honour them pass explicit lists (up to 1000 each; "
+        "`ui_get_context` `culling.changed` gives the paths), the SAME on the dry run that issues the confirm and on "
+        "the apply. They replace the plan's decisions: paths outside the plan come back as `ignored_overrides` (the "
+        "first 20, with `ignored_overrides_count`), and removing a frame of a bracket or panorama, emptying a group "
+        "of keepers or listing a path in both is refused. "
+        "With neither `strictness` nor `profile` and a Facet tab open, the plan uses that tab's /culling defaults "
+        "(the slider's stored strictness, 100 when never moved, and the stored profile with its other settings), reported "
+        "as `knobs_from_tab`; with no tab the server default (50) applies. Showing a plan moves the slider to the "
+        "plan's strictness. The apply is refused (confirmation_required) when the /culling page shows a plan that is "
+        "neither this preview's nor the one that tab showed at the preview: preview again." + AUTO_CULL_SHOW + SEE_GROUP,
         DESTRUCTIVE_ANNOTATIONS)
     add(confirm_culling_groups, "confirm_culling_groups",
         "Confirm up to 20 groups, each keyed by (type, group_id) with the group's `paths` and the "

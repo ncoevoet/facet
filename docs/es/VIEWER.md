@@ -41,10 +41,10 @@ python viewer.py
 
 Esto sirve la API y la aplicación Angular precompilada en un solo puerto.
 
-Para un mayor rendimiento, usa el modo de producción (Uvicorn, sin recarga automática). Añade `--workers N` para escalar (por defecto 1):
+Para un mayor rendimiento, añade `--workers N` (por defecto 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Desarrollo
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Ejecuta por separado el servidor de la API y el servidor de desarrollo de Angular:
 
 ```bash
-# Terminal 1: API server
-python viewer.py
+# Terminal 1: servidor de la API, se reinicia tras cada cambio en un archivo .py
+python viewer.py --reload
 # API available at http://localhost:5000
 
 # Terminal 2: Angular dev server with hot reload
@@ -605,7 +605,7 @@ Al guardar, editar o eliminar un rostro manual, los recuadros y las personas de 
 - Las marcas eliminadas siguen eliminadas durante la sincronización posterior.
 - Los cambios viven en la base de datos de la biblioteca; los originales y los sidecars no se tocan.
 
-> **Advertencia:** una reconstrucción forzada de la base de datos del visor sustituye las ediciones exclusivas del visor, incluidas las marcas manuales, por las de la base de datos de origen. Expórtalas o haz una copia de seguridad antes. La sincronización incremental normal las conserva.
+> **Advertencia:** una reconstrucción forzada de la base de datos del visor sustituye las ediciones exclusivas del visor, incluidas las marcas manuales, por las de la base de datos de origen. Expórtalas o haz una copia de seguridad antes. La sincronización incremental conserva las marcas manuales y la mayoría de las demás ediciones, pero toma del origen las personas (nombres, fusiones, personas ocultas) y las leyendas ([detalles](COMMANDS.md#mantenimiento-de-la-base-de-datos)).
 
 El ajuste heredado `viewer.performance.face_cache_size` se ignora y se puede quitar.
 
@@ -1321,7 +1321,7 @@ En pantallas pequeñas, la barra de selección flotante muestra botones táctile
 
 Los marcos de fotos inteligentes, los paneles de Home Assistant y las pantallas al estilo ImmichFrame / Immich-Kiosk pueden obtener tus mejores tomas sin iniciar sesión. **No hay interfaz de cliente**: los dispositivos llaman a los endpoints con un **token de marco** de larga duración del bloque de configuración `frame`. Con `frame.tokens` vacío (el valor por defecto), la función está desactivada y todos los endpoints devuelven 404.
 
-- **Qué se muestra.** Las fotos proceden de toda la biblioteca, no de las carpetas de un solo usuario. Se excluyen las fotos rechazadas, basura y con parpadeo. `frame.min_aggregate` (por defecto 7.0) define el mínimo de puntuación; `frame.favorites_only` y `frame.categories` lo acotan más.
+- **Qué se muestra.** Las fotos proceden de toda la biblioteca, no de las carpetas de un solo usuario. Se excluyen las fotos rechazadas, basura y con parpadeo, y también las que están en la papelera, movidas o desaparecidas. `frame.min_aggregate` (por defecto 7.0) define el mínimo de puntuación; `frame.favorites_only` y `frame.categories` lo acotan más.
 - **Variedad.** Las fotos son una muestra aleatoria ponderada por puntuación, así que ves buenas tomas distintas en lugar de las mismas pocas.
 - **Sin rutas de archivo.** Cada foto se direcciona con un id firmado opaco, de modo que quien tenga un token no puede saber dónde están tus archivos ni explorar otras filas.
 
@@ -1544,7 +1544,7 @@ Facet añade índices que mantienen rápidas las páginas y los recuentos de la 
 
 - **Se construyen una vez, en segundo plano.** El primer inicio del visor tras una actualización construye los índices que falten mientras el visor ya sirve. En una biblioteca de 130k fotos el índice más grande tardó de 45 a 55 s en construirse y añadió unos 106 a 111 MB al tamaño de la base de datos. Mientras se escribe un índice, los guardados se rechazan brevemente con un mensaje "inténtalo de nuevo en un momento". Un escaneo con `python facet.py` o una ejecución de `python database.py` los construye antes. Ver [DEPLOYMENT.md](DEPLOYMENT.md#arranque-del-visor-e-índices-de-la-galería) para las escrituras durante la construcción, el apagado, `--workers N` y Docker.
 - **Las escrituras se vuelven algo más lentas**: unos 0,5 a 0,7 ms más por fila cuando cambia una columna que llevan estos índices.
-- **Caché de recuentos.** Los recuentos de la galería se guardan en caché durante 5 minutos. Cualquier cambio desde un proceso del mismo equipo (incluidos `--detect-junk` y `--recompute-*`) los actualiza. Un cambio hecho desde otra máquina a través de un recurso compartido de red aparece cuando caduca la caché.
+- **Caché de recuentos.** Los recuentos de la galería se guardan en caché durante 5 minutos. Cualquier cambio desde un proceso del mismo equipo (incluidos `--detect-junk` y `--recompute-*`) los actualiza.
 
 ## Endpoints de la API
 
@@ -1645,6 +1645,7 @@ Vuelve a leer los metadatos de una foto y reconstruye su vista previa sin un ree
 
 - Hasta 100 fotos seleccionadas; no se admiten selecciones de toda la vista.
 - Los valores de origen ausentes no borran los almacenados. Sin `exiftool`, solo se actualiza la vista previa.
+- Un archivo RAW que ha perdido más de 8 KB desde su escaneo pero muestra la misma imagen no se actualiza: probablemente quedó truncado por una copia interrumpida. Cópialo de nuevo. Si un programa redujo el archivo completo, escanea su carpeta con `--force`.
 - El GPS y las fechas manuales se conservan.
 - Se rechaza mientras se ejecuta otro trabajo de biblioteca; reinténtalo más tarde.
 - Cada foto se guarda por separado; reintentar procesa los fallos.

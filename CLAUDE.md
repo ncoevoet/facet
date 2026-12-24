@@ -62,7 +62,7 @@ every session are repeated below.
 # Scan / score a directory (auto multi-pass, VRAM auto-detection)
 python facet.py /path/to/photos
 
-# Run the viewer (FastAPI + Angular on localhost:5000)
+# Run the viewer (FastAPI + Angular on localhost:5000); add --reload while you edit .py files
 python viewer.py
 
 # Recompute aggregates after a weight, category or scoring-context change
@@ -107,7 +107,7 @@ destructive endpoint's guard removed.
 
 ## Dependencies
 
-Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pillow`, `pillow-heif`, `imagehash`, `rawpy`, `fastapi`, `uvicorn`, `pyjwt`, `numpy`, `tqdm`, `exifread`, `insightface`, `scipy`, `scikit-learn`, `hdbscan`, `pyiqa`, `psutil`, `transformers>=5.3.0,<5.26`, `accelerate>=0.25.0`, `reverse_geocoder`, `tifffile`, `imagecodecs` (JPEG XL photos and previews of Lightroom Classic 13+ merged DNGs)
+Python packages: `torch`, `torchvision`, `open-clip-torch`, `opencv-python`, `pillow`, `pillow-heif`, `imagehash`, `rawpy`, `fastapi`, `uvicorn`, `pyjwt`, `numpy`, `tqdm`, `exifread`, `insightface`, `scipy`, `scikit-learn`, `hdbscan`, `pyiqa`, `psutil`, `transformers>=5.3.0,<5.26`, `accelerate>=0.25.0`, `jinja2>=3.1.6`, `reverse_geocoder`, `tifffile`, `imagecodecs` (JPEG XL photos and previews of Lightroom Classic 13+ merged DNGs)
 
 For GPU face clustering (optional): `cuml`, `cupy` (requires conda + CUDA; a user's own install, no Docker image contains them)
 
@@ -269,7 +269,7 @@ than a copy. The semantics you cannot read off a column name:
   them from a stored histogram — `NULL` means *unknown*, never *clean*, so the row
   carries no clipping badge and matches neither side of the gallery's clipping filter.
   Distinct from the binary `shadow_clipped`/`highlight_clipped` flags, which cover
-  luminance bands 0–30/225–255 and feed `exposure_score`.
+  luminance bands 0–29/225–255 and feed `exposure_score`.
 - **Thumbnails live in `photo_thumbnails`** (`db/thumbnails.py`). Read them with `get_thumbnail` or
   `thumbnail_sql()`, write them with `save_thumbnails`, after the photo row and never with `REPLACE`:
   triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`
@@ -439,13 +439,15 @@ only what reading those two will NOT tell you.
 - **`photos.file_size` is what tells a scan that a file was edited or replaced** (`processing/edited_photos.py`).
   The scan drops the check for all files when a drive takes too long to tell the sizes (`SIZE_SECONDS_PER_FILE`).
   A file of another size is compared with its stored thumbnail: the same picture (a metadata write) only gets its
-  size stored, another one is scored again. So a new writer must not store the size of a file whose picture was not
+  size stored, another one is scored again, and a RAW of the same scene that lost more than 8 KB (`raw_is_cut_short`)
+  was cut by a copy that stopped: it keeps its larger stored size, which keeps a face extraction off it. So a new writer must not store the size of a file whose picture was not
   scored. One that stores the new thumbnail of such a file, like `POST /api/photos/refresh` and `--refresh-thumbnails`,
   asks `same_picture` first and stores `file_size = 0`, which tells the next scan to score it; `phash` stays, or the burst pass would leave the
   photo in a renumbered group. A new column derived from the
   picture that a rescan does not write belongs in `_FORGET_SQL`. Which photos a scan scores has no part in
   how names return to new faces: each caller of `replace_photo_faces` (full save, face pass, forced extraction) asks
-  `shows_another_picture` before the row is overwritten, and names go back by face embedding instead of by box if so.
+  `shows_another_picture` before the row is overwritten, and names, refused suggestions
+  and the chosen picture of a person go back by face embedding instead of by box if so.
   A full save whose face pass failed keeps the faces of the old picture beside the new size and thumbnail, so it clears
   their boxes (`forget_face_places`): a detected face without a box is always compared by embedding.
 - **A photo with a `photo_file_state` row is gone** (trashed, moved or missing): its row stays for
@@ -515,6 +517,8 @@ only what reading those two will NOT tell you.
   an SMB-mounted DB directory would each believe they hold it (the acquire warns once on such a
   mount; NFS between Linux clients is fine). The mutex is the OS lock, not the file's existence,
   so a leftover file can never wedge a later job.
+  Holding it also keeps a Windows PC or Mac on mains power awake (`utils/keep_awake.py`), so a process that only
+  waits, like watch mode, must not hold it.
 - **Auto-retrain arms on a counter but fires on idle.** Crossing `auto_retrain.threshold` starts
   an idle timer that each later action pushes back, so the write never lands mid-rating-burst
   where it would contend with the user's own saves.

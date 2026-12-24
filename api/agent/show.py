@@ -22,6 +22,7 @@ from api.agent.ui_tools import (
     TAB_UNSUPPORTED_FILTER_KEYS, UiNavigate, UiSetGalleryFilters, UiShowPhotos, conflicting_rejected_filters,
 )
 from api.config import VIEWER_CONFIG
+from api.types import TYPE_FILTERS
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,8 @@ def search_patch(filters: dict, sort: Optional[str], sort_direction: Optional[st
     keys = sorted(k for k in effective if k in TAB_UNSUPPORTED_FILTER_KEYS)
     if keys:
         return {}, not_shown("unsupported_filters", keys=keys)
+    if effective.get("category", "") not in ("", *TYPE_FILTERS):
+        return {}, not_shown("unsupported_filters", keys=["category"])
     if conflicting_rejected_filters(effective):
         return {}, not_shown("invalid_combination", keys=["favorites_only", "show_rejected"])
     if "type" in effective and "category" in effective:
@@ -127,8 +130,13 @@ def default_tab(registry: TabRegistry, resolved: ResolvedGrant) -> Optional[str]
 def tab_route(registry: TabRegistry, resolved: ResolvedGrant, tab_id: Optional[str]) -> Optional[str]:
     """The path the picked tab last reported (the registry tracks each tab's route), else None without a tab.
 
-    No frame is sent: the route is the one the tab reported at its last event.
+    No frame is sent: the route is the one the tab reported at its last event. An in-page call
+    reads its own tab, the one ``call_tab`` reaches, whichever tab is focused.
     """
+    if resolved.inpage:
+        if resolved.caller_tab is None:
+            return None
+        tab_id = resolved.caller_tab
     conn = _picked(registry, resolved, tab_id)
     return None if conn is None else (conn.route.split("?")[0].split("#")[0].rstrip("/") or "/")
 

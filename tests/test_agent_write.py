@@ -19,6 +19,7 @@ from api import config as api_config
 from api.agent import limits, nonce
 from api.agent.internal_client import ROUTE_ALLOWLIST
 from api.agent.tools_write import WRITE_TOOL_LEVELS
+from api.db_helpers import LIBRARY_BUSY_DETAIL
 from tests.conftest import _TEST_DB_FILE, AGENT_DIR, intercept_internal_call
 
 # Reads client, i18n or docs files: runs on every pull request (see ci.yml).
@@ -262,7 +263,7 @@ class TestPerPhotoTools:
 
         async def request(self, method, url, **kw):
             if str(url).endswith("/api/photo/set_rating"):
-                return httpx.Response(503, json={"detail": "database is locked"})
+                return httpx.Response(503, json={"detail": LIBRARY_BUSY_DETAIL})
             return await real(self, method, url, **kw)
         monkeypatch.setattr(httpx.AsyncClient, "request", request)
         assert env.call(token, "set_rating", {"paths": [P[0]], "rating": 4})["error"] == "library_busy"

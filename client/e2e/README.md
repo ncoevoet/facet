@@ -1,6 +1,6 @@
 # Browser flows (Playwright)
 
-End-to-end flows that drive the real viewer (`viewer.py --production`) in Chrome, step by step,
+End-to-end flows that drive the real viewer (`viewer.py`) in Chrome, step by step,
 for paths the unit and component tests cannot see: several clicks in a row, the service worker's
 thumbnail cache, what the gallery shows after a server-side change. See #464.
 

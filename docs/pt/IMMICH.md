@@ -276,7 +276,7 @@ O webhook funciona no sentido contrário: o Immich avisa o Facet de que um ativo
 
 O token é um segredo, então ele vive em uma variável de ambiente, não em `scoring_config.json` (esse arquivo é legível por qualquer usuário na maioria das instalações). A configuração nomeia a variável; a variável salva o valor.
 
-1. Gerencia um token e exporte-o onde quer que o visualizador seja iniciado — sua unidade systemd ou o perfil do shell:
+1. Gere um token e exporte-o onde quer que o visualizador seja iniciado — sua unidade systemd ou o perfil do shell:
 
    ```bash
    export FACET_IMMICH_WEBHOOK_TOKEN="$(openssl rand -hex 32)"

@@ -18,7 +18,8 @@ from api.agent.runtime import run_tool
 from api.agent.target import SELECTION_RULE, with_target
 from api.agent.tools_common import RowId
 from api.agent.tools_write import (
-    BATCH_CAP, GATED_NOTE, Target, _too_large, add_write_tool, confirm_step, destructive_note, resolve_target,
+    BATCH_CAP, GATED_NOTE, Target, _too_large, add_write_tool, confirm_step, confirmed_write, destructive_note,
+    resolve_target,
 )
 from api.models.albums import AlbumName
 from api.models.common import SQLITE_MAX_INT
@@ -64,9 +65,16 @@ def _history_row(entry: dict) -> dict:
             "undoable": not (entry["reverted"] or entry["superseded"])}
 
 
+# A shifted photo can enter the next part's dates; that part would then move it again.
+SPLIT_A_SHIFT = ("split by `path_prefix` or `camera`, which a shift does not change. By dates, each day in "
+                 "one part only (`date_from` and `date_to` both count), each part once and in this order: the latest "
+                 "part first when `offset_seconds` is positive, the earliest first when it is negative; otherwise a "
+                 "photo is shifted twice")
+
+
 def register_organize_tools(server: MCPServer, client: InternalClient, registry: TabRegistry) -> None:
     async def previewed(grant, resolved, settings, tool: str, change: dict, scope: dict, *, dry_run: bool,
-                        confirm: Optional[str], preview_flag: Optional[dict] = None) -> dict:
+                        confirm: Optional[str], preview_flag: Optional[dict] = None, split_how: str = "") -> dict:
         """The dry run or the confirmed real run of one of the viewer's preview-then-apply batch routes."""
         refusal, body, meta = await resolve_target(client, registry, grant, resolved, settings, path_cap=BATCH_CAP, **scope)
         if refusal is not None:
@@ -75,7 +83,7 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
         chosen = (scope["expected_count"] - len(set(scope["exclude"] or ())) if scope["filters"] is not None
                   else (meta or {}).get("count"))
         if isinstance(chosen, int) and chosen > BATCH_CAP:
-            return _too_large(chosen, BATCH_CAP)
+            return _too_large(chosen, BATCH_CAP, split_how)
         timeout = settings["call_timeout_s"]
         body = {**body, **change}
         preview = await client.call(grant, f"{tool}.preview", json={**body, **(preview_flag or {})}, timeout=timeout)
@@ -137,7 +145,7 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
                 grant, resolved, settings, "set_capture_dates", change,
                 {"paths": paths, "filters": filters, "exclude": exclude, "expected_count": expected_count,
                  "target": target, "tab_id": tab_id},
-                dry_run=dry_run, confirm=confirm)
+                dry_run=dry_run, confirm=confirm, split_how=f": {SPLIT_A_SHIFT}" if set_date is None else "")
         return await run_tool(ctx, "set_capture_dates", handler, write=True)
 
     async def reset_from_file(ctx: Context, path: PhotoPath,
@@ -175,7 +183,8 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
                            confirm: Optional[str] = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
             timeout = settings["call_timeout_s"]
-            found = await client.call(grant, "get_album", path_args={"album_id": album_id}, timeout=timeout)
+            found = await client.call(grant, "get_album", path_args={"album_id": album_id},
+                                      query={"include_digest": True}, timeout=timeout)
             if not found["ok"]:
                 return found
             picks = await client.call(grant, "album_picks", path_args={"album_id": album_id}, timeout=timeout)
@@ -186,13 +195,13 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
                      "client_picks": (picks["data"] or {}).get("count", 0),
                      "client_comments": sum(1 for pick in chosen if pick["comment"])}
             # What the user is shown does not tell one photo from another, or one filter from another.
-            bound = {**album, "updated_at": stored["updated_at"], "smart_filter_json": stored["smart_filter_json"],
-                     "picks": chosen}
-            answer = confirm_step(grant, "delete_album", {"album": album}, [album_id], bound, dry_run=dry_run,
-                                  confirm=confirm, unchanged="the album")
+            answer = confirm_step(grant, "delete_album", {"album": album}, [album_id], {"digest": stored["digest"]},
+                                  dry_run=dry_run, confirm=confirm, unchanged="the album")
             if answer is not None:
                 return answer
-            gone = await client.call(grant, "delete_album", path_args={"album_id": album_id}, timeout=timeout)
+            gone = confirmed_write(await client.call(
+                grant, "delete_album", path_args={"album_id": album_id}, query={"expected_digest": stored["digest"]},
+                timeout=timeout), "delete_album", "the album")
             return ok({"deleted_album": album}) if gone["ok"] else gone
         return await run_tool(ctx, "delete_album", handler, write=True)
 
@@ -225,7 +234,8 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
     add_write_tool(server, set_capture_dates, "set_capture_dates",
                    "Correct when photos were taken. `offset_seconds` shifts every dated photo (a camera clock one "
                    "hour slow: 3600). `set_date` (YYYY-MM-DD HH:MM:SS) fills photos with no usable date and never "
-                   "replaces one. The image files are not touched." + undo + scope
+                   "replaces one. The image files are not touched. More photos than one call takes: " + SPLIT_A_SHIFT + "."
+                   + undo + scope
                    + destructive_note("the counts and `samples`", "the photos change"), filtered=True)
     add_write_tool(server, reset_from_file, "reset_from_file",
                    "Drop one photo's hand-set `location` or `capture_date` and read it from the image file again; a "

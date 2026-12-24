@@ -95,6 +95,8 @@ def fit_envelope(envelope: dict, max_rows: int, max_bytes: int) -> dict:
     capped = copy.copy(envelope)
     capped["data"] = dict(data)
     capped["data"]["rows"] = rows[:max_rows]
+    if "has_more" in data:
+        capped["data"]["has_more"] = True
     capped["truncated"] = True
     while capped["data"]["rows"] and encoded_size(capped) > max_bytes:
         kept = capped["data"]["rows"]

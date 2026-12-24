@@ -41,10 +41,10 @@ python viewer.py
 
 This serves the API and the pre-built Angular app on one port.
 
-For higher throughput, run production mode (Uvicorn, no auto-reload). Add `--workers N` to scale (default 1):
+For higher throughput, add `--workers N` (default 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Development
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Run the API server and the Angular dev server separately:
 
 ```bash
-# Terminal 1: API server
-python viewer.py
+# Terminal 1: API server, restarted after every edit of a .py file
+python viewer.py --reload
 # API available at http://localhost:5000
 
 # Terminal 2: Angular dev server with hot reload
@@ -606,7 +606,7 @@ Saving, editing or removing a manual face updates the photo’s face boxes and p
 - Deleted marks stay deleted during later synchronization.
 - Changes live in the library database; originals and sidecars are not touched.
 
-> **Warning:** a forced viewer database rebuild replaces viewer-only edits, manual marks included, with the source database. Export or back them up first. Normal incremental synchronization keeps them.
+> **Warning:** a forced viewer database rebuild replaces viewer-only edits, manual marks included, with the source database. Export or back them up first. Incremental synchronization keeps manual marks and most other edits, but takes people (names, merges, hidden people) and captions from the source ([details](COMMANDS.md#database-maintenance)).
 
 The legacy `viewer.performance.face_cache_size` setting is ignored and can be removed.
 
@@ -1322,7 +1322,7 @@ On small screens the floating selection bar shows touch-sized buttons for clear,
 
 Smart photo frames, Home Assistant dashboards and ImmichFrame / Immich-Kiosk style displays can pull your best shots without logging in. There is **no client UI**: devices call the endpoints with a long-lived **frame token** from the `frame` config block. With `frame.tokens` empty (the default), the feature is off and every endpoint returns 404.
 
-- **What is shown.** Photos come from the whole library, not one user's folders. Rejected, junk and blink photos are excluded. `frame.min_aggregate` (default 7.0) sets the score floor; `frame.favorites_only` and `frame.categories` narrow it further.
+- **What is shown.** Photos come from the whole library, not one user's folders. Rejected, junk and blink photos are excluded, and so are trashed, moved or gone ones. `frame.min_aggregate` (default 7.0) sets the score floor; `frame.favorites_only` and `frame.categories` narrow it further.
 - **Variety.** Photos are a score-weighted random sample, so you see different good shots rather than the same few.
 - **No file paths.** Each photo is addressed by an opaque signed id, so a token holder cannot learn where your files live or browse other rows.
 
@@ -1545,7 +1545,7 @@ Facet adds indexes that keep gallery pages and counts fast on large libraries. O
 
 - **Built once, in the background.** The first viewer start after an upgrade builds missing indexes while the viewer already serves. On a 130k-photo library the largest index took 45 to 55 s to build and about 106 to 111 MB of extra database size. While an index is written, saves are briefly refused with a "try again in a moment" message. A `python facet.py` scan or `python database.py` run builds them first instead. See [DEPLOYMENT.md](DEPLOYMENT.md#viewer-start-and-the-gallery-indexes) for writes during the build, shutdown, `--workers N` and Docker.
 - **Writes get slightly slower**: about 0.5 to 0.7 ms more per row when a column these indexes carry changes.
-- **Count cache.** Gallery counts are cached for 5 minutes. Any change from a process on the same host (including `--detect-junk` and `--recompute-*`) refreshes them. A change made from another machine over a network share shows up when the cache expires.
+- **Count cache.** Gallery counts are cached for 5 minutes. Any change from a process on the same host (including `--detect-junk` and `--recompute-*`) refreshes them.
 
 ## API Endpoints
 
@@ -1646,6 +1646,7 @@ Re-read a photo's metadata and rebuild its preview without a full rescan. Manual
 
 - Up to 100 selected photos; whole-view selections are not supported.
 - Missing source values do not clear stored ones. Without `exiftool`, only the preview is refreshed.
+- A RAW file that lost more than 8 KB since its scan but shows the same picture is not refreshed: it was probably cut short by a copy that stopped. Copy it again. If a program made the complete file smaller, scan its folder with `--force`.
 - Manual GPS and dates are kept.
 - It is refused while another library job is running; retry later.
 - Each photo saves separately; retry processes the failures.

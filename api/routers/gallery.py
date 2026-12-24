@@ -53,7 +53,7 @@ from api.types import (
 )
 from metric_columns import SCORE_RANGE_COLUMNS
 from score_presence import score_presence_policies
-from api.visual_similarity import find_visual_page, iter_batches
+from api.visual_similarity import find_visual_page, iter_batches, ranking_for
 from db.ai_edits import attach_ai_edit_sources_async
 from db.preview_versions import attach_preview_versions_async
 from db.metadata_provenance import photo_provenance
@@ -551,8 +551,8 @@ def _apply_visibility_and_hide_filters(where_clauses, sql_params, params, user_i
 
     if params.get('min_aggregate'):
         try:
-            where_clauses.append("aggregate >= ?")
             sql_params.append(float(params['min_aggregate']))
+            where_clauses.append("aggregate >= ?")
         except ValueError:
             pass
 
@@ -1854,14 +1854,15 @@ def _find_similar_visual(conn, source, photo_path, min_similarity, vis_sql, vis_
 _SIMILAR_BATCH = 2048
 
 
-def _best_matches(conn, scored, min_similarity):
-    """The 500 best result dicts from ``(path, similarity)`` pairs, ties in given order.
-
-    The display fields are read for those 500 photos only.
-    """
+def _best_matches(scored, min_similarity):
+    """The 500 best of the ``(path, similarity)`` pairs, rounded, ties in given order."""
     matches = [(path, round(sim, 4)) for path, sim in scored if sim >= min_similarity]
     matches.sort(key=lambda match: match[1], reverse=True)
-    del matches[500:]
+    return matches[:500]
+
+
+def _match_results(conn, matches):
+    """The result dicts of ``(path, similarity)`` pairs, with the display fields read for these photos only."""
     rows = conn.execute(
         "SELECT path, filename, date_taken, aggregate, aesthetic FROM photos"
         " WHERE path IN (SELECT value FROM json_each(?))",
@@ -1894,13 +1895,27 @@ def _row_dots(left, right):
     return (left[:, None, :] @ right[:, :, None])[:, 0, 0]
 
 
-def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_params):
-    """Find photos with similar color palette using histogram intersection + saturation/luminance."""
+def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_params, offset, limit,
+                        change_token):
+    """One page of the ranking by colour, as ``(page, total, message)``, cached like the visual one."""
+    ranking = ranking_for(
+        'color', (str(_database.DEFAULT_DB_PATH), change_token), photo_path, min_similarity, vis_sql, vis_params,
+        lambda: _rank_color(conn, source, photo_path, min_similarity, vis_sql, vis_params))
+    if ranking is None:
+        return [], 0, 'no_histogram'
+    return _match_results(conn, ranking[offset:offset + limit]), len(ranking), None
+
+
+def _rank_color(conn, source, photo_path, min_similarity, vis_sql, vis_params):
+    """The best ``(path, similarity)`` pairs by histogram intersection + saturation/luminance.
+
+    ``None`` when the source has no histogram.
+    """
     import numpy as np
 
     src_decoded = unpack_histogram(source.get('histogram_data'))
     if src_decoded is None:
-        return [], 'no_histogram'
+        return None
 
     src_mono = source.get('is_monochrome', 0)
     src_sat = source.get('mean_saturation', 0) or 0
@@ -1960,14 +1975,14 @@ def _find_similar_color(conn, source, photo_path, min_similarity, vis_sql, vis_p
         lum_parts.append(np.array([r['mean_luminance'] or 0 for r in kept], dtype=np.float64))
 
     if not paths:
-        return [], None
+        return []
 
     # Saturation and luminance distance (0..1, inverted)
     sat_sim = np.maximum(0.0, 1.0 - np.abs(src_sat - np.concatenate(sat_parts)) / 10.0)
     lum_sim = np.maximum(0.0, 1.0 - np.abs(src_lum - np.concatenate(lum_parts)) / 10.0)
     hist_sim = np.concatenate(rgb_parts if use_rgb else luma_parts)
     sim = hist_sim * 0.7 + sat_sim * 0.1 + lum_sim * 0.1 + mono_bonus * 0.1
-    return _best_matches(conn, zip(paths, sim.tolist()), min_similarity), None
+    return _best_matches(zip(paths, sim.tolist()), min_similarity)
 
 
 def _find_similar_person(conn, source, photo_path, min_similarity, vis_sql, vis_params, user_id=None):
@@ -2052,7 +2067,7 @@ def _find_similar_person(conn, source, photo_path, min_similarity, vis_sql, vis_
 
     # ``min_similarity`` applies to the rounded value in this mode.
     rounded = ((path, round(sim, 4)) for path, sim in photo_sims.items())
-    return _best_matches(conn, rounded, min_similarity), None
+    return _match_results(conn, _best_matches(rounded, min_similarity)), None
 
 
 # Mode-specific default min_similarity values
@@ -2125,9 +2140,9 @@ async def api_similar_photos(
                         return _find_similar_visual(sync_conn, source, photo_path, effective_min_sim,
                                                     vis_sql, vis_params, offset, limit, change_token)
                     if mode == 'color':
-                        results, message = _find_similar_color(sync_conn, source, photo_path, effective_min_sim, vis_sql, vis_params)
-                    else:
-                        results, message = _find_similar_person(sync_conn, source, photo_path, effective_min_sim, vis_sql, vis_params, user_id=user_id)
+                        return _find_similar_color(sync_conn, source, photo_path, effective_min_sim,
+                                                   vis_sql, vis_params, offset, limit, change_token)
+                    results, message = _find_similar_person(sync_conn, source, photo_path, effective_min_sim, vis_sql, vis_params, user_id=user_id)
                     return results[offset:offset + limit], len(results), message
 
             page_results, total_count, message = await asyncio.to_thread(_run_similarity)

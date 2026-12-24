@@ -197,7 +197,7 @@ Le score esthétique repose sur un modèle et reste approximatif ; attendez-vou
 
 ## Démarrage rapide
 
-### Docker (recommandé)
+### Docker (recommandé sous Linux, Windows et sur Mac Intel)
 
 ```bash
 git clone https://github.com/ncoevoet/facet.git && cd facet

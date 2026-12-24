@@ -131,6 +131,47 @@ class TestBackupDatabase:
                 ("row0",), ("row1",), ("newer",), ("current",),
             ]
 
+    def test_files_sqlite_leaves_beside_a_snapshot_take_no_slot_and_go_with_it(self, tmp_path):
+        from db.connection import read_only_uri
+
+        db = tmp_path / "library.db"
+        _make_db(str(db), 2)
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+
+        def snapshot(age):
+            path = backup_database(str(db), keep=3, verbose=False)
+            os.utime(path, (age, age))
+            # A reader cannot remove the -wal and -shm files it needs.
+            with closing(sqlite3.connect(read_only_uri(path), uri=True)) as conn:
+                conn.execute("SELECT COUNT(*) FROM t").fetchone()
+            family = {Path(path + suffix) for suffix in ("", "-wal", "-shm")}
+            assert all(file.exists() for file in family)
+            return family
+
+        first, second, third = (snapshot(age) for age in (1, 2, 3))
+        assert set(tmp_path.glob("library.db.backup-*")) == first | second | third
+
+        fourth = Path(backup_database(str(db), keep=3, verbose=False))
+        assert set(tmp_path.glob("library.db.backup-*")) == second | third | {fourth}
+
+    def test_a_snapshot_that_cannot_be_removed_keeps_its_wal(self, tmp_path, monkeypatch):
+        from db.maintenance import _rotate_backups
+
+        old, wal = tmp_path / "library.db.backup-old", tmp_path / "library.db.backup-old-wal"
+        for path in (old, wal):
+            path.write_bytes(b"in use")
+        remove = os.remove
+
+        def refuse_the_snapshot(path):
+            if Path(path) == old:
+                raise PermissionError("in use")
+            remove(path)
+
+        monkeypatch.setattr("db.maintenance.os.remove", refuse_the_snapshot)
+        _rotate_backups([str(old)], 0)
+        assert old.exists() and wal.exists()
+
     def test_missing_db_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             backup_database(str(tmp_path / "nope.db"), verbose=False)

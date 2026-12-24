@@ -412,8 +412,8 @@ Contrôle l'analyse de l'exposition et la détection des écrêtages.
 
 | Réglage | Défaut | Description |
 |---------|--------|-------------|
-| `shadow_clip_threshold_percent` | `15` | Signaler si > 15 % des pixels sont noir pur |
-| `highlight_clip_threshold_percent` | `10` | Signaler si > 10 % des pixels sont blanc pur |
+| `shadow_clip_threshold_percent` | `15` | Signaler si > 15 % des pixels sont très sombres (luminance inférieure à 30 sur l'échelle 0–255) |
+| `highlight_clip_threshold_percent` | `10` | Signaler si > 10 % des pixels sont très clairs (luminance de 225 ou plus) |
 | `silhouette_detection` | `true` | Si `true`, une photo marquée `is_silhouette` ignore la pénalité d'écrêtage dans son score agrégé. Le drapeau lui-même n'est pas configurable : il provient d'une règle fixe fondée sur le visage (voir [SCORING.md](SCORING.md)) |
 
 ---
@@ -1528,7 +1528,7 @@ Seuils pour `--compute-recommendations`.
 | `quality_weight_threshold_percent` | `10` | Avertir si la pondération de qualité ≤ cette valeur |
 | `correlation_dominant_threshold` | `0.5` | Avertissement « signal dominant » |
 | `category_min_samples` | `50` | Nombre minimal de photos par catégorie |
-| `category_imbalance_threshold` | `0.5` | Avertissement d'écart de score |
+| `category_imbalance_threshold` | `0.5` | Liste les catégories dont le score moyen s'écarte de la moyenne générale de plus que cette valeur (à titre d'information, jamais appliqué) |
 | `score_clustering_std_threshold` | `1.0` | Avertir si l'écart-type < cette valeur |
 | `top_score_threshold` | `8.5` | Avertir si l'agrégat maximal < cette valeur |
 | `exposure_avg_threshold` | `8.0` | Avertir si l'exposition moyenne > cette valeur |
@@ -1790,7 +1790,7 @@ Remarques :
 - Le choix d'histogramme d'un utilisateur est stocké dans `localStorage` (`facet_histogram_mode`, `facet_histogram_mode_tooltip`) et l'emporte sur ces valeurs par défaut. Les deux réglages sont indépendants.
 - Les bulles **Survol** et **Clic** n'affichent aucun histogramme.
 
-**L'écrêtage se mesure par canal, exactement aux cases 0 et 255.** Il est stocké dans `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` comme la part de pixels du pire canal. Cela diffère des indicateurs `shadow_clipped` / `highlight_clipped`, qui couvrent les bandes de luminance 0–30 et 225–255 et alimentent `exposure_score`.
+**L'écrêtage se mesure par canal, exactement aux cases 0 et 255.** Il est stocké dans `photos.channel_clip_shadow_pct` / `channel_clip_highlight_pct` comme la part de pixels du pire canal. Cela diffère des indicateurs `shadow_clipped` / `highlight_clipped`, qui couvrent les bandes de luminance 0–29 et 225–255 et alimentent `exposure_score`.
 
 **`NULL` signifie inconnu, jamais propre.** Une photo avec un histogramme stocké plus ancien n'a pas de données par canal ; elle n'a donc aucun badge et ne correspond à aucun côté du filtre de la galerie. `python facet.py --backfill-clipping` remplit les colonnes à partir des histogrammes stockés ; il ne décode aucune image et peut être repris.
 
@@ -2571,7 +2571,7 @@ L'export de fichiers annexes peut convertir le score d'une photo en étoiles. D�
 |---------|--------|-------------|
 | `enabled` | `false` | Écrire des étoiles calculées à partir du score `aggregate` |
 | `thresholds` | `[9.0, 8.0, 7.0, 5.5]` | Score minimal pour 5, 4, 3 et 2 étoiles. Sous le dernier, la photo reste sans note |
-| `only_when_unrated` | `true` | Ignorer une photo que vous avez notée, mise en favori, gardée ou rejetée ; `false` laisse le score remplacer vos étoiles |
+| `only_when_unrated` | `true` | Ignorer une photo que vous avez notée, mise en favori, gardée ou rejetée, et garder une note qu'un autre programme a écrite dans le fichier (sauf si vous avez remis la vôtre à zéro dans Facet) ; `false` laisse le score remplacer vos étoiles et cette note |
 
 ## Export social
 
@@ -2709,7 +2709,7 @@ Sert les meilleures photos sélectionnées à des appareils kiosque sans connexi
 
 Générez un jeton avec `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
-La sélection ignore les photos rejetées, indésirables (`junk_kind`) et avec clignement, applique les filtres de score, de favoris et de catégorie, puis tire un échantillon aléatoire pondéré par le score. Voir [Visionneuse web — Cadre photo / Kiosque](VIEWER.md#cadre-photo--kiosque) pour la recette Home Assistant.
+La sélection ignore les photos rejetées, indésirables (`junk_kind`) et avec clignement, ainsi que celles mises à la corbeille, déplacées ou disparues, applique les filtres de score, de favoris et de catégorie, puis tire un échantillon aléatoire pondéré par le score. Voir [Visionneuse web — Cadre photo / Kiosque](VIEWER.md#cadre-photo--kiosque) pour la recette Home Assistant.
 
 > **Avertissement :** Un jeton de cadre n'est pas une connexion utilisateur. En [mode multi-utilisateur](#utilisateurs) il ignore les `directories` privés de chaque utilisateur et peut lire les photos de tous, pas seulement `shared_directories`. N'émettez des jetons de cadre que là où tous les utilisateurs l'acceptent.
 

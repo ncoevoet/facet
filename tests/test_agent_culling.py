@@ -5,6 +5,7 @@ a unique capture-date window so ``date_from``/``date_to`` scope every call to th
 """
 
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -1057,19 +1058,34 @@ class TestApplyRefusedWhenThePageReplanned:
     def test_silent_tabs_are_asked_at_the_same_time(self, rig, fake_tab, monkeypatch):
         from api import config as api_config
         first = rig.env.call(rig.token, "auto_cull", self.args())
-        asked = {}
+        asked, all_asked, in_time = [], threading.Event(), []
 
-        def silent(tab_id):
+        def held(tab_id):
+            """Stays silent until every tab has been asked, which never happens if they are asked in turn."""
             def reply(call):
-                asked[tab_id] = time.monotonic()
+                asked.append(tab_id)
+                if len(asked) == 3:
+                    all_asked.set()
+                in_time.append(all_asked.wait(10))
+                return {"ok": True, "data": {}}
             return reply
-        rig.tab.reply = silent("tab-1")
+        rig.tab.reply = held("tab-1")
         for tab_id in ("tab-2", "tab-3"):
-            fake_tab(rig.env, rig.jwt, tab_id=tab_id, reply=silent(tab_id))
-        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 2)
+            fake_tab(rig.env, rig.jwt, tab_id=tab_id, reply=held(tab_id))
+        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 30)
         self.accepted(rig, first["confirm"], tab_id="tab-2")
         assert sorted(asked) == ["tab-1", "tab-2", "tab-3"]
-        assert max(asked.values()) - min(asked.values()) < 2, "one tab was asked after another's timeout"
+        assert in_time == [True] * 3, "one tab was asked after another had answered"
+
+    def test_an_apply_goes_through_while_every_tab_stays_silent(self, rig, fake_tab, monkeypatch):
+        from api import config as api_config
+        first = rig.env.call(rig.token, "auto_cull", self.args())
+        asked = []
+        rig.tab.reply = asked.append
+        fake_tab(rig.env, rig.jwt, tab_id="tab-2", reply=asked.append)
+        monkeypatch.setitem(api_config.VIEWER_CONFIG["mcp"], "call_timeout_s", 0.5)
+        self.accepted(rig, first["confirm"], tab_id="tab-2")
+        assert len(asked) == 2
 
     def test_a_silent_tab_holds_a_preview_up_for_the_short_wait_only(self, rig, fake_tab, monkeypatch):
         from api import config as api_config

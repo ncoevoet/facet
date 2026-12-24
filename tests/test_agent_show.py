@@ -67,6 +67,12 @@ class TestMappers:
         assert patch == {}
         assert reason == {"applied": False, "reason": "unsupported_filters", "keys": ["junk_kind", "min_rating"]}
 
+    def test_a_category_the_configuration_does_not_have_is_not_shown(self):
+        patch, reason = show.search_patch({"category": "reunion", "camera": "Canon"}, None, None)
+        assert patch == {}
+        assert reason == {"applied": False, "reason": "unsupported_filters", "keys": ["category"]}
+        assert show.search_patch({"category": "landscape"}, None, None)[1] is None
+
     def test_show_rejected_false_is_the_normal_listing_not_unsupported(self):
         patch, reason = show.search_patch({"show_rejected": False, "camera": "Canon"}, None, None)
         assert reason is None and "show_rejected" not in patch
@@ -526,11 +532,12 @@ class TestListShow:
         result = env.call(env.token(env.login()), tool, {"show": True})
         assert result["shown_in_tab"] == {"applied": False, "reason": "empty_result"} and tab.calls == []
 
-    def test_a_later_junk_page_is_not_shown(self, agent_app, fake_tab, monkeypatch):
+    @pytest.mark.parametrize("tool", ["junk_list", "list_persons", "list_albums"])
+    def test_a_later_page_is_not_shown(self, agent_app, fake_tab, monkeypatch, tool):
         stub_lists(monkeypatch)
         env = agent_app("open")
         tab = fake_tab(env, None, reply=navigate_reply)
-        result = env.call(env.token(env.login()), "junk_list", {"show": True, "page": 2})
+        result = env.call(env.token(env.login()), tool, {"show": True, "page": 2})
         assert result["ok"] is True
         assert result["shown_in_tab"] == {"applied": False, "reason": "page_not_first"} and tab.calls == []
 
@@ -562,3 +569,26 @@ class TestListShow:
         env = agent_app("open")
         result = env.call(env.token(env.login()), "list_persons", {"show": True})
         assert result["ok"] is True and result["shown_in_tab"]["reason"] == "no_tab"
+
+
+class TestTheTabOfAnInPageCall:
+    """A call made in the page is shown in its own tab, so that tab's page decides, not the focused one."""
+
+    @staticmethod
+    def _open(mine, focused, caller="mine"):
+        from types import SimpleNamespace
+        from api.agent.bridge import TabRegistry
+        tabs = [SimpleNamespace(tab_id="mine", route=mine, focused=False, last_active=1),
+                SimpleNamespace(tab_id="focused", route=focused, focused=True, last_active=2)]
+        registry = SimpleNamespace(tabs_for=lambda *args: tabs, pick=TabRegistry.pick)
+        resolved = SimpleNamespace(principal="u", level="readonly", minted_level=None, inpage=True, caller_tab=caller)
+        return show.comparison_open(registry, resolved, None)
+
+    def test_a_comparison_in_another_tab_does_not_stop_the_show(self):
+        assert self._open("/", "/compare") is False
+
+    def test_a_comparison_in_its_own_tab_is_left_alone(self):
+        assert self._open("/compare", "/") is True
+
+    def test_a_call_that_names_no_tab_of_its_own_reads_none(self):
+        assert self._open("/compare", "/compare", caller=None) is False

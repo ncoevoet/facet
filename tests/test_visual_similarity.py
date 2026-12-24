@@ -13,11 +13,13 @@ from unittest import mock
 import numpy as np
 import pytest
 
-from api import visual_similarity
+from api import config, visual_similarity
 from api.db_helpers import get_visibility_clause
+from api.routers import gallery
 from api.routers.gallery import _similar_result
-from api.visual_similarity import NO_VISUAL_FEATURES, find_visual_page, rank_visual
+from api.visual_similarity import NO_VISUAL_FEATURES, find_visual_page
 from db.schema import init_database
+from utils.histogram import pack_histogram
 
 
 @pytest.fixture(autouse=True)
@@ -352,11 +354,14 @@ def test_cache_expires_and_stays_bounded(monkeypatch):
 PREFIX = '/visual-similarity-api/'
 
 
+def _row(name, phash='0', luminance=0.0):
+    """A photo both modes can compare; by colour, ``luminance`` alone sets it apart from the source."""
+    return {'path': PREFIX + name, 'filename': name, 'phash': phash, 'is_monochrome': 0, 'mean_saturation': 0.0,
+            'mean_luminance': luminance, 'histogram_data': pack_histogram(*[np.ones(256)] * 4)}
+
+
 def _seed_api_library(seed, count=603, candidate_hash='f' * 16):
-    rows = [{'path': PREFIX + 'source.jpg', 'filename': 'source.jpg', 'phash': '0'}]
-    rows += [{'path': f'{PREFIX}candidate-{i:04}.jpg', 'filename': f'candidate-{i:04}.jpg',
-              'phash': candidate_hash} for i in range(count)]
-    seed(PREFIX, rows)
+    seed(PREFIX, [_row('source.jpg')] + [_row(f'candidate-{i:04}.jpg', candidate_hash) for i in range(count)])
 
 
 def _similar(client, **params):
@@ -379,34 +384,71 @@ def test_api_zero_threshold_paginates_past_500(anonymous_client, seed_photos_pre
     assert 'message' not in first
 
 
-def test_api_later_pages_slice_the_cached_ranking(anonymous_client, seed_photos_prefix, monkeypatch):
+@pytest.mark.parametrize('mode, module, ranker, same_picture', [
+    ('visual', visual_similarity, 'rank_visual', 1.0), ('color', gallery, '_rank_color', 0.89)])
+def test_api_later_pages_slice_the_cached_ranking(anonymous_client, seed_photos_prefix, monkeypatch,
+                                                  mode, module, ranker, same_picture):
     _seed_api_library(seed_photos_prefix, count=30, candidate_hash='0')
     calls = []
+    rank = getattr(module, ranker)
 
     def counting(*args, **kwargs):
         calls.append(args[3])
-        return rank_visual(*args, **kwargs)
+        return rank(*args, **kwargs)
 
-    monkeypatch.setattr(visual_similarity, 'rank_visual', counting)
-    pages = [_similar(anonymous_client, min_similarity=0.5, limit=10, offset=o) for o in (0, 10, 20)]
+    monkeypatch.setattr(module, ranker, counting)
+    pages = [_similar(anonymous_client, mode=mode, min_similarity=0.5, limit=10, offset=o) for o in (0, 10, 20)]
     assert len(calls) == 1
     assert [len(p['similar']) for p in pages] == [10, 10, 10]
     # A different threshold is a different ranking, never a slice of this one.
-    assert _similar(anonymous_client, min_similarity=1.0)['total'] == 30
+    assert _similar(anonymous_client, mode=mode, min_similarity=same_picture)['total'] == 30
     assert len(calls) == 2
     # Any committed write moves the database change token: the next page rescans.
-    seed_photos_prefix(PREFIX, [{'path': PREFIX + 'late.jpg', 'filename': 'late.jpg', 'phash': '0'}])
-    assert _similar(anonymous_client, min_similarity=0.5, limit=10, offset=20)['total'] == 31
+    seed_photos_prefix(PREFIX, [_row('late.jpg')])
+    assert _similar(anonymous_client, mode=mode, min_similarity=0.5, limit=10, offset=20)['total'] == 31
     assert len(calls) == 3
 
 
-def test_api_reports_missing_features_as_a_code(anonymous_client, seed_photos_prefix):
-    seed_photos_prefix(PREFIX, [
-        {'path': PREFIX + 'source.jpg', 'filename': 'source.jpg'},
-        {'path': PREFIX + 'other.jpg', 'filename': 'other.jpg', 'phash': '0'},
-    ])
-    body = _similar(anonymous_client, min_similarity=0)
-    assert body['message'] == NO_VISUAL_FEATURES
+def test_api_colour_pages_join_up_to_the_500_best_in_order(anonymous_client, seed_photos_prefix):
+    # Ties in pairs, stored worst first: neither the row order nor the names give the order by themselves.
+    names = [f'{i:03}.jpg' for i in range(504)]
+    seed_photos_prefix(PREFIX, [_row('source.jpg')] + [
+        _row(name, luminance=(503 - i) // 2 * 0.01) for i, name in enumerate(names)])
+    pages = [_similar(anonymous_client, mode='color', min_similarity=0.5, limit=120, offset=offset)
+             for offset in range(0, 500, 120)]
+    assert [page['total'] for page in pages] == [500] * 5
+    assert [page['has_more'] for page in pages] == [True] * 4 + [False]
+    best_first = [name for pair in range(502, -1, -2) for name in names[pair:pair + 2]]
+    assert [photo['filename'] for page in pages for photo in page['similar']] == best_first[:500]
+
+
+def test_api_accounts_and_modes_never_share_a_ranking(edition_client, regular_client, seed_photos_prefix, monkeypatch):
+    seed_photos_prefix(PREFIX, [_row('shared/source.jpg'), _row('a/mine.jpg'), _row('b/theirs.jpg', luminance=2.0)])
+    monkeypatch.setattr('api.db_helpers.is_multi_user_enabled', lambda: True)
+    monkeypatch.setitem(config._FULL_CONFIG, 'users', {
+        'test': {'directories': [PREFIX + 'shared', PREFIX + 'a']},
+        'u1': {'directories': [PREFIX + 'shared', PREFIX + 'b']}})
+
+    def found(client, mode):
+        body = client.get(f'/api/similar_photos/{PREFIX}shared/source.jpg', params={'mode': mode}).json()
+        return [(photo['filename'], photo['similarity']) for photo in body['similar']]
+
+    for _ in range(2):
+        assert found(edition_client, 'visual') == [('a/mine.jpg', 1.0)]
+        assert found(regular_client, 'visual') == [('b/theirs.jpg', 1.0)]
+        assert found(edition_client, 'color') == [('a/mine.jpg', 0.9)]
+        assert found(regular_client, 'color') == [('b/theirs.jpg', 0.88)]
+    assert len(visual_similarity._ranking_cache) == 4
+    # Taking a folder away from an account applies to its next page.
+    config._FULL_CONFIG['users']['test']['directories'] = [PREFIX + 'shared']
+    assert found(edition_client, 'visual') == found(edition_client, 'color') == []
+
+
+@pytest.mark.parametrize('mode, message', [('visual', NO_VISUAL_FEATURES), ('color', 'no_histogram')])
+def test_api_reports_missing_features_as_a_code(anonymous_client, seed_photos_prefix, mode, message):
+    seed_photos_prefix(PREFIX, [{'path': PREFIX + 'source.jpg', 'filename': 'source.jpg'}, _row('other.jpg')])
+    body = _similar(anonymous_client, mode=mode, min_similarity=0)
+    assert body['message'] == message
     assert body['similar'] == [] and body['total'] == 0 and body['has_more'] is False
 
 

@@ -29,6 +29,7 @@ from api.access_key import ACCESS_KEY_ENV, ACCESS_KEY_HEADER
 from api.agent import tokens
 from api.agent.live_updates import LIVE_SINK_OVERRIDE
 from api.auth import create_access_token
+from api.db_helpers import LIBRARY_BUSY_DETAIL
 from api.types import FILTER_OPTIONS_OVERFLOW_HEADER
 
 logger = logging.getLogger(__name__)
@@ -189,10 +190,20 @@ def validation_issues(ex: ValidationError) -> list[dict]:
 CONFIG_REFUSAL_MARKERS = ("viewer.", "disabled", "not enabled")
 # A 412 whose detail names a server cap ("... over the ceiling of N; narrow ...") is a size refusal.
 TOO_LARGE_MARKER = "over the ceiling of"
+# A refusal that waiting solves, though nothing holds the library ("Search model is busy ...").
+RETRY_MARKER = "try again in a moment"
+
+
+def unavailable(message: str) -> dict:
+    """What a route said it could not do, in its own words: a switched-off feature stays off, a busy model
+    asks for a retry, a failure does not."""
+    if _is_config_refusal(message):
+        return err("feature_disabled", message)
+    return err("library_busy" if RETRY_MARKER in message else "upstream_error", message)
 
 
 def _is_config_refusal(message: str) -> bool:
-    """A 403 whose detail names an operator's configuration ("OS-trash is disabled", "Scan feature
+    """A 403 or 503 whose detail names an operator's configuration ("OS-trash is disabled", "Scan feature
     not enabled", "set viewer.edition_password ...") is a switch that is off, not a missing right."""
     return any(marker in message for marker in CONFIG_REFUSAL_MARKERS)
 
@@ -200,7 +211,7 @@ def _is_config_refusal(message: str) -> bool:
 def _status_to_error(status: int, detail: Any) -> dict:
     message = detail if isinstance(detail, str) else "Request refused"
     issues = detail if isinstance(detail, list) else None
-    if status == 403 and _is_config_refusal(message):
+    if status in (403, 503) and _is_config_refusal(message):
         return err("feature_disabled", message)
     if status in (401, 403):
         return err("forbidden_level", message)
@@ -215,9 +226,12 @@ def _status_to_error(status: int, detail: Any) -> dict:
                    **({"issues": issues} if issues else {}))
     if status == 429:
         return err("rate_limited", message)
-    if status == 503:
+    if status == 503 and message == LIBRARY_BUSY_DETAIL:
         return err("library_busy", "The library is busy; retry in a moment")
     logger.warning("Agent upstream call failed with HTTP %s: %s", status, detail)
+    # A route words its 503 for the user; a 500 carries no such text.
+    if status == 503 and isinstance(detail, str):
+        return unavailable(message)
     return err("upstream_error", "The server could not complete the request")
 
 

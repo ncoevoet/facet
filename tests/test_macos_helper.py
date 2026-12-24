@@ -200,7 +200,7 @@ def test_serve_starts_the_viewer_with_the_key_its_library_and_the_port(tmp_path)
     assert seen['DB_PATH'] == str(home / 'library' / 'photo_scores_pro.db')
     assert seen['FACET_CONFIG'] == str(home / 'config' / 'scoring_config.json')
     assert seen['FACET_MODELS_DIR'] == str(home / 'models')
-    assert seen['ARGV'].endswith('viewer.py --production --host 127.0.0.1 --port 5999')
+    assert seen['ARGV'].endswith('viewer.py --host 127.0.0.1 --port 5999')
     assert seen['CWD'] == str((home / 'library').resolve())
 
 def test_every_setup_error_has_its_text_in_every_language():

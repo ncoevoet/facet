@@ -67,7 +67,7 @@ def to_stored(filters: dict) -> tuple[Optional[dict], dict]:
                 continue
             if str(value) not in TYPE_FILTERS:
                 return err("invalid_input", f"`{key}` {value!r} is not a configured category or photo type; "
-                           "see the facet://categories resource"), {}
+                           f"use one of: {', '.join(TYPE_FILTERS)}"), {}
             stored[name] = str(value)
         elif name == 'keyword_branch':
             try:

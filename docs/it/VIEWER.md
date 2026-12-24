@@ -41,10 +41,10 @@ python viewer.py
 
 Serve l'API e l'app Angular precompilata su un'unica porta.
 
-Per un throughput più alto, usa la modalità produzione (Uvicorn, senza ricaricamento automatico). Aggiungi `--workers N` per scalare (predefinito 1):
+Per un throughput più alto, aggiungi `--workers N` (predefinito 1):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Sviluppo
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Esegui separatamente il server API e il server di sviluppo Angular:
 
 ```bash
-# Terminale 1: server API
-python viewer.py
+# Terminale 1: server API, riavviato dopo ogni modifica a un file .py
+python viewer.py --reload
 # API disponibile su http://localhost:5000
 
 # Terminale 2: server di sviluppo Angular con hot reload
@@ -604,7 +604,7 @@ Salvare, modificare o rimuovere un volto manuale aggiorna i riquadri e le person
 - Le marcature eliminate restano eliminate durante la sincronizzazione successiva.
 - Le modifiche risiedono nel database della libreria; originali e sidecar non vengono toccati.
 
-> **Avviso:** una ricostruzione forzata del database della galleria sostituisce le modifiche presenti solo nella galleria, comprese le marcature manuali, con il database di origine. Esportale o fanne un backup prima. La normale sincronizzazione incrementale le mantiene.
+> **Avviso:** una ricostruzione forzata del database della galleria sostituisce le modifiche presenti solo nella galleria, comprese le marcature manuali, con il database di origine. Esportale o fanne un backup prima. La sincronizzazione incrementale mantiene le marcature manuali e la maggior parte delle altre modifiche, ma prende dalla sorgente le persone (nomi, unioni, persone nascoste) e le didascalie ([dettagli](COMMANDS.md#manutenzione-del-database)).
 
 L'impostazione legacy `viewer.performance.face_cache_size` viene ignorata e si può rimuovere.
 
@@ -1320,7 +1320,7 @@ Sugli schermi piccoli la barra di selezione fluttuante mostra pulsanti touch per
 
 Cornici fotografiche smart, dashboard Home Assistant e display in stile ImmichFrame / Immich-Kiosk possono prelevare i tuoi scatti migliori senza accedere. Non c'è **alcuna interfaccia client**: i dispositivi chiamano gli endpoint con un **token di cornice** di lunga durata dal blocco di configurazione `frame`. Con `frame.tokens` vuoto (il valore predefinito), la funzione è disattivata e ogni endpoint restituisce 404.
 
-- **Che cosa viene mostrato.** Le foto provengono dall'intera libreria, non dalle cartelle di un utente. Le foto scartate, scarto e con occhi chiusi sono escluse. `frame.min_aggregate` (predefinito 7.0) imposta la soglia di punteggio; `frame.favorites_only` e `frame.categories` restringono ulteriormente.
+- **Che cosa viene mostrato.** Le foto provengono dall'intera libreria, non dalle cartelle di un utente. Le foto scartate, scarto e con occhi chiusi sono escluse, come quelle nel cestino, spostate o scomparse. `frame.min_aggregate` (predefinito 7.0) imposta la soglia di punteggio; `frame.favorites_only` e `frame.categories` restringono ulteriormente.
 - **Varietà.** Le foto sono un campione casuale ponderato per punteggio, così vedi scatti buoni diversi invece delle stesse poche.
 - **Nessun percorso di file.** Ogni foto è indirizzata da un id opaco firmato, così chi ha un token non può sapere dove stanno i tuoi file né sfogliare altre righe.
 
@@ -1543,7 +1543,7 @@ Facet aggiunge indici che mantengono veloci pagine e conteggi della galleria sul
 
 - **Costruiti una volta, in background.** Il primo avvio della galleria dopo un aggiornamento costruisce gli indici mancanti mentre la galleria già serve. Su una libreria da 130k foto l'indice più grande ha richiesto da 45 a 55 s per essere costruito e circa 106–111 MB di dimensione aggiuntiva del database. Mentre un indice viene scritto, i salvataggi vengono brevemente rifiutati con un messaggio "riprova tra un momento". Una scansione `python facet.py` o un'esecuzione di `python database.py` li costruisce prima invece. Vedi [DEPLOYMENT.md](DEPLOYMENT.md#avvio-del-viewer-e-indici-della-galleria) per scritture durante la costruzione, spegnimento, `--workers N` e Docker.
 - **Le scritture diventano leggermente più lente**: circa 0,5–0,7 ms in più per riga quando cambia una colonna portata da questi indici.
-- **Cache dei conteggi.** I conteggi della galleria sono messi in cache per 5 minuti. Qualsiasi modifica da un processo sullo stesso host (inclusi `--detect-junk` e `--recompute-*`) li aggiorna. Una modifica fatta da un'altra macchina tramite una condivisione di rete compare quando la cache scade.
+- **Cache dei conteggi.** I conteggi della galleria sono messi in cache per 5 minuti. Qualsiasi modifica da un processo sullo stesso host (inclusi `--detect-junk` e `--recompute-*`) li aggiorna.
 
 ## Endpoint API
 
@@ -1644,6 +1644,7 @@ Rileggi i metadati di una foto e ricostruisci la sua anteprima senza una nuova s
 
 - Fino a 100 foto selezionate; le selezioni dell'intera vista non sono supportate.
 - I valori di origine mancanti non cancellano quelli memorizzati. Senza `exiftool`, viene aggiornata solo l'anteprima.
+- Un file RAW che ha perso più di 8 KB dalla scansione ma mostra la stessa immagine non viene aggiornato: probabilmente è stato troncato da una copia interrotta. Copialo di nuovo. Se un programma ha ridotto il file completo, scansiona la sua cartella con `--force`.
 - GPS e date manuali vengono mantenuti.
 - Viene rifiutato mentre è in corso un altro lavoro sulla libreria; riprova più tardi.
 - Ogni foto viene salvata separatamente; il nuovo tentativo elabora i fallimenti.

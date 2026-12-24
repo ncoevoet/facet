@@ -18,7 +18,7 @@ contre les performances. Choisissez celle qui vous convient.
 
 | Votre situation | Aller à |
 |----------------|-------|
-| Windows, macOS ou Linux, dans un conteneur | [Installer avec Docker](#installer-avec-docker) |
+| Windows, Linux ou un Mac Intel, dans un conteneur | [Installer avec Docker](#installer-avec-docker) |
 | Windows, macOS ou Linux, sans conteneur | [Installer sans Docker](#installer-sans-docker) |
 | Un Mac Apple Silicon, sans terminal | [Application macOS](#application-macos) |
 | Un NAS, ou un serveur que vous voulez atteindre depuis d'autres machines | [Déploiement](DEPLOYMENT.md) |
@@ -338,6 +338,12 @@ docker compose up -d                                             # redémarrer d
 
 - Vous avez démarré avec une liste de `-f` ? Donnez la même liste à chaque commande, ou [définissez-la une fois dans `.env`](#autres-dossiers-de-photos-et-surcharges-locales).
 - `git pull` refuse parce que vous avez modifié un fichier compose, par exemple sa ligne `image:` ? Lancez `git stash`, puis `git pull`, puis `git stash pop`.
+- Le journal du scan indique `Permission denied` pour un modèle ? Une commande précédente a tourné en root (un
+  `exec` simple, sans `-u facet`) et a laissé des fichiers de modèles que seul root peut modifier. Donnez-les à
+  `facet`, une seule fois :
+  ```bash
+  docker compose exec -u root facet chown -R facet:facet /home/facet/.cache /home/facet/.insightface /app/pretrained_models
+  ```
 
 **Linux ou macOS, depuis un clone.** Arrêtez la visionneuse, puis :
 
@@ -353,6 +359,8 @@ venv/bin/python viewer.py              # démarrer la galerie
 **Windows.** Quittez Facet, copiez son dossier `data`, puis lancez le nouvel installeur par-dessus l'ancien ([détails](#windows)).
 
 La copie est écrite à côté de la bibliothèque sous le nom `photo_scores_pro.db.backup-<time>` ; les trois dernières sont conservées. Le premier démarrage d'une nouvelle version peut prendre quelques minutes sur une grande bibliothèque, le temps de la convertir : voir [Mise à niveau depuis la 1.33 ou une version antérieure](DEPLOYMENT.md#mise-à-niveau-depuis-la-133-ou-une-version-antérieure).
+
+**Pour revenir en arrière,** arrêtez Facet et installez d'abord l'ancienne version (dans un clone, par exemple `git checkout v1.33.1`, puis `bash install.sh`) : une nouvelle version convertirait de nouveau la bibliothèque à son prochain démarrage. Supprimez ensuite `photo_scores_pro.db-wal` et `photo_scores_pro.db-shm` s'ils sont présents, puis copiez la sauvegarde sur `photo_scores_pro.db`. Laissés par une mise à niveau interrompue, ces deux fichiers endommageraient la bibliothèque. Dans un clone, lancez `git checkout master` avant le prochain `git pull`.
 
 ## Premier lancement : à quoi s'attendre
 
@@ -500,8 +508,8 @@ chmod 664 facet-config/scoring_config.json
 ```
 
 Le fichier reste à vous et éditable, et les écritures de Facet le maintiennent ainsi. Alternatives :
-`podman unshare chown` pour éditer un fichier appartenant au conteneur, ou `--userns=keep-id` (ou une
-directive `user:` dans le compose) pour que l'utilisateur du conteneur soit vous.
+`podman unshare chown` pour éditer un fichier appartenant au conteneur, ou, avec Podman,
+`--userns=keep-id:uid=1000,gid=1000` pour que l'utilisateur du conteneur soit vous.
 
 > **Avertissement — migration depuis un ancien fichier compose.** Les versions précédentes montaient
 > `- ./scoring_config.json:/app/scoring_config.json`. Le fichier compose livré ne le fait plus.
@@ -539,13 +547,15 @@ Trois images sont publiées :
 
 | Image | Contenu | Décompressée |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Build CPU allégée | 3,34 Go |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, RTX série 50 incluse) ; par défaut pour `8gb`/`12gb`/`16gb`/`24gb` | 7,4 Go |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper) ; voir [Ancienne carte NVIDIA](#ancienne-carte-nvidia-maxwell-pascal-volta) | 8,1 Go |
+| `ghcr.io/ncoevoet/facet:latest` | Build CPU allégée | 3,63 Go |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, RTX série 50 incluse) ; par défaut pour `8gb`/`12gb`/`16gb`/`24gb` | 10,5 Go |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper) ; voir [Ancienne carte NVIDIA](#ancienne-carte-nvidia-maxwell-pascal-volta) | 8,8 Go |
 
 - Les deux images CUDA embarquent `onnxruntime-gpu` (1.26.0, CUDA 12) à la place de `onnxruntime`, si bien que
   la détection de visages s'exécute sur le GPU. L'image CPU garde `onnxruntime`.
-- Les trois sont uniquement en `linux/amd64`. Sur ARM, compilez localement avec `docker compose build`.
+- Les trois sont uniquement en `linux/amd64`. Docker sur ARM n'est pas encore pris en charge, même avec un
+  build local ([pourquoi](DEPLOYMENT.md#lancer-limage-publiée)). Sur un Mac Apple Silicon,
+  [installez sans Docker](#installer-sans-docker).
 - `docker compose build` (ou `up --build`) compile depuis ce dépôt. Arguments de compilation :
   `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (voir le `Dockerfile`).
@@ -903,8 +913,8 @@ Les tailles sont décimales (Go = 10⁹ octets, Mo = 10⁶ octets).
 Totaux par profil (téléchargement) : `legacy` 3,79 Go · `8gb` 3,79 Go · `12gb`/`16gb` 11,41 Go ·
 `24gb` 16,18 Go · `24gb` avec la composition Qwen2-VL environ 11,3 Go (mode commercial uniquement, voir la note 1 ; SigLIP 2, Qwen2-VL, Q-ReAlign et les modèles de visages commerciaux). Q-ReAlign, s’il est activé, ajoute 2,24 Go aux autres totaux.
 
-Les images Docker elles-mêmes, avant tout téléchargement de modèle : `latest` 3,34 Go décompressés,
-`latest-cuda` 7,4 Go, `latest-cuda-legacy` 8,1 Go
+Les images Docker elles-mêmes, avant tout téléchargement de modèle : `latest` 3,63 Go décompressés,
+`latest-cuda` 10,5 Go, `latest-cuda-legacy` 8,8 Go
 ([Déploiement › Taille de l'image](DEPLOYMENT.md#taille-de-limage)). Les tailles de téléchargement compressées ne sont pas
 encore mesurées.
 
@@ -943,7 +953,7 @@ réseau restreint), téléchargez le fichier et placez-le à `pretrained_models/
 | `tqdm` | Barres de progression |
 | `exifread` | Extraction des métadonnées EXIF |
 | `insightface` | Détection et reconnaissance de visages |
-| `transformers`, `accelerate` | Modèles SigLIP/BiRefNet/VLM (profils 8gb+) |
+| `transformers`, `accelerate`, `jinja2` | Modèles SigLIP/BiRefNet/VLM (profils 8gb+) |
 | `scipy` | Calcul scientifique |
 | `hdbscan` | Clustering de visages (entraîne scikit-learn) |
 | `reverse_geocoder` | Géocodage inverse pour le GPS |

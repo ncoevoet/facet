@@ -88,8 +88,8 @@ TabId = Annotated[Optional[str], Field(pattern=TAB_ID_PATTERN)]
 NO_PATHS_ERROR = "Name at least one path"
 
 
-def _too_large(count: int, cap: int) -> dict:
-    return err("too_large", f"{count} paths exceeds the cap of {cap} for this tool; split the call")
+def _too_large(count: int, cap: int, how: str = "") -> dict:
+    return err("too_large", f"{count} paths exceeds the cap of {cap} for this tool; split the call{how}")
 
 
 def _scope_filters(filters: Any) -> dict:
@@ -259,6 +259,15 @@ def confirm_step(grant: Any, tool: str, shown: dict, subject: list, bound: dict,
         return ok(_with_confirm({"dry_run": True, "affected": 0, **shown}, grant, tool, ids, bound))
     if _confirmed(grant, tool, confirm, ids, bound):
         return None
+    return _dry_run_again(tool, unchanged)
+
+
+def confirmed_write(answer: dict, tool: str, unchanged: str) -> dict:
+    """``answer`` of a confirmed write; a ``conflict`` means a change since the read, which voids the ``confirm``."""
+    return _dry_run_again(tool, unchanged) if answer.get("error") == "conflict" else answer
+
+
+def _dry_run_again(tool: str, unchanged: str) -> dict:
     return _confirmation_required(
         f"{tool} needs the `confirm` value from a dry run of the SAME request, and {unchanged} may not have changed "
         "since. Dry-run again, show the user the result, and retry.")
@@ -505,7 +514,7 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         "album and fills it in the same call (`added`, `skipped`: paths not in the library). A smart album stores no "
         "hide toggles (the album page applies the viewer's own), only filters the gallery sidebar has a field for "
         "(`unsupported_filters` names the rest), and the result's `photo_count` is its true size now; "
-        "`list_albums` reports 0 for smart albums.", filtered=True, idempotent=False)
+        "`list_albums` reports `photo_count` null for smart albums.", filtered=True, idempotent=False)
     add(album_add_photos, "album_add_photos",
         f"Add photos to an album (<={BATCH_CAP}): `paths` OR `target: \"selection\"` (the tab's selection" +
         OR_TAB_ID + "). Already-present photos are ignored.")

@@ -40,7 +40,7 @@ try {
     $buildLabel = Join-Path $PSScriptRoot 'build-label.txt'
     if (Test-Path $buildLabel) { $env:FACET_BUILD = (Get-Content $buildLabel -Raw).Trim() }
     $bind = if ($Lan) { '0.0.0.0' } else { '127.0.0.1' }
-    $proc = Start-Process -FilePath $FacetPython -ArgumentList @('viewer.py', '--production', '--port', $Port, '--host', $bind) `
+    $proc = Start-Process -FilePath $FacetPython -ArgumentList @('viewer.py', '--port', $Port, '--host', $bind) `
         -WorkingDirectory $FacetApp -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $FacetLogs 'viewer.out.log') `
         -RedirectStandardError (Join-Path $FacetLogs 'viewer.log')

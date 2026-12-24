@@ -19,7 +19,7 @@ Wählen Sie den, der zu Ihnen passt.
 
 | Ihre Situation | Weiter zu |
 |----------------|-------|
-| Windows, macOS oder Linux, in einem Container | [Installation mit Docker](#installation-mit-docker) |
+| Windows, Linux oder ein Intel-Mac, in einem Container | [Installation mit Docker](#installation-mit-docker) |
 | Windows, macOS oder Linux, ohne Container | [Installation ohne Docker](#installation-ohne-docker) |
 | Ein Mac mit Apple Silicon, ohne Terminal | [macOS-App](#macos-app) |
 | Ein NAS, oder ein Server, den Sie von anderen Rechnern aus erreichen wollen | [Bereitstellung](DEPLOYMENT.md) |
@@ -345,6 +345,12 @@ docker compose up -d                                             # damit neu sta
 - Mit einer `-f`-Liste gestartet? Geben Sie jedem Befehl dieselbe Liste mit, oder [legen Sie sie einmal in `.env` fest](#weitere-fotoordner-und-lokale-überschreibungen).
 - `git pull` verweigert sich, weil Sie eine Compose-Datei bearbeitet haben, zum Beispiel ihre `image:`-Zeile?
   Führen Sie `git stash`, dann `git pull`, dann `git stash pop` aus.
+- Das Scan-Protokoll meldet `Permission denied` für ein Modell? Ein früherer Befehl lief als root (ein
+  einfaches `exec` ohne `-u facet`) und hat Modelldateien hinterlassen, die nur root ändern kann. Übergeben
+  Sie sie einmalig an `facet`:
+  ```bash
+  docker compose exec -u root facet chown -R facet:facet /home/facet/.cache /home/facet/.insightface /app/pretrained_models
+  ```
 
 **Linux oder macOS, aus einem Klon.** Beenden Sie den Viewer und führen Sie dann aus:
 
@@ -365,6 +371,13 @@ Die Kopie wird neben der Bibliothek als `photo_scores_pro.db.backup-<time>` abge
 bleiben erhalten. Der erste Start einer neuen Version kann bei einer großen Bibliothek einige Minuten
 dauern, weil sie dabei umgewandelt wird: siehe
 [Upgrade von 1.33 oder älter](DEPLOYMENT.md#upgrade-von-133-oder-älter).
+
+**Zurück zum alten Stand:** Beenden Sie Facet und installieren Sie zuerst die ältere Version (in einem Klon zum
+Beispiel `git checkout v1.33.1`, dann `bash install.sh`): Eine neue Version würde die Bibliothek beim nächsten
+Start erneut umwandeln. Löschen Sie dann `photo_scores_pro.db-wal` und `photo_scores_pro.db-shm`, falls
+vorhanden, und kopieren Sie die Sicherung über `photo_scores_pro.db`. Bleiben die beiden Dateien eines
+abgebrochenen Upgrades liegen, beschädigen sie die Bibliothek. Führen Sie in einem Klon vor dem nächsten
+`git pull` erst `git checkout master` aus.
 
 ## Erster Start: was Sie erwartet
 
@@ -522,7 +535,7 @@ chmod 664 facet-config/scoring_config.json
 
 Die Datei bleibt Ihre und bearbeitbar, und Facets Schreibvorgänge erhalten das so.
 Alternativen: `podman unshare chown`, um eine dem Container gehörende Datei zu bearbeiten,
-oder `--userns=keep-id` (bzw. eine `user:`-Angabe im Compose), damit der Container-Benutzer
+oder mit Podman `--userns=keep-id:uid=1000,gid=1000`, damit der Container-Benutzer
 Sie selbst ist.
 
 > **Warnung — Upgrade von einer älteren Compose-Datei.** Frühere Versionen hängten
@@ -563,15 +576,16 @@ Drei Images werden veröffentlicht:
 
 | Image | Inhalt | Entpackt |
 |-------|----------|----------|
-| `ghcr.io/ncoevoet/facet:latest` | Schlanker CPU-Build | 3,34 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, einschl. RTX-50-Serie); Standard für `8gb`/`12gb`/`16gb`/`24gb` | 7,4 GB |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); siehe [Ältere NVIDIA-Karte](#ältere-nvidia-karte-maxwell-pascal-volta) | 8,1 GB |
+| `ghcr.io/ncoevoet/facet:latest` | Schlanker CPU-Build | 3,63 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda` | CUDA 12.8, PyTorch `sm_75`-`sm_120` (Turing–Blackwell, einschl. RTX-50-Serie); Standard für `8gb`/`12gb`/`16gb`/`24gb` | 10,5 GB |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` | CUDA 12.6, PyTorch `sm_50`-`sm_90` (Maxwell, Pascal, Volta–Hopper); siehe [Ältere NVIDIA-Karte](#ältere-nvidia-karte-maxwell-pascal-volta) | 8,8 GB |
 
 - Beide CUDA-Images liefern `onnxruntime-gpu` (1.26.0, CUDA 12) anstelle von
   `onnxruntime` mit, sodass die Gesichtserkennung auf der GPU läuft. Das CPU-Image behält
   `onnxruntime`.
-- Alle drei sind ausschließlich `linux/amd64`. Bauen Sie auf ARM lokal mit
-  `docker compose build`.
+- Alle drei sind ausschließlich `linux/amd64`. Docker auf ARM wird noch nicht unterstützt, auch nicht mit
+  einem lokalen Build ([warum](DEPLOYMENT.md#das-veröffentlichte-image-ausführen)). Auf einem Mac mit
+  Apple Silicon [installieren Sie ohne Docker](#installation-ohne-docker).
 - `docker compose build` (oder `up --build`) baut aus diesem Repository. Build-Argumente:
   `BASE_IMAGE`, `STRIP_TORCH`, `REQUIREMENTS_LOCK`, `ORT_GPU_VERSION`
   (siehe `Dockerfile`).
@@ -946,8 +960,8 @@ Die Größen sind dezimal (GB = 10⁹ Byte, MB = 10⁶ Byte).
 Summen pro Profil (Download): `legacy` 3,79 GB · `8gb` 3,79 GB · `12gb`/`16gb` 11,41 GB ·
 `24gb` 16,18 GB · `24gb` mit Qwen2-VL-Komposition etwa 11,3 GB (nur im kommerziellen Modus, siehe Anmerkung 1; SigLIP 2, Qwen2-VL, Q-ReAlign und die kommerziellen Gesichtsmodelle). Zu den anderen Summen kommt Q-ReAlign, wenn eingeschaltet, mit 2,24 GB hinzu.
 
-Die Docker-Images selbst, vor jedem Modell-Download: `latest` 3,34 GB entpackt,
-`latest-cuda` 7,4 GB, `latest-cuda-legacy` 8,1 GB
+Die Docker-Images selbst, vor jedem Modell-Download: `latest` 3,63 GB entpackt,
+`latest-cuda` 10,5 GB, `latest-cuda-legacy` 8,8 GB
 ([Bereitstellung › Image-Größe](DEPLOYMENT.md#image-größe)). Komprimierte Downloadgrößen
 sind noch nicht gemessen.
 
@@ -987,7 +1001,7 @@ eingeschränktes Netzwerk), laden Sie die Datei herunter und legen Sie sie unter
 | `tqdm` | Fortschrittsbalken |
 | `exifread` | EXIF-Metadaten-Extraktion |
 | `insightface` | Gesichtserkennung und -wiedererkennung |
-| `transformers`, `accelerate` | SigLIP/BiRefNet/VLM-Modelle (8gb+-Profile) |
+| `transformers`, `accelerate`, `jinja2` | SigLIP/BiRefNet/VLM-Modelle (8gb+-Profile) |
 | `scipy` | Wissenschaftliches Rechnen |
 | `hdbscan` | Gesichtsclustering (zieht scikit-learn nach) |
 | `reverse_geocoder` | Reverse-Geocoding für GPS |

@@ -13,8 +13,8 @@ cd facet
 bash install.sh          # venv/, PyTorch for your GPU, deps, Angular build
 source venv/bin/activate
 
-# Run the web viewer (serves API + Angular SPA on port 5000)
-python viewer.py
+# Run the web viewer (serves API + Angular SPA on port 5000) and restart it after a .py edit
+python viewer.py --reload
 
 # Run scoring in preview mode (no database writes)
 python facet.py /path/to/photos --dry-run

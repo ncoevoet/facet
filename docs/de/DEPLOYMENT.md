@@ -185,7 +185,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # Abhängigkeiten installieren (nur Viewer)
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### Leichtgewichtige Datenbank exportieren
@@ -204,6 +204,8 @@ Dies erstellt `photo_scores_viewer.db`, die:
 - startet mit leeren Listen gespeicherter und zuletzt verwendeter Orte; die privaten Orte des Bewertungsrechners werden nicht kopiert;
 - eine 14-GB-Datenbank typischerweise auf ~4-5 GB reduziert.
 
+Aktualisieren Sie Facet auf dem NAS, bevor es einen Export aus 1.34 oder neuer erhält: Ein älterer Viewer zeigt diesen Export ohne Vorschaubilder der Fotos, bis er aktualisiert ist.
+
 Exporte erfolgen inkrementell: Es werden nur neue und geänderte Fotos synchronisiert. Für eine vollständige Neuerstellung:
 
 ```bash
@@ -215,7 +217,7 @@ python database.py --export-viewer-db --force-export
 
 **Abschluss und Wiederholung.** Ein vollständiger Export wird in einem nur für den Eigentümer lesbaren temporären Verzeichnis neben dem Ziel vorbereitet, vom privaten Quellzustand befreit, verdichtet und vor der Veröffentlichung auf SQLite- und Fremdschlüssel-Konsistenz geprüft. Eine neue Ausgabe erscheint erst, wenn sie fertig ist. Das Ersetzen einer vorhandenen Ausgabe nutzt die Backup-Transaktion von SQLite und erhält ihren Inode für offene Leser und WAL-Verbindungen; bei einem Fehler bleibt die vorherige Datenbank erhalten. Eine vorhandene Ausgabe, die SQLite nicht öffnen kann, weil sie keine Datenbank oder beschädigt ist, wird als Datei ersetzt. Neue Ausgaben und Backup-Snapshots erfordern ein Dateisystem mit Hardlink-Unterstützung. Ohne diese schlägt der Befehl fehl, ohne eine unvollständige Datei zu veröffentlichen; wählen Sie dann ein kompatibles Ausgabeverzeichnis.
 
-Ein inkrementeller Export aktualisiert zuerst das Zielschema und synchronisiert dann einen Quell-Snapshot in einer einzigen Zieltransaktion. Vorschaubilder neuer Fotos werden verkleinert und das Ziel wird auf Integrität geprüft, bevor diese Transaktion beginnt; Viewer-Schreibvorgänge warten daher nur, während die Änderungen angewendet werden. Eine fehlgeschlagene oder unterbrochene Datensynchronisierung macht Änderungen an Fotos, Gesichtern, Tags, Vektoren und Review-Quittungen gemeinsam rückgängig; das Schema-Upgrade kann bestehen bleiben. Beheben Sie die gemeldete Ursache und führen Sie denselben Befehl erneut aus. Ein beschädigtes Vorschaubild eines neuen Fotos ist ein Fehler; es in der Quelle zu reparieren und es erneut zu versuchen erzeugt auch sein Vorschaubild. Vorhandene Vorschaubilder bleiben unverändert. Review-Änderungen, manuelle Tags und gespeicherte/zuletzt verwendete Orte im Ziel bleiben lokal und werden von der inkrementellen Synchronisierung beibehalten.
+Ein inkrementeller Export startet nicht (Exit-Code 1, keine Datei wird geändert), solange eine der beiden Datenbanken noch das [Upgrade von 1.33 oder älter](#upgrade-von-133-oder-älter) braucht. Sonst aktualisiert er zuerst das Zielschema und synchronisiert dann einen Quell-Snapshot in einer einzigen Zieltransaktion. Vorschaubilder neuer Fotos werden verkleinert und das Ziel wird auf Integrität geprüft, bevor diese Transaktion beginnt; Viewer-Schreibvorgänge warten daher nur, während die Änderungen angewendet werden. Eine fehlgeschlagene oder unterbrochene Datensynchronisierung macht Änderungen an Fotos, Gesichtern, Tags, Vektoren und Review-Quittungen gemeinsam rückgängig; das Schema-Upgrade kann bestehen bleiben. Beheben Sie die gemeldete Ursache und führen Sie denselben Befehl erneut aus. Ein beschädigtes Vorschaubild eines neuen Fotos ist ein Fehler; es in der Quelle zu reparieren und es erneut zu versuchen erzeugt auch sein Vorschaubild. Vorhandene Vorschaubilder bleiben unverändert. Review-Änderungen, manuelle Tags und gespeicherte/zuletzt verwendete Orte im Ziel bleiben lokal und werden von der inkrementellen Synchronisierung beibehalten.
 
 Ausgabepfade sind wörtliche Dateinamen, auch Namen, die mit `file:` beginnen, auf Dateisystemen, die sie zulassen; SQLite-URI-Parameter werden nicht akzeptiert.
 
@@ -336,14 +338,15 @@ Installieren Sie wie unter [Installation › Installation mit Docker](INSTALLATI
 Unten steht nur, was sich auf einem NAS unterscheidet.
 
 **Die Images sind ausschließlich `linux/amd64` (x86_64).** Das deckt x86-NAS-Hardware ab (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer oder gewöhnliches Docker auf Intel/AMD). Es gibt
-kein `arm64`-Image. Bauen Sie auf einem ARM-NAS oder einem Raspberry Pi lokal mit
-`docker compose build`; die Compose-Datei behält dafür `build: .` unterhalb des Schlüssels `image:`.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer oder gewöhnliches Docker auf Intel/AMD). Docker auf
+ARM wird noch nicht unterstützt, und `docker compose build` ändert daran nichts: Das Standard-Basis-Image
+gibt es nicht für `arm64`, und `hdbscan` hat kein ARM-Wheel für Linux. Bewerten Sie bei einem ARM-NAS auf einem
+anderen Rechner und führen Sie den Viewer [direkt mit Python](#synology-nas-ds420j--j-serie) aus.
 
 **Planen Sie den Speicherplatz:** das Image plus die Modelle, die jedes Profil beim ersten Lauf herunterlädt.
 
-- Images, entpackt: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~7,4 GB,
-  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,1 GB ([Image-Größe](#image-größe)).
+- Images, entpackt: CPU ~3,63 GB, `latest-cuda` (`sm_75`-`sm_120`) ~10,5 GB,
+  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,8 GB ([Image-Größe](#image-größe)).
   `docker pull` überträgt weniger, komprimiert.
 - Modelle: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Downloadgrößen](INSTALLATION.md#downloadgrößen)).
@@ -377,7 +380,7 @@ RUN npx ng build
 
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
 COPY analyzers/ analyzers/
 COPY api/ api/
@@ -586,11 +589,11 @@ Kein Image enthält Modellgewichte; diese werden beim ersten Start in die benann
 
 | Image | Auf der Platte | Basis |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,42 GB | `python:3.12-slim` + CPU-Wheel-PyTorch |
-| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 7,4 GB | CUDA-12.8-PyTorch (`sm_75`-`sm_120`, Turing bis Blackwell) |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,1 GB | CUDA-12.6-PyTorch (`sm_50`-`sm_90`, Maxwell bis Hopper) |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,63 GB | `python:3.12-slim` + CPU-Wheel-PyTorch |
+| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 10,5 GB | CUDA-12.8-PyTorch (`sm_75`-`sm_120`, Turing bis Blackwell) |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,8 GB | CUDA-12.6-PyTorch (`sm_50`-`sm_90`, Maxwell bis Hopper) |
 
-„Auf der Platte“ ist die entpackte Größe (`docker images`); die beiden GPU-Größen sind berechnet, nicht gemessen. `docker pull` überträgt weniger; komprimierte
+„Auf der Platte“ ist die entpackte Größe (`docker images`). `docker pull` überträgt weniger; komprimierte
 Größen sind noch nicht gemessen.
 
 ## Generischer Linux-Server
@@ -598,14 +601,14 @@ Größen sind noch nicht gemessen.
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
 Oder verwenden Sie den Wrapper (standardmäßig 1 Worker; `--workers N` für mehr):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 Die Tab-Brücke für Agenten braucht `--workers 1` (siehe
@@ -709,7 +712,9 @@ unbrauchbar ist).
 > **Warnung:** Diese Sperre wirkt **nur auf einer Maschine**. Über SMB/CIFS (z. B. eine Windows-
 > Workstation, die auf eine NAS-Freigabe bewertet) hat jede Maschine ihre eigene Sperre. Facet protokolliert eine
 > Warnung, kann es aber nicht verhindern: Führen Sie Bibliotheksaufträge immer nur von einer Maschine aus. NFS zwischen
-> Linux-Clients ist unproblematisch.
+> Linux-Clients teilt die Sperre, aber nicht die Datenbank: Der WAL-Modus von SQLite, den Facet verwendet,
+> verlangt, dass alle Prozesse auf [demselben Rechner](https://sqlite.org/wal.html) laufen. Öffnen Sie eine Datenbank,
+> auch im Viewer, immer nur von einer Maschine aus.
 
 ### Upgrade von 1.33 oder älter
 
@@ -719,7 +724,7 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
 
 1. **Stoppen Sie jeden Viewer und jeden Scan**, der die Datenbank verwendet, auf jeder Maschine.
 2. **Kopieren Sie die Datenbank.** Ein älteres Facet kann eine aktualisierte Bibliothek nicht mehr scannen
-   und zeigt sie ohne Vorschaubilder; der Weg zurück braucht diese Kopie.
+   und zeigt sie ohne Vorschaubilder; der Weg zurück braucht diese Kopie ([so spielen Sie sie zurück](INSTALLATION.md#aktualisieren)).
 3. Führen Sie `python database.py` aus oder starten Sie den neuen Viewer.
 
 - **Speicherplatz:** Neben der Datenbank müssen 30 KB pro Foto plus 256 MB frei sein. Ist es weniger,
@@ -731,6 +736,7 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
 - **Kompositionsmuster:** Derselbe Schritt benennt `global`, `horizontal`, `vertical` und `triangular` in
   `top_bottom`, `left_right`, `diagonal_down` und `diagonal_up` um, in Fotos und intelligenten Alben. Ändern Sie
   ein Lesezeichen mit einem alten Namen selbst: Es findet jetzt kein Foto.
+- **Kompositionswerte** bereits bewerteter Fotos bleiben, wie sie sind, bis Sie `python facet.py --recompute-composition-gpu` und danach `python facet.py --recompute-average` ausführen. Der erste Befehl braucht keine Originalfotos. Eine Grafikkarte ist nicht nötig; ohne sie ist er nur langsamer.
 - **Vorschauen** (`--dry-run`) verschieben nie Vorschaubilder. Die von Aufgaben an Fotos, die schon in der
   Datenbank sind, etwa `--detect-junk` oder `--import-sidecars`, brechen bei einer älteren ab und verlangen
   zuerst dieses Upgrade. Die Vorschau eines Scans ergänzt weiterhin fehlende Spalten, Tabellen und Indizes:

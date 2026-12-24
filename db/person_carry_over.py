@@ -5,6 +5,8 @@ inserts fresh ones; the ``persons`` rows survive but nothing would point at them
 The carry-over remembers which boxes belonged to which person BEFORE the delete
 and gives the new detections back to them by overlap, one-to-one, afterwards. Where
 the picture itself was edited since, it compares the faces instead of their boxes.
+What else users decided about a face moves to its new row by the same two rules: the
+suggestions they refused for it, and its place as the picture of its person.
 
 Two shapes use it:
 
@@ -16,10 +18,12 @@ Two shapes use it:
 """
 
 import logging
+from typing import NamedTuple
 
 import numpy as np
 
 from db.embedding_space import ARCFACE_MODEL, tag_matches
+from db.face_identity import face_identity_token
 from db.person_centroids import recompute_person_centroid
 
 logger = logging.getLogger("facet.person_carry_over")
@@ -35,6 +39,16 @@ CARRY_OVER_MIN_COSINE = 0.5
 CARRY_OVER_COSINE_MARGIN = 0.15
 
 _SQLITE_VARS = 900
+
+
+class _Face(NamedTuple):
+    embedding: bytes
+    embedding_model: str | None
+    id: int
+    person_id: int | None
+    named: int
+    is_picture: int
+    box: tuple
 
 
 def box_iou(a, b):
@@ -211,40 +225,96 @@ def reattach_named_persons(conn, snapshot, min_iou=CARRY_OVER_MIN_IOU, extra_per
     return {'reattached': reattached, 'unmatched': len(snapshot) - matched}
 
 
-def _faces_with_names(conn, photo_paths):
-    """``{photo_path: [(embedding, embedding_model, person_id, has a name)]}`` of all detected faces."""
-    return {path: conn.execute(
-        "SELECT f.embedding, f.embedding_model, f.person_id, p.name IS NOT NULL FROM faces f "
-        "LEFT JOIN persons p ON p.id = f.person_id WHERE f.photo_path = ? AND f.is_manual=0", (path,)).fetchall()
+def _detected_faces(conn, photo_paths):
+    """``{photo_path: [_Face]}``, without the faces drawn by hand."""
+    return {path: [_Face(*row[:6], tuple(row[6:])) for row in conn.execute(
+        "SELECT f.embedding, f.embedding_model, f.id, f.person_id, p.name IS NOT NULL, "
+        "p.representative_face_id IS f.id, f.bbox_x1, f.bbox_y1, f.bbox_x2, f.bbox_y2 "
+        "FROM faces f LEFT JOIN persons p ON p.id = f.person_id WHERE f.photo_path = ? AND f.is_manual=0", (path,))]
         for path in photo_paths}
 
 
 def _match_faces(olds, news):
-    """``[(person_id, new face id)]`` for the named faces of ``olds`` that ``news`` clearly shows again."""
-    cosines = [[_face_cosine(old, new) for new in news] for old in olds]
-    named = [(old[2], row) for old, row in zip(olds, cosines, strict=True) if old[3]]
+    """``[(old, new)]`` for the faces of ``olds`` that ``news`` clearly shows again."""
+    cosines = {(old.id, new.id): _face_cosine(old, new) for old in olds for new in news}
 
-    def clear_cosine(candidate, new_index):
-        person_id, own = candidate
-        others = [row[new_index] for old, row in zip(olds, cosines, strict=True) if old[2] != person_id]
-        return own[new_index] if own[new_index] - max(others, default=-1.0) >= CARRY_OVER_COSINE_MARGIN else -1.0
+    def clear_cosine(face, new):
+        own = cosines[face.id, new.id]
+        if own < CARRY_OVER_MIN_COSINE:
+            return -1.0
+        # Two faces that belong to nobody can be two people.
+        others = [cosines[old.id, new.id] for old in olds
+                  if old is not face and (face.person_id is None or old.person_id != face.person_id)]
+        return own if own - max(others, default=-1.0) >= CARRY_OVER_COSINE_MARGIN else -1.0
 
-    pairs = match_boxes(named, range(len(news)), CARRY_OVER_MIN_COSINE, clear_cosine)
-    return [(named[named_index][0], news[new_index][2]) for named_index, new_index, _ in pairs]
+    return [(olds[i], news[j]) for i, j, _ in match_boxes(olds, news, CARRY_OVER_MIN_COSINE, clear_cosine)]
 
 
-def _reattach_by_embedding(conn, old_faces, defer_centroids):
-    """Give the new faces of edited photos back to the named persons of ``old_faces`` they show."""
-    matched = 0
-    for photo_path, olds in old_faces.items():
-        news = conn.execute("SELECT embedding, embedding_model, id FROM faces "
-                            "WHERE photo_path = ? AND is_manual=0", (photo_path,)).fetchall()
-        pairs = _match_faces(olds, news)
-        conn.executemany("UPDATE faces SET person_id = ? WHERE id = ?", pairs)
-        matched += len(pairs)
-    persons = [old[2] for olds in old_faces.values() for old in olds if old[3]]
-    _rebuild_centroids(conn, set(persons), defer_centroids)
-    return {'reattached': matched, 'unmatched': len(persons) - matched}
+def _match_places(olds, news):
+    """``[(old, new)]`` for the faces of ``olds`` that have a new one in their place.
+
+    Those of named persons choose first, so that no face beside them takes their new one.
+    """
+    pairs = []
+    for named in (1, 0):
+        taken = {new.id for _, new in pairs}
+        old_faces = [old for old in olds if old.named == named and None not in old.box]
+        new_faces = [new for new in news if new.id not in taken and None not in new.box]
+        pairs += [(old_faces[i], new_faces[j]) for i, j, _ in match_boxes(
+            old_faces, new_faces, likeness=lambda old, new: box_iou(old.box, new.box))]
+    return pairs
+
+
+def _keep_names(conn, old_faces, pairs, defer_centroids):
+    """Give the named persons of ``old_faces`` the new faces that ``pairs`` holds for them."""
+    named = [old.person_id for olds in old_faces.values() for old in olds if old.named]
+    names = [(old.person_id, new.id) for old, new in pairs if old.named]
+    conn.executemany("UPDATE faces SET person_id = ? WHERE id = ?", names)
+    _rebuild_centroids(conn, set(named), defer_centroids)
+    return {'reattached': len(names), 'unmatched': len(named) - len(names)}
+
+
+def _identity_token(conn, face_id):
+    path, index, *box, model, embedding = conn.execute(
+        "SELECT photo_path, face_index, bbox_x1, bbox_y1, bbox_x2, bbox_y2, embedding_model, embedding "
+        "FROM faces WHERE id = ?", (face_id,)).fetchone()
+    return face_identity_token(face_id, path, index, box, model, embedding)
+
+
+def _refused_suggestions(conn, photo_paths):
+    """``[(owner, face_id, person_id, receipt_id)]`` of the detected faces, all accounts.
+
+    Without those of another token than their face has: they no longer count.
+    """
+    refused = []
+    for path in photo_paths:
+        refused += conn.execute(
+            "SELECT r.owner, r.face_id, r.person_id, r.receipt_id, r.identity_token FROM face_review_feedback r "
+            "JOIN faces f ON f.id = r.face_id WHERE f.photo_path = ? AND f.is_manual=0", (path,)).fetchall()
+    return [tuple(row[:4]) for row in refused if row[4] == _identity_token(conn, row[1])]
+
+
+def _keep_refused(conn, refused, new_ids):
+    """Store the ``refused`` suggestions for the faces that ``new_ids`` gives, as these are now."""
+    conn.executemany(
+        "INSERT OR REPLACE INTO face_review_feedback (owner, face_id, person_id, receipt_id, identity_token) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [(owner, new_ids[face_id], person_id, receipt_id, _identity_token(conn, new_ids[face_id]))
+         for owner, face_id, person_id, receipt_id in refused if face_id in new_ids])
+
+
+def _keep_pictures(conn, pairs):
+    """Let the new face be the picture of its person where the old one was.
+
+    A group without a name gets that face too, as its picture must be one of its faces. But not one
+    of another face model: clustering takes it away again, and the group would stay without a face.
+    """
+    pictures = [(old.person_id, new.id) for old, new in pairs if old.is_picture and (
+        old.named or tag_matches(old.embedding_model, new.embedding_model or ARCFACE_MODEL))]
+    conn.executemany("UPDATE faces SET person_id = ? WHERE id = ?", pictures)
+    conn.executemany("UPDATE persons SET representative_face_id = ?, "
+                     "face_thumbnail = (SELECT face_thumbnail FROM faces WHERE id = ?) WHERE id = ?",
+                     [(face_id, face_id, person_id) for person_id, face_id in pictures])
 
 
 def forget_face_places(conn, photo_paths):
@@ -253,36 +323,46 @@ def forget_face_places(conn, photo_paths):
     For a photo whose new faces could not be found: the old ones keep their persons, and the next
     :func:`replace_photo_faces` compares them by embedding, whatever is stored for the photo by then.
     """
+    refused = _refused_suggestions(conn, photo_paths)
     conn.executemany("UPDATE faces SET bbox_x1 = NULL, bbox_y1 = NULL, bbox_x2 = NULL, bbox_y2 = NULL "
                      "WHERE photo_path = ? AND is_manual=0", [(path,) for path in photo_paths])
+    _keep_refused(conn, refused, {face_id: face_id for _, face_id, _, _ in refused})
 
 
 def replace_photo_faces(conn, photo_paths, face_records, insert_sql, defer_centroids=None, review_states=None,
                         edited_paths=frozenset()):
-    """Replace the stored faces of ``photo_paths`` and keep their named persons.
+    """Replace the stored faces of ``photo_paths`` and keep what users decided about them.
 
     Snapshot, delete, insert ``face_records`` (rows for ``insert_sql``), then
     re-attach by overlap, all on ``conn``'s open transaction. The picture of the
     photos in ``edited_paths`` changed (``processing.edited_photos.shows_another_picture``),
     so their faces are matched by embedding instead: a crop moves a box, and another
     person may stand where the old one was. So are those of a photo with a face
-    without a box (:func:`forget_face_places`). Persons that lost faces (named or not) get a fresh ``face_count`` and
+    without a box (:func:`forget_face_places`). Refused suggestions and the pictures of persons
+    follow their faces the same way; without a match they go with the old face.
+    Persons that lost faces (named or not) get a fresh ``face_count`` and
     representative. The caller commits. Returns the re-attach stats.
 
     ``defer_centroids`` is forwarded to :func:`reattach_named_persons`.
     """
     photo_paths = list(photo_paths)
-    affected, by_embedding_paths = set(), set(edited_paths)
+    affected, decided_paths, by_embedding_paths = set(), set(), set(edited_paths)
     for i in range(0, len(photo_paths), _SQLITE_VARS):
         chunk = photo_paths[i:i + _SQLITE_VARS]
-        for person_id, path, placeless in conn.execute(
-                "SELECT DISTINCT person_id, photo_path, bbox_x1 IS NULL AND is_manual=0 FROM faces "
-                f"WHERE person_id IS NOT NULL AND photo_path IN ({','.join('?' * len(chunk))})", chunk):
+        for person_id, path, placeless, decided in conn.execute(
+                "SELECT DISTINCT f.person_id, f.photo_path, f.bbox_x1 IS NULL AND f.is_manual=0, f.is_manual=0 "
+                "AND (p.representative_face_id IS f.id OR EXISTS (SELECT 1 FROM face_review_feedback WHERE face_id = f.id)) "
+                "FROM faces f LEFT JOIN persons p ON p.id = f.person_id "
+                f"WHERE f.photo_path IN ({','.join('?' * len(chunk))})", chunk):
             affected.add(person_id)
             if placeless:
                 by_embedding_paths.add(path)
-    snapshot = snapshot_named_person_faces(conn, [path for path in photo_paths if path not in by_embedding_paths])
-    old_faces = _faces_with_names(conn, [path for path in photo_paths if path in by_embedding_paths])
+            if decided:
+                decided_paths.add(path)
+    compared = by_embedding_paths | decided_paths
+    snapshot = snapshot_named_person_faces(conn, [path for path in photo_paths if path not in compared])
+    old_faces = _detected_faces(conn, [path for path in photo_paths if path in compared])
+    refused = _refused_suggestions(conn, decided_paths)
     from db.ignored_faces import filter_detected_faces
     filtered = []
     by_path = {}
@@ -294,12 +374,16 @@ def replace_photo_faces(conn, photo_paths, face_records, insert_sql, defer_centr
     conn.executemany("DELETE FROM faces WHERE photo_path = ? AND is_manual=0", [(p,) for p in photo_paths])
     if face_records:
         conn.executemany(insert_sql, face_records)
-    if not affected:
-        return {'reattached': 0, 'unmatched': 0}
-    by_embedding = _reattach_by_embedding(conn, old_faces, defer_centroids)
-    by_box = reattach_named_persons(conn, snapshot, extra_person_ids=affected,
+    pairs = []
+    for path, news in _detected_faces(conn, old_faces).items():
+        match = _match_faces if path in by_embedding_paths else _match_places
+        pairs += match(old_faces[path], news)
+    _keep_refused(conn, refused, {old.id: new.id for old, new in pairs})
+    _keep_pictures(conn, pairs)
+    kept = _keep_names(conn, old_faces, pairs, defer_centroids)
+    others = reattach_named_persons(conn, snapshot, extra_person_ids=affected,
                                     defer_centroids=defer_centroids)
-    return {key: by_box[key] + by_embedding[key] for key in by_box}
+    return {key: kept[key] + others[key] for key in kept}
 
 
 def replay_persisted_snapshot(conn, min_iou=CARRY_OVER_MIN_IOU):

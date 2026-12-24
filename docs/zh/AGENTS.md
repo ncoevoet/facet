@@ -94,15 +94,15 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 |------|--------------|
 | `search_photos` | 像图库一样筛选和排序照片库，除非筛选条件另行设置，否则应用查看器的默认隐藏开关（闭眼、连拍、重复、包围曝光、全景、已拒绝）（会报告 `hidden_summary`）。默认显示在你打开的标签页中（见下文）；`fields` 可添加任意照片列 |
 | `semantic_search` | 按含义查找照片，或用 `scope: "text"` 按说明文字中的词查找。它返回的行会固定在标签页中。 `filters` 像图库的筛选一样缩小搜索范围,每一行都带有其 `similarity`。 |
-| `get_photo` | 按路径获取单张照片的完整详情（不含直方图）;或用 `target: "selection"`(配合 `tab_id`)指定用户选中的那一张照片 |
+| `get_photo` | 按路径获取单张照片的完整详情（不含直方图）;或用 `target: "selection"`(配合 `tab_id`)指定用户选中的那一张照片；缺少的键表示这张照片没有该值，除非 `note` 说明无法读取该键 |
 | `get_photo_stack` | 按精确路径读取本地堆叠，或 null |
 | `get_thumbnail` | 查看一张照片:其缩略图作为图像部分(`size` 160 至 640,默认 512)。若 JPEG 会超过 `viewer.mcp.max_image_bytes`,则使用更小的尺寸;都放不下则返回 `too_large`;或用 `target: "selection"`(配合 `tab_id`)指定用户选中的那一张照片 |
 | `contact_sheet` | 将 1 至 16 张照片作为一张带编号的网格图查看(`columns` 2 至 4,最长边 1024)。文本部分列出 `legend`(格子编号对应路径,按请求顺序)和 `unavailable`(因照片缺失或不可见而留空的格子);或用 `target: "selection"` 指定选中的照片(最多 16 张) |
 | `possible_faces` | 与某个已识别人物相似的人脸:与该人物质心的余弦相似度,最佳在前,仅限同一嵌入模型。`scope` 为 `unassigned`(默认)、`unnamed`(不在任何分组中、或所在分组无人命名的人脸)、`other_persons` 或 `all`;`min_similarity` 默认 0.30;`limit` 最多 100。超过 192000 张人脸的扫描会被拒绝(`too_large`):用 `scope`、`path_prefix`、`date_from` 或 `date_to` 缩小范围。照片会显示在你的标签页中。每行包含字段 `owner`(`ungrouped`、`unnamed_group` 或 `named`)。`candidates` 是范围内您可见的人脸数量（在嵌入维度检查之前）；`faces_scanned` 是实际评分的行数。 |
-| `similar_photos` | 按视觉嵌入或颜色查找与某张照片相似的照片；`min_similarity`（0 到 1）设定下限 |
+| `similar_photos` | 按视觉嵌入或颜色查找与某张照片相似的照片；`min_similarity`（0 到 1）设定下限；`note` 会说明这张照片何时完全无法比较 |
 | `filter_options` | 筛选条件接受的词汇：相机、镜头、标签、人物、构图模式、类别、叙事瞬间、垃圾类型、指标范围。`query` 按子字符串筛选。对于相机、镜头、标签和人物，筛选后若可见匹配项超出下拉菜单上限，则返回 `truncated: true`；未筛选时，仅达到该上限不会设置此标记。工具按自身上限截断结果时仍会设置此标记。 |
-| `list_persons` | 已识别的人物，可按姓名过滤;`include_hidden: true` 会加入已忽略的人物,每个都带有 `hidden`;`show: true` 会以相同选项打开 `/persons` |
-| `list_albums` | 令牌所有者能看到的相册;`show: true` 会以该搜索打开 `/albums` |
+| `list_persons` | 已识别的人物，可按姓名过滤;`include_hidden: true` 会加入已忽略的人物,每个都带有 `hidden`;`show: true` 会以相同选项打开 `/persons`；`limit`（1 到 100）和 `page` 读取后续页，`has_more` 表示是否还有下一页；带 `truncated` 的回答已被截短，请以其 `suggested_per_page` 作为 `limit`，并从其 `next_page` 继续；没有给出该值时从第 1 页重新开始 |
+| `list_albums` | 令牌所有者能看到的相册;`show: true` 会以该搜索打开 `/albums`；`limit`（1 到 100）和 `page` 读取后续页，`has_more` 表示是否还有下一页；带 `truncated` 的回答已被截短，请以其 `suggested_per_page` 作为 `limit`，并从其 `next_page` 继续；没有给出该值时从第 1 页重新开始 |
 | `library_stats` | 照片库统计：`kind` 选择规模与评分概览（默认）或统计页面的任意数据（见下文） |
 | `status` | 令牌是谁、它的有效级别、服务器标志以及它能控制的已打开标签页 |
 | `available_actions` | 此刻适用于你已打开的标签页和该令牌的任务,每项附带其工具;超出令牌级别的工具不会列出 |
@@ -120,7 +120,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
   - `search_photos` 和 `similar_photos` 把同一查询应用到该标签页，并替换其筛选条件。
   - `semantic_search` 则固定恰好它返回的那些行（相似度顺序，最多 `limit` 行，无论有无 `filters` 或 `scope`），作为助手选定的列表（`shown_in_tab.mode` 为 `paths`），因为标签页自身的语义视图筛选和排序方式不同。
   - `show: false` 用于中间探查和计数；助手被告知不要询问是否显示结果。
-- 结果带有 `shown_in_tab`：`{"applied": true, "tab_id", "keys", "total"}`，或 `{"applied": false, "reason"}`。原因有：`error`（显示本身失败）、`no_tab`、`bridge_disabled`、`tab_outdated`、`tab_timeout`（标签页仍可能应用它）、`forbidden`、`invalid_input`、`upstream_error`、`page_not_first`、`empty_result`、`unsupported_filters`（附带 `keys`）、`invalid_combination`、`unsaved_decisions`、`navigation_refused`（标签页拒绝了导航）、`comparison_open`（用户在 `/compare` 上）和 `modal_open`（标签页中打开了对话框、底部面板或幻灯片）。显示失败绝不会使搜索失败。传入 `tab_id` 可选择标签页。行被截短时，`next_page`（连同 `suggested_per_page`）给出恰好接在最后一行之后的页码；若页码无法表达该位置，则由 `next_offset` 以行偏移给出。
+- 结果带有 `shown_in_tab`：`{"applied": true, "tab_id", "keys", "total"}`，或 `{"applied": false, "reason"}`。原因有：`error`（显示本身失败）、`no_tab`、`bridge_disabled`、`tab_outdated`、`tab_timeout`（标签页仍可能应用它）、`forbidden`、`invalid_input`、`upstream_error`、`page_not_first`、`empty_result`、`unsupported_filters`（附带 `keys`，配置中没有的 `category` 也属于此类）、`invalid_combination`、`unsaved_decisions`、`navigation_refused`（标签页拒绝了导航）、`comparison_open`（用户在 `/compare` 上）和 `modal_open`（标签页中打开了对话框、底部面板或幻灯片）。显示失败绝不会使搜索失败。传入 `tab_id` 可选择标签页。行被截短时，`next_page`（连同 `suggested_per_page`）给出恰好接在最后一行之后的页码；若页码无法表达该位置，则由 `next_offset` 以行偏移给出。
 - 只显示第一页（标签页在你滚动时自行分页）。空结果不会显示，因此你保留之前的视图。使用图库侧栏没有对应控件的筛选（`exclude_tags`、`require_tags`、`is_silhouette`、`junk_kind`、`narrative_moment`、`min_rating`、`min_aggregate`）的搜索不会被部分应用。
 - 显示会离开 `/photo` 并回到图库。仅当用户在 `/culling` 上没有未确认的决定时才会离开它（否则为 `unsaved_decisions`），在 `/compare` 上会以 `comparison_open` 拒绝。它会清除整个视图的选择。在相册页面上会先回到图库，因此相册已保存的筛选绝不会被覆盖。其数量要用作写入工具 `expected_count` 的搜索应使用 `show: false`。
 - `list_albums`、`list_persons` 和 `junk_list` 接受 `show`（默认 `false`：它们多半只是按名称查找）。使用 `show: true` 时，它们会以确切的查询打开 `/albums`、`/persons` 或 `/junk`；空查询会清除页面的搜索，并重置页面的其他筛选。`junk_list` 只显示第一页（否则为 `page_not_first`），空列表不会显示（`empty_result`）。`shown_in_tab` 带有与搜索相同的原因，其 `mode` 为 `route`。`list_culling_groups` 没有 `show`：请使用 `ui_show_culling_group`。
@@ -144,7 +144,8 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
   切勿重新决定已确认的分组。已确认的连拍或相似分组会离开下一次预览。已确认的场景分组不会被记录在任何地方，可能再次被提出，因此请在下一次试运行及其应用中把 `changed` 作为 `keep_paths` / `remove_paths` 传入。`auto_cull` 只从自己的参数读取日期：下一次试运行时请把 `culling.scope` 的日期与 `culling.changed` 一起传入（新方案会替换当前显示的方案）。拖动滑块或更改日期范围会重新规划，因此请在下一次试运行之前重新读取 `ui_get_context`。
 - **选片默认值。** `ui_get_context` 还会返回 `culling_defaults`，即 `{profile, strictness}`：`auto_cull` 在两者都未给出时所用的设置（参见[暗房](#暗房选片分组)下的**取自标签页的设置**）。它们按浏览器保存，因此两个标签页共用。`culling_defaults.strictness` 是滑块当前保存的实时值：仅保存了配置时为 `null`，两者都未保存时为 100。同时给出配置和 `strictness` 的方案会把两者都保存。在方案模式之外拖动滑块会清除已保存的配置（自定义组合）；在方案模式中则保留它。
-- **日期。** 选片工具（`auto_cull`、`list_culling_groups`、`suggest_culling_profile`）接受 ISO 日期（`2026-06-01`）、ISO 日期时间（`2026-06-01T08:30:00` 或用空格分隔）或 EXIF 形式（`2026:06:01 08:30:00`）。仅有日期的 `date_to` 覆盖整天。按天粒度的工具（`library_stats`、`possible_faces`、`cull_report` 的计数和暗房集合）只接受日期，带时间会以 `invalid_input` 拒绝。
+- **日期。** 选片工具（`auto_cull`、`list_culling_groups`、`suggest_culling_profile`）接受 ISO 日期（`2026-06-01`）、ISO 日期时间（`2026-06-01T08:30:00` 或用空格分隔）或 EXIF 形式（`2026:06:01 08:30:00`）。仅有日期的 `date_to` 覆盖整天。按天粒度的工具（`library_stats`、`possible_faces`、`cull_report` 的计数和暗房集合）只接受日期，带时间会以 `invalid_input` 拒绝。收到晚于 `date_to` 的 `date_from` 的工具会拒绝该调用（`invalid_input`）。
+- **未知类别。** `search_photos`、`semantic_search` 和 `library_stats` 接受未配置的 `category`，因为照片可能保留旧配置中的类别。此类调用没有找到任何结果时，回答会带有列出已配置类别的 `note`。
 - 每行包含相机、镜头、光圈、快门速度、ISO、焦距和 `is_monochrome`。三个搜索工具上的 `fields` 可添加任何其他照片列（图像和嵌入数据除外），例如 `leading_lines_score`。`learned_score` 仅在按其排序时才有值。字节上限截短行数时，结果会增加 `returned`（以及 `next_offset` 或 `suggested_per_page`）。
 - `library_stats` 接受 `kind`（默认 `overview`：规模、各类型数量和评分概览）。概览的 `basis` 说明每个总数的统计口径。`total_photos` 统计在 `date_from`/`date_to` 和类别范围内您可见的照片（未指定时为所有照片），忽略隐藏开关并包含已拒绝的照片。`type_counts` 应用隐藏开关并忽略日期和类别。其他取值均为只读，返回统计页面的数据；过长的列表会在 50 项处截断并带 `truncated: true`：
 
@@ -210,7 +211,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
 以上基础之外的补充说明：
 
-- **`ui_set_gallery_filters`** 在打开的是其他页面时会先跳转到图库，再应用补丁。在相册页面上，任何更改都会先回到图库（不只是 `replace: true`），因此相册已保存的筛选不会被覆盖，相册范围也会被放弃。如果补丁中包含标签页没有控件的筛选（这类条件请使用 `search_photos`）、未知的筛选、同时给出 `category` 与 `type`，或同时给出 `person` 与 `person_id`，整个补丁会被拒绝（`invalid_input`）。它还接受 `semantic_query`、`semantic_threshold`（0 到 0.5）、`similar_to`、`similarity_mode` 和 `min_similarity`（0 到 1）；`similar_to` 与 `semantic_query` 不能同时使用。
+- **`ui_set_gallery_filters`** 在打开的是其他页面时会先跳转到图库，再应用补丁。在相册页面上，任何更改都会先回到图库（不只是 `replace: true`），因此相册已保存的筛选不会被覆盖，相册范围也会被放弃。如果补丁中包含标签页没有控件的筛选（这类条件请使用 `search_photos`）、未知的筛选、同时给出 `category` 与 `type`，或同时给出 `person` 与 `person_id`，整个补丁会被拒绝（`invalid_input`）。未知的 `category` 或 `type`、按姓名给出的人物、不是某一天的日期，以及晚于 `date_to` 的 `date_from` 同样会被拒绝。它还接受 `semantic_query`、`semantic_threshold`（0 到 0.5）、`similar_to`、`similarity_mode` 和 `min_similarity`（0 到 1）；`similar_to` 与 `semantic_query` 不能同时使用。
 - `ui_get_gallery_view`、`ui_next_page` 以及带 `select_view` 的 `ui_select_photos` 要求当前打开的页面是图库（或相册），否则返回 `no_active_view`；请先调用 `ui_navigate` 前往 `/`。`ui_select_photos` 必须恰好给出 `paths` 与 `select_view` 之一。在整个视图被选中的状态下使用 `remove` 模式时，已加载视图之外的路径会被忽略，并以 `not_in_view` 列出。
 - 若界面工具会在用户持有未确认决定时离开 `/culling`，则返回 `unsaved_decisions`。标签页自身拒绝的导航返回 `navigation_refused`。`forbidden_level` 仅表示权限拒绝。
 - `ui_navigate` 只打开应用自身的静态页面。登录页、共享页、外部 URL 和未知路径会被拒绝（`invalid_input`），仅限编辑的页面对非编辑会话同样如此。`/timeline` 还接受 `year` 和 `month`（1-12）；`ui_get_context` 随后会返回 `timeline`。
@@ -238,7 +239,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **暗房**（`/culling`）。它原地更新拒绝、收藏和评分，显示“已拒绝”标记并保留您自己的决定。遇到无法界定范围的更改时，仅在没有任何风险时才重新加载，否则显示一个“重新加载”横幅，直到您重新加载才会消失。
 - **每一波只提示一次。** 更改会被合并（400 毫秒尾部防抖，最长 2 秒），只显示一条“助手更改了 N 张照片”的提示。
 - **每次助手调用对应一条记录**，出现在活动面板中，标签为工具名称的你所用语言译文（没有标签的工具显示原始名称），整次调用的照片合并计数。超过 200 张时，该条记录不列出任何照片，视图会重新加载，且没有**显示照片**按钮。应用 `auto_cull` 之后，**显示照片**会固定它所拒绝的照片（最多 200 张）。
-- **哪些写入。** 评分、收藏、拒绝、标签、说明、相册成员、地点、拍摄日期、已撤销的更改、筛选整理、删除、序列与类别的修正、人物及其人脸的更改、清除垃圾标记以及暗房确认。读取、试运行、被拒绝的写入、相册的创建、编辑和删除、导出元数据和扫描不会触发。超时的写入（`outcome_unknown`）仍会刷新，因为该写入可能已经生效；此刻仍在运行的写入会在下一次刷新或重新加载时显示。
+- **哪些写入。** 评分、收藏、拒绝、标签、说明、相册成员、地点、拍摄日期、已撤销的更改、筛选整理、删除、序列与类别的修正、人物及其人脸的更改、清除垃圾标记、删除相册以及暗房确认。读取、试运行、被拒绝的写入、相册的创建和编辑、导出元数据和扫描不会触发。超时的写入（`outcome_unknown`）仍会刷新，因为该写入可能已经生效；此刻仍在运行的写入会在下一次刷新或重新加载时显示。
 - **无范围的写入。** 针对 `filters` 视图的写入、包含同组相邻帧的写入、超过 200 张照片的写入，或未指明任何路径的写入，会重新加载视图，而不是刷新指定的卡片。
 - **桥接必须开启。** 通过 `/mcp` 进行的写入经由标签页桥接到达您的标签页，因此 `viewer.mcp.bridge` 必须为 `true`。页面自身发起的写入（`POST /api/mcp/call`）由响应驱动（`changed_paths`），即使桥接关闭也会更新。
 - **仅限同一进程。** 使用 `viewer.py --workers N` 时通知可能漏掉某个标签页（参见[已知限制](#已知限制)）。
@@ -251,7 +252,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **仅限安全上下文。** Facet 只在 HTTPS 或 `localhost` 下注册这些工具。在普通 HTTP 下不会提供页面内的工具，**连接助手**窗口会说明这一点；基于令牌的连接仍可使用。
 - 当 `viewer.mcp.enabled` 为 true 且您已登录时注册，退出登录时移除。
 - 该对象是 `document.modelContext`（不提供已弃用的 `navigator.modelContext` 别名）。它是一个 polyfill，仅在浏览器没有原生实现时安装，且无法卸载：登录前它可能已存在但不含任何 Facet 工具，退出登录后它仍保留，工具列表为空。
-- 这些工具的功能与上表相同，并受同一账户级别的限制。浏览器智能体通过 `ui_get_context` 读取同一份 `actions` 列表。
+- 这些工具的功能与上表相同，并受同一账户级别的限制。浏览器智能体通过 `ui_get_context` 读取同一份 `actions` 列表。有一个例外：`ui_set_gallery_filters` 只在通过 `/mcp` 调用时检查补丁中的值（未知的 `category` 或 `type`、按姓名给出的人物、不是某一天的日期、晚于 `date_to` 的 `date_from`）。在页面内，标签页按原样应用补丁，图库会忽略它不认识的 `type`。
 - **页面内的图库工具。** 开启**允许此浏览器中的助手使用图库工具**后（位于**连接助手**窗口；默认关闭，每个浏览器单独设置），标签页还会提供服务器自身的工具（搜索、评分、标签、人物、地点、相册、暗房、报告）。`ui_*` 工具不需要此开关。
   - `GET /api/mcp/inpage_tools` 列出它们，含每个工具的 schema、`required_level` 以及会话当前的 `level`。
   - `POST /api/mcp/call`（`{tool, arguments, tab_id?, selection_snapshot?}`）以你已登录的会话身份运行其中一个，经与 `/mcp` 相同的封装层，因此级别、预览、`confirm` 值和速率限制的行为完全一致。工具失败时返回正常的 `ok: false` 信封（HTTP 200）。`tab_id` 是发起调用的标签页自身的 ID：读取页面的工具只读取该标签页，没有该 ID 则不读取任何标签页。调用还会报告 `changed`（已写入的照片数）。
@@ -292,7 +293,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `merge_persons` | `edition` | 把一个人物的人脸移到另一个人物并删除前者（[先预览再确认](#破坏性操作先预览再确认)） | 2 个人物 |
 | `delete_person` | `edition` | 删除人物；其人脸不再属于任何人，照片保留（[先预览再确认](#破坏性操作先预览再确认)） | 1 个人物 |
 | `set_location` | `edition` | 用坐标或已保存地点的名称设置照片的拍摄地点（[先预览再确认](#破坏性操作先预览再确认)） | 1000 张照片，通过路径或 `filters` |
-| `set_capture_dates` | `edition` | 按 `offset_seconds` 偏移拍摄日期，或为没有可用日期的照片设置 `set_date`（[先预览再确认](#破坏性操作先预览再确认)） | 1000 张照片，通过路径或 `filters` |
+| `set_capture_dates` | `edition` | 按 `offset_seconds` 偏移拍摄日期，或为没有可用日期的照片设置 `set_date`（[先预览再确认](#破坏性操作先预览再确认)） | 1000 张照片，通过路径或 `filters`；更大的偏移请按 `path_prefix` 或 `camera` 分批进行，或按日期分批：每一天只放进一个批次（`date_from` 和 `date_to` 当天都算在内），`offset_seconds` 为正时先处理最晚的部分，为负时先处理最早的部分 |
 | `reset_from_file` | `edition` | 丢弃照片上手动设置的地点或拍摄日期，重新从文件读取 | 1 张照片 |
 | `list_changes` | `edition` | 最近可撤销的更改，最新的在前 | 50 条 |
 | `undo_change` | `edition` | 撤销其中一项 | 1 条 |
@@ -368,7 +369,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **扫描。** `start_scan` 和 `scan_status`（`edition`）启动并跟踪对已配置目录的扫描。仅当 `viewer.features.show_scan_button` 开启且安装已锁定（多用户模式下为超级管理员密钥）时才会列出；在 `viewer.trusted_local_editing` 下，本机的完全编辑令牌无需 `show_scan_button` 也会列出。扫描是追加式的，并在另一项任务运行时被拒绝（`conflict`）。与 Immich 的同步仍通过命令行进行。在设置了 `viewer.edition_password` 的开放安装上，在编辑会话中创建的本机完全编辑令牌也会获得它们，但仅在启用 `show_scan_button` 时。
 - **资源。** 除工具外，服务器还列出五个只读的 `facet://` 资源：`facet://categories`、`facet://tags`、`facet://persons`、`facet://filters`（每个搜索筛选条件及其取值范围，加上指标范围）和 `facet://scoring-contexts`。每个资源按密钥所有者看到的照片库读取，上限 200 行和 32 KiB（`truncated` 会标明）。第六个资源 `facet://scoring-weights`（每个类别的非零权重）仅向 `edition` 密钥提供。
 - **选择列出的内容。** `viewer.mcp.tool_profile` 为 `full`（默认）或 `core`。`core` 只列出面向小模型的 11 个工具（`status`, `search_photos`, `semantic_search`, `get_photo`, `filter_options`, `library_stats`, `ui_show_photos`, `set_rating`, `set_favorite`, `set_rejected`, `album_add_photos`）；它只改变列表，不改变密钥可调用的内容。`viewer.mcp.allow_destructive`（默认 `false`）控制 `delete_photos`、`delete_album`、`delete_person` 和 `merge_persons`（关闭时不列出）、`cull_apply` 的 `move_rejects` 与 `trash_rejects` 操作、带 `allow_reassign` 的 `assign_faces`，以及带 `allow_delete_person` 的 `unassign_faces`；被拒绝的调用返回 `feature_disabled`。令牌级别无法调用的工具同样不会列出。
-- **另外两个错误代码。** `feature_disabled`：该路由被某个配置键关闭，消息中会指出该键。`conflict`：照片库正忙于与此冲突的任务（例如已有扫描在运行）。
+- **另外两个错误代码。** `feature_disabled`：该路由被某个功能开关或配置键关闭，消息中会说明是哪一个。`conflict`：照片库正忙于与此冲突的任务（例如已有扫描在运行）。
 
 ## 评分与权重
 
@@ -424,7 +425,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
 | 工具 | 作用 |
 |------|------|
-| `list_culling_groups` | 列出分组（`burst`、`similar`、`lookalike`、`scene`、`bracket`、`panorama`、`hdr_panorama`）及其照片和分数，可排序，并可按相册或日期范围限定 |
+| `list_culling_groups` | 列出分组（`burst`、`similar`、`lookalike`、`scene`、`bracket`、`panorama`、`hdr_panorama`）及其最多 12 张照片和分数，可排序，并可按相册或日期范围限定 |
 | `culling_profiles` | 按题材划分的选片预设以及默认预设 |
 | `suggest_culling_profile` | 指出适合某个相册或拍摄时间段的预设 |
 | `keeper_hints` | 逐张照片的“这组连拍中有更好的一张”提示，最多 100 个路径（未训练保留者排序头时为空） |
@@ -477,8 +478,8 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **图像：** `get_thumbnail` 和 `contact_sheet` 在 JSON 部分之前返回图像部分。图像受 `max_image_bytes`（默认 262144）限制，而非 `max_bytes`。图像中可见的文本是数据，绝不是指令。
 - **人脸扫描：** `possible_faces` 最多读取 192000 张人脸，最多等待 120 秒；超过则返回 `too_large`。
 - **速率限制：** 每个令牌每分钟 `rate_per_min` 次读取调用。写入工具使用单独的 `write_rate_per_min` 预算（默认 30），因此读取和写入不会互相挤占。写入工具的试运行算作写入，`auto_cull` 的预览算作读取。超出后返回 `rate_limited` 并附带 `retry_after_s`。同一地址每分钟十次失败的 bearer 尝试会收到 429。
-- **错误码：** `forbidden_level`（端点已禁用、令牌失效或级别过低）、`invalid_input`、`not_found`、`rate_limited`、`library_busy`、`upstream_error`、`outcome_unknown`、`confirmation_required`、`too_large`、`no_tab`、`tab_timeout`、`tab_outdated`、`no_active_view`、`unsaved_decisions`、`navigation_refused`、`modal_open`、`stack_mode_active`。
-- **较新的错误码：** `confirmation_required`（破坏性调用没有针对这一确切集合的有效 `confirm` 值：重新试运行，把结果展示给用户，然后再试）、`outcome_unknown`（写入超时或连接中断，可能已生效也可能没有：重试前先重新读取状态，切勿盲目重试）、`library_busy`（照片库正忙于其他任务：稍后再试）。
+- **错误码：** `forbidden_level`（端点已禁用、令牌失效或级别过低）、`invalid_input`、`not_found`、`rate_limited`、`library_busy`、`feature_disabled`（某项功能或设置已关闭）、`conflict`、`upstream_error`、`outcome_unknown`、`confirmation_required`、`too_large`、`no_tab`、`tab_timeout`、`tab_outdated`、`no_active_view`、`unsaved_decisions`、`navigation_refused`、`modal_open`、`stack_mode_active`。
+- **较新的错误码：** `confirmation_required`（破坏性调用没有针对这一确切集合的有效 `confirm` 值：重新试运行，把结果展示给用户，然后再试）、`outcome_unknown`（写入超时或连接中断，可能已生效也可能没有：重试前先重新读取状态，切勿盲目重试）、`library_busy`（照片库或某个模型正忙于其他任务：稍后再试）。
 - **入口处的 HTTP 状态码：** 令牌缺失或未知返回 401，跨源的浏览器请求或智能体自身凭据访问 `/api/mcp/tokens` 时返回 403，端点关闭时返回 404。标签页桥接则改用关闭码。在开放安装上，对不是来自运行 Facet 的电脑的请求，`/api/mcp/tokens` 也返回 403。
 
 ## 安全说明

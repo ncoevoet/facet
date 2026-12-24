@@ -2,8 +2,9 @@
 Entry point for the FastAPI API server.
 
 Usage:
-    python viewer.py                    # Development (auto-reload)
-    python viewer.py --production       # Production mode
+    python viewer.py                    # Normal start
+    python viewer.py --workers 4        # Several server processes
+    python viewer.py --reload           # For developers: restart after a .py edit
 
 Or directly with uvicorn:
     uvicorn api:create_app --factory --reload --port 5000
@@ -30,9 +31,15 @@ def main():
     parser.add_argument('--port', type=int, default=int(os.environ.get('PORT', 5000)),
                         help='Port to listen on (default: 5000)')
     parser.add_argument('--host', default='0.0.0.0', help='Host to bind to (default: 0.0.0.0)')
-    parser.add_argument('--production', action='store_true', help='Run in production mode')
-    parser.add_argument('--workers', type=int, default=1, help='Number of workers (production)')
+    parser.add_argument('--workers', type=int, default=1, help='Number of server processes (default: 1)')
+    parser.add_argument('--reload', action='store_true',
+                        help='For developers: restart the server when a .py file changes. '
+                             'Checks every .py file under this folder all the time; not with --workers')
+    parser.add_argument('--production', action='store_true',
+                        help='Accepted for existing service files: this is the normal start now')
     args = parser.parse_args()
+    if args.reload and args.workers > 1:
+        parser.error('--reload runs a single server process: leave out --workers')
 
     from api import BIND_HOST_ENV, CONFIGURE_LOGGING_ENV, configure_logging
     configure_logging()
@@ -53,27 +60,17 @@ def main():
     # line including the query string, which would leak share/frame/scan tokens
     # (passed as query params) into plaintext logs. The app's own
     # RequestLoggingMiddleware logs the path only.
-    if args.production:
-        uvicorn.run(
-            "api:create_app",
-            factory=True,
-            host=args.host,
-            port=args.port,
-            workers=args.workers,
-            access_log=False,
-            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
-        )
-    else:
-        uvicorn.run(
-            "api:create_app",
-            factory=True,
-            host=args.host,
-            port=args.port,
-            reload=True,
-            reload_dirs=[_script_dir],
-            access_log=False,
-            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
-        )
+    uvicorn.run(
+        "api:create_app",
+        factory=True,
+        host=args.host,
+        port=args.port,
+        workers=args.workers,
+        reload=args.reload,
+        reload_dirs=[_script_dir] if args.reload else None,
+        access_log=False,
+        timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
+    )
 
 
 if __name__ == '__main__':

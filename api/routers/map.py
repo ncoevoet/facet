@@ -47,22 +47,25 @@ async def _get_clustered_photos(conn, zoom, base_where, base_params, limit, from
     effective_zoom = max(zoom, 2)
     cell_size = 180.0 / (2 ** effective_zoom)
 
+    # The photos are read once and numbered per cell: a lookup per cluster reads the whole view each time.
     cur = await conn.execute(
-        f"WITH visible_map AS (SELECT path,gps_latitude,gps_longitude,aggregate FROM {from_clause} WHERE {base_where}) "
+        f"WITH visible_map AS ("
+        f"  SELECT path, gps_latitude, gps_longitude, aggregate, "
+        f"    ROUND(gps_latitude / ?, 0) AS cell_lat, ROUND(gps_longitude / ?, 0) AS cell_lng "
+        f"  FROM {from_clause} WHERE {base_where}), "
+        f"ranked AS ("
+        f"  SELECT *, ROW_NUMBER() OVER (PARTITION BY cell_lat, cell_lng ORDER BY aggregate DESC, path) AS place "
+        f"  FROM visible_map) "
         f"SELECT "
         f"  AVG(gps_latitude) AS avg_lat, "
         f"  AVG(gps_longitude) AS avg_lng, "
         f"  COUNT(*) AS count, "
-        f"  (SELECT p2.path FROM visible_map p2 "
-        f"   WHERE ROUND(p2.gps_latitude / ?, 0) = ROUND(photos.gps_latitude / ?, 0) "
-        f"   AND ROUND(p2.gps_longitude / ?, 0) = ROUND(photos.gps_longitude / ?, 0) "
-        f"   ORDER BY p2.aggregate DESC, p2.path ASC LIMIT 1) AS representative_path "
-        f"FROM visible_map photos "
-        f"GROUP BY ROUND(gps_latitude / ?, 0), ROUND(gps_longitude / ?, 0) "
-        f"ORDER BY count DESC "
+        f"  MAX(CASE WHEN place = 1 THEN path END) AS representative_path "
+        f"FROM ranked "
+        f"GROUP BY cell_lat, cell_lng "
+        f"ORDER BY count DESC, cell_lat, cell_lng "
         f"LIMIT ?",
-        from_params + base_params
-        + [cell_size, cell_size, cell_size, cell_size, cell_size, cell_size, limit],
+        [cell_size, cell_size] + from_params + base_params + [limit],
     )
     rows = await cur.fetchall()
     await cur.close()

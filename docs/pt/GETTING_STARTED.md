@@ -12,8 +12,8 @@ tags, exportar — e aponta para os detalhes de cada uma.
 
 ### 1. Escolha um caminho de instalação
 
-O Docker é o caminho mais curto no Windows, macOS e Linux; a instalação nativa é para quem
-prefere não usar contêineres. [Qual instalação é para mim?](INSTALLATION.md#qual-instalação-é-para-mim)
+O Docker é o caminho mais curto no Windows, no Linux e em Macs Intel; a instalação nativa é para Macs com
+Apple Silicon e para quem prefere não usar contêineres. [Qual instalação é para mim?](INSTALLATION.md#qual-instalação-é-para-mim)
 traz a tabela.
 
 Duas coisas costumam atrapalhar com contêineres:

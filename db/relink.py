@@ -200,7 +200,8 @@ def _references(conn):
     refs = set()
     tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
     internal = {row[1] for row in conn.execute('PRAGMA table_list') if row[0] == 'main' and row[2] == 'shadow'}
-    internal.add('sqlite_sequence')
+    # SQLite reserves this prefix: sqlite_sequence, and sqlite_stat1 of an analyzed library.
+    internal.update(name for name in tables if name.startswith('sqlite_'))
     # FTS5's documented shadow names work on the project's SQLite 3.31 floor;
     # PRAGMA table_list only appeared in 3.37. Never hide arbitrary suffix matches.
     fts = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='photos_fts'").fetchone()

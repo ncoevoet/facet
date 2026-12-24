@@ -20,7 +20,7 @@ from utils.fast_load import open_face_pack
 from utils.image_transforms import crop_face_with_padding
 from utils.prepare_ahead import note_error
 from analyzers.face_blendshapes import crop_face_region, get_blendshape_scorer
-from analyzers.main_faces import face_details_eyes_open, no_faces_result
+from analyzers.main_faces import face_details_eyes_open, no_faces_result, unknown_faces_result
 
 # Set once the CPU-sessions warning has been logged. The model manager builds a
 # fresh FaceAnalyzer per chunk on CUDA (insightface is not RAM-cached there), so
@@ -36,6 +36,7 @@ class FaceAnalyzer:
                  enable_blendshapes=False, blendshape_min_crop=192):
         licensing.require('insightface')
         self.available = False
+        self.missing = False  # the insightface package is not installed: photos are scored without faces
         self.min_confidence = min_confidence
         self.min_face_size = min_face_size
         self.thumbnail_size = thumbnail_size
@@ -81,6 +82,7 @@ class FaceAnalyzer:
         except Exception as e:
             licensing.reraise_if_refused()
             note_error(e)
+            self.missing = isinstance(e, ModuleNotFoundError) and e.name == 'insightface'
             logger.warning("InsightFace not available: %s", e)
         if self.available and device == 'cuda':
             self._warn_if_sessions_on_cpu()
@@ -168,8 +170,10 @@ class FaceAnalyzer:
         Now handles multiple faces for group portraits.
         Filters faces by confidence threshold and minimum size.
         """
-        if not self.available or img_cv is None:
+        if img_cv is None:
             return no_faces_result()
+        if not self.available:
+            return unknown_faces_result()
 
         all_faces = self.face_app.get(img_cv)
 

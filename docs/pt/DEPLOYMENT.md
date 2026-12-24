@@ -181,7 +181,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # Instale as dependências (apenas do visualizador)
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### Exportando um banco de dados leve
@@ -200,6 +200,8 @@ Isso cria `photo_scores_viewer.db`, que:
 - começa com listas vazias de locais salvos e localizações recentes; os locais privados da máquina de pontuação não são copiados;
 - normalmente reduz um banco de dados de 14GB para ~4-5GB.
 
+Atualize o Facet no NAS antes que ele receba uma exportação da 1.34 ou posterior: um visualizador mais antigo mostra essa exportação sem as miniaturas das fotos até ser atualizado.
+
 As exportações são incrementais: apenas as fotos novas e alteradas são sincronizadas. Para uma reconstrução completa:
 
 ```bash
@@ -211,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Conclusão e nova tentativa.** Uma exportação completa é preparada em um diretório temporário exclusivo do proprietário ao lado do destino, livre do estado privado da origem, compactada e verificada quanto à consistência do SQLite e das chaves estrangeiras antes da publicação. Uma saída nova só aparece quando está pronta. Substituir uma saída existente usa a transação de backup do SQLite, preservando o inode para leitores abertos e conexões WAL; se falhar, o banco anterior é mantido. Uma saída existente que o SQLite não consegue abrir, por não ser um banco de dados ou estar corrompida, é substituída como arquivo. Saídas novas e snapshots de backup exigem um sistema de arquivos com suporte a hard links. Se não houver, o comando falha sem publicar um arquivo parcial; escolha um diretório de saída compatível.
 
-Uma exportação incremental primeiro atualiza o esquema do destino e depois sincroniza um snapshot da origem em uma única transação do destino. As miniaturas das fotos novas são reduzidas e a integridade do destino é verificada antes de essa transação começar, de modo que as gravações do visualizador esperam apenas enquanto as alterações são aplicadas. Uma sincronização de dados com falha ou interrompida reverte em conjunto as alterações de fotos, rostos, tags, vetores e recibos de revisão; a atualização do esquema pode permanecer. Corrija a causa informada e execute o mesmo comando novamente. Uma miniatura corrompida de uma foto nova é um erro, então repará-la na origem e tentar de novo também gera sua miniatura. As miniaturas existentes permanecem inalteradas. As edições de revisão, as tags manuais e os locais salvos/recentes do destino continuam locais e são preservados pela sincronização incremental.
+Uma exportação incremental não começa (código de saída 1, nenhum arquivo alterado) enquanto um dos dois bancos de dados ainda precisar da [atualização a partir da 1.33 ou anterior](#atualizar-a-partir-da-133-ou-anterior). Caso contrário, ela primeiro atualiza o esquema do destino e depois sincroniza um snapshot da origem em uma única transação do destino. As miniaturas das fotos novas são reduzidas e a integridade do destino é verificada antes de essa transação começar, de modo que as gravações do visualizador esperam apenas enquanto as alterações são aplicadas. Uma sincronização de dados com falha ou interrompida reverte em conjunto as alterações de fotos, rostos, tags, vetores e recibos de revisão; a atualização do esquema pode permanecer. Corrija a causa informada e execute o mesmo comando novamente. Uma miniatura corrompida de uma foto nova é um erro, então repará-la na origem e tentar de novo também gera sua miniatura. As miniaturas existentes permanecem inalteradas. As edições de revisão, as tags manuais e os locais salvos/recentes do destino continuam locais e são preservados pela sincronização incremental.
 
 Os caminhos de saída são nomes de arquivo literais, inclusive nomes que começam com `file:` em sistemas de arquivos que os aceitam; parâmetros de URI do SQLite não são aceitos.
 
@@ -332,14 +334,15 @@ Instale como em [Instalação › Instalar com Docker](INSTALLATION.md#instalar-
 O que segue é apenas o que muda em um NAS.
 
 **As imagens são apenas `linux/amd64` (x86_64).** Isso cobre o hardware NAS x86 (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer ou Docker comum em Intel/AMD). Não existe
-uma imagem `arm64`. Em um NAS ARM ou um Raspberry Pi, compile localmente com
-`docker compose build`; o arquivo compose mantém `build: .` abaixo da chave `image:` para esse caso.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer ou Docker comum em Intel/AMD). O Docker em ARM
+ainda não é compatível, e `docker compose build` não resolve: a imagem base padrão não tem versão
+`arm64` e o `hdbscan` não tem wheel ARM para Linux. Em um NAS ARM, pontue em outro computador e rode o
+visualizador [diretamente com Python](#synology-nas-ds420j--série-j).
 
 **Reserve espaço em disco:** a imagem mais os modelos que cada perfil baixa na primeira execução.
 
-- Imagens, descompactadas: CPU ~3,42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~7,4 GB,
-  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,1 GB ([Tamanho da imagem](#tamanho-da-imagem)).
+- Imagens, descompactadas: CPU ~3,63 GB, `latest-cuda` (`sm_75`-`sm_120`) ~10,5 GB,
+  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8,8 GB ([Tamanho da imagem](#tamanho-da-imagem)).
   O `docker pull` baixa menos, compactado.
 - Modelos: `legacy` 3,79 GB, `8gb` 3,79 GB, `12gb`/`16gb` 11,41 GB, `24gb` 16,18 GB
   ([Tamanhos de download](INSTALLATION.md#tamanhos-de-download)).
@@ -373,7 +376,7 @@ RUN npx ng build
 
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
 COPY analyzers/ analyzers/
 COPY api/ api/
@@ -583,11 +586,11 @@ Nenhuma imagem contém os pesos dos modelos; eles são baixados na primeira exec
 
 | Imagem | Em disco | Base |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,42 GB | `python:3.12-slim` + PyTorch em wheels de CPU |
-| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 7,4 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, de Turing a Blackwell) |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,1 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, de Maxwell a Hopper) |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3,63 GB | `python:3.12-slim` + PyTorch em wheels de CPU |
+| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 10,5 GB | PyTorch CUDA 12.8 (`sm_75`-`sm_120`, de Turing a Blackwell) |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8,8 GB | PyTorch CUDA 12.6 (`sm_50`-`sm_90`, de Maxwell a Hopper) |
 
-"Em disco" é o tamanho descompactado (`docker images`); os dois tamanhos de GPU são calculados, não medidos. O `docker pull` baixa menos; os tamanhos
+"Em disco" é o tamanho descompactado (`docker images`). O `docker pull` baixa menos; os tamanhos
 compactados ainda não foram medidos.
 
 ## Servidor Linux genérico
@@ -595,14 +598,14 @@ compactados ainda não foram medidos.
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
 Ou use o wrapper (1 worker por padrão; `--workers N` para mais):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 A ponte de aba para agentes exige `--workers 1` (veja
@@ -706,7 +709,9 @@ inutilizável).
 > **Aviso:** esse bloqueio funciona em **apenas uma máquina**. Em SMB/CIFS (por exemplo, uma estação de trabalho
 > Windows pontuando fotos em um compartilhamento de NAS), cada máquina tem o seu próprio bloqueio. O Facet registra um
 > aviso, mas não pode impedir isso: execute os trabalhos de biblioteca a partir de uma máquina por vez. NFS entre
-> clientes Linux não é afetado.
+> clientes Linux compartilha o bloqueio, mas não o banco de dados: o modo WAL do SQLite, que o Facet usa,
+> exige que todos os processos estejam no [mesmo computador](https://sqlite.org/wal.html). Abra um banco de dados,
+> também no visualizador, a partir de uma máquina por vez.
 
 ### Atualizar a partir da 1.33 ou anterior
 
@@ -716,7 +721,7 @@ As miniaturas têm agora a sua própria tabela. A primeira inicialização do vi
 
 1. **Pare todos os visualizadores e varreduras** que usam o banco de dados, em todas as máquinas.
 2. **Copie o banco de dados.** Um Facet mais antigo não consegue mais varrer uma biblioteca atualizada e a mostra
-   sem miniaturas; para voltar atrás é preciso essa cópia.
+   sem miniaturas; para voltar atrás é preciso essa cópia ([como restaurá-la](INSTALLATION.md#atualização)).
 3. Execute `python database.py` ou inicie o novo visualizador.
 
 - **Espaço em disco:** ao lado do banco de dados devem estar livres 30 KB por foto mais 256 MB. Com menos,
@@ -728,6 +733,7 @@ As miniaturas têm agora a sua própria tabela. A primeira inicialização do vi
 - **Padrões de composição:** a mesma etapa renomeia `global`, `horizontal`, `vertical` e `triangular` para
   `top_bottom`, `left_right`, `diagonal_down` e `diagonal_up`, nas fotos e nos álbuns inteligentes.
   Altere você mesmo um favorito com um nome antigo: agora ele não encontra nenhuma foto.
+- **As pontuações de composição** das fotos já pontuadas continuam como estão até você executar `python facet.py --recompute-composition-gpu` e depois `python facet.py --recompute-average`. O primeiro comando não precisa das fotos originais. Uma placa de vídeo não é necessária; sem ela, apenas fica mais lento.
 - **As prévias** (`--dry-run`) nunca movem as miniaturas. As de tarefas sobre fotos que já estão no banco de
   dados, como `--detect-junk` ou `--import-sidecars`, param com um mais antigo e pedem antes esta atualização.
   A prévia de uma varredura ainda acrescenta as colunas, tabelas e índices que faltam: copie antes o banco de dados.

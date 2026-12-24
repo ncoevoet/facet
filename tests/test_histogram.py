@@ -269,7 +269,8 @@ class TestColorSimilarityAcrossFormats:
             'histogram_data': source_blob, 'is_monochrome': 0,
             'mean_saturation': 0.2, 'mean_luminance': 0.5,
         }
-        return _find_similar_color(conn, source, '/src.jpg', 0.0, '1=1', [])
+        results, _, reason = _find_similar_color(conn, source, '/src.jpg', 0.0, '1=1', [], 0, 500, 'x')
+        return results, reason
 
     def test_legacy_source_matches_legacy_candidate(self, tmp_path):
         blob = _legacy_blob(_spike(100))

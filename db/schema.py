@@ -107,7 +107,7 @@ PHOTOS_COLUMNS = [
     # Share of pixels that reached the end of the scale, in the worst of R/G/B:
     # exactly bin 0 and exactly bin 255 of the stored histogram, as a percentage
     # (0-100). A DIFFERENT measurement from the two flags above, which are
-    # binary and cover the luminance bands 0-30 / 225-255.
+    # binary and cover the luminance bands 0-29 / 225-255.
     #
     # NULL means unknown, never clean: a row whose histogram_data is still a
     # legacy 1024-byte luminance-only blob has no per-channel data to derive
@@ -1530,8 +1530,9 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         conn.execute(_build_create_table_sql('face_update_items', FACE_UPDATE_ITEMS_COLUMNS,
                                             constraints=['PRIMARY KEY(job_id,path)']))
 
-        # Private per-account suggestion feedback. Geometry/embedding tokens make
-        # feedback obsolete after a face is edited or extracted again.
+        # Private per-account suggestion feedback. Geometry/embedding tokens make feedback
+        # obsolete after a face is edited; a scan that replaces the faces of a photo moves
+        # it to the new row of the same face (db.person_carry_over).
         conn.execute('''CREATE TABLE IF NOT EXISTS face_review_feedback (
             owner TEXT NOT NULL,
             face_id INTEGER NOT NULL REFERENCES faces(id) ON DELETE CASCADE,

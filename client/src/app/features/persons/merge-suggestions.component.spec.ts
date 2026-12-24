@@ -134,6 +134,23 @@ describe('MergeSuggestionsComponent', () => {
       expect(mockSnackBar.open).toHaveBeenCalledWith('errors.action_failed', '', { duration: 3000 });
     });
 
+    it('does not put back a pair a merge has changed meanwhile', async () => {
+      const merged = makeSuggestion(1, null, 26, 2, 'Alice', 3);
+      const rejected = makeSuggestion(1, null, 26, 3, 'Bob', 27);
+      component.suggestions.set([merged, rejected]);
+      const inFlight = new Subject<void>();
+      mockApi.post.mockReturnValueOnce(inFlight.asObservable());
+      const rejecting = component.rejectSuggestion(rejected);
+
+      mockApi.post.mockReturnValueOnce(of({ success: true, new_count: 29, name: 'Alice' }));
+      await component.mergeInto(merged, merged.person1);
+      inFlight.error(new Error('offline'));
+      await rejecting;
+
+      expect(component.suggestions()).toEqual([]);
+      expect(mockSnackBar.open).toHaveBeenCalledWith('errors.action_failed', '', { duration: 3000 });
+    });
+
     it('should leave other suggestions intact', () => {
       const s1 = makeSuggestion(1, 'Alice', 10, 2, 'Bob', 5);
       const s2 = makeSuggestion(3, 'Carol', 8, 4, 'Dave', 3);
@@ -218,6 +235,31 @@ describe('MergeSuggestionsComponent', () => {
       await component.mergeInto(s1, s1.person1);
 
       expect(component.suggestions()).toEqual([s2]);
+    });
+
+    it('gives the surviving person the name and face count of the answer on every other card', async () => {
+      const first = makeSuggestion(1, null, 26, 2, 'Alice', 3);
+      const second = makeSuggestion(1, null, 26, 3, 'Bob', 27);
+      const third = makeSuggestion(4, 'Carol', 5, 1, null, 26);
+      component.suggestions.set([first, second, third]);
+      mockApi.post.mockReturnValueOnce(of({ success: true, new_count: 29, name: 'Alice' }));
+
+      await component.mergeInto(first, first.person1);
+
+      expect(component.suggestions()).toEqual([
+        makeSuggestion(1, 'Alice', 29, 3, 'Bob', 27),
+        makeSuggestion(4, 'Carol', 5, 1, 'Alice', 29),
+      ]);
+      expect(second.person1.name).toBeNull();
+
+      await component.acceptAll();
+
+      expect(mockApi.post).toHaveBeenLastCalledWith('/persons/merge_batch', {
+        merges: [
+          { source_id: 3, target_id: 1 },
+          { source_id: 4, target_id: 1 },
+        ],
+      });
     });
 
     it('should show success snackbar after merge', async () => {
@@ -376,15 +418,47 @@ describe('MergeSuggestionsComponent', () => {
       });
     });
 
-    it('should clear all suggestions after success', async () => {
+    it('never folds a named person into an unnamed one, whatever their sizes', async () => {
       component.suggestions.set([
-        makeSuggestion(1, 'Alice', 10, 2, 'Bob', 5),
-        makeSuggestion(3, 'Carol', 8, 4, 'Dave', 3),
+        makeSuggestion(1, null, 26, 2, 'Alice', 3),
+        makeSuggestion(3, 'Carol', 3, 4, ' ', 26),
+        makeSuggestion(5, null, 4, 6, null, 9),
       ]);
 
       await component.acceptAll();
 
+      expect(mockApi.post).toHaveBeenCalledWith('/persons/merge_batch', {
+        merges: [
+          { source_id: 1, target_id: 2 },
+          { source_id: 4, target_id: 3 },
+          { source_id: 5, target_id: 6 },
+        ],
+      });
+    });
+
+    it('shows a pair the server left out again, and counts the merged ones', async () => {
+      const left = makeSuggestion(1, 'Alice', 15, 3, 'Carol', 8);
+      mockApi.get.mockReturnValueOnce(of({
+        suggestions: [makeSuggestion(1, 'Alice', 10, 2, null, 5), makeSuggestion(3, 'Carol', 8, 2, null, 5)],
+        threshold: 0.6,
+      })).mockReturnValueOnce(of({ suggestions: [left], threshold: 0.6 }));
+      mockApi.post.mockReturnValue(of({ merged_count: 1 }));
+      await component.ngOnInit();
+
+      await component.acceptAll();
+
+      expect(component.suggestions()).toEqual([left]);
+      expect(mockI18n.t).toHaveBeenCalledWith('persons.batch_merged', { count: 1 });
+    });
+
+    it('keeps no merged pair on screen when loading the list again fails', async () => {
+      component.suggestions.set([makeSuggestion(1, 'Alice', 10, 2, 'Bob', 5)]);
+      mockApi.get.mockReturnValue(throwError(() => new Error('offline')));
+
+      await component.acceptAll();
+
       expect(component.suggestions()).toEqual([]);
+      expect(mockSnackBar.open).toHaveBeenLastCalledWith('persons.error_loading', '', { duration: 3000 });
     });
 
     it('should show batch success snackbar', async () => {
@@ -392,6 +466,7 @@ describe('MergeSuggestionsComponent', () => {
         makeSuggestion(1, 'Alice', 10, 2, 'Bob', 5),
         makeSuggestion(3, 'Carol', 8, 4, 'Dave', 3),
       ]);
+      mockApi.post.mockReturnValue(of({ merged_count: 2 }));
 
       await component.acceptAll();
 

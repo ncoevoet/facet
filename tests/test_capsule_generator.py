@@ -28,6 +28,8 @@ from analyzers.capsule_generator import (
     _week_title_params,
 )
 
+DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "config" / "scoring_config.default.json"
+
 
 class TestStableId:
     def test_deterministic(self):
@@ -461,7 +463,7 @@ def test_dimension_capsule_limit_comes_from_the_defaults_unless_overridden(tmp_p
 def test_default_capsules_rotate_weekly():
     from config_resolve import load_resolved
 
-    assert load_resolved()["capsules"]["freshness_hours"] == 168
+    assert load_resolved(str(DEFAULT_CONFIG))["capsules"]["freshness_hours"] == 168
 
 
 def _this_week(tmp_path, today, taken):
@@ -605,7 +607,7 @@ def test_seeded_reads_only_the_settings_the_defaults_ship(library):
 
     cg._generate_seeded(library, {"seeded": _Recording()}, 6.0, ("1=1", []), None)
 
-    assert read == set(load_resolved()["capsules"]["seeded"])
+    assert read == set(load_resolved(str(DEFAULT_CONFIG))["capsules"]["seeded"])
 
 
 def test_the_subtitle_counts_what_the_diversity_pass_kept(mixed_library):

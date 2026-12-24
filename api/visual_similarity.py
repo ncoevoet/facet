@@ -16,6 +16,7 @@ The scan is exact -- no ANN index, no candidate cap -- so ``total`` and
 ``has_more`` describe the whole thresholded set. Scoring is vectorised per
 fetched batch. The ranked ``(rowid, similarity)`` list is kept for a short TTL
 so that every "load more" page after the first is a slice, not a second scan.
+``ranking_for`` keeps the ranking by colour in the same cache.
 """
 import re
 import threading
@@ -253,6 +254,30 @@ def clear_ranking_cache():
         _ranking_cache.clear()
 
 
+def ranking_for(mode, cache_scope, photo_path, min_similarity, vis_sql, vis_params, rank):
+    """The cached ranking of this request, or else ``rank()``, which is then cached.
+
+    ``cache_scope`` identifies the database state (path + change token); the
+    ranking is cached under it together with the mode, the source, the
+    threshold and the caller's visibility clause, so a user never reads
+    another user's ranking and any committed write starts a fresh one.
+    ``None`` disables caching, and so does a one-time token (``x<n>``, from
+    ``db_change_token`` when it could not read the database state): it can
+    never be hit again, so storing under it would only evict useful entries.
+    ``rank`` returns ``None`` for a source that cannot be compared, which is
+    never cached.
+    """
+    if cache_scope is None:
+        return rank()
+    key = (cache_scope, mode, photo_path, float(min_similarity), vis_sql, tuple(vis_params))
+    ranking = _cached_ranking(key, time.monotonic())
+    if ranking is None:
+        ranking = rank()
+        if ranking is not None and not str(cache_scope[1]).startswith('x'):
+            _store_ranking(key, time.monotonic(), ranking)
+    return ranking
+
+
 def _page_rows(conn, rowids):
     placeholders = ','.join('?' * len(rowids))
     rows = conn.execute(
@@ -268,27 +293,14 @@ def find_visual_page(conn, source, photo_path, min_similarity, vis_sql, vis_para
     """Return ``(page, total, message)`` over the complete ranked visible set.
 
     ``message`` is ``NO_VISUAL_FEATURES`` when the source has no usable pHash or
-    embedding. ``cache_scope`` identifies the database state (path + change
-    token); the ranking is cached under it together with the source, the
-    threshold and the caller's visibility clause, so a user never reads
-    another user's ranking and any committed write starts a fresh one.
-    ``None`` disables caching, and so does a one-time token (``x<n>``, from
-    ``db_change_token`` when it could not read the database state): it can
-    never be hit again, so storing under it would only evict useful entries.
+    embedding. See ``ranking_for`` for ``cache_scope``.
     """
     if not 0 <= min_similarity <= 1:  # also rejects NaN
         raise ValueError('Similarity threshold must be finite and between zero and one')
-    key = None
-    ranking = None
-    if cache_scope is not None:
-        key = (cache_scope, photo_path, float(min_similarity), vis_sql, tuple(vis_params))
-        ranking = _cached_ranking(key, time.monotonic())
+    ranking = ranking_for('visual', cache_scope, photo_path, min_similarity, vis_sql, vis_params,
+                          lambda: rank_visual(conn, source, photo_path, min_similarity, vis_sql, vis_params))
     if ranking is None:
-        ranking = rank_visual(conn, source, photo_path, min_similarity, vis_sql, vis_params)
-        if ranking is None:
-            return [], 0, NO_VISUAL_FEATURES
-        if key is not None and not str(cache_scope[1]).startswith('x'):
-            _store_ranking(key, time.monotonic(), ranking)
+        return [], 0, NO_VISUAL_FEATURES
     rowids, similarities = ranking
     page_ids = rowids[offset:offset + limit].tolist()
     by_id = _page_rows(conn, page_ids) if page_ids else {}

@@ -2376,6 +2376,7 @@
     "find_more_merge_all": "全部合并",
     "find_more_merge_named_title": "合并 {name}？",
     "find_more_merge_named_message": "{name} 的全部 {count} 张面孔将移到 {target}，{name} 将被删除。合并无法撤销。",
+    "find_more_merge_takes_name_message": "{name} 的全部 {count} 张面孔将移到这里，此人物将使用名称 {name}。合并无法撤销。",
     "find_more_merge_error": "无法合并该分组",
     "find_more_none_closest": "没有与 {name} 相似的面孔（最接近：{percent}%）。",
     "find_more_try_loose": "试试宽松",

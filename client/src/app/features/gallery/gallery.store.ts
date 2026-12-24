@@ -2190,9 +2190,13 @@ export class GalleryStore {
     await this.reloadFolderFamily('types');
   }
 
-  /** Reload one folder list that is already shown, beside its library list. */
+  /** Reload one folder list that is already shown, beside its library list. While the gallery starts, the lists
+   *  are those of an earlier visit: without them `loadFilterOptions` reads them all. */
   private async reloadFolderFamily(family: FolderFamily): Promise<void> {
-    if (this.folderListsShown()) await this.loadFolderLists([family]);
+    if (this.initializing()) {
+      this.folderLists.set(null);
+      this.folderPrefix = '';  // an answer still on its way belongs to that visit too
+    } else if (this.folderListsShown()) await this.loadFolderLists([family]);
   }
 
   private folderListsShown(): boolean {

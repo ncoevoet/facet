@@ -19,9 +19,13 @@ import json
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, create_model, field_validator, model_validator
 
-from api.agent.tools_common import MCP_FILTER_KEYS, FilterValue, SortColumn, is_schema_noise
+from api.agent.tools_common import (
+    MCP_FILTER_KEYS, FilterValue, SortColumn, is_schema_noise, known_type, person_ids,
+    refuse_reversed_dates,
+)
+from api.db_helpers import to_day_granularity
 from api.models.culling import CullPlanRequest
 from api.models.gallery import KeywordBranch, ScorePresence, TagQuery
 
@@ -130,13 +134,29 @@ _PATCH_FIELDS["min_similarity"] = (Optional[float], Field(
     default=None, description="Minimum similarity for `similar_to`, 0 to 1 (null: the tab default)."))
 
 
+# What `search_photos` checks in a text value of these keys. Not in the field types: the tab's schema stays as it is.
+# A category is refused too: the tab sends it as its `type` filter, and the gallery ignores an unknown one.
+_PATCH_TEXT_CHECKS = {"category": known_type, "type": known_type, "person": person_ids,
+                      "date_from": to_day_granularity, "date_to": to_day_granularity}
+
+
 class _PatchBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    @field_validator(*_PATCH_TEXT_CHECKS, check_fields=False)
+    @classmethod
+    def _check_text(cls, value: Any, info: ValidationInfo) -> Any:
+        check = _PATCH_TEXT_CHECKS[str(info.field_name)]
+        if check is known_type and value is not None:
+            value = str(value)  # the tab sends a number or a boolean as text too, and the gallery ignores it
+        return check(value) if isinstance(value, str) and value else value
 
     @model_validator(mode="after")
     def _check_patch(self) -> "_PatchBase":
         if conflicting_rejected_filters(self.model_dump()):
             raise ValueError("`show_rejected` and `favorites_only` cannot be combined in the tab")
+        dates = [value if isinstance(value, str) else None for value in (getattr(self, "date_from"), getattr(self, "date_to"))]
+        refuse_reversed_dates(*dates)
         threshold = getattr(self, "semantic_threshold", None)
         similarity = getattr(self, "min_similarity", None)
         if threshold is not None and not 0 <= threshold <= SEMANTIC_THRESHOLD_MAX:

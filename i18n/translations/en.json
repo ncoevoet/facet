@@ -2401,6 +2401,7 @@
     "find_more_merge_all": "Merge all",
     "find_more_merge_named_title": "Merge {name}?",
     "find_more_merge_named_message": "All {count} faces of {name} move to {target}, and {name} is removed. A merge cannot be undone.",
+    "find_more_merge_takes_name_message": "All {count} faces of {name} move here, and this person takes the name {name}. A merge cannot be undone.",
     "find_more_merge_error": "Could not merge the group",
     "find_more_none_closest": "No faces look like {name} (closest: {percent}%).",
     "find_more_try_loose": "Try Loose",

@@ -1166,7 +1166,7 @@ def api_comparison_suggest_filters(
     match_mode = target_filters.get('tag_match_mode', 'any')
 
     if required_tags:
-        photo_tags = category_tags(photo_data.get('tags'), photo_data.get('tag_model'))
+        photo_tags = category_tags(photo_data.get('tags'), photo_data.get('tag_model'), match_mode)
         required_lower = [t.lower() for t in required_tags]
 
         if match_mode == 'any':

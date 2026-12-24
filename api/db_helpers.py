@@ -1877,7 +1877,8 @@ _LABEL_CHUNK = 500
 # What a review reject (faces.py, single and batch) writes, shared by the ``user_preferences`` upsert and the
 # ``photos`` UPDATE (both tables name these columns alike): it clears the rating, favourite and keep so a
 # rejected frame carries none. A culling reject (set_photos_rejected) deliberately keeps rating and favourite.
-REJECT_SET = "is_rejected = 1, star_rating = 0, is_favorite = 0, is_kept = 0"
+# MIN leaves a NULL alone: a change to 0 would count as a rating given and cleared, which an export writes.
+REJECT_SET = "is_rejected = 1, star_rating = MIN(star_rating, 0), is_favorite = MIN(is_favorite, 0), is_kept = 0"
 
 
 class Labels(NamedTuple):

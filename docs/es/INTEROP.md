@@ -19,6 +19,8 @@ El espacio de nombres XMP propio de Facet, `https://github.com/ncoevoet/facet/ns
 | Tag | Valores | Finalidad |
 |---|---|---|
 | `facet:ReviewDecision` | `kept`, `rejected`, `undecided` | La decisión de revisión de Facet |
+| `facet:ScoreRating` | un número de estrellas | Las estrellas que Facet calculó a partir de la puntuación |
+| `facet:Favorite` | `0` | Una favorita que desmarcaste en Facet, para que una importación también la desmarque |
 | `facet:GPSState` | `set`, `cleared` | Si Facet definió o borró la ubicación |
 | `facet:DateState` | `set` | La fecha de captura del sidecar procede de Facet |
 | `facet:KeywordState` | JSON (`version` 1; listas `owned`, `deleted`, `ai`, `manual`) | Qué palabras clave escribió Facet |
@@ -28,24 +30,29 @@ El espacio de nombres XMP propio de Facet, `https://github.com/ncoevoet/facet/ns
 
 Cómo aplica `--import-sidecars` una decisión de Facet:
 
-- Aplica una decisión cuando los campos de revisión estándar coinciden con ella o están ausentes.
+- Aplica una decisión cuando los campos de revisión estándar coinciden con ella o están ausentes. Un sidecar con una decisión pero sin valoración deja tus estrellas como están, salvo que sea un rechazo.
 - Si el estado de rechazo estándar discrepa, otro editor cambió los campos estándar. Facet ignora su decisión privada y usa la comprobación de «gana el más reciente» con la hora del escaneo sobre los campos estándar.
-- Una decisión exportada junto con campos de revisión estándar también usa la comprobación de «gana el más reciente», de modo que una exportación antigua no puede deshacer una decisión más reciente. La excepción es una foto sin estado de revisión todavía (sin estrellas, favorito, Conservar ni rechazo): una biblioteca reescaneada sigue recuperando sus decisiones.
-- Las importaciones solo de decisión siguen siendo explícitas (las pides tú) y se aplican sin la comprobación con la hora del escaneo.
+- Toda decisión usa también la comprobación de «gana el más reciente», de modo que una exportación antigua no puede deshacer una decisión más reciente. La excepción es una foto que nunca revisaste en Facet (sin estrellas, favorito, Conservar ni rechazo, ahora o antes de un restablecimiento): toma las estrellas, la etiqueta y la decisión del sidecar, por antiguo que sea el archivo. Las valoraciones hechas antes del primer escaneo se importan, y una biblioteca reescaneada recupera sus decisiones. Las estrellas con la marca propia de Facet (`facet:ScoreRating`) no se importan: nadie las puso.
 
 Otras reglas:
 
 - El GPS manual que ya está en Facet se conserva salvo que añadas `--overwrite-manual-gps`. Las coordenadas no válidas o incompletas se ignoran.
 - `--user alice` limita las importaciones y exportaciones a las carpetas visibles de ese usuario y a sus decisiones privadas. El GPS sigue siendo compartido. Sin `--user`, la CLI trabaja sobre el estado global.
 - Las importaciones globales (sin `--user`), incluidas las vistas previas con `--dry-run`, no necesitan el secreto de inicio de sesión del visor.
+- La exportación escribe un campo solo si lo revisaste en Facet, ahora o antes de restablecerlo: las estrellas si valoraste la foto, la etiqueta si la marcaste como favorita, ambas si la descartaste, y la decisión después de cualquiera de estas acciones o de conservarla. Todo lo demás queda como lo dejó la cámara u otro editor. Si valoraste la foto, la marcaste como favorita, la conservaste o anulaste un descarte, se quita un descarte que haya en el archivo (valoración −1 o etiqueta roja).
+- Las estrellas calculadas a partir de la puntuación (`score_to_rating`) llevan la marca de Facet (`facet:ScoreRating`). En una foto que nunca valoraste, solo se escriben si el sidecar no tiene valoración, tiene un 0 o tiene estrellas con esa marca, y la propia foto no tiene una valoración; con `only_when_unrated: false` reemplazan cualquier valoración. Una foto que valoraste y luego restableciste también las recibe. Sin ExifTool, Facet no puede ver una valoración dentro de la foto.
+- Una exportación posterior quita las estrellas marcadas cuando la puntuación ya no da ninguna, la conversión está desactivada, o marcas la foto como favorita o la conservas (estos dos últimos casos solo con `only_when_unrated: true`, el valor por defecto), salvo que otro programa haya cambiado la valoración entretanto. Para ello hace falta ExifTool.
+- Las estrellas escritas por una versión anterior a la 1.34.0 no llevan marca, así que Facet las toma por la valoración de una persona: ni las actualiza ni las quita. Una exportación con `only_when_unrated: false` las actualiza y las marca, pero también reemplaza las valoraciones hechas en otros programas, y esas no se pueden recuperar. Úsala solo para carpetas que no tengan ninguna.
+- Sin ExifTool, una exportación configurada para sobrescribir los sidecars existentes reemplaza todo el archivo, incluidos estos valores.
 - Con ExifTool, la exportación se fusiona en los sidecars existentes. Sin él, la exportación deja intacto un sidecar de editor existente y escribe un archivo alternativo.
+- Si ExifTool se interrumpió mientras escribía, la única copia de un sidecar puede quedar con un nombre temporal (`photo.jpg.xmp_exiftool_tmp`). La exportación no cambia entonces ninguno de los dos archivos. La línea de comandos omite esa foto, nombra ambos archivos y exporta las demás. El visor rechaza toda la vista previa hasta que se cambie el nombre del archivo, y el registro del servidor nombra ambos archivos. Cambia el nombre del temporal por el del sidecar y exporta de nuevo.
 - Las exportaciones con ExifTool necesitan las definiciones de tags incluidas con Facet. Si faltan, la exportación se detiene antes de cambiar nada; reinstala Facet.
 
 ## La trampa del nombre de los sidecars RAW
 
 Facet exporta `IMG_1234.CR2.xmp` junto a `IMG_1234.CR2` (la convención de nombre completo de darktable). Lightroom Classic y Capture One suelen usar `IMG_1234.xmp` para los RAW propietarios. Los nombres de exportación nunca cambian.
 
-Para JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` escribe dentro del archivo. GIF/WebP/BMP/AVIF/JPEG XL y los RAW propietarios siguen necesitando un sidecar con la nomenclatura correspondiente.
+Para JPEG/HEIC/TIFF/PNG/DNG, `--embed-originals` escribe dentro del archivo. GIF/WebP/BMP/AVIF/JPEG XL y los RAW propietarios siguen necesitando un sidecar con la nomenclatura correspondiente. Las palabras clave y la descripción también se copian en los antiguos campos IPTC. Un texto con letras de fuera de Europa occidental (cirílico, chino, etc.) se escribe allí en UTF-8 cuando el bloque IPTC del archivo declara UTF-8 o solo contiene ASCII fuera de las palabras clave y la descripción que la exportación sustituye. Cuando otro campo contiene un texto acentuado más antiguo, esa palabra clave o descripción se queda solo en XMP y la descripción IPTC se vacía, de modo que ni el texto antiguo ni el nuevo se dañan y ninguna descripción anterior contradice la nueva.
 
 Al importar, elige la nomenclatura con `--import-sidecars --sidecar-naming full|basename|auto`:
 
@@ -171,7 +178,7 @@ El valor de Lightroom gana en todos los campos de un registro. La importación i
 ### Reglas de conflicto
 
 - **Los tags y las palabras clave se fusionan por defecto.** Las exportaciones añaden palabras clave de Facet; `--reconcile-keywords` elimina además los nombres obsoletos propiedad de Facet. Las importaciones añaden tags manuales y nunca reemplazan los de IA. Consulta [Tags manuales y palabras clave XMP](#tags-manuales-y-palabras-clave-xmp).
-- **Multiusuario** (`--export-sidecars --user alice` / `--import-sidecars --user alice`): las valoraciones van a las valoraciones propias de Alice (`user_preferences`) en lugar de a las globales. Las palabras clave son siempre globales: los tags manuales se comparten.
+- **Multiusuario** (`--export-sidecars --user alice` / `--import-sidecars --user alice`): las valoraciones van a las valoraciones propias de Alice (`user_preferences`) en lugar de a las globales. Las palabras clave son siempre globales: los tags manuales se comparten. El sidecar es un solo archivo por foto para todas las cuentas. Una cuenta que importa toma las estrellas, la etiqueta y la decisión que otra cuenta exportó para una foto que nunca revisó ella misma, y la más reciente de las dos para una foto que ambas revisaron.
 - Las palabras clave importadas se guardan en `photo_manual_tags`, que los filtros de tags leen directamente. No hace falta `python database.py --migrate-tags` después de `--import-sidecars`.
 
 ## Capture One
@@ -283,9 +290,9 @@ Si la base de datos falta, es ilegible o no es válida, la vista previa termina 
 - **gps** conserva las ubicaciones manuales salvo que se indique `--overwrite-manual-gps`.
 - **keywords** son aditivas y compartidas, incluso con `--user`.
 
-**Relojes de edición.** Facet registra cuándo se cambió por última vez cada campo de revisión, por foto y cuenta, incluidos los restablecimientos. Un sidecar más antiguo que ese cambio es un conflicto `newer_local_edit`, y ese grupo de revisión se deja sin cambios. `--overwrite-sidecar-review` anula esto y la comprobación con la hora del escaneo. Un origen `local` significa un escritor desconocido, no necesariamente una persona. Las leyendas, los rostros y el GPS externo sin marcar nunca se importan.
+**Relojes de edición.** Facet registra cuándo se cambió por última vez cada campo de revisión, por foto y cuenta, incluidos los restablecimientos. Un sidecar más antiguo que ese cambio es un conflicto `newer_local_edit`, y ese grupo de revisión se deja sin cambios. Un valor que viene de este mismo sidecar, con esta misma fecha, no cuenta como tal cambio. `--overwrite-sidecar-review` anula esto y la comprobación con la hora del escaneo. Un origen `local` significa un escritor desconocido, no necesariamente una persona. Las leyendas, los rostros y el GPS externo sin marcar nunca se importan.
 
-- Los campos cambiados antes de que Facet empezara a registrar ediciones no tienen hora de edición conocida. Se aplica la regla de la hora del escaneo, informada como `untracked_legacy_edit`.
+- Los campos cambiados antes de que Facet empezara a registrar ediciones no tienen hora de edición conocida. Se aplica la regla de la hora del escaneo, informada como `untracked_legacy_edit`. Una valoración borrada antes de la versión 1.24.0 no dejó registro, así que esa foto cuenta como nunca revisada.
 - La vista previa también abre bases de datos antiguas sin actualizarlas; un campo Conservar ausente se lee como sin decidir.
 - La hora del sidecar es `xmp:MetadataDate`, o la hora de modificación del archivo si falta o no es válida.
 - Los detalles enumeran las primeras 1000 fotos del alcance y 100 notas por foto, con los recuentos de lo que se dejó fuera.

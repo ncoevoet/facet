@@ -265,7 +265,7 @@ MediaPipe is optional, and the macOS app does not include it.
 
 Facet pins 0.10.33 because newer wheels (Windows, macOS and Linux) send usage statistics to Google and cannot be told not to ([MediaPipe issue 6291](https://github.com/google-ai-edge/mediapipe/issues/6291)), so do not upgrade it.
 
-**Docker.** Every x86_64 image published after v1.33.1 ships MediaPipe 0.10.33 with the GLES/EGL libraries it needs. Nothing to install. An ARM local build (`docker compose build`) skips it, because the pinned 0.10.33 has no aarch64 wheel; those builds use landmark geometry.
+**Docker.** Every x86_64 image published after v1.33.1 ships MediaPipe 0.10.33 with the GLES/EGL libraries it needs. Nothing to install.
 
 **Native install.** Install it **without** its bundled `opencv-contrib-python`,
 which would clash with Facet's `opencv-python` (both provide `cv2`):
@@ -460,7 +460,7 @@ Access via `/merge-suggestions` or the "Merge Suggestions" button on the Manage 
 - Shows pairs of persons whose faces look alike
 - **Threshold slider** — similarity cutoff (lower = more suggestions)
 - **One-click merge** — merge a suggested pair
-- **Batch merge** — merge several suggestions at once
+- **Batch merge** — merge several suggestions at once. A named person is kept over an unnamed one, otherwise the one with more faces
 
 ### Photo Cards
 
@@ -482,7 +482,7 @@ AdaFace (better clustering of blurry or candid faces) is **not implemented yet**
   - `--cluster-faces-force` clears every face assignment and deletes every person, named ones included, whatever the model. Only manually added faces and their persons stay.
   - To move a library to the active model, run `--extract-faces-gpu-force` (permissive extractor in commercial mode; named persons are kept), then `--cluster-faces-incremental`.
 - **Warnings.** A scan warns when stored faces use a model other than the active one, and `--doctor` reports it too. In commercial mode `--doctor` lists what a scan actually loads (YuNet, SFace, Q-ReAlign, plus OFIQ when `python-ofiq` is installed). On CUDA, a scan warns once when InsightFace runs on the CPU; see the `--doctor` ONNX Runtime section and [Installation › ONNX Runtime for face detection](INSTALLATION.md#onnx-runtime-for-face-detection).
-- **Named persons survive re-extraction.** `--extract-faces-gpu-force` gives each re-detected face back to the named person whose old face box overlaps it (IoU >= 0.5, one-to-one). Unmatched faces wait for the next clustering run. The assignment moves in the same transaction as the faces, so a stopped run loses none. Rescanning a photo keeps its named persons the same way. On a photo whose picture was edited or replaced (the file has another size than the stored one and shows something else), both compare the faces themselves instead of their place, and a face without a clear match waits for the next clustering run.
+- **Named persons survive re-extraction.** `--extract-faces-gpu-force` gives each re-detected face back to the named person whose old face box overlaps it (IoU >= 0.5, one-to-one). Unmatched faces wait for the next clustering run. The assignment moves in the same transaction as the faces, so a stopped run loses none. Rescanning a photo keeps its named persons the same way. On a photo whose picture was edited or replaced (the file has another size than the stored one and shows something else), both compare the faces themselves instead of their place, and a face without a clear match waits for the next clustering run. The suggestions you refused in **Review matches** (**Not** *name*) and the picture you chose for a person move to the new face by the same rules; without a match they are dropped. After a change of the face model, a group without a name does not keep its picture, even when its face is found again.
 - **Unknown is not zero.** Without MediaPipe, the permissive analyzer cannot measure eyes, smile or blinks, so they are stored as NULL; blink filters and penalties treat NULL as "not a blink". If a photo's face pass fails, `face_count`, `face_ratio` and `is_group_portrait` are NULL and its stored faces are kept, without their place in the picture if that was edited or replaced; it scores as having no face until rescanned.
 
 ## Troubleshooting

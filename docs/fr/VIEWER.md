@@ -41,10 +41,10 @@ python viewer.py
 
 Cela sert l'API et l'application Angular pré-compilée sur un seul port.
 
-Pour un débit plus élevé, lancez le mode production (Uvicorn, sans rechargement automatique). Ajoutez `--workers N` pour monter en charge (1 par défaut) :
+Pour un débit plus élevé, ajoutez `--workers N` (1 par défaut) :
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 ### Développement
@@ -52,8 +52,8 @@ python viewer.py --production --workers 4
 Lancez séparément le serveur d'API et le serveur de développement Angular :
 
 ```bash
-# Terminal 1 : serveur d'API
-python viewer.py
+# Terminal 1 : serveur d'API, relancé après chaque modification d'un fichier .py
+python viewer.py --reload
 # API disponible sur http://localhost:5000
 
 # Terminal 2 : serveur de développement Angular avec rechargement à chaud
@@ -604,7 +604,7 @@ Enregistrer, modifier ou supprimer un visage manuel actualise les cadres et les 
 - Les marques supprimées restent supprimées lors des synchronisations suivantes.
 - Les changements vivent dans la base de données de la bibliothèque ; les originaux et les sidecars ne sont pas touchés.
 
-> **Avertissement :** une reconstruction forcée de la base de données de la visionneuse remplace les modifications propres à la visionneuse, marques manuelles comprises, par la base source. Exportez-les ou sauvegardez-les d'abord. La synchronisation incrémentale normale les conserve.
+> **Avertissement :** une reconstruction forcée de la base de données de la visionneuse remplace les modifications propres à la visionneuse, marques manuelles comprises, par la base source. Exportez-les ou sauvegardez-les d'abord. La synchronisation incrémentale conserve les marques manuelles et la plupart des autres modifications, mais reprend de la source les personnes (noms, fusions, personnes masquées) et les légendes ([détails](COMMANDS.md#maintenance-de-la-base-de-données)).
 
 L'ancien réglage `viewer.performance.face_cache_size` est ignoré et peut être retiré.
 
@@ -1320,7 +1320,7 @@ Sur petits écrans, la barre de sélection flottante affiche des boutons tactile
 
 Les cadres photo connectés, les tableaux de bord Home Assistant et les affichages de type ImmichFrame / Immich-Kiosk peuvent récupérer vos meilleures prises sans connexion. Il n'y a **aucune interface client** : les appareils appellent les points d'accès avec un **jeton de cadre** de longue durée issu du bloc de configuration `frame`. Avec `frame.tokens` vide (la valeur par défaut), la fonctionnalité est désactivée et chaque point d'accès renvoie 404.
 
-- **Ce qui est affiché.** Les photos viennent de toute la bibliothèque, pas des dossiers d'un seul utilisateur. Les photos rejetées, indésirables et avec clignement sont exclues. `frame.min_aggregate` (7.0 par défaut) fixe le plancher de score ; `frame.favorites_only` et `frame.categories` restreignent davantage.
+- **Ce qui est affiché.** Les photos viennent de toute la bibliothèque, pas des dossiers d'un seul utilisateur. Les photos rejetées, indésirables et avec clignement sont exclues, tout comme celles mises à la corbeille, déplacées ou disparues. `frame.min_aggregate` (7.0 par défaut) fixe le plancher de score ; `frame.favorites_only` et `frame.categories` restreignent davantage.
 - **Variété.** Les photos sont un échantillon aléatoire pondéré par le score, pour que vous voyiez de bonnes prises différentes plutôt que toujours les mêmes.
 - **Aucun chemin de fichier.** Chaque photo est adressée par un identifiant signé opaque, si bien qu'un détenteur de jeton ne peut pas savoir où se trouvent vos fichiers ni parcourir d'autres lignes.
 
@@ -1543,7 +1543,7 @@ Facet ajoute des index qui gardent rapides les pages et compteurs de la galerie 
 
 - **Construits une fois, en arrière-plan.** Le premier démarrage de la visionneuse après une mise à jour construit les index manquants alors qu'elle sert déjà. Sur une bibliothèque de 130k photos, le plus gros index a pris 45 à 55 s à construire et environ 106 à 111 Mo de taille de base de données supplémentaire. Pendant l'écriture d'un index, les enregistrements sont brièvement refusés avec un message « réessayez dans un instant ». Un scan `python facet.py` ou une exécution de `python database.py` les construit d'abord à la place. Voir [DEPLOYMENT.md](DEPLOYMENT.md#démarrage-de-la-visionneuse-et-index-de-la-galerie) pour les écritures pendant la construction, l'arrêt, `--workers N` et Docker.
 - **Les écritures deviennent légèrement plus lentes** : environ 0,5 à 0,7 ms de plus par ligne quand une colonne portée par ces index change.
-- **Cache des comptages.** Les compteurs de la galerie sont mis en cache 5 minutes. Tout changement venant d'un processus du même hôte (y compris `--detect-junk` et `--recompute-*`) les rafraîchit. Un changement fait depuis une autre machine via un partage réseau apparaît à l'expiration du cache.
+- **Cache des comptages.** Les compteurs de la galerie sont mis en cache 5 minutes. Tout changement venant d'un processus du même hôte (y compris `--detect-junk` et `--recompute-*`) les rafraîchit.
 
 ## Points d'accès API
 
@@ -1644,6 +1644,7 @@ Relisez les métadonnées d'une photo et reconstruisez son aperçu sans rescan c
 
 - Jusqu'à 100 photos sélectionnées ; les sélections de toute la vue ne sont pas prises en charge.
 - Les valeurs sources manquantes n'effacent pas les valeurs stockées. Sans `exiftool`, seul l'aperçu est rafraîchi.
+- Un fichier RAW qui a perdu plus de 8 Ko depuis son analyse mais montre la même image n'est pas rafraîchi : il a probablement été tronqué par une copie interrompue. Copiez-le à nouveau. Si un programme a réduit le fichier complet, analysez son dossier avec `--force`.
 - Le GPS et les dates manuels sont conservés.
 - Refusé tant qu'un autre travail de bibliothèque s'exécute ; réessayez plus tard.
 - Chaque photo est enregistrée séparément ; un nouvel essai traite les échecs.

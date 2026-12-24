@@ -265,7 +265,7 @@ O MediaPipe é opcional, e o app para macOS não o inclui.
 
 O Facet fixa a versão 0.10.33 porque as wheels mais novas (Windows, macOS e Linux) enviam estatísticas de uso ao Google e não há como impedir ([issue 6291 do MediaPipe](https://github.com/google-ai-edge/mediapipe/issues/6291)); portanto, não o atualize.
 
-**Docker.** Toda imagem x86_64 publicada depois da v1.33.1 traz o MediaPipe 0.10.33 com as bibliotecas GLES/EGL de que ele precisa. Não há nada a instalar. Uma compilação local em ARM (`docker compose build`) o dispensa, porque a versão fixada 0.10.33 não tem wheel aarch64; essas compilações usam a geometria dos pontos de referência.
+**Docker.** Toda imagem x86_64 publicada depois da v1.33.1 traz o MediaPipe 0.10.33 com as bibliotecas GLES/EGL de que ele precisa. Não há nada a instalar.
 
 **Instalação nativa.** Instale-o **sem** o `opencv-contrib-python` empacotado,
 que entraria em conflito com o `opencv-python` do Facet (ambos fornecem `cv2`):
@@ -460,7 +460,7 @@ Acesse por `/merge-suggestions` ou pelo botão "Sugestões de mesclagem" na pág
 - Mostra pares de pessoas cujos rostos se parecem
 - **Controle deslizante de limiar** — corte de similaridade (mais baixo = mais sugestões)
 - **Mesclagem com um clique** — mescle um par sugerido
-- **Mesclagem em lote** — mescle várias sugestões de uma vez
+- **Mesclagem em lote** — mescle várias sugestões de uma vez. A pessoa com nome é mantida em vez da sem nome; caso contrário, a que tem mais rostos
 
 ### Cartões de foto
 
@@ -482,7 +482,7 @@ O AdaFace (melhor agrupamento de rostos borrados ou espontâneos) **ainda não e
   - `--cluster-faces-force` limpa todas as atribuições de rosto e apaga todas as pessoas, inclusive as nomeadas, seja qual for o modelo. Só ficam os rostos adicionados manualmente e as pessoas deles.
   - Para passar uma biblioteca ao modelo ativo, execute `--extract-faces-gpu-force` (extrator permissivo no modo comercial; as pessoas nomeadas são preservadas) e depois `--cluster-faces-incremental`.
 - **Avisos.** Uma varredura avisa quando os rostos armazenados usam um modelo diferente do ativo, e `--doctor` também o informa. No modo comercial, `--doctor` lista o que uma varredura realmente carrega (YuNet, SFace, Q-ReAlign, mais OFIQ quando `python-ofiq` está instalado). Em CUDA, uma varredura avisa uma única vez quando o InsightFace roda na CPU; veja a seção ONNX Runtime do `--doctor` e [Instalação › ONNX Runtime para detecção de faces](INSTALLATION.md#onnx-runtime-para-detecção-de-faces).
-- **As pessoas nomeadas sobrevivem à reextração.** `--extract-faces-gpu-force` devolve cada rosto redetectado à pessoa nomeada cuja caixa antiga o sobrepõe (IoU >= 0,5, um para um). Rostos sem correspondência esperam a próxima execução de agrupamento. A atribuição passa na mesma transação que os rostos, portanto uma execução parada não perde nenhuma. Reescanear uma foto preserva as suas pessoas nomeadas da mesma forma. Se a imagem de uma foto foi editada ou substituída (o arquivo tem outro tamanho que o armazenado e mostra outra coisa), ambas comparam os próprios rostos em vez da posição deles, e um rosto sem correspondência clara espera a próxima execução de agrupamento.
+- **As pessoas nomeadas sobrevivem à reextração.** `--extract-faces-gpu-force` devolve cada rosto redetectado à pessoa nomeada cuja caixa antiga o sobrepõe (IoU >= 0,5, um para um). Rostos sem correspondência esperam a próxima execução de agrupamento. A atribuição passa na mesma transação que os rostos, portanto uma execução parada não perde nenhuma. Reescanear uma foto preserva as suas pessoas nomeadas da mesma forma. Se a imagem de uma foto foi editada ou substituída (o arquivo tem outro tamanho que o armazenado e mostra outra coisa), ambas comparam os próprios rostos em vez da posição deles, e um rosto sem correspondência clara espera a próxima execução de agrupamento. As sugestões que você recusou em **Rever correspondências** (**Não é** *nome*) e a foto que você escolheu para uma pessoa passam para o novo rosto pelas mesmas regras; sem correspondência, são descartadas. Após uma troca do modelo de rostos, um grupo sem nome não mantém a sua foto, mesmo que o seu rosto seja encontrado de novo.
 - **Desconhecido não é zero.** Sem o MediaPipe, o analisador permissivo não consegue medir olhos, sorriso nem piscadas, então eles são guardados como NULL; os filtros e as penalidades de piscada tratam NULL como «não é uma piscada». Se a passagem de rostos de uma foto falhar, `face_count`, `face_ratio` e `is_group_portrait` ficam NULL e os rostos armazenados são mantidos, sem a posição deles na imagem se ela foi editada ou substituída; ela é pontuada como sem rosto até ser reescaneada.
 
 ## Solução de problemas

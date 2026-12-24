@@ -20,7 +20,7 @@ REPO="$(dirname "$MACOS_DIR")"
 OUT="$MACOS_DIR/out"
 DOWNLOADS="$OUT/downloads"
 DIST="$REPO/client/dist/client/browser"
-# Stage outside the repo: a dev viewer (`python viewer.py`, auto-reload) watches it for .py changes.
+# Stage outside the repo: a dev viewer (`python viewer.py --reload`) watches it for .py changes.
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/facet-app-build.XXXXXX")"
 APP="$WORK/Facet.app"
 CONTENTS="$APP/Contents"

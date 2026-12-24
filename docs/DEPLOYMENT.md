@@ -181,7 +181,7 @@ ssh admin@your-synology-ip
 mkdir -p /volume1/facet
 
 # Install dependencies (viewer only)
-pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip3 install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 ```
 
 ### Export Lightweight Database
@@ -200,6 +200,8 @@ This creates `photo_scores_viewer.db`, which:
 - starts with empty saved-place and recent-location lists; the scoring machine's private places are not copied;
 - typically turns a 14GB database into ~4-5GB.
 
+Update Facet on the NAS before it gets an export from 1.34 or later: an older viewer shows that export without photo thumbnails until it is updated.
+
 Exports are incremental: only new and changed photos are synced. For a full rebuild:
 
 ```bash
@@ -211,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Completion and retry.** A full export is prepared in an owner-only temporary directory beside the destination, stripped of private source state, compacted and checked for SQLite and foreign-key consistency before publication. A new output appears only when ready. Replacing an existing output uses SQLite's backup transaction, preserving its inode for open readers and WAL connections; failure keeps the previous database. An existing output that SQLite cannot open, because it is not a database or is corrupt, is replaced as a file. New outputs and backup snapshots require a filesystem that supports hard links. If it does not, the command fails without publishing a partial file; choose a compatible output directory.
 
-An incremental export first upgrades the destination schema, then synchronizes one source snapshot in one destination transaction. New-photo thumbnails are downsized and the destination is integrity-checked before that transaction starts, so viewer writes wait only while the changes are applied. A failed or interrupted data sync rolls back photo, face, tag, vector and review-receipt changes together; the schema upgrade may remain. Fix the reported cause and rerun the same command. A corrupt new-photo thumbnail is an error, so repairing it in the source and retrying also generates its thumbnail. Existing thumbnails stay unchanged. Destination review edits, manual tags and saved/recent places remain local and are preserved by incremental sync.
+An incremental export refuses to start (exit code 1, no file is changed) while either database still needs the [upgrade from 1.33 or earlier](#upgrading-from-133-or-earlier). Otherwise it first updates the destination schema, then synchronizes one source snapshot in one destination transaction. New-photo thumbnails are downsized and the destination is integrity-checked before that transaction starts, so viewer writes wait only while the changes are applied. A failed or interrupted data sync rolls back photo, face, tag, vector and review-receipt changes together; the schema upgrade may remain. Fix the reported cause and rerun the same command. A corrupt new-photo thumbnail is an error, so repairing it in the source and retrying also generates its thumbnail. Existing thumbnails stay unchanged. Destination review edits, manual tags and saved/recent places remain local and are preserved by incremental sync.
 
 Output paths are literal filenames, including names beginning with `file:` on filesystems that support them; SQLite URI parameters are not accepted.
 
@@ -332,14 +334,15 @@ Install as in [Installation › Install with Docker](INSTALLATION.md#install-wit
 Below is only what differs on a NAS.
 
 **The images are `linux/amd64` (x86_64) only.** That covers x86 NAS hardware (Synology
-Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer or plain Docker on Intel/AMD). There is
-no `arm64` image. On an ARM NAS or a Raspberry Pi, build locally with
-`docker compose build`; the compose file keeps `build: .` under the `image:` key for this.
+Plus/x86, UGREEN, UnifyDrive, Coolify, Portainer or plain Docker on Intel/AMD). Docker on
+ARM is not supported yet, and `docker compose build` does not help: the default base image
+has no `arm64` version and `hdbscan` has no ARM wheel for Linux. On an ARM NAS, score on
+another computer and run the viewer [directly with Python](#synology-nas-ds420j--j-series).
 
 **Budget the disk:** the image plus the models each profile downloads on first run.
 
-- Images, unpacked: CPU ~3.42 GB, `latest-cuda` (`sm_75`-`sm_120`) ~7.4 GB,
-  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8.1 GB ([Image size](#image-size)).
+- Images, unpacked: CPU ~3.63 GB, `latest-cuda` (`sm_75`-`sm_120`) ~10.5 GB,
+  `latest-cuda-legacy` (`sm_50`-`sm_90`) ~8.8 GB ([Image size](#image-size)).
   `docker pull` transfers less, compressed.
 - Models: `legacy` 3.79 GB, `8gb` 3.79 GB, `12gb`/`16gb` 11.41 GB, `24gb` 16.18 GB
   ([Download sizes](INSTALLATION.md#download-sizes)).
@@ -373,7 +376,7 @@ RUN npx ng build
 
 FROM python:3.11-slim
 WORKDIR /app
-RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+RUN pip install --no-cache-dir fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 COPY viewer.py facet.py cli_args.py config_resolve.py database.py int_affinity.py library_telemetry.py licensing.py metric_columns.py score_presence.py tag_query.py pyproject.toml ./
 COPY analyzers/ analyzers/
 COPY api/ api/
@@ -582,11 +585,11 @@ No image contains model weights; those download on first run into the named volu
 
 | Image | On disk | Base |
 |-------|------|------|
-| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3.42 GB | `python:3.12-slim` + CPU-wheel PyTorch |
-| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 7.4 GB | CUDA 12.8 PyTorch (`sm_75`-`sm_120`, Turing through Blackwell) |
-| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8.1 GB | CUDA 12.6 PyTorch (`sm_50`-`sm_90`, Maxwell through Hopper) |
+| `ghcr.io/ncoevoet/facet:latest` (CPU) | 3.63 GB | `python:3.12-slim` + CPU-wheel PyTorch |
+| `ghcr.io/ncoevoet/facet:latest-cuda` (GPU) | 10.5 GB | CUDA 12.8 PyTorch (`sm_75`-`sm_120`, Turing through Blackwell) |
+| `ghcr.io/ncoevoet/facet:latest-cuda-legacy` (GPU) | 8.8 GB | CUDA 12.6 PyTorch (`sm_50`-`sm_90`, Maxwell through Hopper) |
 
-"On disk" is the unpacked size (`docker images`); the two GPU sizes are calculated, not measured. `docker pull` transfers less; compressed
+"On disk" is the unpacked size (`docker images`). `docker pull` transfers less; compressed
 sizes are not measured yet.
 
 ## Generic Linux Server
@@ -594,14 +597,14 @@ sizes are not measured yet.
 ### Uvicorn
 
 ```bash
-pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy opencv-python-headless packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
+pip install fastapi uvicorn pyjwt pillow aiosqlite numpy scipy 'opencv-python-headless>=4.8.0,<5' packaging 'mcp>=2.3,<3' 'httpx>=0.28,<1' 'websockets>=13.0'
 uvicorn api:create_app --factory --host 0.0.0.0 --port 5000 --workers 4
 ```
 
 Or use the wrapper (1 worker by default; `--workers N` for more):
 
 ```bash
-python viewer.py --production --workers 4
+python viewer.py --workers 4
 ```
 
 The agent tab bridge needs `--workers 1` (see
@@ -705,7 +708,9 @@ unusable).
 > **Warning:** this lock works on **one machine only**. Over SMB/CIFS (e.g. a Windows
 > workstation scoring onto a NAS share), each machine has its own lock. Facet logs a
 > warning but cannot prevent it: run library jobs from one machine at a time. NFS between
-> Linux clients is fine.
+> Linux clients shares the lock, but not the database: SQLite's WAL mode, which Facet uses, needs
+> every process on [the same computer](https://sqlite.org/wal.html). Open a database, in the
+> viewer too, from one machine at a time.
 
 ### Upgrading from 1.33 or earlier
 
@@ -715,7 +720,7 @@ that opens an older database moves them, once. For 127,000 photos (15 GB) this t
 
 1. **Stop every viewer and scan** that uses the database, on every machine.
 2. **Copy the database.** An older Facet can no longer scan an upgraded library and shows it
-   without thumbnails, so going back needs that copy.
+   without thumbnails, so going back needs that copy ([how to put it back](INSTALLATION.md#updating)).
 3. Run `python database.py`, or start the new viewer.
 
 - **Disk space:** 30 KB per photo plus 256 MB must be free beside the database. With less,
@@ -727,6 +732,7 @@ that opens an older database moves them, once. For 127,000 photos (15 GB) this t
 - **Composition patterns:** the same step renames `global`, `horizontal`, `vertical` and `triangular` to
   `top_bottom`, `left_right`, `diagonal_down` and `diagonal_up`, in photos and smart albums. Change a
   bookmarked filter with an old name yourself: it finds no photo now.
+- **Composition scores** of already scored photos stay as they are until you run `python facet.py --recompute-composition-gpu` and then `python facet.py --recompute-average`. The first needs no original photos. A graphics card is not required; without one it is only slower.
 - **Previews** (`--dry-run`) never move the thumbnails. Those of jobs on photos already in the database,
   such as `--detect-junk` or `--import-sidecars`, stop on an older one and ask for this upgrade first.
   The preview of a scan still adds missing columns, tables and indexes, so copy the database first.

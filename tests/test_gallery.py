@@ -895,6 +895,9 @@ class TestPhotoCount(_WholeViewEndpoint):
     def test_an_unknown_album_is_404(self, tmp_path):
         assert self._get(self._album_db(tmp_path), "album_id=99").status_code == 404
 
+    def test_an_unreadable_minimum_score_is_ignored_like_the_other_ranges(self, tmp_path):
+        assert self._get(self._album_db(tmp_path), "min_aggregate=x").json() == {"total": 10}
+
     def test_an_empty_view_counts_zero(self, tmp_path):
         db_path = str(tmp_path / "test.db")
         _make_db(db_path, [_photo("/a.jpg", "2024:01:01 10:00:00", camera_model="Canon R6")])

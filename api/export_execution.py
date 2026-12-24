@@ -175,7 +175,7 @@ class _Execution:
             if 'logical_review_guard' not in item or logical_guard(row) != item['logical_review_guard']:
                 _changed()
             planned = preview_metadata_write(original['path'], rating, overwrite=self.request.overwrite)
-            metadata = export_metadata(conn, row, rating, self.owner, face_regions=planned['face_regions'])
+            metadata = export_metadata(conn, row, rating, self.owner, planned=planned)
             if _digest(metadata) != _digest(item['metadata']):
                 _changed()
             if (planned['sidecar'] != item['target'] or planned['writer'] != item['writer']

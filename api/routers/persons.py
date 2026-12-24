@@ -59,6 +59,22 @@ class MergeRequest(BaseModel):
     target_id: int
 
 
+class ExpectedPerson(BaseModel):
+    """A person as the caller last read them; when they changed since, the write answers 409."""
+    name: Optional[str]
+    is_hidden: bool
+    faces_digest: str
+
+
+class MergeOneRequest(MergeRequest):
+    expected_source: Optional[ExpectedPerson] = None
+    expected_target: Optional[ExpectedPerson] = None
+
+
+class DeletePersonRequest(BaseModel):
+    expected: Optional[ExpectedPerson] = None
+
+
 class MergeBatchRequest(BaseModel):
     # Arbitrary (source -> target) pairs, as produced by the "Accept all" UI.
     # Different pairs may have different targets; chains are resolved server-side.
@@ -150,6 +166,21 @@ def _assert_person_assignable(conn, user_id, person_id):
     ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Person not found")
+
+
+def _faces_digest(face_ids) -> str:
+    return hashlib.sha256(','.join(map(str, face_ids)).encode()).hexdigest()
+
+
+def _assert_person_unchanged(conn, person_id, expected: Optional[ExpectedPerson]):
+    """Raise 409 unless ``person_id`` still is what the caller read. Call it under the write lock."""
+    if expected is None:
+        return
+    row = conn.execute("SELECT name, COALESCE(is_hidden, 0) FROM persons WHERE id = ?", (person_id,)).fetchone()
+    faces = conn.execute("SELECT id FROM faces WHERE person_id = ? ORDER BY id", (person_id,)).fetchall()
+    if row is None or expected != ExpectedPerson(
+            name=row[0], is_hidden=row[1], faces_digest=_faces_digest(face[0] for face in faces)):
+        raise HTTPException(status_code=409, detail="The person changed since they were read; nothing was changed")
 
 
 # --- Endpoints ---
@@ -274,9 +305,8 @@ async def list_persons(
         persons = [dict(row) for row in rows]
         if person_id is not None and persons:
             cur = await conn.execute("SELECT id FROM faces WHERE person_id = ? ORDER BY id", (person_id,))
-            faces = ','.join(str(face[0]) for face in await cur.fetchall())
+            persons[0]["faces_digest"] = _faces_digest(face[0] for face in await cur.fetchall())
             await cur.close()
-            persons[0]["faces_digest"] = hashlib.sha256(faces.encode()).hexdigest()
 
     return {"persons": persons, "total": total, "sort": sort}
 
@@ -333,11 +363,15 @@ def _same_name_persons(conn, user_id, person_id, name):
 
 @router.post("/api/persons/merge")
 def merge_persons_json(
-    body: MergeRequest,
+    body: MergeOneRequest,
     user: CurrentUser = Depends(require_edition),
 ):
-    """Merge source person into target person (JSON body)."""
-    return _do_merge(body.source_id, body.target_id, user.user_id if user else None)
+    """Merge source person into target person (JSON body).
+
+    ``expected_source`` / ``expected_target``: 409, and nothing merged, when that person changed since.
+    """
+    return _do_merge(body.source_id, body.target_id, user.user_id if user else None,
+                     body.expected_source, body.expected_target)
 
 
 @router.post("/api/persons/merge/{source_id}/{target_id}")
@@ -350,13 +384,29 @@ def merge_persons(
     return _do_merge(source_id, target_id, user.user_id if user else None)
 
 
-def _do_merge(source_id: int, target_id: int, user_id):
+def _keep_name(conn, source_ids, target_id):
+    """Give an unnamed target the name of its largest named source, and return the target's name.
+
+    The merge deletes the sources, so a name only they carry would be lost for good.
+    """
+    placeholders = ",".join("?" * len(source_ids))
+    conn.execute(
+        f"UPDATE persons SET name = (SELECT s.name FROM persons s WHERE s.id IN ({placeholders}) "
+        f"AND NOT {person_unnamed_clause('s')} ORDER BY s.face_count DESC, s.id LIMIT 1) "
+        f"WHERE id = ? AND {person_unnamed_clause('persons')}",
+        [*source_ids, target_id])
+    return conn.execute("SELECT name FROM persons WHERE id = ?", (target_id,)).fetchone()[0]
+
+
+def _do_merge(source_id: int, target_id: int, user_id, expected_source=None, expected_target=None):
     """Shared merge logic."""
     if source_id == target_id:
         raise HTTPException(status_code=400, detail="Cannot merge a person into itself")
 
     with get_db() as conn:
         try:
+            # The write lock first: nothing may change between these checks and the merge.
+            conn.execute('BEGIN IMMEDIATE')
             # faces.person_id has no foreign key, so a stale suggestion targeting
             # a deleted person would silently move faces to a dangling id and make
             # them vanish from the gallery. Validate both persons exist first.
@@ -367,6 +417,8 @@ def _do_merge(source_id: int, target_id: int, user_id):
                     raise HTTPException(status_code=404, detail="Person not found")
             _assert_person_visible(conn, user_id, source_id)
             _assert_person_visible(conn, user_id, target_id)
+            _assert_person_unchanged(conn, source_id, expected_source)
+            _assert_person_unchanged(conn, target_id, expected_target)
             # 1. Move all faces from source to target
             conn.execute("UPDATE faces SET person_id = ? WHERE person_id = ?",
                          (target_id, source_id))
@@ -382,13 +434,14 @@ def _do_merge(source_id: int, target_id: int, user_id):
             #    clustering and future merge suggestions match the merged person.
             recompute_person_centroid(conn, target_id)
 
-            # 4. Delete source person
+            # 4. Delete source person, but not the only name of the two
+            name = _keep_name(conn, [source_id], target_id)
             conn.execute("DELETE FROM persons WHERE id = ?", (source_id,))
 
             conn.commit()
             invalidate_stats_cache()
 
-            return {"success": True, "new_count": count}
+            return {"success": True, "new_count": count, "name": name}
         except HTTPException:
             raise
         except sqlite3.Error:
@@ -401,12 +454,13 @@ def _resolve_merge_chains(pairs):
     """Collapse (source -> target) pairs into {final_target: set(ids_to_fold)}.
 
     Follows chains transitively (e.g. 2->1 and 1->4 means both 1 and 2 fold into
-    4) and is cycle-safe — a visited set breaks any accidental loop.
+    4) and is cycle-safe — a visited set breaks any accidental loop. A source paired
+    with several targets goes to the first: the viewer lists the closest match first.
     """
     direct = {}
     for source_id, target_id in pairs:
         if source_id != target_id:
-            direct[source_id] = target_id
+            direct.setdefault(source_id, target_id)
 
     def final_target(node):
         seen = set()
@@ -476,6 +530,7 @@ def merge_persons_batch(
                 )
                 # Recompute the surviving target's centroid over its merged faces.
                 recompute_person_centroid(conn, target_id)
+                _keep_name(conn, ids, target_id)
                 # Delete the folded persons
                 conn.execute(
                     f"DELETE FROM persons WHERE id IN ({placeholders})", ids
@@ -522,12 +577,18 @@ def reject_merge_suggestion(
 @router.post("/api/persons/{person_id}/delete")
 def delete_person(
     person_id: int,
+    body: Optional[DeletePersonRequest] = None,
     user: CurrentUser = Depends(require_edition),
 ):
-    """Delete a person and unassign all their faces."""
+    """Delete a person and unassign all their faces.
+
+    ``expected``: 409, and nothing deleted, when the person changed since.
+    """
     with get_db() as conn:
         try:
+            conn.execute('BEGIN IMMEDIATE')
             _assert_person_visible(conn, user.user_id if user else None, person_id)
+            _assert_person_unchanged(conn, person_id, body.expected if body else None)
             # 1. Unassign all faces from this person (set person_id to NULL)
             conn.execute("UPDATE faces SET person_id = NULL WHERE person_id = ?", (person_id,))
 

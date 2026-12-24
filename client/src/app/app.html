@@ -270,7 +270,7 @@
         <button mat-button [class]="MOBILE_BAR_BUTTON" (click)="mobilePersonsSearchOpen.set(!mobilePersonsSearchOpen())" [matTooltip]="I18N.ui.filters.search | translate" [attr.aria-label]="I18N.ui.filters.search | translate">
           <mat-icon>search</mat-icon><span class="max-md:hidden">{{ I18N.ui.filters.search | translate }}</span>
         </button>
-        @if (auth.isEdition() || personsFilters.showHidden()) {
+        @if (auth.isEdition() || personsFilters.hiddenOffered()) {
           <button
             mat-button [class]="MOBILE_BAR_BUTTON"
             [class.!text-[var(--mat-sys-primary)]]="personsFilters.showHidden()"
