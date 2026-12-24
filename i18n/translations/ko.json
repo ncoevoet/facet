@@ -265,7 +265,8 @@
     "folder": "폴더",
     "copy_folder": "폴더 경로 복사",
     "artist": "작가",
-    "copyright": "저작권"
+    "copyright": "저작권",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "파일에 메타데이터 기록",
@@ -1545,7 +1546,9 @@
         "star_rating_range": "사용자가 지정한 별점입니다 (0–5).",
         "quality_tier": "종합 점수에서 도출한 품질 등급입니다: 우수, 양호, 보통, 미흡.",
         "color_temp": "사진의 전반적인 색조입니다: 따뜻함, 차가움, 중립.",
-        "hue_bucket": "사진의 주된 색조를 여덟 가지 색상 계열로 묶은 것입니다."
+        "hue_bucket": "사진의 주된 색조를 여덟 가지 색상 계열로 묶은 것입니다.",
+        "file_type": "확장자로 판별한 사진의 파일 형식입니다. 여러 개를 선택하면 그중 하나라도 일치하는 사진을 표시합니다.",
+        "raw_companion": "같은 폴더에 이름이 같은 RAW가 있는 JPEG 및 HEIF 사진입니다 (스캔은 JPEG/HEIF에만 점수를 매기고 해당 RAW는 건너뜁니다). 아직 확인되지 않은 사진은 폴더를 다시 스캔하거나 --backfill-raw-companions를 실행하기 전까지 어느 선택 항목과도 일치하지 않습니다."
       },
       "pins": {
         "title": "고정된 컨트롤",
@@ -1625,6 +1628,18 @@
       "warm": "따뜻함",
       "cool": "차가움",
       "neutral": "중립"
+    },
+    "file_type": "파일 형식",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "기타"
+    },
+    "raw_companion": "동반 RAW 있음",
+    "raw_companions": {
+      "yes": "예",
+      "no": "아니요"
     },
     "hue": "색조",
     "hue_buckets": {
@@ -2401,6 +2416,7 @@
     "find_more_merge_all": "모두 병합",
     "find_more_merge_named_title": "{name}을(를) 병합하시겠습니까?",
     "find_more_merge_named_message": "{name}의 얼굴 {count}개가 {target}(으)로 이동하고 {name}은(는) 삭제됩니다. 병합은 되돌릴 수 없습니다.",
+    "find_more_merge_takes_name_message": "{name}의 얼굴 {count}개가 모두 여기로 이동하고, 이 인물의 이름이 {name}(으)로 바뀝니다. 병합은 되돌릴 수 없습니다.",
     "find_more_merge_error": "그룹을 병합하지 못했습니다",
     "find_more_none_closest": "{name}과(와) 닮은 얼굴이 없습니다 (가장 근접: {percent}%).",
     "find_more_try_loose": "느슨함으로 시도",
@@ -3448,6 +3464,8 @@
     "load_failed": "지도 사진을 불러오지 못했습니다. 이동하거나 확대/축소하여 다시 시도하세요."
   },
   "photo_detail": {
+    "actual_pixels": "실제 픽셀 크기로 확대 (1:1)",
+    "file_shown": "표시 중인 파일",
     "retry_face_boxes": "얼굴 영역 다시 불러오기",
     "retry_object_boxes": "객체 영역 다시 불러오기",
     "copy_image": "이미지 복사",
@@ -3666,6 +3684,20 @@
     "error": "태그를 업데이트하지 못했습니다. 확인한 후 다시 시도하세요.",
     "already_present": "이 태그는 이미 사진에 있습니다."
   },
+  "album_tags": {
+    "group": "앨범 태그",
+    "content_group": "콘텐츠 태그",
+    "label": "앨범 태그",
+    "set_label": "파트",
+    "photographer_label": "사진가",
+    "mark_hint": "앨범을 정리하는 데 사용합니다 (이벤트, 파트, 사진가). 모든 사진의 이 태그에 적용되며 사진 페이지에는 표시되지 않습니다.",
+    "mark_preview": "“{tag}”은(는) 이 태그가 있는 모든 사진에서 앨범 태그가 됩니다.",
+    "unmark_preview": "“{tag}”은(는) 더 이상 앨범 태그가 아니며 다시 일반 태그로 표시됩니다.",
+    "mark_only": "앨범 태그 지정만 변경",
+    "mark_updated": "앨범 태그 지정을 업데이트했습니다",
+    "ai_name": "이 이름은 사진의 내용을 나타내는 AI 태그이기도 하므로 앨범 태그로 사용할 수 없습니다. 아무것도 변경되지 않았습니다. 다른 이름을 선택하세요.",
+    "added": "앨범 태그로 추가했습니다. 앨범 태그는 여기에 표시되지 않습니다."
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "점수 카테고리",
@@ -3771,7 +3803,11 @@
   "undo": {
     "action": "실행 취소",
     "restored": "작업을 되돌렸습니다",
-    "restore_failed": "실행 취소하지 못했습니다"
+    "restore_failed": "실행 취소하지 못했습니다",
+    "history_undone": "실행 취소함: {kind} · 사진: {count}장",
+    "history_redone": "다시 실행함: {kind} · 사진: {count}장",
+    "history_nothing_to_undo": "기록에 실행 취소할 항목이 없습니다",
+    "history_nothing_to_redo": "기록에 다시 실행할 항목이 없습니다"
   },
   "cull": {
     "file_preview": {
@@ -3875,7 +3911,9 @@
     "key_reserved": "예약된 키입니다",
     "stack": "선택한 사진 스택 (편집 전용)",
     "quick_stack": "선택 항목 빠른 스택 (기존 스택 구성원은 편집기를 엽니다)",
-    "undo": "실행 취소 (실행 취소 막대가 표시되는 동안)",
+    "actual_pixels": "실제 픽셀 크기로 확대, 또는 맞춤으로 돌아가기",
+    "undo": "실행 취소 (실행 취소 막대의 작업 또는 확인 대기 중인 선별 결정, 없으면 기록의 가장 최근 변경)",
+    "redo": "기록에서 실행 취소한 가장 최근 변경을 다시 실행",
     "unassigned": "미지정",
     "stack_hint": "사진 스택 ({key})",
     "keymap_title": "단축키 사용자 지정"
@@ -4074,6 +4112,8 @@
       "remove_tags": "태그 제거함",
       "restore_weight_snapshot": "점수 가중치 복원함",
       "set_caption": "캡션 설정함",
+      "set_annotations": "오버레이 저장함",
+      "clear_annotations": "오버레이 지움",
       "set_favorite": "즐겨찾기 변경함",
       "set_rating": "별점 지정함",
       "set_rejected": "거부함",
@@ -4131,7 +4171,7 @@
     "use_file": "파일 날짜 사용",
     "preview": "미리보기",
     "apply": "수정 적용 ({count})",
-    "hint": "저장된 카메라 벽시계 시간을 이동합니다. 시간대나 일광 절약 시간 추정은 하지 않습니다. 메타데이터를 명시적으로 내보내기 전까지 원본은 변경되지 않습니다.",
+    "hint": "촬영 시간을 이동합니다. 카메라 시간은 수정된 시간과 함께 유지됩니다. 시간대나 일광 절약 시간 추정은 하지 않습니다. 메타데이터를 명시적으로 내보내기 전까지 원본은 변경되지 않습니다.",
     "mode_shift": "이동 값",
     "mode_exact": "정확한 시간 설정",
     "mode": "수정 모드",
@@ -4153,7 +4193,13 @@
     "reference": "기준 사진:",
     "exact_label_set": "촬영 날짜 및 시간",
     "invalid_set": "올바른 날짜와 시간을 입력하세요. 사진은 최대 1000장까지 선택하세요.",
-    "summary_set": "촬영 날짜가 없는 사진을 {amount}(으)로 설정합니다. 날짜가 있는 사진은 그대로 유지됩니다"
+    "summary_set": "촬영 날짜가 없는 사진을 {amount}(으)로 설정합니다. 날짜가 있는 사진은 그대로 유지됩니다",
+    "corrected_time": "수정된 시간",
+    "camera_time": "카메라 시간",
+    "camera_time_unknown": "기록 없음",
+    "offset_tooltip": "카메라 시간에 적용된 수정",
+    "already_corrected": "사진 {count}장은 이미 시간이 수정되었습니다. 이동 값은 수정된 시간에 더해집니다.",
+    "already_corrected_one": "사진 1장은 이미 시간이 수정되었습니다. 이동 값은 수정된 시간에 더해집니다."
   },
   "organization_history": {
     "title": "정리 기록",
@@ -4185,7 +4231,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "사진 스택",
     "limits_title": "기록으로 복원할 수 있는 항목",
-    "limits": "이 계정의 최근 항목을 최대 50개까지 표시합니다. 검토 필드, 위치, 촬영 날짜, 수동 스택을 지원합니다. 수동 태그, 내보내기, 파일 이동은 여기에서 되돌릴 수 없습니다. 짧은 실행 취소는 별도 기능이며 해당 스냅샷으로 제한됩니다.",
+    "limits": "이 계정의 최근 항목을 최대 50개까지 표시합니다. 검토 필드, 위치, 촬영 날짜, 수동 스택을 지원합니다. 수동 태그, 내보내기, 파일 이동은 여기에서 되돌릴 수 없습니다.",
     "reload": "기록 다시 불러오기",
     "preview_action": "복원…",
     "restore_preview": "이 사진을 이전 값으로 되돌립니다. 그 뒤에 변경되었다면 아무것도 복원되지 않습니다.",
@@ -4532,5 +4578,17 @@
     "waiting": "다른 Facet 작업이 라이브러리를 사용하고 있습니다. 그 작업이 끝나면 업그레이드가 시작됩니다.",
     "no_space": "데이터베이스가 있는 디스크의 여유 공간이 부족합니다. 공간을 확보하세요. Facet이 30초마다 다시 시도합니다. 필요한 용량은 로그에 있습니다.",
     "failed": "업그레이드가 실패했습니다. Facet이 30초마다 다시 시도합니다. 무엇이 잘못되었는지는 로그에 있습니다."
+  },
+  "photo_annotations": {
+    "title": "주석",
+    "show": "주석 표시",
+    "hide": "주석 숨기기",
+    "retry": "주석 다시 불러오기",
+    "other_shape": "비율이 다른 이미지용으로 만든 주석이므로 이 사진에는 표시되지 않습니다.",
+    "shown_count": "{total}개 중 {shown}개 표시",
+    "show_scores": "점수 표시",
+    "show_members": "구성 요소 표시",
+    "score": "점수",
+    "reset": "플러그인 기본값으로 초기화"
   }
 }

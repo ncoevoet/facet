@@ -265,7 +265,8 @@
     "folder": "フォルダー",
     "copy_folder": "フォルダーのパスをコピー",
     "artist": "作成者",
-    "copyright": "著作権"
+    "copyright": "著作権",
+    "raw_companion": "RAW"
   },
   "photoCard": {
     "embed_to_file": "メタデータをファイルに書き込む",
@@ -1545,7 +1546,9 @@
         "star_rating_range": "あなたの星評価（0〜5）。",
         "quality_tier": "総合スコアから導かれる品質グレード: 優、良、可、不良。",
         "color_temp": "写真全体の色かぶり: 暖色、寒色、ニュートラル。",
-        "hue_bucket": "写真の支配的な色相を、8つの色のグループに分類したもの。"
+        "hue_bucket": "写真の支配的な色相を、8つの色のグループに分類したもの。",
+        "file_type": "写真のファイル形式を拡張子から判定したもの。複数選ぶと、いずれかに一致する写真を表示します。",
+        "raw_companion": "同じフォルダーに同じ名前のRAWがあるJPEGとHEIFの写真（スキャンはJPEG/HEIFだけにスコアを付け、そのRAWはスキップします）。まだ確認されていない写真は、フォルダーを再スキャンするか --backfill-raw-companions を実行するまで、どちらの選択肢にも一致しません。"
       },
       "pins": {
         "title": "固定した項目",
@@ -1625,6 +1628,18 @@
       "warm": "暖色",
       "cool": "寒色",
       "neutral": "ニュートラル"
+    },
+    "file_type": "ファイル形式",
+    "file_types": {
+      "jpeg": "JPEG",
+      "raw": "RAW",
+      "heif": "HEIF",
+      "other": "その他"
+    },
+    "raw_companion": "関連するRAWあり",
+    "raw_companions": {
+      "yes": "はい",
+      "no": "いいえ"
     },
     "hue": "色相",
     "hue_buckets": {
@@ -2401,6 +2416,7 @@
     "find_more_merge_all": "すべて統合",
     "find_more_merge_named_title": "{name}を統合しますか？",
     "find_more_merge_named_message": "{name}の{count}件の顔がすべて{target}に移動し、{name}は削除されます。統合は元に戻せません。",
+    "find_more_merge_takes_name_message": "{name}の{count}件の顔がすべてここに移動し、この人物の名前は{name}になります。統合は元に戻せません。",
     "find_more_merge_error": "グループを統合できませんでした",
     "find_more_none_closest": "{name}に似た顔はありません (最も近い一致: {percent}%)。",
     "find_more_try_loose": "「緩い」を試す",
@@ -3448,6 +3464,8 @@
     "load_failed": "地図の写真を読み込めませんでした。移動またはズームすると再試行します。"
   },
   "photo_detail": {
+    "actual_pixels": "等倍で表示 (1:1)",
+    "file_shown": "表示中のファイル",
     "retry_face_boxes": "顔の枠の読み込みを再試行",
     "retry_object_boxes": "オブジェクトの枠の読み込みを再試行",
     "copy_image": "画像をコピー",
@@ -3666,6 +3684,20 @@
     "error": "タグを更新できませんでした。内容を確認して、もう一度お試しください。",
     "already_present": "このタグはすでに写真に付いています。"
   },
+  "album_tags": {
+    "group": "アルバムタグ",
+    "content_group": "コンテンツタグ",
+    "label": "アルバムタグ",
+    "set_label": "パート",
+    "photographer_label": "フォトグラファー",
+    "mark_hint": "アルバムの整理に使います (イベント、パート、フォトグラファー)。すべての写真のこのタグに適用され、写真ページには表示されなくなります。",
+    "mark_preview": "「{tag}」は、このタグが付いているすべての写真でアルバムタグになります。",
+    "unmark_preview": "「{tag}」はアルバムタグではなくなり、通常のタグとして再び表示されます。",
+    "mark_only": "アルバムタグの指定だけを変更",
+    "mark_updated": "アルバムタグの指定を更新しました",
+    "ai_name": "この名前は、写真の内容を示すAIタグとしても使われているため、アルバムタグにはできません。何も変更されていません。別の名前を選んでください。",
+    "added": "アルバムタグとして追加しました。アルバムタグはここには表示されません。"
+  },
   "photo": {
     "category_override": {
       "menu_tooltip": "スコアリングカテゴリ",
@@ -3771,7 +3803,11 @@
   "undo": {
     "action": "元に戻す",
     "restored": "操作を元に戻しました",
-    "restore_failed": "元に戻せませんでした"
+    "restore_failed": "元に戻せませんでした",
+    "history_undone": "元に戻しました: {kind} · 写真: {count}枚",
+    "history_redone": "やり直しました: {kind} · 写真: {count}枚",
+    "history_nothing_to_undo": "履歴に元に戻せる操作はありません",
+    "history_nothing_to_redo": "履歴にやり直せる操作はありません"
   },
   "cull": {
     "file_preview": {
@@ -3875,7 +3911,9 @@
     "key_reserved": "そのキーは予約されています",
     "stack": "選択した写真をスタック化 (編集時のみ)",
     "quick_stack": "選択範囲をクイックスタック (既存のスタックのメンバーは編集画面が開きます)",
-    "undo": "元に戻す (「元に戻す」バーの表示中)",
+    "actual_pixels": "等倍で表示、または全体表示に戻す",
+    "undo": "元に戻す (「元に戻す」バーの操作または確定待ちの選別の判定。どちらもなければ履歴の最新の変更)",
+    "redo": "履歴から元に戻した最新の変更をやり直す",
     "unassigned": "未割り当て",
     "stack_hint": "写真をスタック化 ({key})",
     "keymap_title": "ショートカットをカスタマイズ"
@@ -4074,6 +4112,8 @@
       "remove_tags": "タグを削除しました",
       "restore_weight_snapshot": "スコアリングの重みを復元しました",
       "set_caption": "キャプションを設定しました",
+      "set_annotations": "オーバーレイを保存しました",
+      "clear_annotations": "オーバーレイを消去しました",
       "set_favorite": "お気に入りを変更しました",
       "set_rating": "評価を付けました",
       "set_rejected": "不採用にしました",
@@ -4131,7 +4171,7 @@
     "use_file": "ファイルの日付を使用",
     "preview": "プレビュー",
     "apply": "修正を適用 ({count})",
-    "hint": "保存されているカメラの現地時刻をずらします。タイムゾーンや夏時間は推測しません。メタデータを明示的に書き出すまで、元のファイルは変更されません。",
+    "hint": "撮影日時をずらします。カメラの日時は、修正後の日時とともに保持されます。タイムゾーンや夏時間は推測しません。メタデータを明示的に書き出すまで、元のファイルは変更されません。",
     "mode_shift": "ずらす量",
     "mode_exact": "正確な日時を設定",
     "mode": "修正モード",
@@ -4153,7 +4193,13 @@
     "reference": "基準の写真:",
     "exact_label_set": "撮影日時",
     "invalid_set": "有効な日時を入力してください。選択できる写真は1000枚までです。",
-    "summary_set": "撮影日のない写真を{amount}に設定します。日付のある写真はそのままです"
+    "summary_set": "撮影日のない写真を{amount}に設定します。日付のある写真はそのままです",
+    "corrected_time": "修正後の日時",
+    "camera_time": "カメラの日時",
+    "camera_time_unknown": "記録なし",
+    "offset_tooltip": "カメラの日時に適用した修正",
+    "already_corrected": "{count}枚の写真は、すでに日時が修正されています。修正後の日時を基準に、さらにずらします。",
+    "already_corrected_one": "1枚の写真は、すでに日時が修正されています。修正後の日時を基準に、さらにずらします。"
   },
   "organization_history": {
     "title": "整理の履歴",
@@ -4185,7 +4231,7 @@
     "entry_action": "{action} · {kind} · {date} · #{id}",
     "stack": "フォトスタック",
     "limits_title": "履歴から復元できるもの",
-    "limits": "このアカウントの最近の記録を50件まで表示します。レビューの項目、位置情報、撮影日、手動スタックに対応しています。手動タグ、書き出し、ファイルの移動は、ここでは元に戻せません。短時間の「元に戻す」は別の機能で、その時点の記録に限られます。",
+    "limits": "このアカウントの最近の記録を50件まで表示します。レビューの項目、位置情報、撮影日、手動スタックに対応しています。手動タグ、書き出し、ファイルの移動は、ここでは元に戻せません。",
     "reload": "履歴を再読み込み",
     "preview_action": "復元…",
     "restore_preview": "この写真を以前の値に戻します。その後に変更されていた場合は、何も復元されません。",
@@ -4532,5 +4578,17 @@
     "waiting": "別のFacetのジョブがライブラリを使用しています。そのジョブが終わると、アップグレードが始まります。",
     "no_space": "データベースのあるディスクの空き容量が足りません。空き容量を増やしてください。Facetは30秒ごとに再試行します。必要な容量はログに記録されています。",
     "failed": "アップグレードに失敗しました。Facetは30秒ごとに再試行します。原因はログに記録されています。"
+  },
+  "photo_annotations": {
+    "title": "注釈",
+    "show": "注釈を表示",
+    "hide": "注釈を非表示",
+    "retry": "注釈の読み込みを再試行",
+    "other_shape": "縦横比の異なる画像用に作られた注釈のため、この写真には表示されません。",
+    "shown_count": "{total}件中{shown}件を表示",
+    "show_scores": "スコアを表示",
+    "show_members": "構成要素を表示",
+    "score": "スコア",
+    "reset": "プラグインのデフォルトにリセット"
   }
 }
