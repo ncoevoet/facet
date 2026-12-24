@@ -39,6 +39,7 @@ from processing.scorer import build_scoring_metrics
 from utils.device import clear_device_cache, free_card_bytes
 from utils.composition_input import composition_input
 from utils.image_bounds import bound_to_inference_size
+from utils.network_files import NetworkReadAhead
 from utils.path_cache import cached_resolve
 from utils.photo_pixels import PhotoPixels, as_pil, as_processor_image
 from utils.prepare_ahead import (
@@ -340,6 +341,8 @@ class ChunkedMultiPassProcessor:
     _AHEAD_HELD_LOCK = threading.Lock()
     # Whether a pass may prepare a batch ahead (see ``_make_ahead_gate``); None outside a scan.
     _ahead_gate: AheadGate | None = None
+    # Reads the next chunk's files from a network drive; None outside a scan and off CUDA.
+    _network_reader: NetworkReadAhead | None = None
 
     # Models of the last pass that may stay on the card between chunks (``keep_loaded`` of the
     # profile), empty once that is off for the scan, and whether they stay by now: the first
@@ -692,6 +695,9 @@ class ChunkedMultiPassProcessor:
 
         self._ahead_gate = self._make_ahead_gate()
 
+        if self._may_hold_extra_ram():
+            self._network_reader = NetworkReadAhead(self.model_manager._available_bytes)
+
         self._keep_loaded = self._models_to_keep_loaded() if total > self.chunk_size else frozenset()
         self._keeping = False
         if self._keep_loaded:
@@ -755,6 +761,9 @@ class ChunkedMultiPassProcessor:
             # find a prefetcher that can start another exiftool process.
             prefetcher, self._exif_prefetcher = self._exif_prefetcher, None
             prefetcher.close()
+            reader, self._network_reader = self._network_reader, None
+            if reader is not None:
+                reader.close()
             self._shutdown_decode_executor()
             if pbar:
                 pbar.close()
@@ -819,6 +828,8 @@ class ChunkedMultiPassProcessor:
         collect_exif = (functools.partial(self._collect_chunk_exif, paths, decoded_ahead)
                         if decoded_ahead else None)
         rest = [p for p in paths if p not in decoded_ahead and p not in reported]
+        if self._network_reader is not None:
+            self._network_reader.pause(rest)
         decoded: Dict[str, Dict] = {}
         # With nothing left to decode the worker still runs the EXIF collection beside the load.
         if ((rest or collect_exif is not None) and self._decode_executor is not None
@@ -839,6 +850,9 @@ class ChunkedMultiPassProcessor:
         del decoded_ahead, decoded, collect_exif
         self._record_chunk_pixels(images)
         self._submit_decode_ahead(chunk_idx)
+        if self._network_reader is not None:
+            in_work = self._ahead['paths'] if self._ahead is not None else ()
+            self._network_reader.read([p for p in self._next_paths if p not in in_work])
 
         # No readable photo: the loader has reported each one, and a pass would only
         # fail on the empty batch. A group loaded beside the decode goes back.
@@ -1736,6 +1750,8 @@ class ChunkedMultiPassProcessor:
         def _stopped():
             return stop_event is not None and stop_event.is_set()
 
+        reader = self._network_reader  # a decode that outlives the scan keeps its own
+
         def _load_one(path):
             """Run one photo's decode and CPU analysis, booking the worker-seconds."""
             spans = {'decode': 0.0, 'fallback': 0.0, 'thumbnail': 0.0}
@@ -1743,6 +1759,8 @@ class ChunkedMultiPassProcessor:
             try:
                 return _load_one_untimed(path, spans)
             finally:
+                if reader is not None:
+                    reader.release(path)
                 worked = time.perf_counter() - worker_start
                 with exif_lock:
                     self.metrics['decode_worker_time'] += spans['decode'] - spans['thumbnail']
@@ -2272,6 +2290,8 @@ class ChunkedMultiPassProcessor:
             for i, path in enumerate(paths):
                 if all(scores[i].get(key) is None for key in SALIENCY_PASS_COLUMNS - {'subject_bbox'}):
                     results[path][SALIENCY_FAILED_KEY] = True
+                    if self.on_error:
+                        self.on_error(path, 'saliency', 'no saliency result for this photo (see the scan log)')
                     continue
                 for key in ('subject_sharpness', 'subject_prominence',
                            'subject_placement', 'bg_separation'):

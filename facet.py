@@ -120,6 +120,7 @@ from utils.exit_codes import (
     INTERRUPTED_EXIT_CODE,
 )
 from utils.keep_awake import KeepAwake
+from utils.network_files import SMB_FILESYSTEMS, filesystem_type
 
 
 
@@ -232,13 +233,23 @@ def _listed_size(entry):
         return None
 
 
-def _walk_scan_folders(top, skip_hidden, skip_globs, onerror):
+def _with_parents(folders):
+    """The keys (``os.path.normcase``) of ``folders`` and of every folder on the way to them."""
+    found = set()
+    for folder in map(os.path.normcase, folders):
+        while folder not in found:
+            found.add(folder)
+            folder = os.path.dirname(folder)
+    return found
+
+
+def _walk_scan_folders(top, skip_hidden, skip_globs, onerror, enter=None):
     """``os.walk(top)`` with the scan's pruning, keeping what each listing says about links.
 
     Yields ``(folder, [(directory entry, doubtful)])``. A doubtful file is a link or lies
     below a junction, so its real path may differ from ``folder/name``. Folders and
     files come in the order of ``os.walk``, which enters a junction but no linked
-    folder.
+    folder. ``enter``, when given, holds the keys of the only folders to descend into.
     """
     stack = [(os.fspath(top), False)]
     while stack:
@@ -261,7 +272,9 @@ def _walk_scan_folders(top, skip_hidden, skip_globs, onerror):
             continue
         yield folder, files
         for name in reversed(_prune_scan_dirs(dirs, skip_hidden, skip_globs)):
-            stack.append((os.path.join(folder, name), dirs[name]))
+            path = os.path.join(folder, name)
+            if enter is None or os.path.normcase(path) in enter:
+                stack.append((path, dirs[name]))
 
 
 def _has_utf8_form(path_str):
@@ -273,11 +286,15 @@ def _has_utf8_form(path_str):
     return True
 
 
-def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listings=None):
+def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, folders=None, unread=None,
+                       listings=None):
     """Collect scannable image files under ``photo_paths`` (files or directories).
 
     Walk roots are never pruned; only their descendant directories are, by the
-    hidden-directory rule and the ``skip_directories`` name globs.
+    hidden-directory rule and the ``skip_directories`` name globs. ``folders``, when
+    given, limits the walk to the files right inside those folders; one that is gone,
+    skipped by these rules or outside the roots gives nothing. ``unread``, when given, is a
+    list that gets every folder that could not be read, at any depth.
 
     Returns ``(files, dead_roots, doubtful, sizes)``: the second list names every root
     that is missing or unreadable -- a dead NAS mount must be distinguishable from
@@ -287,7 +304,7 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
     The last maps path strings to file sizes; it is empty unless ``with_sizes`` and when a
     drive answers too slowly, and a file whose size is unknown is left out.
 
-    ``listings``, a dict of the caller's, receives the ``FolderListing`` of every folder walked.
+    ``listings``, a dict of the caller's, receives the ``FolderListing`` of every folder whose files are collected.
     It also names the RAWs that ``skip_raw`` keeps out of ``files``.
     """
     valid_suffixes = SCANNABLE_IMAGE_EXTENSIONS
@@ -300,6 +317,8 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
     doubtful = set()
     sizes = {}
     asking, waited = with_sizes, 0.0
+    wanted = None if folders is None else set(map(os.path.normcase, folders))
+    enter = None if folders is None else _with_parents(folders)
 
     def collect(path, may_differ, entry):
         nonlocal asking, waited
@@ -319,12 +338,13 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
         if may_differ or not _has_utf8_form(str(path)):
             doubtful.add(str(path))
 
+    unread = [] if unread is None else unread
     for path_str in photo_paths:
         try:
             base_path = Path(path_str).resolve()
             exists = base_path.exists()
             is_file = base_path.is_file() if exists else False
-        except OSError as root_error:
+        except (OSError, RuntimeError) as root_error:  # RuntimeError: a link to itself, Python < 3.13
             logger.warning("Path is unreadable: %s (%s)", path_str, root_error)
             dead_roots.append(path_str)
             continue
@@ -340,10 +360,12 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
         else:
             walk_errors = []
             root_listed = False
-            for root, files in _walk_scan_folders(base_path, skip_hidden, skip_globs, walk_errors.append):
+            for root, files in _walk_scan_folders(base_path, skip_hidden, skip_globs, walk_errors.append, enter):
                 # The walk yields a directory only once it listed it, so the root
                 # appearing here means the root itself is readable.
                 root_listed = root_listed or Path(root) == base_path
+                if wanted is not None and os.path.normcase(root) not in wanted:
+                    continue
                 if listings is not None:
                     listings[root] = read_listing(entry for entry, _ in files)
                 for entry, may_differ in files:
@@ -355,6 +377,7 @@ def _gather_scan_files(photo_paths, scanning_settings, with_sizes=False, listing
                 # walk swallowed that failure silently before.
                 logger.warning("Path is unreadable: %s", path_str)
                 dead_roots.append(path_str)
+            unread.extend(str(error.filename or base_path) for error in walk_errors)
             for error in walk_errors:
                 # An unreadable subfolder (a root-owned lost+found, a restricted
                 # album) loses only that folder, never the whole root.
@@ -856,10 +879,11 @@ def _labelled_neighbours(conn, timeline):
 
     New photos that the smoothing would keep in one segment are one run. Its neighbours
     are found in the index on (date_taken, path), so a scan does not read the library, and
-    only a photo that is not new is looked up for its label. Photos without a readable date
-    have no neighbours and are none.
+    only a photo that is not new is looked up for its label. Each side of a run ends at the
+    first gap that parts a segment: no photo beyond it is smoothed with the run. Photos
+    without a readable date have no neighbours and are none.
     """
-    from models.moment_smoothing import segment_ranges
+    from models.moment_smoothing import SEGMENT_GAP_SECONDS, segment_ranges
     from utils.date_utils import parse_date
 
     new = {row['path'] for row in timeline}
@@ -869,14 +893,23 @@ def _labelled_neighbours(conn, timeline):
         return {}
     found = {}
     for start, end in segment_ranges([taken for taken, _ in dated]):
-        first, last = dated[start][1], dated[end - 1][1]
-        for where, values in (
-            ("(date_taken, path) < (?, ?) ORDER BY date_taken DESC, path DESC LIMIT ?", (*first, MOMENT_CONTEXT_PHOTOS)),
-            ("(date_taken, path) > (?, ?) AND (date_taken, path) < (?, ?)", (*first, *last)),
-            ("(date_taken, path) > (?, ?) ORDER BY date_taken, path LIMIT ?", (*last, MOMENT_CONTEXT_PHOTOS)),
+        (early, first), (late, last) = dated[start], dated[end - 1]
+        # step: the way in time a query walks from the run; 0 between its photos, which have no gap
+        for where, values, near, step in (
+            ("(date_taken, path) < (?, ?) ORDER BY date_taken DESC, path DESC LIMIT ?",
+             (*first, MOMENT_CONTEXT_PHOTOS), early, -1),
+            ("(date_taken, path) > (?, ?) AND (date_taken, path) < (?, ?)", (*first, *last), early, 0),
+            ("(date_taken, path) > (?, ?) ORDER BY date_taken, path LIMIT ?",
+             (*last, MOMENT_CONTEXT_PHOTOS), late, 1),
         ):
             for row in conn.execute(f"SELECT path, date_taken FROM photos WHERE {where}", values):
-                if row['path'] not in new and parse_date(row['date_taken']) is not None:
+                taken = parse_date(row['date_taken'])
+                if taken is None:
+                    continue
+                if step * (taken - near).total_seconds() > SEGMENT_GAP_SECONDS:
+                    break
+                near = taken
+                if row['path'] not in new:
                     found[row['path']] = row['date_taken']
     return {row['path']: found[row['path']] for row in select_in_chunks(
         conn, "SELECT path FROM photos WHERE path IN ({placeholders}) AND narrative_moment IS NOT NULL", found)}
@@ -1153,9 +1186,6 @@ LIBRARY_LOCK_WINDOWS_BYTES = 1
 LIBRARY_LOCK_RETRY_ATTEMPTS = 3
 LIBRARY_LOCK_RETRY_SECONDS = 0.05
 LIBRARY_LOCK_OVERRIDE_FLAG = '--force-library-lock'
-LIBRARY_LOCK_MOUNTS_PATH = '/proc/mounts'
-LIBRARY_LOCK_MOUNT_ESCAPES = (('\\040', ' '), ('\\011', '\t'), ('\\012', '\n'), ('\\134', '\\'))
-LIBRARY_LOCK_HOST_LOCAL_FILESYSTEMS = frozenset({'cifs', 'smbfs', 'smb2', 'smb3'})
 JOB_ORIGIN_ENV_VAR = 'FACET_JOB_ORIGIN'
 # The origin a lock taken inside the viewer process records (its start-up index build,
 # its auto-retrain), and the one it hands to the facet.py jobs it spawns.
@@ -1652,50 +1682,6 @@ def _library_lock_path(db_path):
     return os.path.join(db_dir, LIBRARY_LOCK_DIRNAME, LIBRARY_LOCK_FILENAME)
 
 
-def _unescape_mount_field(field):
-    """A mount-table field with its octal escapes (space, tab, ...) restored."""
-    for escape, character in LIBRARY_LOCK_MOUNT_ESCAPES:
-        field = field.replace(escape, character)
-    return field
-
-
-def _iter_mount_points():
-    """``(mount point, filesystem type)`` for every mount this kernel reports.
-
-    Yields nothing where the table cannot be read -- an unreadable ``/proc``, or
-    any platform that has none -- which is what makes the caller's answer
-    "unknown" rather than an error.
-    """
-    try:
-        with open(LIBRARY_LOCK_MOUNTS_PATH) as mounts:
-            lines = mounts.readlines()
-    except OSError:
-        return
-    for line in lines:
-        fields = line.split()
-        if len(fields) >= 3:
-            yield _unescape_mount_field(fields[1]), fields[2]
-
-
-def _path_is_under(path, mount_point):
-    root = mount_point.rstrip(os.sep)
-    return not root or path == root or path.startswith(root + os.sep)
-
-
-def _filesystem_type(path):
-    """Filesystem type backing *path*, by longest-prefix mount point match.
-
-    ``None`` when the mount table says nothing about it, so every caller must
-    read "unknown" as "assume nothing" rather than as a problem.
-    """
-    target = os.path.abspath(path)
-    matched_point, matched_type = '', None
-    for point, filesystem in _iter_mount_points():
-        if len(point) >= len(matched_point) and _path_is_under(target, point):
-            matched_point, matched_type = point, filesystem
-    return matched_type
-
-
 _host_local_lock_warned: set[str] = set()
 
 
@@ -1711,8 +1697,8 @@ def _warn_if_lock_is_host_local(lock_path):
     Best-effort and never fatal -- an unreadable mount table, an unrecognised
     filesystem or a platform without ``/proc`` says nothing and locks anyway.
     """
-    filesystem = _filesystem_type(lock_path)
-    if filesystem not in LIBRARY_LOCK_HOST_LOCAL_FILESYSTEMS or lock_path in _host_local_lock_warned:
+    filesystem = filesystem_type(lock_path)
+    if filesystem not in SMB_FILESYSTEMS or lock_path in _host_local_lock_warned:
         return
     _host_local_lock_warned.add(lock_path)
     logger.warning(
@@ -2232,6 +2218,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
 
     from processing.scan_state import filter_unscanned_paths
     from processing.stage_timing import PhaseLedger
+    from processing.watcher import read_deferred_watch_paths, read_watch_folders, report_unread_folders
     from config import ScoringConfig
 
     # Measurement only: where the wall a user waits for goes (see PhaseLedger).
@@ -2281,19 +2268,21 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
                         or args.single_pass_name or args.ai_edit)
 
     # 1. Gather files recursively from subfolders (or single files)
-    listings = {}
+    unread, listings = [], {}
     if retry_plan is not None:
         all_files, dead_roots, sizes = retry_plan_paths(retry_plan), [], {}
         doubtful = {str(f) for f in all_files}  # no listing vouches for these
     else:
         all_files, dead_roots, doubtful, sizes = _gather_scan_files(
-            args.photo_paths, config.get_scanning_settings(), with_sizes=finds_edited, listings=listings)
+            args.photo_paths, config.get_scanning_settings(), with_sizes=finds_edited, folders=read_watch_folders(),
+            unread=unread, listings=listings)
 
     # Some roots dead while others still hold the library: the scan proceeds,
     # but a warning that scrolls away is not enough for half a library.
     if dead_roots and len(dead_roots) < len(args.photo_paths):
         logger.error("Scan proceeds without %d missing/unreadable root(s): %s",
                      len(dead_roots), ', '.join(str(r) for r in dead_roots))
+    report_unread_folders([*map(str, dead_roots), *unread])
 
     # Deduplicate (needed for case-insensitive filesystems like Windows).
     #
@@ -2327,7 +2316,11 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     for f in all_files:
         # Keyed on the resolved Path, not its string: Path equality is
         # case-insensitive on Windows, which is what makes this a dedup.
-        resolved = f.resolve() if str(f) in must_resolve else f
+        try:
+            resolved = f.resolve() if str(f) in must_resolve else f
+        except RuntimeError as error:  # Python < 3.13: a link that leads back to itself
+            logger.warning("Skipping a link that leads back to itself: %s (%s)", f, error)
+            continue
         _resolved_cache[f] = str(resolved)
         deduplicated.setdefault(resolved, f)
     all_files = list(deduplicated.values())
@@ -2366,7 +2359,6 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     configure_raw_decode_profile(config.get_raw_decode_settings())
     configure_hdr_pq_tonemap_profile(config.get_hdr_pq_tonemap_settings())
 
-    from processing.watcher import read_deferred_watch_paths
     deferred_paths = read_deferred_watch_paths()
     if args.retry_failed or retry_plan is not None:
         unscanned = {_resolved(f) for f in all_files}
@@ -5054,14 +5046,14 @@ def main():
         from processing.watcher import run_watch_loop
         scanning_settings = ScoringConfig(args.config, validate=False).get_scanning_settings()
 
-        def list_photos(folders):
+        def list_photos(roots, folders=None):
             # Read again each time, as every scan does: what a scan skips may have changed.
             nonlocal scanning_settings
             try:
                 scanning_settings = ScoringConfig(args.config, validate=False).get_scanning_settings()
             except (OSError, ValueError) as error:
                 logger.warning("Listing the folders with the last scanning settings: %s", error)
-            return _gather_scan_files(folders, scanning_settings)
+            return _gather_scan_files(roots, scanning_settings, folders=folders)
 
         def library_job():
             holder = library_job_holder(args.db)

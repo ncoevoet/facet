@@ -6,7 +6,9 @@ subprocess - that reuses the whole pipeline unchanged (incremental detection,
 scan_runs bookkeeping, structured progress) and guarantees GPU/RAM are fully
 released between scans. Photos are noticed by filesystem events, with the
 optional `watchdog` package, and by listing the folders now and then: a network
-drive accepts the watch but reports nothing written on another machine.
+drive accepts the watch but reports nothing written on another machine. Once a
+complete scan has succeeded, the next scans look only into the folders with
+changed photos.
 """
 
 import json
@@ -17,6 +19,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE, SAVED_NOTHING_EXIT_CODE
@@ -32,6 +35,11 @@ WATCH_SUFFIXES = WATCHABLE_IMAGE_EXTENSIONS
 MAX_CONSECUTIVE_FAILURES = 3
 MAX_DEBOUNCE_WINDOWS = 4
 WATCH_DEFERRED_PATHS_ENV = "FACET_WATCH_DEFERRED_PATHS"
+WATCH_FOLDERS_ENV = "FACET_WATCH_FOLDERS"
+WATCH_UNREAD_ENV = "FACET_WATCH_UNREAD"
+# How long after a complete scan the next ones may look into the changed folders only.
+# What no event or listing tells, such as a photo edited on another machine, waits as long.
+COMPLETE_SCAN_SECONDS = 24 * 60 * 60
 # A change-triggered watch scan that outlives this timeout is considered hung
 # (a dead NFS handle, an uncovered decode deadlock): it is killed and counted as
 # one failure, so the consecutive-failure give-up can fire instead of the
@@ -115,12 +123,31 @@ class _PendingChanges:
             return set(self._paths)
 
 
+def _read_manifest(name):
+    """The paths the watcher wrote to the file that the environment variable ``name`` points to, or None."""
+    manifest = os.environ.get(name)
+    return json.loads(Path(manifest).read_text(encoding="utf-8")) if manifest else None
+
+
 def read_deferred_watch_paths():
     """Read the watcher's snapshot of files that wait for a later scan."""
-    manifest = os.environ.get(WATCH_DEFERRED_PATHS_ENV)
-    if not manifest:
-        return set()
-    return {str(Path(path).resolve()) for path in json.loads(Path(manifest).read_text(encoding="utf-8"))}
+    paths = set()
+    for path in _read_manifest(WATCH_DEFERRED_PATHS_ENV) or ():
+        with suppress(RuntimeError):  # Python < 3.13: a link that leads back to itself, which no scan reads
+            paths.add(str(Path(path).resolve()))
+    return paths
+
+
+def read_watch_folders():
+    """The only folders this scan has to look into, or None for all."""
+    return _read_manifest(WATCH_FOLDERS_ENV)
+
+
+def report_unread_folders(folders):
+    """Tell the watcher, when it started this scan, which folders could not be read."""
+    report = os.environ.get(WATCH_UNREAD_ENV)
+    if report and folders:
+        Path(report).write_text(json.dumps(folders), encoding="utf-8")
 
 
 def _start_observer(pending):
@@ -167,10 +194,15 @@ class _FolderListing:
         # taken out, to be new again when it returns.
         self._known: set[str] = set()
         self.due_at = 0.0
+        self.unreadable = False  # Whether the last look could not read one of the directories.
 
-    def look(self, queue_new=True, batch=()):
-        """Queue what is new and forget what is gone of ``batch``; False when no directory could be read."""
-        photos, unreadable, *_ = self._list_photos(self._directories)
+    def look(self, queue_new=True, batch=(), folders=None):
+        """Queue what is new and forget what is gone of ``batch``; False when no directory could be read.
+
+        With ``folders``, those that hold ``batch``, nothing else is listed, and the next regular listing stays due.
+        """
+        photos, unreadable, *_ = self._list_photos(self._directories, folders)
+        self.unreadable = bool(unreadable)
         waiting = {os.path.normcase(path) for path in self._pending.waiting()}
         gone = {os.path.normcase(path) for path in batch}
         for path in map(str, photos):
@@ -182,13 +214,19 @@ class _FolderListing:
             if queue_new and key not in waiting:
                 self._pending.add(path)
         self._known -= gone
-        self.due_at = time.monotonic() + self._poll_seconds
+        if folders is None:
+            self.due_at = time.monotonic() + self._poll_seconds
         return len(unreadable) < len(self._directories)
 
-    def shows(self, batch):
+    def shows(self, batch, folders):
         """List the folders right before a scan of ``batch``; False when they show none of it."""
-        self.look(batch=batch)
+        self.look(batch=batch, folders=folders)
         return any(os.path.normcase(path) in self._known for path in batch)
+
+    def knows_photos_in(self, folders):
+        """Whether a photo listed before lies in one of ``folders`` or below it."""
+        below = tuple(os.path.join(os.path.normcase(folder), "") for folder in folders)
+        return any(path.startswith(below) for path in self._known)
 
     def remember(self, batch):
         self._known.update(map(os.path.normcase, batch))
@@ -244,9 +282,9 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
         initial_scan_args: Flags added to the initial scan only, after
             ``extra_scan_args`` -- ``--force``, which would otherwise re-score
             the whole library on every change
-        list_photos: The scan's own listing of ``directories``: a function
-            that returns ``(files, unreadable directories, ...)`` like
-            ``facet._gather_scan_files``
+        list_photos: The scan's own listing: a function of ``directories``
+            and the only folders to look into, or None for all, that returns
+            ``(files, unreadable directories, ...)`` like ``facet._gather_scan_files``
         poll_seconds: How often to list; 0 relies on filesystem events alone
         library_job: Returns a sentence on the job that holds the library lock,
             or None when it is free
@@ -270,6 +308,9 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
     # with the size and date they had when they were taken.
     batch: dict[str, tuple[int, int] | None] = {}
     scanned: dict[str, tuple[int, int] | None] = {}
+    # Until then, the last complete scan vouches for all but the changed folders. Without
+    # the listing none does: nothing else finds a photo whose event was lost.
+    complete_until = 0.0
 
     def _unchanged(photos):
         """Those of ``photos`` that are as they were. One with another size or date waits again, as
@@ -300,7 +341,8 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
     initial_cmd = cmd + list(initial_scan_args or ())
 
     def _run_scan(reason=None, scan_cmd=cmd, timeout=WATCH_SCAN_TIMEOUT_SECONDS):
-        nonlocal batch, scanned
+        nonlocal batch, scanned, complete_until
+        started, folders = time.monotonic(), None
         job = library_job()
         if job:
             logger.warning("Scan skipped: %s Retrying after one debounce interval.", job)
@@ -309,10 +351,13 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
             batch = _unchanged(batch)
             if not batch:
                 return None
+            # Whole folders, because a scan pairs a RAW with the JPEG beside it.
+            if started < complete_until:
+                folders = sorted({os.path.dirname(path) for path in batch})
             # What arrived since the last listing may still be being copied: it has to
             # wait, like all that waits already, and the scan is told to leave it out.
             if listing:
-                if not listing.shows(batch):
+                if not listing.shows(batch, folders):
                     logger.info("Scan skipped: a scan would not read the %d changed file(s), "
                                 "because of the scanning settings or because they are gone.", len(batch))
                     return None
@@ -322,25 +367,40 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                     return None
         # The copy of a photo scanned before may have gone on since: then it waits as well.
         scanned = _unchanged({path: look for path, look in scanned.items() if path not in batch})
-        logger.info("Starting scan (%s)...", reason or f"{len(batch)} changed files")
+        unread = []
+        logger.info("Starting scan (%s, %s)...", reason or f"{len(batch)} changed files",
+                    "all folders" if folders is None else f"looking into {len(folders)} folder(s)")
+        manifests = {WATCH_DEFERRED_PATHS_ENV: [os.path.abspath(path) for path in pending.waiting()],
+                     WATCH_FOLDERS_ENV: folders}
         try:
-            deferred = [os.path.abspath(path) for path in pending.waiting()]
-            if deferred:
-                # A manifest avoids command-line size limits on large imports.
-                with tempfile.TemporaryDirectory(prefix="facet-watch-") as directory:
-                    manifest = Path(directory) / "deferred.json"
-                    manifest.write_text(json.dumps(deferred), encoding="utf-8")
-                    env = {**os.environ, WATCH_DEFERRED_PATHS_ENV: str(manifest)}
-                    result = subprocess.run(scan_cmd, timeout=timeout, env=env)
-            else:
-                result = subprocess.run(scan_cmd, timeout=timeout)
+            # Files avoid the size limit of a command line on large imports.
+            with tempfile.TemporaryDirectory(prefix="facet-watch-") as directory:
+                env = dict(os.environ)
+                for name, paths in manifests.items():
+                    if paths:
+                        manifest = Path(directory) / f"{name}.json"
+                        manifest.write_text(json.dumps(paths), encoding="utf-8")
+                        env[name] = str(manifest)
+                report = Path(directory) / f"{WATCH_UNREAD_ENV}.json"
+                env[WATCH_UNREAD_ENV] = str(report)
+                result = subprocess.run(scan_cmd, timeout=timeout, env=env)
+                if result.returncode == 0 and report.exists():
+                    unread = json.loads(report.read_text(encoding="utf-8"))
         except subprocess.TimeoutExpired:
+            complete_until = 0.0
             logger.warning("Scan hung past the %d s watch timeout and was killed; "
                            "counting it as a failure.", WATCH_SCAN_TIMEOUT_SECONDS)
             return False
         except OSError as exc:
+            complete_until = 0.0
             logger.warning("Could not start scan: %s", exc)
             return False
+        if result.returncode != LIBRARY_LOCK_HELD_EXIT_CODE:
+            # Photos of a folder the scan could not read are known to the listing, but not to the library.
+            if result.returncode != 0 or not listing or listing.unreadable or listing.knows_photos_in(unread):
+                complete_until = 0.0
+            elif folders is None:
+                complete_until = started + COMPLETE_SCAN_SECONDS
         if result.returncode in (0, SAVED_NOTHING_EXIT_CODE):
             same = _unchanged(batch)
             if listing:
@@ -410,6 +470,9 @@ def run_watch_loop(directories, db_path, config_path=None, debounce_seconds=30,
                 break
             if listing and time.monotonic() >= listing.due_at:
                 listing.look()
+                if listing.unreadable:
+                    # A photo it holds may be known to the listing, but not to the library.
+                    complete_until = 0.0
                 # A copy that paused during its scan may have gone on since.
                 _unchanged(scanned)
                 scanned.clear()

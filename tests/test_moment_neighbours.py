@@ -183,6 +183,17 @@ def test_a_run_of_new_photos_reads_a_few_neighbours_through_an_index(event_db, m
     assert "(path=?)" in plans[6]
 
 
+def test_neighbours_are_read_up_to_the_first_gap_of_more_than_six_hours(event_db):
+    before = {"kept1": "2024:06:15 04:00:00", "bad": "2024:06:15 01:00", "kept2": "2024:06:14 22:00:00",
+              "cut1": "2024:06:14 15:59:59", "cut2": "2024:06:14 15:59:00"}
+    after = {"kept3": "2024:06:15 16:00:00", "kept4": "2024:06:15 22:00:00",
+             "cut3": "2024:06:16 04:00:01", "cut4": "2024:06:16 04:01:00"}
+    found, _ = _neighbour_reads(event_db(
+        [("new", "2024:06:15 10:00:00", UNSURE, None),
+         *((name, when, SURE, "beach") for name, when in (before | after).items())]))
+    assert sorted(found) == [f"/e/kept{n}.jpg" for n in (1, 2, 3, 4)]
+
+
 def test_a_first_scan_looks_up_no_photo_for_its_label(event_db):
     found, plans = _neighbour_reads(event_db([(f"{n:02d}", n, SURE, None) for n in range(30)]))
     assert found == {}

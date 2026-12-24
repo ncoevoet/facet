@@ -2,7 +2,7 @@
 
 The module's cgroup paths are module-level constants precisely so a test can
 point them at real files under ``tmp_path`` -- the same idiom
-``facet.LIBRARY_LOCK_MOUNTS_PATH`` uses. Nothing here patches ``open``, so
+``utils.network_files.MOUNTS_PATH`` uses. Nothing here patches ``open``, so
 what is exercised is the real parsing of real files.
 """
 
