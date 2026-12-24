@@ -850,7 +850,7 @@ class TestOwnershipPreservingCommit:
         assert os.stat(cfg).st_ino != before.st_ino, "the rename must still be the fallback"
         assert "Could not preserve the ownership" in caplog.text
         assert str(before.st_uid + 1) in caplog.text
-        assert "--userns=keep-id" in caplog.text
+        assert "--userns=keep-id:uid=1000,gid=1000" in caplog.text
 
     @pytest.mark.parametrize("mode", [0o600, 0o640])
     def test_an_absent_destination_is_created_at_the_named_mode(self, tmp_path, mode):
