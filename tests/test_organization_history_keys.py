@@ -4,6 +4,7 @@ The server picks the entry. It never goes past one it cannot restore: an older
 change is of other photos, and changing those is not what the key was asked.
 """
 import json
+import os
 
 import pytest
 
@@ -427,10 +428,10 @@ def moved(seed_photos_prefix, tmp_path, monkeypatch):
     (root / 'before').mkdir()
     (root / 'after').mkdir()
     old = [str(root / 'before' / name) for name in ('a.jpg', 'b.jpg', 'c.jpg')]
-    seed_photos_prefix(str(root), [dict(path=path, filename=path[-5:], star_rating=0) for path in old])
+    seed_photos_prefix(str(root), [dict(path=path, filename=os.path.basename(path), star_rating=0) for path in old])
 
     def move(*paths):
-        new = [path.replace('/before/', '/after/moved-') for path in paths]
+        new = [str(root / 'after' / f'moved-{os.path.basename(path)}') for path in paths]
         for width, path in enumerate(new, 4):
             Image.new('RGB', (width, 4)).save(path, 'JPEG')
         # Relinking checks that the file decodes; no RAW file is at hand here.

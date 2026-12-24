@@ -942,15 +942,15 @@ def select_similar_photos(
             # Mark non-kept photos as rejected (per-user in multi-user mode, visibility-checked)
             reject_paths = list(group_paths - keep_set)
             with organization_capture.action(conn, user_id):
+                # Mark ALL photos in the group as similarity_reviewed. The column
+                # is guaranteed present by the lifespan-time init_database() migration
+                # (see api/__init__.py:lifespan and db/schema.py:PHOTOS_COLUMNS).
+                _mark_similarity_reviewed(conn, list(group_paths), vis_sql, vis_params)
                 set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
                 added = record_culling_decision(
                     conn, keep_set, reject_paths, sequence_members,
                     user_id=user_id, group_type='similar', record=not user.is_agent_request,
                 )
-                # Mark ALL photos in the group as similarity_reviewed. The column
-                # is guaranteed present by the lifespan-time init_database() migration
-                # (see api/__init__.py:lifespan and db/schema.py:PHOTOS_COLUMNS).
-                _mark_similarity_reviewed(conn, list(group_paths), vis_sql, vis_params)
 
             # Invalidate similarity-groups cache: the kept photos now carry
             # similarity_reviewed=1 and must be excluded from subsequent group
