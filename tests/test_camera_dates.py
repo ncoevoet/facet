@@ -674,6 +674,19 @@ def test_viewer_export_carries_the_past_corrections(tmp_path):
         assert ('/x.jpg', '2024:01:01 00:01:00') in conn.execute(listed).fetchall()
 
 
+def test_a_correction_of_an_undated_photo_keeps_the_recorded_camera_time(tmp_path):
+    """The file lost its date, so "Use file date" left no date beside the record; the next correction must not empty it."""
+    from db.camera_dates import camera_dates, record_camera_dates
+    from db.schema import init_database
+    db = str(tmp_path / 'x.db')
+    init_database(db)
+    with sqlite3.connect(db) as conn:
+        conn.executemany("INSERT INTO photos(path, filename) VALUES (?, 'x.jpg')", [('/known.jpg',), ('/never.jpg',)])
+        conn.execute("INSERT INTO photo_camera_dates(photo_path, camera_date) VALUES ('/known.jpg', '2024:01:01 21:00:00')")
+        record_camera_dates(conn, [dict(path=path, date_taken=None, date_manually_set=0) for path in ('/known.jpg', '/never.jpg')])
+        assert camera_dates(conn, ['/known.jpg', '/never.jpg']) == {'/known.jpg': '2024:01:01 21:00:00', '/never.jpg': None}
+
+
 def _export_beside_a_viewer_correction(tmp_path, *source_updates):
     """Export a photo with camera time 10:00, correct it to 11:00 in the viewer, change the source, export again."""
     from db.camera_dates import record_camera_dates
