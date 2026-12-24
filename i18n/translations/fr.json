@@ -2296,6 +2296,7 @@
     "accept": "Fusionner",
     "no_suggestions": "Aucune suggestion de fusion",
     "batch_merged": "{count} suggestions fusionnées",
+    "merged_left_out": "{count} fusionnées, {skipped} ignorées : une personne n’existait plus",
     "no_photos": "Aucune photo trouvée pour cette personne",
     "select_merge_target": "Choisir la cible de fusion",
     "select_merge_target_desc": "Choisissez la personne dans laquelle toutes les faces seront fusionnées :",

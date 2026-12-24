@@ -107,6 +107,21 @@ describe('SameNameMergeService', () => {
     expect(mockApi.post).not.toHaveBeenCalled();
   });
 
+  it('returns only the merges that happened and says how many were left out', async () => {
+    mockApi.post.mockReturnValue(of({ merged_count: 1, skipped: [{ source_id: 6, target_id: 5 }] }));
+    const result = await service.offer({ id: 1, face_count: 10 }, 'x', NAMESAKES);
+    expect(result).toEqual({ status: 'merged', targetId: 5, merges: [{ source_id: 1, target_id: 5 }] });
+    expect(snackBar.open).toHaveBeenCalledWith('persons.merged_left_out', '', { duration: 5000 });
+  });
+
+  it('reports a failed merge when every pair was left out', async () => {
+    mockApi.post.mockReturnValue(of({
+      merged_count: 0, skipped: [{ source_id: 1, target_id: 5 }, { source_id: 6, target_id: 5 }],
+    }));
+    expect(await service.offer({ id: 1, face_count: 10 }, 'x', NAMESAKES)).toEqual({ status: 'failed' });
+    expect(snackBar.open).toHaveBeenCalledWith('persons.merge_error', '', { duration: 3000 });
+  });
+
   it('reports a failed merge', async () => {
     mockApi.post.mockReturnValue(throwError(() => new Error('down')));
     expect(await service.offer({ id: 1, face_count: 10 }, 'x', NAMESAKES)).toEqual({ status: 'failed' });

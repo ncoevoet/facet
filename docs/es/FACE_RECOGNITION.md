@@ -187,6 +187,7 @@ El agrupamiento en CPU con un `algorithm` fijo es determinista para la misma ent
 
 `--cluster-faces-incremental` conserva los registros de personas existentes, salvo uno sin nombre que se quede sin rostros; `--cluster-faces-incremental-named` conserva solo los que tienen nombre; `--cluster-faces-force` no conserva ninguno. Todos los modos conservan a una persona que tenga un rostro añadido manualmente. Los tres recalculan la persona de cada rostro, salvo los añadidos manualmente.
 
+- **Sin novedades, nada que hacer.** `--cluster-faces-incremental` y `--cluster-faces-incremental-named` terminan de inmediato si la última ejecución completa usó el mismo comando y desde entonces no ha cambiado ningún rostro, persona, corrección o ajuste de agrupación. En ese caso solo crean las imágenes de personas que aún faltan. `--cluster-faces-force` siempre vuelve a agrupar todos los rostros.
 - **Las interrupciones son seguras.** Los cambios se escriben de una sola vez al final; una ejecución detenida antes no cambia nada.
 - **Ediciones en el visor durante una ejecución.** Un rostro que reasignas mientras la ejecución escribe sus resultados (los últimos segundos) conserva tu elección, y la ejecución registra cuántos omitió. Un guardado enviado en ese momento espera a la ejecución; si espera más de 5 s se rechaza con «library busy» y hay que repetirlo. Una edición hecha antes, mientras los rostros aún se están agrupando, se sobrescribe.
 
@@ -461,7 +462,7 @@ Accede mediante `/merge-suggestions` o el botón "Merge Suggestions" en la pági
 - Muestra pares de personas cuyos rostros se parecen
 - **Control deslizante de umbral** — límite de similitud (más bajo = más sugerencias)
 - **Fusión con un clic** — fusiona un par sugerido
-- **Fusión por lotes** — fusiona varias sugerencias a la vez. Se conserva la persona con nombre antes que la que no lo tiene; si no, la que tiene más rostros
+- **Fusión por lotes** — fusiona varias sugerencias a la vez. Se conserva la persona con nombre antes que la que no lo tiene; si no, la que tiene más rostros. Tras una fusión individual, los demás pares muestran la persona conservada. La fusión por lotes omite un par con una persona que ya no existe y muestra cuántos se omitieron
 
 ### Tarjetas de foto
 

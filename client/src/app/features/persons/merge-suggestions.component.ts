@@ -26,11 +26,13 @@ import { UserActivityJournal } from '../../core/agent/user-activity-journal.serv
 import { GalleryStore } from '../gallery/gallery.store';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
 import { MOBILE_DOCKED_BAR_ROW } from '../../shared/utils/mobile-bar';
-import { mergeTarget } from './same-name-merge.service';
+import { mergeTarget, PersonMerge } from './same-name-merge.service';
 import type { MergeSuggestionsResponse } from '../../core/api/types';
 
 type MergeSuggestion = MergeSuggestionsResponse['suggestions'][number];
 type SuggestionPerson = MergeSuggestion['person1'];
+
+const pairKey = (a: number, b: number): string => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
 @Component({
   selector: 'app-merge-suggestions',
@@ -203,9 +205,13 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
   private readonly mergeToolbar = viewChild<TemplateRef<unknown>>('mergeToolbar');
 
   readonly suggestions = signal<MergeSuggestion[]>([]);
-  /** Bumped whenever the list is replaced wholesale or a merge changed its people:
-   *  an in-flight rollback may only touch the list it was taken from. */
+  /** Bumped whenever the list is replaced wholesale: an in-flight rollback may
+   *  only touch the list it was taken from. */
   private suggestionsVersion = 0;
+  /** Person id -> who the cards show for it after the merges made on this list. */
+  private readonly mergedPeople = new Map<number, SuggestionPerson>();
+  /** Refused pairs: a card that follows a merge must not turn into one of them. */
+  private readonly rejectedPairs = new Set<string>();
   private readonly destroyRef = inject(DestroyRef);
   private readonly latestSuggestions = new LatestRequest(this.destroyRef);
   readonly loading = signal(false);
@@ -264,8 +270,7 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
         ),
       ));
       if (!handle.isCurrent()) return;
-      this.suggestions.set(res.suggestions);
-      this.suggestionsVersion++;
+      this.replaceSuggestions(res.suggestions);
       if (this.userThreshold === null) this.threshold.set(res.threshold);
     } catch {
       if (!handle.isCurrent()) return;
@@ -284,16 +289,15 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
         : suggestion.person1.id;
 
       const merged = await firstValueFrom(
-        this.api.post<{ name: string | null; new_count: number }>(
+        this.api.post<{ name: string | null; new_count: number; rejected_ids?: number[] }>(
           '/persons/merge', { source_id: sourceId, target_id: target.id }),
       );
       this.faceBoxes.clear();
 
       this.journal.record('person', [], { action: 'merge', count: 1, pairs: [[sourceId, target.id]] });
       this.removeSuggestion(suggestion);
-      this.updatePerson({ id: target.id, name: merged.name, face_count: merged.new_count });
-      // A rejection that fails later must not put back a card with the people as they were before.
-      this.suggestionsVersion++;
+      for (const id of merged.rejected_ids ?? []) this.rejectedPairs.add(pairKey(target.id, id));
+      this.followMerge(sourceId, { id: target.id, name: merged.name, face_count: merged.new_count });
       this.snackBar.open(this.i18n.t(I18N.persons.merged), '', { duration: 2000 });
     } catch {
       this.snackBar.open(this.i18n.t(I18N.persons.merge_error), '', { duration: 3000 });
@@ -309,6 +313,8 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
     // rejected when the server never heard about it.
     const index = this.suggestions().indexOf(suggestion);
     const version = this.suggestionsVersion;
+    const pair = pairKey(suggestion.person1.id, suggestion.person2.id);
+    this.rejectedPairs.add(pair);
     this.removeSuggestion(suggestion);
     try {
       await firstValueFrom(
@@ -318,6 +324,7 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
         }),
       );
     } catch {
+      this.rejectedPairs.delete(pair);
       // But only into that same list: a threshold change (or an accept-all)
       // may have replaced it while the request was in flight, and re-inserting
       // a pair the newer list filtered out would let Accept all submit it.
@@ -325,7 +332,7 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
         this.suggestions.update((list) => {
           const restored = [...list];
           restored.splice(Math.min(index, restored.length), 0, suggestion);
-          return restored;
+          return this.afterMerges(restored);
         });
       }
       this.snackBar.open(this.i18n.t(I18N.errors.action_failed), '', { duration: 3000 });
@@ -362,16 +369,22 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
         return { source_id: source.id, target_id: target.id };
       });
 
-      const res = await firstValueFrom(this.api.post<{ merged_count: number }>('/persons/merge_batch', { merges }));
+      const res = await firstValueFrom(
+        this.api.post<{ merged_count: number; skipped?: PersonMerge[] }>('/persons/merge_batch', { merges }));
       this.faceBoxes.clear();
       if (res.merged_count > 0) {
         // Never `partial`: the endpoint is one transaction (a failure throws), and it folds overlapping pairs into fewer merges.
         this.journal.record('person', [], { action: 'merge', count: res.merged_count });
       }
 
-      this.suggestions.set([]);
-      this.suggestionsVersion++;
-      this.snackBar.open(this.i18n.t(I18N.persons.batch_merged, { count: res.merged_count }), '', { duration: 2000 });
+      this.replaceSuggestions([]);
+      const skipped = res.skipped?.length ?? 0;
+      if (skipped) {
+        this.snackBar.open(
+          this.i18n.t(I18N.persons.merged_left_out, { count: res.merged_count, skipped }), '', { duration: 5000 });
+      } else {
+        this.snackBar.open(this.i18n.t(I18N.persons.batch_merged, { count: res.merged_count }), '', { duration: 2000 });
+      }
       // A person who would go into several others goes into the first only: the server proposes what is left.
       await this.loadSuggestions();
     } catch {
@@ -381,11 +394,35 @@ export class MergeSuggestionsComponent implements OnInit, OnDestroy {
     }
   }
 
-  /** Show the name and face count a merge left ``person`` with on every remaining card: the next merge picks its target by them. */
-  private updatePerson(person: SuggestionPerson): void {
-    const current = (shown: SuggestionPerson) => (shown.id === person.id ? person : shown);
-    this.suggestions.update((list) =>
-      list.map((s) => ({ ...s, person1: current(s.person1), person2: current(s.person2) })));
+  private replaceSuggestions(list: MergeSuggestion[]): void {
+    this.mergedPeople.clear();
+    this.rejectedPairs.clear();
+    this.suggestions.set(list);
+    this.suggestionsVersion++;
+  }
+
+  /** Every card that named ``sourceId`` or ``kept`` now shows ``kept``, with the name and face
+   *  count the merge left: the next merge picks its target by them. */
+  private followMerge(sourceId: number, kept: SuggestionPerson): void {
+    for (const [id, person] of this.mergedPeople) {
+      if (person.id === sourceId || person.id === kept.id) this.mergedPeople.set(id, kept);
+    }
+    this.mergedPeople.set(sourceId, kept).set(kept.id, kept);
+    this.suggestions.update((list) => this.afterMerges(list));
+  }
+
+  /** ``list`` with everyone as the merges left them, without a person against themselves,
+   *  a pair twice (the closer match stays) or a refused pair. */
+  private afterMerges(list: MergeSuggestion[]): MergeSuggestion[] {
+    const seen = new Set<string>();
+    return list.flatMap((s) => {
+      const person1 = this.mergedPeople.get(s.person1.id) ?? s.person1;
+      const person2 = this.mergedPeople.get(s.person2.id) ?? s.person2;
+      const key = pairKey(person1.id, person2.id);
+      if (person1.id === person2.id || seen.has(key) || this.rejectedPairs.has(key)) return [];
+      seen.add(key);
+      return [{ ...s, person1, person2 }];
+    });
   }
 
   private removeSuggestion(suggestion: MergeSuggestion): void {

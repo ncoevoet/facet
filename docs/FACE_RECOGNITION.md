@@ -187,6 +187,7 @@ CPU clustering with a fixed `algorithm` is deterministic for the same input.
 
 `--cluster-faces-incremental` keeps the existing person records, except an unnamed one left without faces; `--cluster-faces-incremental-named` keeps only those with a name; `--cluster-faces-force` keeps none. Every mode keeps a person that has a manually added face. All three recompute the person of every face except the manually added ones.
 
+- **Nothing new, nothing to do.** `--cluster-faces-incremental` and `--cluster-faces-incremental-named` stop at once when the last completed run used the same command and no face, person, correction or clustering setting changed since. They then only make the person pictures that are still missing. `--cluster-faces-force` always groups all faces again.
 - **Interruptions are safe.** Changes are written in one step at the end; a run stopped before then changes nothing.
 - **Viewer edits during a run.** A face you reassign while the run is writing its results (the last few seconds) keeps your choice, and the run logs how many it skipped. A save sent then waits for the run; one that waits more than 5 s is refused with "library busy" and must be repeated. An edit made earlier, while faces are still being clustered, is overwritten.
 
@@ -460,7 +461,7 @@ Access via `/merge-suggestions` or the "Merge Suggestions" button on the Manage 
 - Shows pairs of persons whose faces look alike
 - **Threshold slider** — similarity cutoff (lower = more suggestions)
 - **One-click merge** — merge a suggested pair
-- **Batch merge** — merge several suggestions at once. A named person is kept over an unnamed one, otherwise the one with more faces
+- **Batch merge** — merge several suggestions at once. A named person is kept over an unnamed one, otherwise the one with more faces. After a single merge, the other pairs show the person kept. A pair naming a person who is already gone is left out of a batch merge, and the number left out is shown
 
 ### Photo Cards
 

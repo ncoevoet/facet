@@ -2336,6 +2336,7 @@ export interface I18nKeys {
     readonly accept: "persons.accept";
     readonly no_suggestions: "persons.no_suggestions";
     readonly batch_merged: "persons.batch_merged";
+    readonly merged_left_out: "persons.merged_left_out";
     readonly no_photos: "persons.no_photos";
     readonly select_merge_target: "persons.select_merge_target";
     readonly select_merge_target_desc: "persons.select_merge_target_desc";
@@ -6651,6 +6652,7 @@ confirm_merge_all_message
 accept
 no_suggestions
 batch_merged
+merged_left_out
 no_photos
 select_merge_target
 select_merge_target_desc

@@ -2296,6 +2296,7 @@
     "accept": "Mesclar",
     "no_suggestions": "Nenhuma sugestão de mesclagem encontrada",
     "batch_merged": "{count} sugestões mescladas",
+    "merged_left_out": "{count} mescladas, {skipped} ignoradas: uma pessoa já não existia",
     "no_photos": "Nenhuma foto encontrada para esta pessoa",
     "select_merge_target": "Selecionar destino da mesclagem",
     "select_merge_target_desc": "Escolha em qual pessoa todos os rostos serão mesclados:",

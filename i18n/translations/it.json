@@ -2296,6 +2296,7 @@
     "accept": "Unisci",
     "no_suggestions": "Nessun suggerimento di unione trovato",
     "batch_merged": "{count} suggerimenti uniti",
+    "merged_left_out": "{count} unite, {skipped} escluse: una persona non esisteva più",
     "no_photos": "Nessuna foto trovata per questa persona",
     "select_merge_target": "Seleziona destinazione unione",
     "select_merge_target_desc": "Scegli la persona in cui verranno uniti tutti i volti:",

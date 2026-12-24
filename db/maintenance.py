@@ -31,7 +31,7 @@ from db.problems import (
 )
 from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
 from db.schema import table_exists
-from db.stats_cache import PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
+from db.stats_cache import FACE_CLUSTERING_KEY, PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
 
 logger = logging.getLogger("facet.db_maintenance")
 
@@ -56,6 +56,7 @@ _PREPARED_THUMBNAIL_CAP = 256 * 1024 * 1024
 # through its producer's own key function and fails if a pattern drifts.
 DURABLE_STATS_CACHE_KEY_GLOBS: tuple[str, ...] = (
     PERCENTILES_SNAPSHOT_KEY,          # the distribution stored aggregates were normalized with
+    FACE_CLUSTERING_KEY,               # faces.clustering_record: compared with the faces, so it cannot be stale
     'immich_synced_paths:*',           # sync.immich: paths last pushed active (drives explicit clears)
     'immich_webhook_pending:*',        # sync.immich: webhook assets Facet has not scored yet
     'keeper_head:*',                   # optimization.keeper_head: trained head weights
@@ -650,7 +651,8 @@ def delete_photo_rows(conn, paths: list[str], *, preserve_auto_retrain_counters:
     library state in ``DURABLE_STATS_CACHE_KEY_GLOBS`` (the percentile snapshot
     the last recompute normalized every stored aggregate with, the Immich push
     state, trained keeper heads, ranker metrics, the thumbnail-refresh
-    watermark and the dimension-repair marker). Those survive the delete; only
+    watermark, the dimension-repair marker and the record of the last face
+    clustering). Those survive the delete; only
     the Immich push state is edited, to drop the deleted paths from it.
 
     ``preserve_auto_retrain_counters`` (default off, ``cleanup_missing_photos``'s

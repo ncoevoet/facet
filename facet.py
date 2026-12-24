@@ -3730,6 +3730,7 @@ def main():
     # Cluster faces mode (lightweight - no GPU needed)
     if args.cluster_faces_incremental or args.cluster_faces_incremental_named or args.cluster_faces_force:
         from faces import run_face_clustering
+        init_database(args.db)
         config = ScoringConfig(args.config)
         force = args.cluster_faces_force
         preserve_named_only = args.cluster_faces_incremental_named

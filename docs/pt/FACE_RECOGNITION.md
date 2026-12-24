@@ -187,6 +187,7 @@ O agrupamento em CPU com um `algorithm` fixo é determinístico para a mesma ent
 
 `--cluster-faces-incremental` preserva os registros de pessoas existentes, exceto um sem nome que fique sem rostos; `--cluster-faces-incremental-named` preserva apenas os que têm nome; `--cluster-faces-force` não preserva nenhum. Todos os modos preservam uma pessoa que tenha um rosto adicionado manualmente. Os três recalculam a pessoa de cada rosto, exceto os adicionados manualmente.
 
+- **Nada de novo, nada a fazer.** `--cluster-faces-incremental` e `--cluster-faces-incremental-named` terminam imediatamente se a última execução completa usou o mesmo comando e, desde então, nenhum rosto, pessoa, correção ou configuração de agrupamento mudou. Nesse caso, criam apenas as imagens de pessoas que ainda faltam. `--cluster-faces-force` sempre agrupa todos os rostos de novo.
 - **Interrupções são seguras.** As alterações são gravadas em uma única etapa no final; uma execução interrompida antes disso não altera nada.
 - **Edições no visualizador durante uma execução.** Um rosto que você reatribui enquanto a execução grava seus resultados (os últimos segundos) mantém a sua escolha, e a execução registra quantos ignorou. Um salvamento enviado nesse momento espera pela execução; um que espere mais de 5 s é recusado com «library busy» e precisa ser repetido. Uma edição feita antes, enquanto os rostos ainda são agrupados, é sobrescrita.
 
@@ -460,7 +461,7 @@ Acesse por `/merge-suggestions` ou pelo botão "Sugestões de mesclagem" na pág
 - Mostra pares de pessoas cujos rostos se parecem
 - **Controle deslizante de limiar** — corte de similaridade (mais baixo = mais sugestões)
 - **Mesclagem com um clique** — mescle um par sugerido
-- **Mesclagem em lote** — mescle várias sugestões de uma vez. A pessoa com nome é mantida em vez da sem nome; caso contrário, a que tem mais rostos
+- **Mesclagem em lote** — mescle várias sugestões de uma vez. A pessoa com nome é mantida em vez da sem nome; caso contrário, a que tem mais rostos. Depois de uma mesclagem individual, os outros pares mostram a pessoa mantida. A mesclagem em lote ignora um par com uma pessoa que já não existe e mostra quantos foram ignorados
 
 ### Cartões de foto
 

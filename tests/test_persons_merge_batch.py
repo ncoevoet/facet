@@ -216,6 +216,35 @@ class TestMergeBatchEndpoint:
         assert conn.execute("SELECT name FROM persons WHERE id = ?", (target_id,)).fetchone() == ("Large",)
         conn.close()
 
+    def test_a_pair_naming_a_person_who_is_gone_is_left_out_and_reported(self, edition_client, seed_people):
+        kept, folded = seed_people.person("Kept"), seed_people.person()
+        for name, person_id in (("a.jpg", kept), ("b.jpg", folded)):
+            seed_people.face(seed_people.photo("mtest_gone/", name), person_id)
+        gone = folded + 100000
+        stale = [{"source_id": folded, "target_id": gone}, {"source_id": gone, "target_id": kept}]
+
+        resp = edition_client.post("/api/persons/merge_batch", json={
+            "merges": [stale[0], {"source_id": folded, "target_id": kept}, stale[1]]})
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {"success": True, "targets": [kept], "merged_count": 1, "skipped": stale}
+        conn = _db()
+        rows = conn.execute("SELECT id, face_count FROM persons WHERE id IN (?, ?)", (kept, folded)).fetchall()
+        conn.close()
+        assert rows == [(kept, 2)]
+
+    def test_a_single_merge_says_whom_the_kept_person_was_refused_with(self, edition_client, seed_people):
+        source, kept, lower, higher = (seed_people.person() for _ in range(4))
+        for other in (lower, higher):
+            resp = edition_client.post(
+                "/api/persons/merge_suggestions/reject", json={"person1_id": other, "person2_id": kept})
+            assert resp.status_code == 200, resp.text
+
+        resp = edition_client.post("/api/persons/merge", json={"source_id": source, "target_id": kept})
+
+        assert resp.status_code == 200, resp.text
+        assert sorted(resp.json()["rejected_ids"]) == [lower, higher]
+
     def test_empty_merges_returns_400(self, edition_client):
         resp = edition_client.post("/api/persons/merge_batch", json={"merges": []})
         assert resp.status_code == 400

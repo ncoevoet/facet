@@ -1859,6 +1859,14 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
             VALUES (NEW.path, OLD.date_taken);
             END""")
 
+        # An unchanged library is not clustered again. New and removed faces show in the ids; a
+        # vector replaced in place does not, whoever writes it.
+        from db.stats_cache import FACE_CLUSTERING_KEY
+        conn.execute(f"""CREATE TRIGGER IF NOT EXISTS faces_clustering_record
+            AFTER UPDATE OF embedding, embedding_model, is_manual ON faces BEGIN
+            DELETE FROM stats_cache WHERE key='{FACE_CLUSTERING_KEY}';
+            END""")
+
         # A centroid that predates persons.centroid_model was averaged from ArcFace
         # embeddings (the only space that existed), so tag it. After this a NULL
         # centroid_model means only "no centroid yet".

@@ -2321,6 +2321,7 @@
     "accept": "Merge",
     "no_suggestions": "No merge suggestions found",
     "batch_merged": "Merged {count} suggestions",
+    "merged_left_out": "{count} merged, {skipped} left out: a person was already gone",
     "no_photos": "No photos found for this person",
     "select_merge_target": "Select Merge Target",
     "select_merge_target_desc": "Choose which person all faces will be merged into:",

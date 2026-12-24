@@ -187,15 +187,26 @@ export class SameNameMergeService {
     const chosen = new Set<number>(picked);
     const group = [{ ...person, name }, ...sameName].filter((p) => chosen.has(p.id));
     const target = mergeTarget(group) as { id: number };
-    const merges = group.filter((p) => p.id !== target.id).map((p) => ({ source_id: p.id, target_id: target.id }));
+    const asked = group.filter((p) => p.id !== target.id).map((p) => ({ source_id: p.id, target_id: target.id }));
     try {
-      await firstValueFrom(this.api.post('/persons/merge_batch', { merges }));
-      this.faceBoxes.clear();
-      this.snackBar.open(this.i18n.t(I18N.persons.merged), '', { duration: 2000 });
-      return { status: 'merged', targetId: target.id, merges };
+      const res = await firstValueFrom(this.api.post<{ skipped?: PersonMerge[] }>('/persons/merge_batch', { merges: asked }));
+      // The server leaves out a pair naming a person who is already gone.
+      const merges = asked.filter((m) => !res.skipped?.some((s) => s.source_id === m.source_id));
+      if (merges.length > 0) {
+        this.faceBoxes.clear();
+        const skipped = asked.length - merges.length;
+        if (skipped) {
+          this.snackBar.open(
+            this.i18n.t(I18N.persons.merged_left_out, { count: merges.length, skipped }), '', { duration: 5000 });
+        } else {
+          this.snackBar.open(this.i18n.t(I18N.persons.merged), '', { duration: 2000 });
+        }
+        return { status: 'merged', targetId: target.id, merges };
+      }
     } catch {
-      this.snackBar.open(this.i18n.t(I18N.persons.merge_error), '', { duration: 3000 });
-      return { status: 'failed' };
+      // Reported below, like a merge in which every pair was left out.
     }
+    this.snackBar.open(this.i18n.t(I18N.persons.merge_error), '', { duration: 3000 });
+    return { status: 'failed' };
   }
 }

@@ -134,7 +134,7 @@ describe('MergeSuggestionsComponent', () => {
       expect(mockSnackBar.open).toHaveBeenCalledWith('errors.action_failed', '', { duration: 3000 });
     });
 
-    it('does not put back a pair a merge has changed meanwhile', async () => {
+    it('puts a pair whose rejection failed back with the people as a later merge left them', async () => {
       const merged = makeSuggestion(1, null, 26, 2, 'Alice', 3);
       const rejected = makeSuggestion(1, null, 26, 3, 'Bob', 27);
       component.suggestions.set([merged, rejected]);
@@ -147,7 +147,7 @@ describe('MergeSuggestionsComponent', () => {
       inFlight.error(new Error('offline'));
       await rejecting;
 
-      expect(component.suggestions()).toEqual([]);
+      expect(component.suggestions()).toEqual([makeSuggestion(1, 'Alice', 29, 3, 'Bob', 27)]);
       expect(mockSnackBar.open).toHaveBeenCalledWith('errors.action_failed', '', { duration: 3000 });
     });
 
@@ -260,6 +260,58 @@ describe('MergeSuggestionsComponent', () => {
           { source_id: 4, target_id: 1 },
         ],
       });
+    });
+
+    it('moves the cards of a merged-away person to the person kept, without a pair twice or a person with themselves', async () => {
+      const merged = makeSuggestion(1, 'Alice', 10, 2, 'Bob', 5);
+      component.suggestions.set([
+        merged,
+        makeSuggestion(2, 'Bob', 5, 3, 'Carol', 8),
+        makeSuggestion(3, 'Carol', 8, 1, 'Alice', 10),
+        makeSuggestion(4, 'Dave', 3, 2, 'Bob', 5),
+      ]);
+      mockApi.post.mockReturnValueOnce(of({ new_count: 15, name: 'Alice' }));
+
+      await component.mergeInto(merged, merged.person1);
+
+      expect(component.suggestions()).toEqual([
+        makeSuggestion(1, 'Alice', 15, 3, 'Carol', 8),
+        makeSuggestion(4, 'Dave', 3, 1, 'Alice', 15),
+      ]);
+    });
+
+    it('follows a person merged twice when a late failed rejection puts a card back', async () => {
+      const first = makeSuggestion(1, 'Alice', 10, 2, 'Bob', 5);
+      const second = makeSuggestion(3, 'Carol', 30, 1, 'Alice', 10);
+      const late = makeSuggestion(2, 'Bob', 5, 4, 'Dave', 3);
+      component.suggestions.set([first, second, late]);
+      const inFlight = new Subject<void>();
+      mockApi.post.mockReturnValueOnce(inFlight.asObservable());
+      const rejecting = component.rejectSuggestion(late);
+
+      mockApi.post.mockReturnValueOnce(of({ new_count: 15, name: 'Alice' }));
+      await component.mergeInto(first, first.person1);
+      mockApi.post.mockReturnValueOnce(of({ new_count: 45, name: 'Carol' }));
+      const next = component.suggestions()[0];
+      await component.mergeInto(next, next.person1);
+      inFlight.error(new Error('offline'));
+      await rejecting;
+
+      expect(component.suggestions()).toEqual([makeSuggestion(3, 'Carol', 45, 4, 'Dave', 3)]);
+    });
+
+    it('does not turn a card into a pair that was rejected, here or earlier', async () => {
+      const here = makeSuggestion(1, 'Alice', 10, 3, 'Carol', 8);
+      const merged = makeSuggestion(1, 'Alice', 10, 2, 'Bob', 5);
+      component.suggestions.set([
+        merged, here, makeSuggestion(2, 'Bob', 5, 3, 'Carol', 8), makeSuggestion(2, 'Bob', 5, 4, 'Dave', 3),
+      ]);
+      await component.rejectSuggestion(here);
+      mockApi.post.mockReturnValueOnce(of({ new_count: 15, name: 'Alice', rejected_ids: [4] }));
+
+      await component.mergeInto(merged, merged.person1);
+
+      expect(component.suggestions()).toEqual([]);
     });
 
     it('should show success snackbar after merge', async () => {
@@ -449,6 +501,16 @@ describe('MergeSuggestionsComponent', () => {
 
       expect(component.suggestions()).toEqual([left]);
       expect(mockI18n.t).toHaveBeenCalledWith('persons.batch_merged', { count: 1 });
+    });
+
+    it('says how many were left out because a person was already gone', async () => {
+      component.suggestions.set([makeSuggestion(1, 'Alice', 10, 2, 'Bob', 5), makeSuggestion(3, 'Carol', 8, 4, 'Dave', 3)]);
+      mockApi.post.mockReturnValue(of({ merged_count: 1, skipped: [{ source_id: 4, target_id: 3 }] }));
+
+      await component.acceptAll();
+
+      expect(mockI18n.t).toHaveBeenCalledWith('persons.merged_left_out', { count: 1, skipped: 1 });
+      expect(mockSnackBar.open).toHaveBeenCalledWith('persons.merged_left_out', '', { duration: 5000 });
     });
 
     it('keeps no merged pair on screen when loading the list again fails', async () => {

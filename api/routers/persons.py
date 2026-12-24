@@ -135,15 +135,16 @@ def _assert_person_visible(conn, user_id, person_id):
     live outside their directories. Returns 404 (never 403) so it never leaks
     the existence of an out-of-scope person, matching the read endpoints.
     """
-    fragment, params = person_visibility_exists(user_id, 'p.id')
-    if not fragment:
-        return
-    row = conn.execute(
-        f"SELECT 1 FROM persons p WHERE p.id = ? AND {fragment}",
-        [person_id, *params],
-    ).fetchone()
-    if not row:
+    fragment, _ = person_visibility_exists(user_id, 'p.id')
+    if fragment and not _is_visible_person(conn, user_id, person_id):
         raise HTTPException(status_code=404, detail="Person not found")
+
+
+def _is_visible_person(conn, user_id, person_id) -> bool:
+    """Whether ``person_id`` still exists and the caller may see them."""
+    fragment, params = person_visibility_exists(user_id, 'p.id')
+    where = f" AND {fragment}" if fragment else ''
+    return conn.execute(f"SELECT 1 FROM persons p WHERE p.id = ?{where}", [person_id, *params]).fetchone() is not None
 
 
 def _assert_person_assignable(conn, user_id, person_id):
@@ -153,19 +154,8 @@ def _assert_person_assignable(conn, user_id, person_id):
     see. A no-op outside multi-user mode. Returns 404 (never 403) to avoid leaking
     the existence of an out-of-scope person.
     """
-    fragment, params = person_visibility_exists(user_id, 'p.id')
-    if not fragment:
-        return
-    if not conn.execute(
-        "SELECT 1 FROM faces WHERE person_id = ? LIMIT 1", (person_id,)
-    ).fetchone():
-        return
-    row = conn.execute(
-        f"SELECT 1 FROM persons p WHERE p.id = ? AND {fragment}",
-        [person_id, *params],
-    ).fetchone()
-    if not row:
-        raise HTTPException(status_code=404, detail="Person not found")
+    if conn.execute("SELECT 1 FROM faces WHERE person_id = ? LIMIT 1", (person_id,)).fetchone():
+        _assert_person_visible(conn, user_id, person_id)
 
 
 def _faces_digest(face_ids) -> str:
@@ -410,13 +400,8 @@ def _do_merge(source_id: int, target_id: int, user_id, expected_source=None, exp
             # faces.person_id has no foreign key, so a stale suggestion targeting
             # a deleted person would silently move faces to a dangling id and make
             # them vanish from the gallery. Validate both persons exist first.
-            for pid in (source_id, target_id):
-                if not conn.execute(
-                    "SELECT 1 FROM persons WHERE id = ?", (pid,)
-                ).fetchone():
-                    raise HTTPException(status_code=404, detail="Person not found")
-            _assert_person_visible(conn, user_id, source_id)
-            _assert_person_visible(conn, user_id, target_id)
+            if not all(_is_visible_person(conn, user_id, pid) for pid in (source_id, target_id)):
+                raise HTTPException(status_code=404, detail="Person not found")
             _assert_person_unchanged(conn, source_id, expected_source)
             _assert_person_unchanged(conn, target_id, expected_target)
             # 1. Move all faces from source to target
@@ -437,11 +422,15 @@ def _do_merge(source_id: int, target_id: int, user_id, expected_source=None, exp
             # 4. Delete source person, but not the only name of the two
             name = _keep_name(conn, [source_id], target_id)
             conn.execute("DELETE FROM persons WHERE id = ?", (source_id,))
+            rejected = [other for (other,) in conn.execute(
+                "SELECT person_a_id + person_b_id - ? FROM rejected_merge_suggestions "
+                "WHERE ? IN (person_a_id, person_b_id)", (target_id, target_id)).fetchall()
+                if _is_visible_person(conn, user_id, other)]
 
             conn.commit()
             invalidate_stats_cache()
 
-            return {"success": True, "new_count": count, "name": name}
+            return {"success": True, "new_count": count, "name": name, "rejected_ids": rejected}
         except HTTPException:
             raise
         except sqlite3.Error:
@@ -487,30 +476,23 @@ def merge_persons_batch(
 
     The "Accept all" UI sends pairs that may target different persons and may
     chain (2->1, 1->4); chains are collapsed to their final target so every
-    folded person ends up under the surviving one.
+    folded person ends up under the surviving one. A pair naming a person who is
+    gone, or out of the caller's sight, is left out and listed in ``skipped``.
     """
     pairs = [(m.source_id, m.target_id) for m in body.merges]
-    groups = _resolve_merge_chains(pairs)
-    if not groups:
+    if not _resolve_merge_chains(pairs):
         raise HTTPException(status_code=400, detail="No valid merges")
 
     user_id = user.user_id if user else None
     with get_db() as conn:
         try:
-            for target_id, source_ids in groups.items():
-                # No FK on faces.person_id: a stale suggestion could target a
-                # deleted person and strand every folded face. Validate first.
-                if not conn.execute(
-                    "SELECT 1 FROM persons WHERE id = ?", (target_id,)
-                ).fetchone():
-                    raise HTTPException(status_code=404, detail=f"Person {target_id} not found")
-                _assert_person_visible(conn, user_id, target_id)
-                for source_id in source_ids:
-                    if not conn.execute(
-                        "SELECT 1 FROM persons WHERE id = ?", (source_id,)
-                    ).fetchone():
-                        raise HTTPException(status_code=404, detail=f"Person {source_id} not found")
-                    _assert_person_visible(conn, user_id, source_id)
+            conn.execute('BEGIN IMMEDIATE')
+            # No FK on faces.person_id: a stale suggestion could target a
+            # deleted person and strand every folded face. Leave such pairs out
+            # before the chains are followed.
+            known = {pid: _is_visible_person(conn, user_id, pid) for pid in {pid for pair in pairs for pid in pair}}
+            groups = _resolve_merge_chains([(s, t) for s, t in pairs if known[s] and known[t]])
+            skipped = [{"source_id": s, "target_id": t} for s, t in pairs if not (known[s] and known[t])]
             merged_total = 0
             for target_id, source_ids in groups.items():
                 ids = sorted(source_ids)
@@ -543,6 +525,7 @@ def merge_persons_batch(
                 "success": True,
                 "targets": sorted(groups),
                 "merged_count": merged_total,
+                "skipped": skipped,
             }
         except sqlite3.Error:
             logger.exception("Database error in batch merge (%d pairs)", len(pairs))

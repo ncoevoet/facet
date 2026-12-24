@@ -2296,6 +2296,7 @@
     "accept": "Zusammenführen",
     "no_suggestions": "Keine Zusammenführungsvorschläge gefunden",
     "batch_merged": "{count} Vorschläge zusammengeführt",
+    "merged_left_out": "{count} zusammengeführt, {skipped} ausgelassen: Eine Person war nicht mehr vorhanden",
     "no_photos": "Keine Fotos für diese Person gefunden",
     "select_merge_target": "Zusammenführungsziel auswählen",
     "select_merge_target_desc": "Wählen Sie die Person, in die alle Gesichter zusammengeführt werden:",

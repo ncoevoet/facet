@@ -2296,6 +2296,7 @@
     "accept": "合并",
     "no_suggestions": "未找到合并建议",
     "batch_merged": "已完成 {count} 项建议合并",
+    "merged_left_out": "已合并 {count} 项，跳过 {skipped} 项：有人物已不存在",
     "no_photos": "未找到此人物的照片",
     "select_merge_target": "选择合并目标人物",
     "select_merge_target_desc": "选择将所有人脸归入哪个人物：",

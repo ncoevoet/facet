@@ -3236,7 +3236,8 @@ export interface paths {
          *
          *     The "Accept all" UI sends pairs that may target different persons and may
          *     chain (2->1, 1->4); chains are collapsed to their final target so every
-         *     folded person ends up under the surviving one.
+         *     folded person ends up under the surviving one. A pair naming a person who is
+         *     gone, or out of the caller's sight, is left out and listed in ``skipped``.
          */
         post: operations["merge_persons_batch_api_persons_merge_batch_post"];
         delete?: never;

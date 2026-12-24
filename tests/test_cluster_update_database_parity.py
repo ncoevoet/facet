@@ -315,9 +315,15 @@ def test_face_owners_match_the_golden(case, actual, golden):
 
 @pytest.mark.parametrize("case", CASES)
 def test_person_rows_match_the_golden(case, actual, golden):
+    """Since the golden, a kept person without a picture gets one too, not only a new person."""
     def plain(dump):
         return [{k: v for k, v in p.items() if k != "centroid"} for p in dump["persons"]]
-    assert plain(actual[case]) == plain(golden[case])
+    expected = plain(golden[case])
+    for person in expected:
+        if person["face_thumbnail_sha256"] is None and person["representative_face_id"] is not None:
+            person["face_thumbnail_sha256"] = hashlib.sha256(
+                b"legacy-thumb-%d" % person["representative_face_id"]).hexdigest()
+    assert plain(actual[case]) == expected
 
 
 @pytest.mark.parametrize("case", CASES)

@@ -187,6 +187,7 @@ CPU-Clustering mit festem `algorithm` ist für dieselbe Eingabe deterministisch.
 
 `--cluster-faces-incremental` behält die vorhandenen Personendatensätze, außer einem unbenannten, dem keine Gesichter bleiben; `--cluster-faces-incremental-named` behält nur die mit Namen; `--cluster-faces-force` behält keine. Jeder Modus behält eine Person, die ein manuell hinzugefügtes Gesicht hat. Alle drei berechnen die Person jedes Gesichts neu, außer bei manuell hinzugefügten.
 
+- **Nichts Neues, nichts zu tun.** `--cluster-faces-incremental` und `--cluster-faces-incremental-named` enden sofort, wenn der letzte vollständige Lauf denselben Befehl verwendete und sich seitdem kein Gesicht, keine Person, keine Korrektur und keine Clustering-Einstellung geändert hat. Sie erstellen dann nur noch die fehlenden Personenbilder. `--cluster-faces-force` gruppiert immer alle Gesichter neu.
 - **Unterbrechungen sind unbedenklich.** Änderungen werden am Ende in einem Schritt geschrieben; ein zuvor gestoppter Lauf ändert nichts.
 - **Änderungen im Viewer während eines Laufs.** Ein Gesicht, das Sie neu zuordnen, während der Lauf seine Ergebnisse schreibt (die letzten Sekunden), behält Ihre Zuordnung, und der Lauf protokolliert, wie viele er übersprungen hat. Ein dann gesendetes Speichern wartet auf den Lauf; eines, das länger als 5 s wartet, wird mit „library busy“ abgelehnt und muss wiederholt werden. Eine frühere Änderung, während die Gesichter noch geclustert werden, wird überschrieben.
 
@@ -468,7 +469,7 @@ Zugriff über `/merge-suggestions` oder die Schaltfläche „Zusammenführungsvo
 - Zeigt Paare von Personen, deren Gesichter ähnlich aussehen
 - **Schieberegler für den Schwellenwert** — Ähnlichkeitsgrenze (niedriger = mehr Vorschläge)
 - **Ein-Klick-Zusammenführung** — ein vorgeschlagenes Paar zusammenführen
-- **Stapel-Zusammenführung** — mehrere Vorschläge auf einmal zusammenführen. Eine benannte Person bleibt vor einer unbenannten erhalten, sonst die mit mehr Gesichtern
+- **Stapel-Zusammenführung** — mehrere Vorschläge auf einmal zusammenführen. Eine benannte Person bleibt vor einer unbenannten erhalten, sonst die mit mehr Gesichtern. Nach einer einzelnen Zusammenführung zeigen die übrigen Paare die behaltene Person. Ein Paar mit einer bereits nicht mehr vorhandenen Person lässt die Stapel-Zusammenführung aus und zeigt die Anzahl der ausgelassenen Paare an
 
 ### Foto-Karten
 

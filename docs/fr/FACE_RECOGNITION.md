@@ -187,6 +187,7 @@ Le regroupement CPU avec un `algorithm` fixe est déterministe pour une même en
 
 `--cluster-faces-incremental` conserve les enregistrements de personnes existants, sauf un enregistrement sans nom qui n'a plus de visage ; `--cluster-faces-incremental-named` conserve seulement ceux qui ont un nom ; `--cluster-faces-force` n'en conserve aucun. Tous les modes conservent une personne qui a un visage ajouté manuellement. Les trois recalculent la personne de chaque visage, sauf ceux ajoutés manuellement.
 
+- **Rien de nouveau, rien à faire.** `--cluster-faces-incremental` et `--cluster-faces-incremental-named` s'arrêtent aussitôt si la dernière exécution complète utilisait la même commande et si, depuis, aucun visage, aucune personne, aucune correction ni aucun réglage de regroupement n'a changé. Elles ne créent alors que les images de personnes encore manquantes. `--cluster-faces-force` regroupe toujours tous les visages.
 - **Les interruptions sont sans danger.** Les changements sont écrits en une seule étape à la fin ; une exécution arrêtée avant cela ne change rien.
 - **Modifications dans la visionneuse pendant une exécution.** Un visage que vous réaffectez pendant que l'exécution écrit ses résultats (les dernières secondes) conserve votre choix, et l'exécution journalise combien elle en a ignorés. Un enregistrement envoyé à ce moment attend la fin de l'exécution ; s'il attend plus de 5 s, il est refusé avec « library busy » et doit être répété. Une modification faite plus tôt, pendant que les visages sont encore regroupés, est écrasée.
 
@@ -456,7 +457,7 @@ Accès via `/merge-suggestions` ou le bouton « Suggestions de fusion » de la
 - Présente des paires de personnes dont les visages se ressemblent
 - **Curseur de seuil** — seuil de similarité (plus bas = plus de suggestions)
 - **Fusion en un clic** — fusionne une paire suggérée
-- **Fusion par lot** — fusionne plusieurs suggestions à la fois. Une personne nommée est gardée plutôt qu'une personne sans nom, sinon celle qui a le plus de visages
+- **Fusion par lot** — fusionne plusieurs suggestions à la fois. Une personne nommée est gardée plutôt qu'une personne sans nom, sinon celle qui a le plus de visages. Après une fusion seule, les autres paires montrent la personne gardée. La fusion par lot ignore une paire dont une personne n'existe plus et indique combien ont été ignorées
 
 ### Cartes de photos
 
