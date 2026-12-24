@@ -24,7 +24,8 @@ The stem and extension match in any letter case, as the scan's pairing does
 RAW download probes exact names (``api.raw_processing._find_companion_raw_cached``,
 ``api.related_files``): on a case-sensitive file system it can miss a pair, such
 as ``img_1.jpg`` and ``IMG_1.ARW``, that this column reports. With several RAWs of
-one stem (``.ARW`` and ``.DNG``) both take the first by extension.
+one stem in the same letter case (``.ARW`` and ``.DNG``) both take the first by
+extension.
 """
 
 import logging
@@ -219,7 +220,8 @@ def backfill_raw_companions(db_path, folder: str = '', verbose: bool = True) -> 
     from db.connection import get_connection
     from processing.xmp_export import build_root_filter
 
-    where, params = build_root_filter(folder) if folder else ('', [])
+    # Resolved as a scan resolves it: stored paths never go through a link to the folder.
+    where, params = build_root_filter(os.path.realpath(folder)) if folder else ('', [])
     with get_connection(db_path, row_factory=False) as conn:
         stored = dict(conn.execute(f'{STORED_SELECT} {where}', params))
     by_folder = _sources_by_folder(stored)

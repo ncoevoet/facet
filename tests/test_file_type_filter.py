@@ -340,6 +340,20 @@ def test_the_backfill_command_fills_the_photos_at_or_under_the_folder(tmp_path, 
         name: name.replace('.jpg', '.nef') if name in filled else None for name in ('a.jpg', 'sub.jpg', 'old.jpg')}
 
 
+def test_the_backfill_reaches_the_photos_of_a_linked_folder(tmp_path):
+    """A scan stores the resolved path, so the folder typed is not the one in the library."""
+    (tmp_path / 'photos').mkdir()
+    name = os.path.join('photos', 'a.jpg')
+    _touch(tmp_path, name, os.path.join('photos', 'a.nef'))
+    db_path = _db(tmp_path, [name])
+    try:
+        (tmp_path / 'link').symlink_to(tmp_path / 'photos', target_is_directory=True)
+    except OSError:
+        pytest.skip('this system does not allow links')
+    assert backfill_raw_companions(db_path, str(tmp_path / 'link'), verbose=False)['checked'] == 1
+    assert _stored(db_path) == {'a.jpg': 'a.nef'}
+
+
 def test_the_backfill_flag_takes_the_library_lock():
     assert 'backfill_raw_companions' in facet.LIBRARY_JOB_ARGS
 
