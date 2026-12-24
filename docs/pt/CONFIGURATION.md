@@ -277,7 +277,7 @@ Adicione uma chave em `scoring_contexts` e ela funciona como um preset fornecido
 }
 ```
 
-Se `label_key` não tiver tradução, o seletor mostra o **`name`** do contexto (p. ex. `dance_comp`). Adicione a chave aos seis pacotes `i18n/translations/*.json` para obter um rótulo localizado.
+Se `label_key` não tiver tradução, o seletor mostra o **`name`** do contexto (p. ex. `dance_comp`). Adicione a chave a todos os pacotes `i18n/translations/*.json` para obter um rótulo localizado.
 
 ### Editando um Contexto
 

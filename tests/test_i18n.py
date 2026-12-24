@@ -8,10 +8,24 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api import create_app
+from api.localized_page import preferred_language
 from i18n import DEFAULT_LANGUAGE, SUPPORTED_LANGUAGES
 
 # Reads client, i18n or docs files: runs on every pull request (see ci.yml).
 pytestmark = pytest.mark.cross_file
+
+
+@pytest.mark.parametrize("header,expected", [
+    ("ko-KR,ko;q=0.9", "ko"),
+    ("ko_KR", "ko"),
+    ("ja-JP", "ja"),
+    ("pt-BR", "pt"),
+    ("zh-Hans-CN", "zh"),
+    ("kok-IN,en-IN;q=0.9,en;q=0.8", "en"),
+    ("jam,fr;q=0.9", "fr"),
+])
+def test_preferred_language_compares_the_whole_language_subtag(header, expected):
+    assert preferred_language(header) == expected
 
 
 @pytest.fixture()

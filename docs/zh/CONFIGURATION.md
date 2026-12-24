@@ -277,7 +277,7 @@ python database.py --add-user alice --role superadmin --display-name "Alice"
 }
 ```
 
-如果 `label_key` 没有翻译，选择器会显示方案自身的 **`name`**（例如 `dance_comp`）。把该键加到全部六个 `i18n/translations/*.json` 语言包中，就能得到本地化的标签。
+如果 `label_key` 没有翻译，选择器会显示方案自身的 **`name`**（例如 `dance_comp`）。把该键加到每一个 `i18n/translations/*.json` 语言包中，就能得到本地化的标签。
 
 ### 编辑方案
 

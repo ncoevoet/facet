@@ -1,10 +1,4 @@
-import enBundle from '../../../../../i18n/translations/en.json';
-import deBundle from '../../../../../i18n/translations/de.json';
-import esBundle from '../../../../../i18n/translations/es.json';
-import frBundle from '../../../../../i18n/translations/fr.json';
-import itBundle from '../../../../../i18n/translations/it.json';
-import ptBundle from '../../../../../i18n/translations/pt.json';
-import zhBundle from '../../../../../i18n/translations/zh.json';
+import { SHIPPED_BUNDLES } from '../../../testing/shipped-bundles';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient, withXhr } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -123,12 +117,12 @@ describe('I18nService', () => {
     });
   });
 
-  it.each(Object.entries({ en: enBundle, de: deBundle, es: esBundle, fr: frBundle, it: itBundle, pt: ptBundle, zh: zhBundle }))('formats Reject counts from the shipped %s bundle', async (locale, bundle) => {
+  it.each(Object.entries(SHIPPED_BUNDLES))('formats Reject counts from the shipped %s bundle', async (locale, bundle) => {
     service.locale.set(locale);
     const loading = service.load(); httpTesting.expectOne(`/api/i18n/${locale}`).flush(bundle); await loading;
     const one = service.t('stacks.reject_count', { count: 1 });
     const two = service.t('stacks.reject_count', { count: 2 });
-    expect(one).toMatch(/(?:^|\s)1(?=\s|张|$)/); expect(two).toMatch(/(?:^|\s)2(?=\s|张|$)/);
+    expect(one).toMatch(/(?:^|\s)1(?=\s|张|枚|장|$)/); expect(two).toMatch(/(?:^|\s)2(?=\s|张|枚|장|$)/);
     expect(one).not.toMatch(/[{}]/); expect(two).not.toMatch(/[{}]/);
     expect(one).not.toBe(two);
   });
@@ -270,7 +264,7 @@ describe('I18nService', () => {
     });
 
     it('resets an unsupported locale to the default after loadLanguages()', async () => {
-      document.cookie = 'facet_lang=ja;path=/';
+      document.cookie = 'facet_lang=xx;path=/';
 
       TestBed.resetTestingModule();
       TestBed.configureTestingModule({
@@ -281,9 +275,9 @@ describe('I18nService', () => {
 
       // detectLocale trusts the cookie synchronously (it is only ever written
       // by setLocale with a supported code)...
-      expect(newService.locale()).toBe('ja');
+      expect(newService.locale()).toBe('xx');
 
-      // ...and loadLanguages() drops it once it learns 'ja' has no bundle.
+      // ...and loadLanguages() drops it once it learns 'xx' has no bundle.
       const p = newService.loadLanguages();
       const req = newHttp.expectOne('/api/i18n/languages');
       req.flush({
