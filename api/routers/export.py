@@ -620,13 +620,15 @@ def _copy_or_link_into(paths, target_dir, mode):
 def _is_copy(dest, src):
     """True when ``dest`` is a copy of ``src`` that a previous run made.
 
-    An equal size and whole-second mtime identify it. Both files are read when only the
-    size is equal: some drives refuse the date of a copy or round it.
+    An equal size and whole-second mtime identify the copy of a photo. Both files are read when
+    only the size is equal, because some drives refuse the date of a copy or round it, and always
+    for an XMP sidecar, because an export can change one and leave its size and time as they were.
     """
     try:
         copy, original = os.stat(dest), os.stat(src)
         return copy.st_size == original.st_size and (
-            int(copy.st_mtime) == int(original.st_mtime) or filecmp.cmp(dest, src, shallow=False))
+            not src.lower().endswith('.xmp') and int(copy.st_mtime) == int(original.st_mtime)
+            or filecmp.cmp(dest, src, shallow=False))
     except OSError:
         return False
 

@@ -552,6 +552,29 @@ class TestCopyFilesInto:
         assert (target / 'x_2.jpg.xmp').read_bytes() == b'a new rating'
         assert _copy_files_into(files, str(target), skip_identical=True) == (0, 0, 4)
 
+    def test_a_sidecar_changed_without_a_new_size_or_time_is_copied_again(self, tmp_path):
+        """An export keeps the time of a sidecar whose review stays as it is, also with another caption."""
+        photo, sidecar, target = tmp_path / 'x.jpg', tmp_path / 'x.jpg.xmp', tmp_path / 'out'
+        photo.write_bytes(b'the photo')
+        for caption, outcome in ((b'a cat on a wall', (2, 0, 0)), (b'a dog on a wall', (2, 0, 0))):
+            sidecar.write_bytes(caption)
+            os.utime(sidecar, (1_500_000_000, 1_500_000_000))
+            assert _copy_files_into([str(photo), str(sidecar)], str(target), skip_identical=True) == outcome
+        assert (target / 'x_1.jpg.xmp').read_bytes() == b'a dog on a wall'
+
+    def test_only_an_xmp_sidecar_is_read_to_recognise_its_copy(self, tmp_path, monkeypatch):
+        """The masks Adobe keeps beside a photo (.acr) can be over 100 MB."""
+        files = [tmp_path / name for name in ('x.dng', 'x.acr', 'x.dtdata', 'x.xmp')]
+        for path in files:
+            path.write_bytes(path.name.encode())
+        read = []
+        same = export_module.filecmp.cmp
+        monkeypatch.setattr(export_module.filecmp, 'cmp',
+                            lambda copy, original, **kwargs: read.append(original) or same(copy, original, **kwargs))
+        for outcome in ((4, 0, 0), (0, 0, 4)):
+            assert _copy_files_into([str(path) for path in files], str(tmp_path / 'out'), skip_identical=True) == outcome
+        assert set(read) == {str(files[-1])}
+
     def test_names_that_differ_only_in_case_are_two_shots(self, tmp_path, monkeypatch):
         """On a target that ignores case, x.JPG and x.jpg can never have the same number."""
         monkeypatch.setattr(os.path, 'normcase', os.fspath)  # a folder that tells them apart
