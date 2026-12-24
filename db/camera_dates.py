@@ -66,10 +66,13 @@ def record_camera_dates(conn: sqlite3.Connection, rows: Iterable[Mapping[str, An
 
     ``rows`` carry ``path``, ``date_taken`` and ``date_manually_set`` as read before the
     correction. Only an uncorrected row's ``date_taken`` is the camera's value, so only
-    those are recorded (a re-correction keeps the first recorded value).
+    those are recorded (a re-correction keeps the first recorded value). A photo without a
+    date never empties a record: "Use file date" on a file that lost its date leaves both.
     """
-    conn.executemany(UPSERT_SQL, [{'path': row['path'], 'date': row['date_taken']} for row in rows
-                                  if not row['date_manually_set']])
+    uncorrected = [{'path': row['path'], 'date': row['date_taken']} for row in rows if not row['date_manually_set']]
+    conn.executemany(UPSERT_SQL, [values for values in uncorrected if values['date'] is not None])
+    conn.executemany('INSERT OR IGNORE INTO photo_camera_dates (photo_path, camera_date) VALUES (:path, :date)',
+                     [values for values in uncorrected if values['date'] is None])
 
 
 def set_camera_date(conn: sqlite3.Connection, path: str, camera_date: str | None) -> None:
