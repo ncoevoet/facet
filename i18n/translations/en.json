@@ -3807,7 +3807,9 @@
     "history_undone": "Undone: {kind} · Photos: {count}",
     "history_redone": "Redone: {kind} · Photos: {count}",
     "history_nothing_to_undo": "Nothing to undo in the history",
-    "history_nothing_to_redo": "Nothing to redo in the history"
+    "history_nothing_to_redo": "Nothing to redo in the history",
+    "history_more": "{count} more: press again",
+    "history_show": "Show history"
   },
   "cull": {
     "file_preview": {
@@ -4236,6 +4238,10 @@
     "preview_action": "Restore…",
     "restore_preview": "Puts this photo back to its earlier values. If it changed since, nothing is restored.",
     "superseded": "Superseded by a later change",
+    "unavailable_photos": "Photos no longer available: {count}",
+    "stays_reviewed": "Culling groups stay marked as reviewed",
+    "too_large": "This change is too large to restore. Nothing was restored.",
+    "too_old": "The newest change is older than 12 hours, or was made with an older version of Facet. The keyboard leaves it alone; you can restore it here.",
     "restore_preview_plural": "Puts these {count} photos back to their earlier values. If any of them changed since, nothing is restored.",
     "photo_changes": "Changes per photo",
     "open_photo": "Open {name} in a new tab",

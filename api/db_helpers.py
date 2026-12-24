@@ -283,8 +283,8 @@ def trigger_auto_retrain(db_path, user_id, added=1, conn=None):
 
 
 def record_culling_decision(conn, keep_paths, reject_paths, sequence_members,
-                            user_id=None, group_type='burst', commit=True, record=True):
-    """Persist keepers, record ranker training pairs, commit, nudge retrain.
+                            user_id=None, group_type='burst', record=True):
+    """Persist keepers and record ranker training pairs.
 
     ``sequence_members`` are the paths belonging to a keep-whole sequence set
     (bracket/panorama/hdr_panorama, resolved by
@@ -305,16 +305,15 @@ def record_culling_decision(conn, keep_paths, reject_paths, sequence_members,
     sequence and contradictory alias identities do not produce training pairs;
     their review decisions remain independent from this derived training signal.
 
-    ``commit=False`` is for exactly that sweep: it batches many groups into one
-    transaction and fires ONE ``trigger_auto_retrain`` for the whole run, so
-    committing per group would publish a half-finished sweep and nudging per
-    group would arm the retrain N times. The caller then owns both. When it is
-    left True the commit is part of the contract -- ``trigger_auto_retrain``
-    must only ever see a decision that is already durable.
+    The caller commits: it writes the rejects in the same transaction, and wraps
+    both in ONE ``organization_capture.action`` so one undo takes the whole
+    decision back. It then nudges the retrain, which must only ever see a
+    decision that is already durable: ``commit_culling_decision`` does both, and
+    the sweep does them once for all its groups.
 
     ``record=False`` is for a decision an assistant made through the agent layer
     (``CurrentUser.is_agent_request``): nothing is paired, so it never trains the
-    ranker or arms the auto-retrain counter. The commit stays part of the contract.
+    ranker or arms the auto-retrain counter.
 
     Returns the number of comparison rows inserted.
     """
@@ -333,11 +332,13 @@ def record_culling_decision(conn, keep_paths, reject_paths, sequence_members,
             added = record_culling_pairs(
                 conn, pairable_keep, pairable_reject, user_id=user_id, group_type=group_type,
             )
-    if commit:
-        conn.commit()
-        if record:
-            trigger_auto_retrain(DEFAULT_DB_PATH, user_id, added, conn=conn)
     return added
+
+
+def commit_culling_decision(conn, user_id, added):
+    """Commit a culling confirm, then nudge the retrain with the ``added`` pairs it recorded."""
+    conn.commit()
+    trigger_auto_retrain(DEFAULT_DB_PATH, user_id, added, conn=conn)
 
 
 # --- DATE FORMATTING ---

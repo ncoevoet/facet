@@ -3807,7 +3807,9 @@
     "history_undone": "元に戻しました: {kind} · 写真: {count}枚",
     "history_redone": "やり直しました: {kind} · 写真: {count}枚",
     "history_nothing_to_undo": "履歴に元に戻せる操作はありません",
-    "history_nothing_to_redo": "履歴にやり直せる操作はありません"
+    "history_nothing_to_redo": "履歴にやり直せる操作はありません",
+    "history_more": "残り{count}枚: もう一度押してください",
+    "history_show": "履歴を表示"
   },
   "cull": {
     "file_preview": {
@@ -4236,6 +4238,10 @@
     "preview_action": "復元…",
     "restore_preview": "この写真を以前の値に戻します。その後に変更されていた場合は、何も復元されません。",
     "superseded": "後の変更で置き換えられました",
+    "unavailable_photos": "利用できなくなった写真: {count}枚",
+    "stays_reviewed": "選別グループは確認済みのままです",
+    "too_large": "この変更は大きすぎるため復元できません。何も復元されていません。",
+    "too_old": "最新の変更は12時間以上前のものか、古いバージョンの Facet によるものです。キーボードでは元に戻しません。ここで復元できます。",
     "restore_preview_plural": "これらの{count}枚の写真を以前の値に戻します。どれか1枚でも後から変更されていた場合は、何も復元されません。",
     "photo_changes": "写真ごとの変更",
     "open_photo": "{name}を新しいタブで開く",

@@ -32,7 +32,7 @@ from api.subject_bbox import parse_subject_bbox
 from api.db_helpers import (
     get_visibility_clause, paginate, is_multi_user_enabled, get_photos_from_clause,
     get_preference_columns,
-    trigger_auto_retrain, record_culling_decision, set_photos_rejected, set_photos_kept,
+    trigger_auto_retrain, commit_culling_decision, record_culling_decision, set_photos_rejected, set_photos_kept,
     album_filter_clause, time_window_clauses, window_or_400,
     scope_cache_key, scope_sql as path_scope_sql, NO_VISIBILITY_SQL,
     is_file_state_available, on_disk_where,
@@ -724,6 +724,7 @@ def _mark_burst_reviewed(conn, keep_paths, reject_paths):
     Both sides are marked burst_reviewed=1. Shared by the manual confirm
     (``select_burst_photos``) and the auto-cull apply so the mark SQL lives once.
     """
+    organization_capture.mark_reviewed(conn)
     if keep_paths:
         placeholders = ','.join('?' * len(keep_paths))
         conn.execute(
@@ -744,6 +745,7 @@ def _mark_similarity_reviewed(conn, paths, vis_sql, vis_params):
     Shared by the manual confirm (``select_similar_photos``) and the auto-cull
     apply so the mark SQL lives once.
     """
+    organization_capture.mark_reviewed(conn)
     if paths:
         placeholders = ','.join('?' * len(paths))
         conn.execute(
@@ -827,14 +829,15 @@ def select_burst_photos(
             decided -= sequence_members
             keep_paths = list(keep_set)
             reject_paths = list(decided - keep_set)
-            _mark_burst_reviewed(conn, keep_paths, reject_paths)
-            if reject_paths:
-                set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
-
-            record_culling_decision(
-                conn, keep_paths, reject_paths, sequence_members,
-                user_id=user_id, group_type='burst', record=not user.is_agent_request,
-            )
+            with organization_capture.action(conn, user_id):
+                _mark_burst_reviewed(conn, keep_paths, reject_paths)
+                if reject_paths:
+                    set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
+                added = record_culling_decision(
+                    conn, keep_paths, reject_paths, sequence_members,
+                    user_id=user_id, group_type='burst', record=not user.is_agent_request,
+                )
+            commit_culling_decision(conn, user_id, added)
             _invalidate_culling_groups_cache()
             return {'status': 'ok', 'kept': len(keep_set), 'rejected': len(reject_paths)}
 
@@ -938,13 +941,16 @@ def select_similar_photos(
 
             # Mark non-kept photos as rejected (per-user in multi-user mode, visibility-checked)
             reject_paths = list(group_paths - keep_set)
-            set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
-
-            # Mark ALL photos in the group as similarity_reviewed. The column
-            # is guaranteed present by the lifespan-time init_database() migration
-            # (see api/__init__.py:lifespan and db/schema.py:PHOTOS_COLUMNS).
-            all_paths = list(group_paths)
-            _mark_similarity_reviewed(conn, all_paths, vis_sql, vis_params)
+            with organization_capture.action(conn, user_id):
+                set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
+                added = record_culling_decision(
+                    conn, keep_set, reject_paths, sequence_members,
+                    user_id=user_id, group_type='similar', record=not user.is_agent_request,
+                )
+                # Mark ALL photos in the group as similarity_reviewed. The column
+                # is guaranteed present by the lifespan-time init_database() migration
+                # (see api/__init__.py:lifespan and db/schema.py:PHOTOS_COLUMNS).
+                _mark_similarity_reviewed(conn, list(group_paths), vis_sql, vis_params)
 
             # Invalidate similarity-groups cache: the kept photos now carry
             # similarity_reviewed=1 and must be excluded from subsequent group
@@ -952,11 +958,7 @@ def select_similar_photos(
             # is_rejected, so without this DELETE the cache may show kept
             # photos as still-unreviewed for up to the 1h TTL.
             conn.execute("DELETE FROM stats_cache WHERE key LIKE 'similarity_groups_%'")
-
-            record_culling_decision(
-                conn, keep_set, reject_paths, sequence_members,
-                user_id=user_id, group_type='similar', record=not user.is_agent_request,
-            )
+            commit_culling_decision(conn, user_id, added)
             _invalidate_culling_groups_cache()
             return {'status': 'ok', 'kept': len(keep_set), 'rejected': len(reject_paths)}
 
@@ -2109,12 +2111,13 @@ def _confirm_sequence_group(body, user, kind):
         }
         reject_paths = [p for p in in_set if p not in keep]
         keep_paths = [p for p in in_set if p in keep]
-        if body.type == 'burst':
-            _mark_burst_reviewed(conn, keep_paths, reject_paths)
-        elif body.type == 'similar':
-            _mark_similarity_reviewed(conn, keep_paths + reject_paths, vis_sql, vis_params)
-        set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
-        set_photos_kept(conn, keep_paths, user_id, agent=bool(user and user.is_agent_request))
+        with organization_capture.action(conn, user_id):
+            if body.type == 'burst':
+                _mark_burst_reviewed(conn, keep_paths, reject_paths)
+            elif body.type == 'similar':
+                _mark_similarity_reviewed(conn, keep_paths + reject_paths, vis_sql, vis_params)
+            set_photos_rejected(conn, reject_paths, user_id, agent=bool(user and user.is_agent_request))
+            set_photos_kept(conn, keep_paths, user_id, agent=bool(user and user.is_agent_request))
         conn.commit()
     _invalidate_culling_groups_cache()
     return {
@@ -2435,7 +2438,7 @@ def _apply_auto_cull_group(conn, group, keep_paths, reject_paths, user_id, vis_s
         return 0
     return record_culling_decision(
         conn, keep_paths, reject_paths, _sequence_members(group['photos']),
-        user_id=user_id, group_type=gtype, commit=False, record=record,
+        user_id=user_id, group_type=gtype, record=record,
     )
 
 

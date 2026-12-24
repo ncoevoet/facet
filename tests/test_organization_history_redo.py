@@ -42,7 +42,7 @@ def test_revert_chain_records_undo_then_redo(edition_client, seed_photos_prefix)
     [action] = _entries(edition_client)
     assert (action['origin'], action['reverted']) == ('action', False)
 
-    assert edition_client.post(f"/api/organization_history/{action['id']}/revert").json() == {'changed': 1, 'paths': [path]}
+    assert edition_client.post(f"/api/organization_history/{action['id']}/revert").json() == {'changed': 1, 'paths': [path], 'unavailable': 0, 'stays_reviewed': False}
     assert _gps(path) == (1, 2, 0)
     undo, reverted_action = _entries(edition_client)
     assert reverted_action['id'] == action['id'] and reverted_action['reverted'] is True
@@ -51,7 +51,7 @@ def test_revert_chain_records_undo_then_redo(edition_client, seed_photos_prefix)
     # The undo entry holds the state the revert replaced, so reverting it is the redo.
     assert undo['changes'][0]['before'] == [3, 4, 1] and undo['changes'][0]['after'] == [1, 2, 0]
 
-    assert edition_client.post(f"/api/organization_history/{undo['id']}/revert").json() == {'changed': 1, 'paths': [path]}
+    assert edition_client.post(f"/api/organization_history/{undo['id']}/revert").json() == {'changed': 1, 'paths': [path], 'unavailable': 0, 'stays_reviewed': False}
     assert _gps(path) == (3, 4, 1)
     redo = _entries(edition_client)[0]
     assert (redo['origin'], redo['reverted']) == ('redo', False)
@@ -150,7 +150,7 @@ def test_upgrade_adds_origin_and_reads_old_entries_as_actions(tmp_path):
     conn.execute("INSERT INTO organization_history(owner,kind,scope,payload,part,parts) VALUES ('','gps','','[]',1,1)")
     init_schema(conn)
     init_schema(conn)  # idempotent on the upgraded table
-    assert conn.execute('SELECT origin,reverts FROM organization_history').fetchall() == [('action', None)]
+    assert conn.execute('SELECT origin,reverts,stays_reviewed FROM organization_history').fetchall() == [('action', None, 0)]
     with pytest.raises(sqlite3.IntegrityError):
         conn.execute("INSERT INTO organization_history(owner,kind,scope,payload,part,parts,origin) VALUES ('','gps','','[]',1,1,'other')")
     conn.close()
@@ -196,13 +196,13 @@ def _stars(path):
 
 
 def _undo(client):
-    """What Ctrl+Z does: revert the newest entry still restorable that is not an undo."""
+    """Restore, in the dialog, the newest entry still restorable that is not an undo."""
     target = next(e for e in _entries(client) if not e['superseded'] and e['origin'] != 'undo')
     return client.post(f"/api/organization_history/{target['id']}/revert")
 
 
 def _redo(client):
-    """What Ctrl+Shift+Z does: revert the newest undo still restorable."""
+    """Restore, in the dialog, the newest undo still restorable."""
     target = next(e for e in _entries(client) if e['origin'] == 'undo' and not e['superseded'])
     return client.post(f"/api/organization_history/{target['id']}/revert")
 
@@ -344,12 +344,16 @@ HISTORIES = {
     'an old later change undone': ([('a', 1), ('a', 2), 'upgrade', 'undo'], 'undo -action -action'),
     'an old entry before a new change undone': ([('a', 1), 'upgrade', ('a', 2), 'undo'], 'undo -action action'),
     'grouped photo': ([('G', 1), ('G', 2)], 'action -action'),
-    'grouped photo, the later change undone': ([('G', 1), ('G', 2), 'undo'], 'undo -action -action'),
+    'grouped photo, the later change undone': ([('G', 1), ('G', 2), 'undo'], 'undo -action action'),
+    'grouped photo, both undone': ([('G', 1), ('G', 2), 'undo', 'undo'], 'undo -undo -action -action'),
+    'grouped photo, both undone, one redone': (
+        [('G', 1), ('G', 2), 'undo', 'undo', 'redo'], 'redo -undo undo -action -action'),
+    'grouped photo, an old later change undone': ([('G', 1), ('G', 2), 'upgrade', 'undo'], 'undo -action -action'),
     'grouped photo, undone, then redone': ([('G', 1), 'undo', 'redo'], 'redo -undo -action'),
     'a plain change, then a batch with a group': ([('a', 1), ('Ga', 2)], 'action -action'),
-    'a plain change, then that batch undone': ([('a', 1), ('Ga', 2), 'undo'], 'undo -action -action'),
+    'a plain change, then that batch undone': ([('a', 1), ('Ga', 2), 'undo'], 'undo -action action'),
     'a batch with a group, then a plain change': ([('Ga', 1), ('a', 2)], 'action -action'),
-    'a batch with a group, the plain change undone': ([('Ga', 1), ('a', 2), 'undo'], 'undo -action -action'),
+    'a batch with a group, the plain change undone': ([('Ga', 1), ('a', 2), 'undo'], 'undo -action action'),
 }
 
 
@@ -385,6 +389,7 @@ def test_an_entry_is_restorable_exactly_when_the_list_does_not_call_it_supersede
     for index, label in enumerate(expected.split()):
         entries = play(f'/history-agree/{index}/')
         assert ' '.join('-' * e['superseded'] + e['origin'] for e in entries) == expected
+        assert all(e['restorable'] is not e['superseded'] for e in entries)
         response = edition_client.post(f"/api/organization_history/{entries[index]['id']}/revert")
         assert response.status_code == (409 if label.startswith('-') else 200), (label, response.text)
 

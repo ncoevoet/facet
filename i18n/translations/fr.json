@@ -3782,7 +3782,9 @@
     "history_undone": "Annulé : {kind} · Photos : {count}",
     "history_redone": "Rétabli : {kind} · Photos : {count}",
     "history_nothing_to_undo": "Rien à annuler dans l’historique",
-    "history_nothing_to_redo": "Rien à rétablir dans l’historique"
+    "history_nothing_to_redo": "Rien à rétablir dans l’historique",
+    "history_more": "encore {count} : appuyez à nouveau",
+    "history_show": "Voir l’historique"
   },
   "cull": {
     "file_preview": {
@@ -4211,6 +4213,10 @@
     "restore_preview": "Remet cette photo à ses valeurs précédentes. Si elle a changé depuis, rien n’est restauré.",
     "logical_review": "Évaluation de photo regroupée",
     "superseded": "Remplacée par une modification ultérieure",
+    "unavailable_photos": "Photos qui ne sont plus disponibles : {count}",
+    "stays_reviewed": "Les groupes de tri restent marqués comme examinés",
+    "too_large": "Cette modification est trop volumineuse pour être restaurée. Rien n’a été restauré.",
+    "too_old": "La dernière modification date de plus de 12 heures ou a été faite avec une ancienne version de Facet. Le clavier n’y touche pas ; vous pouvez la restaurer ici.",
     "restore_preview_plural": "Remet ces {count} photos à leurs valeurs précédentes. Si l’une d’elles a changé depuis, rien n’est restauré.",
     "photo_changes": "Modifications par photo",
     "open_photo": "Ouvrir {name} dans un nouvel onglet",

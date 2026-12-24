@@ -3782,7 +3782,9 @@
     "history_undone": "已撤销：{kind} · 照片：{count}",
     "history_redone": "已重做：{kind} · 照片：{count}",
     "history_nothing_to_undo": "历史记录中没有可撤销的更改",
-    "history_nothing_to_redo": "历史记录中没有可重做的更改"
+    "history_nothing_to_redo": "历史记录中没有可重做的更改",
+    "history_more": "还有 {count} 张：请再按一次",
+    "history_show": "查看历史记录"
   },
   "cull": {
     "file_preview": {
@@ -4211,6 +4213,10 @@
     "restore_preview": "将这张照片恢复为之前的值。如果之后有过更改，则不会恢复任何内容。",
     "logical_review": "已分组照片审阅",
     "superseded": "已被后续更改取代",
+    "unavailable_photos": "不再可用的照片数量：{count}",
+    "stays_reviewed": "选片组仍标记为已审阅",
+    "too_large": "此更改过大，无法恢复。未恢复任何照片。",
+    "too_old": "最近一次更改已超过 12 小时，或由旧版 Facet 所做。键盘快捷键不会处理它；您可以在此处恢复。",
     "restore_preview_plural": "将这 {count} 张照片恢复为之前的值。如果其中任何一张之后有过更改，则不会恢复任何内容。",
     "photo_changes": "每张照片的更改",
     "open_photo": "在新标签页中打开 {name}",

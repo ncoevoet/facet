@@ -66,12 +66,12 @@ Diese Daten behalten ihre Zuordnung zum Foto:
 - Überschreibungen, feste Albummitgliedschaften, Cover und Kundenauswahlen
 - Extraktions-Snapshots und Vektor-Embeddings
 - Gruppenwerte für Serienbilder, Duplikate und Sequenzen
+- den Rückgängig-Verlauf
 
 Abgeleitete Statistiken werden ungültig gemacht; der Trainingszustand bleibt erhalten.
 
 Was sich nicht ändert:
 
-- **Der Rückgängig-Verlauf** behält seine alten Pfade. Ein Eintrag für den alten Pfad erscheint nach dem Neuverknüpfen möglicherweise nicht mehr oder lässt sich nicht mehr zurücksetzen.
 - **Manuelle Gesichtsrechtecke** bleiben erhalten, werden aber mit `relink_unverified` markiert. Öffnen Sie den Editor und speichern Sie jedes Rechteck gegen den neuen Frame, bevor es exportiert werden oder Erkennungen unterdrücken kann.
 - **Immich**-Push- und Ausstehend-Zustand bleiben unverändert; keine entfernte Bewertung, kein Album und keine UUID wird neu verknüpft. Prüfen Sie die entfernte Zuordnung selbst, bevor Sie synchronisieren.
 - **Scan-Fehlerverlauf, Filter intelligenter Alben und Sequenzgruppenschlüssel** werden nicht umgeschrieben.

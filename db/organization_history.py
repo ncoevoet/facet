@@ -21,6 +21,9 @@ MAX_ENTRIES = 50
 # reverting an 'undo' records a 'redo' (which a later undo treats like an action).
 ORIGINS = ('action', 'undo', 'redo')
 _ORIGIN_COLUMN = f"origin TEXT NOT NULL DEFAULT 'action' CHECK(origin IN {ORIGINS})"
+# 1 when the action also marked culling groups as reviewed. No restore takes that mark
+# back, so the group never returns to the culling feed and the viewer has to say so.
+_STAYS_REVIEWED_COLUMN = 'stays_reviewed INTEGER NOT NULL DEFAULT 0'
 MAX_PHOTOS = 1000
 MAX_BYTES = 1024 * 1024
 
@@ -62,7 +65,7 @@ def init_schema(conn: sqlite3.Connection) -> None:
         payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB)) <= 1048576),
         part INTEGER NOT NULL, parts INTEGER NOT NULL, reverted INTEGER NOT NULL DEFAULT 0,
         {_ORIGIN_COLUMN},
-        reverts INTEGER)""")
+        reverts INTEGER, {_STAYS_REVIEWED_COLUMN})""")
     columns = {row[1] for row in conn.execute('PRAGMA table_info(organization_history)')}
     if 'origin' not in columns:
         # Entries recorded before reverts were labelled read as actions.
@@ -70,6 +73,8 @@ def init_schema(conn: sqlite3.Connection) -> None:
     if 'reverts' not in columns:
         # The id of the entry a revert restored; NULL for an action and for older reverts.
         conn.execute('ALTER TABLE organization_history ADD COLUMN reverts INTEGER')
+    if 'stays_reviewed' not in columns:
+        conn.execute(f'ALTER TABLE organization_history ADD COLUMN {_STAYS_REVIEWED_COLUMN}')
     conn.execute('CREATE INDEX IF NOT EXISTS organization_history_owner ON organization_history(owner,id DESC)')
     # Direct external SQLite writers may not enable FK enforcement. Remove all
     # scopes on deletion anyway, so recreating the same path cannot reuse a revision.
@@ -151,7 +156,7 @@ def revert_origin(origin: str) -> str:
 
 def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
            before: dict[str, dict[str, Any]], *, origin: str = 'action',
-           reverts: int | None = None) -> list[int]:
+           reverts: int | None = None, stays_reviewed: bool = False) -> list[int]:
     after = snapshot(conn, kind, scope, list(before))
     present = {path: old for path, old in before.items() if path in after}
     if all(old['values'] == after[path]['values'] for path, old in present.items()):
@@ -172,7 +177,8 @@ def record(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
         parts.append(changes)
     else:
         parts = split_parts(changes, max_photos=MAX_PHOTOS, max_bytes=MAX_BYTES)
-    return store_parts(conn, owner, kind, scope, parts, max_entries=MAX_ENTRIES, origin=origin, reverts=reverts)
+    return store_parts(conn, owner, kind, scope, parts, max_entries=MAX_ENTRIES, origin=origin, reverts=reverts,
+                       stays_reviewed=stays_reviewed)
 
 
 def split_parts(changes: list[dict[str, Any]], *, max_photos: int, max_bytes: int) -> list[list[dict[str, Any]]]:
@@ -196,18 +202,33 @@ def split_parts(changes: list[dict[str, Any]], *, max_photos: int, max_bytes: in
 
 def store_parts(conn: sqlite3.Connection, owner: str, kind: str, scope: str,
                 parts: list[list[dict[str, Any]]], *, max_entries: int, origin: str = 'action',
-                reverts: int | None = None) -> list[int]:
+                reverts: int | None = None, stays_reviewed: bool = False) -> list[int]:
     """Store prevalidated receipt parts within the caller's transaction."""
     entries: list[int] = []
     for index, part in enumerate(parts, 1):
-        cursor = conn.execute('INSERT INTO organization_history(owner,kind,scope,payload,part,parts,origin,reverts) VALUES (?,?,?,?,?,?,?,?)',
-                     (owner, kind, scope, encode(part), index, len(parts), origin, reverts))
+        cursor = conn.execute('INSERT INTO organization_history(owner,kind,scope,payload,part,parts,origin,reverts,stays_reviewed) VALUES (?,?,?,?,?,?,?,?,?)',
+                     (owner, kind, scope, encode(part), index, len(parts), origin, reverts, stays_reviewed))
         entry_id = cursor.lastrowid
         if entry_id is None:
             raise ValueError('Organization history entry ID is unavailable')
         entries.append(entry_id)
     conn.execute('DELETE FROM organization_history WHERE owner=? AND id NOT IN (SELECT id FROM organization_history WHERE owner=? ORDER BY id DESC LIMIT ?)', (owner, owner, max_entries))
     return entries
+
+
+def _states(entry: sqlite3.Row, change: dict[str, Any]) -> tuple[tuple[str, str, str], tuple[Any, Any], tuple[Any, Any]]:
+    """What a change edited, and the (values, revision) it left there and started from.
+
+    Entries recorded before from_revision existed do not say where they started: None is
+    no photo's revision, so nothing older matches.
+    """
+    if 'asset_id' in change:
+        return (('logical_review', entry['scope'], change['asset_id']), (change['override_after'], change['revision']),
+                (change['override_before'], change.get('from_revision')))
+    # The plain photos reviewed together with a group share their revision with 'review'.
+    kind = 'review' if entry['kind'] == 'logical_review' else entry['kind']
+    return ((kind, entry['scope'], change['path']), (change['after'], change['revision']),
+            (change['before'], change.get('from_revision')))
 
 
 class RestorableWalk:
@@ -227,42 +248,42 @@ class RestorableWalk:
         # A photo not seen yet counts as unchanged since its newest entry.
         self._states: dict[tuple[str, str, str], Any] = dict(current or {})
 
-    def restorable(self, entry: sqlite3.Row, changes: list[dict[str, Any]]) -> bool:
-        grouped = entry['kind'] == 'logical_review'
+    def restorable(self, entry: sqlite3.Row, changes: list[dict[str, Any]],
+                   left_out: frozenset[str] = frozenset()) -> bool:
+        """``left_out`` names the photos a restore leaves alone, so they do not refuse it."""
         holds = not entry['reverted']
         for change in changes:
-            if grouped:
-                # Restored under an exact check: any later change refuses it, undone or not. The
-                # plain photos reviewed together with a group share their revision with 'review'.
-                key = (('logical_review', entry['scope'], change['asset_id']) if 'asset_id' in change
-                       else ('review', entry['scope'], change['path']))
-                holds = holds and key not in self._states
-                self._states[key] = None
-                continue
-            key = (entry['kind'], entry['scope'], change['path'])
-            left = (change['after'], change['revision'])
+            key, left, started = _states(entry, change)
             state = self._states.setdefault(key, left)
-            holds = holds and state == left
+            holds = holds and (state == left or change['path'] in left_out)
             if state == left:
                 self._states[key] = entry['reverts']
             elif state == entry['id']:
-                # Entries recorded before from_revision existed do not say where they started:
-                # None is no photo's revision, so nothing older matches.
-                self._states[key] = (change['before'], change.get('from_revision'))
+                self._states[key] = started
         return holds
 
 
 def can_restore(conn: sqlite3.Connection, entry: sqlite3.Row, changes: list[dict[str, Any]],
                 current: dict[str, dict[str, Any]]) -> bool:
-    """Whether ``current`` (each photo's values and revision) is what ``entry`` left,
-    once the later changes that were undone are set aside. Not for ``logical_review``."""
-    kind, scope = entry['kind'], entry['scope']
+    """Whether ``current`` is what ``entry`` left, once the later changes that were undone are
+    set aside. ``current`` holds the values and revision of each photo by its path, and of a
+    grouped photo (its overrides are the values) by its asset id."""
     if entry['reverted']:
         return False
-    if all((current[c['path']]['values'], current[c['path']]['revision']) == (c['after'], c['revision']) for c in changes):
+    states, unchanged = {}, True
+    for change in changes:
+        key, left, _ = _states(entry, change)
+        now = current[change.get('asset_id', change['path'])]
+        states[key] = (now['values'], now['revision'])
+        unchanged = unchanged and states[key] == left
+    if unchanged:
         return True
-    walk = RestorableWalk({(kind, scope, path): (state['values'], state['revision']) for path, state in current.items()})
-    for later in conn.execute('SELECT * FROM organization_history WHERE owner=? AND kind=? AND scope=? AND id>? ORDER BY id DESC',
-                              (entry['owner'], kind, scope, entry['id'])):
+    walk = RestorableWalk(states)
+    reviews = ('review', 'logical_review')
+    kinds = reviews if entry['kind'] in reviews else (entry['kind'], entry['kind'])
+    later_entries = conn.cursor()
+    later_entries.row_factory = sqlite3.Row
+    for later in later_entries.execute('SELECT * FROM organization_history WHERE owner=? AND kind IN (?,?) AND scope=? AND id>? ORDER BY id DESC',
+                                       (entry['owner'], *kinds, entry['scope'], entry['id'])):
         walk.restorable(later, json.loads(later['payload']))
     return walk.restorable(entry, changes)

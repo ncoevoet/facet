@@ -3823,6 +3823,8 @@ export interface I18nKeys {
     readonly history_redone: "undo.history_redone";
     readonly history_nothing_to_undo: "undo.history_nothing_to_undo";
     readonly history_nothing_to_redo: "undo.history_nothing_to_redo";
+    readonly history_more: "undo.history_more";
+    readonly history_show: "undo.history_show";
   };
   readonly cull: {
     readonly file_preview: {
@@ -4251,6 +4253,10 @@ export interface I18nKeys {
     readonly preview_action: "organization_history.preview_action";
     readonly restore_preview: "organization_history.restore_preview";
     readonly superseded: "organization_history.superseded";
+    readonly unavailable_photos: "organization_history.unavailable_photos";
+    readonly stays_reviewed: "organization_history.stays_reviewed";
+    readonly too_large: "organization_history.too_large";
+    readonly too_old: "organization_history.too_old";
     readonly restore_preview_plural: "organization_history.restore_preview_plural";
     readonly photo_changes: "organization_history.photo_changes";
     readonly open_photo: "organization_history.open_photo";
@@ -7974,7 +7980,9 @@ restore_failed
 history_undone
 history_redone
 history_nothing_to_undo
-history_nothing_to_redo}
+history_nothing_to_redo
+history_more
+history_show}
 cull{action
 title
 selected
@@ -8349,6 +8357,10 @@ reload
 preview_action
 restore_preview
 superseded
+unavailable_photos
+stays_reviewed
+too_large
+too_old
 restore_preview_plural
 photo_changes
 open_photo
