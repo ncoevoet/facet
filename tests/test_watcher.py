@@ -87,6 +87,12 @@ class _RaisingObserver(_FakeObserver):
         return super().schedule(handler, directory, recursive)
 
 
+@pytest.fixture(autouse=True)
+def own_time(monkeypatch):
+    """The tests set the loop's clock here, not in the module all threads share: a thread left by another test would move it."""
+    monkeypatch.setattr(watcher, "time", SimpleNamespace(monotonic=time.monotonic, sleep=time.sleep))
+
+
 @pytest.fixture
 def watch(monkeypatch, tmp_path):
     """Run the loop over real folders with the scan's own listing, on a fake clock: 10 s of quiet, a listing every 60 s.

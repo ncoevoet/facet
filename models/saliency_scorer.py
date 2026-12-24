@@ -122,8 +122,8 @@ def _as_pixels(resolution) -> Optional[int]:
     if resolution in (None, 'auto'):
         return None
     try:
-        pixels = int(resolution)
-    except (TypeError, ValueError):
+        pixels = 0 if isinstance(resolution, bool) else int(resolution)
+    except (TypeError, ValueError, OverflowError):
         pixels = 0
     if pixels > 0:
         return pixels

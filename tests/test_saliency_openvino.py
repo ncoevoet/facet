@@ -286,7 +286,7 @@ def test_a_size_set_by_the_user_wins(scan_and_overlay, caplog, settings, side):
     assert not any("resolution" in line for line in _warnings(caplog))
 
 
-@pytest.mark.parametrize("nonsense", ["Auto", "", 0, -768, [768]])
+@pytest.mark.parametrize("nonsense", ["Auto", "", 0, -768, [768], True, float("inf")])
 def test_a_size_that_is_none_counts_as_auto(scan_and_overlay, caplog, nonsense):
     assert [scorer.resolution for scorer in scan_and_overlay({"resolution": nonsense})] == [768] * 2
     assert any(f"models.saliency.resolution is {nonsense!r}" in line for line in _warnings(caplog))
@@ -670,6 +670,7 @@ def _no_rename(_pc, monkeypatch):
     def refuse(path, target):
         raise PermissionError(13, "Access is denied", str(path))
     monkeypatch.setattr(Path, "rename", refuse)
+    monkeypatch.setattr(saliency_openvino, "HELD_SECONDS", 0)
 
 
 def _no_checksum(_pc, monkeypatch):
@@ -711,6 +712,73 @@ def test_a_prepared_model_that_cannot_be_finished_is_written_once_and_reported_o
     assert _prepared(pc) == {} and len(_copies(pc)) == 1
     [warning] = _warnings(caplog)
     assert says in warning and "The scan goes on" in warning
+
+
+def test_a_new_file_that_is_in_use_for_a_moment_costs_nothing(pc, monkeypatch, caplog):
+    rename, refused = Path.rename, []
+
+    def held(path, target):
+        if refused.count(target) < 3:
+            refused.append(target)
+            raise PermissionError(13, "The file is being used by another process", str(path))
+        return rename(path, target)
+    monkeypatch.setattr(Path, "rename", held)
+    monkeypatch.setattr(saliency_openvino, "HELD_SECONDS", 10)
+    assert _found_by(_scorer()) == "openvino"
+    [copy] = pc.folder.glob("*/*")
+    assert refused == [copy] * 3 + [_only_prepared(pc)] * 3 and pc.openvino.steps.count("convert") == 1
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("what", ["copy", "prepared"])
+def test_a_folder_that_another_process_finishes_during_the_wait_is_used(pc, monkeypatch, caplog, what):
+    _scorer()
+    [copy] = pc.folder.glob("*/*")
+    theirs = {"copy": copy, "prepared": _only_prepared(pc)}[what]
+    rename, aside, refused = Path.rename, pc.folder / "aside", []
+    rename(theirs, aside)
+
+    def held(path, target):
+        if target != theirs:
+            return rename(path, target)
+        refused.append(path)
+        if len(refused) == (2 if what == "copy" else 1):  # the first new name of a copy is tried outside ``_rename``
+            rename(aside, theirs)
+        raise PermissionError(13, "The file is being used by another process", str(path))
+    monkeypatch.setattr(Path, "rename", held)
+    monkeypatch.setattr(saliency_openvino, "HELD_SECONDS", 0)
+    assert _found_by(_scorer()) == "openvino"
+    assert refused and theirs.exists() and not aside.exists() and _warnings(caplog) == []
+
+
+def test_the_rest_of_a_copy_that_cannot_be_deleted_is_not_taken_for_a_new_one(pc, monkeypatch, caplog):
+    """Windows deletes no file that another process has mapped."""
+    _scorer()
+    [copy] = pc.folder.glob("*/*")
+    older = copy.with_name(copy.name.replace("openvino2026.5.1", "openvino2026.4.0"))
+    shutil.copytree(copy, older)
+    (copy / MODEL_FILE).unlink()
+    rmtree = shutil.rmtree
+    monkeypatch.setattr(saliency_openvino.shutil, "rmtree",
+                        lambda path, **kwargs: None if path == copy else rmtree(path, **kwargs))
+    monkeypatch.setattr(saliency_openvino, "HELD_SECONDS", 0)
+    assert _found_by(_scorer()) == "torch"
+    assert (older / MODEL_FILE).is_file(), "nothing replaced it"
+    [warning] = _warnings(caplog)
+    assert copy.name in warning and MODEL_FILE not in warning
+
+
+def test_the_rest_of_a_prepared_model_that_appears_meanwhile_is_reported(pc, monkeypatch, caplog):
+    _scorer()
+    theirs = _only_prepared(pc)
+    aside = pc.folder / "aside"
+    theirs.rename(aside)
+    (aside / CHECKSUM_FILE).unlink()
+    pc.openvino.on_compile = lambda: aside.rename(theirs) if aside.exists() else None
+    monkeypatch.setattr(saliency_openvino, "HELD_SECONDS", 0)
+    assert _found_by(_scorer()) == "openvino"
+    [warning] = _warnings(caplog)
+    assert "Could not keep the subject model" in warning
 
 
 def test_an_undamaged_prepared_model_that_openvino_cannot_read_costs_only_the_speed_up(pc, monkeypatch, caplog):

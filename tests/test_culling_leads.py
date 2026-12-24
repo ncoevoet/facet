@@ -54,7 +54,7 @@ def switch_accounts(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def accounts(switch_accounts):
+def alice_and_bob(switch_accounts):
     switch_accounts(True)
 
 
@@ -170,7 +170,7 @@ def test_photos_kept_in_another_culling_view_do_not_open_up_their_burst(library)
 @pytest.mark.parametrize('user', [None, ALICE], ids=['one user', 'accounts'])
 def test_another_photo_shows_at_once_for_a_rejected_one(library, request, user):
     if user:
-        request.getfixturevalue('accounts')
+        request.getfixturevalue('alice_and_bob')
     library(_THREE)
     _scene('', 'a', user)
     assert _shown(user) == 'b'
@@ -181,7 +181,7 @@ def test_another_photo_shows_at_once_for_a_rejected_one(library, request, user):
     assert _shown(user) == 'a'
 
 
-def test_a_photo_the_account_cannot_see_does_not_take_over(library, seed_photos_prefix, accounts):
+def test_a_photo_the_account_cannot_see_does_not_take_over(library, seed_photos_prefix, alice_and_bob):
     library(_THREE)
     seed_photos_prefix('/elsewhere/', [{
         'path': '/elsewhere/d.jpg', 'filename': 'd', 'phash': '0' * 16, 'aggregate': 9, 'burst_group_id': 990}])
@@ -189,7 +189,7 @@ def test_a_photo_the_account_cannot_see_does_not_take_over(library, seed_photos_
     assert _shown(ALICE) == 'b'
 
 
-def test_a_burst_the_account_cannot_see_is_left_alone(seed_photos_prefix, accounts):
+def test_a_burst_the_account_cannot_see_is_left_alone(seed_photos_prefix, alice_and_bob):
     seed_photos_prefix('/elsewhere/', [{'path': '/elsewhere/d.jpg', 'filename': 'd', 'phash': '0' * 16, 'burst_group_id': 990}])
     with closing(_connect()) as conn:
         before = conn.total_changes
@@ -271,7 +271,7 @@ def test_undo_and_redo_give_the_duplicates_the_lead_of_their_decision(library):
     assert _shown() == 'b'
 
 
-def test_no_account_loses_a_photo_it_kept(library, accounts):
+def test_no_account_loses_a_photo_it_kept(library, alice_and_bob):
     library(_THREE)
     _burst('a', 'bc', ALICE)
     _scene('', 'a', BOB)
@@ -286,7 +286,7 @@ def test_no_account_loses_a_photo_it_kept(library, accounts):
     assert _shown(ALICE) == 'a'
 
 
-def test_a_rejected_photo_that_led_its_burst_for_a_while_does_not_count_as_kept(library, accounts):
+def test_a_rejected_photo_that_led_its_burst_for_a_while_does_not_count_as_kept(library, alice_and_bob):
     library(_THREE)
     _burst('a', 'bc', ALICE)
     with closing(_connect()) as conn, conn:
@@ -325,7 +325,7 @@ def test_a_rejected_raw_and_its_jpeg_give_up_the_lead(library):
         _run_passes()
 
 
-def test_an_account_that_rejects_a_joined_photo_no_longer_keeps_its_files(library, accounts):
+def test_an_account_that_rejects_a_joined_photo_no_longer_keeps_its_files(library, alice_and_bob):
     library(_WITH_RAW)
     _similar('br', '', ALICE)
     _join('br', 'b')
@@ -395,7 +395,7 @@ def test_an_account_may_have_any_name(library, switch_accounts):
     assert _shown(name) == 'b'
 
 
-def test_a_command_counts_the_accounts_in_the_config_it_was_given(library, switch_accounts, monkeypatch, tmp_path):
+def test_a_command_counts_the_accounts_in_the_config_it_was_given(library, switch_accounts, monkeypatch):
     import facet
 
     library(_THREE)
@@ -435,7 +435,7 @@ def test_the_marks_of_the_one_user_do_not_choose_for_later_accounts(library, swi
     assert _shown(ALICE) == 'a'
 
 
-def test_an_account_can_reject_a_photo_kept_before_there_were_accounts(library, accounts):
+def test_an_account_can_reject_a_photo_kept_before_there_were_accounts(library, alice_and_bob):
     library({'a': _THREE['a'], 'b': dict(aggregate=6, is_kept=1)})
     _scene('', 'b', ALICE)
     assert _shown(ALICE) == 'a'
@@ -456,7 +456,7 @@ def test_a_second_pass_over_a_culled_library_writes_nothing(library):
             conn.executescript('DROP TRIGGER log_write; DROP TABLE written;')
 
 
-def test_a_group_led_by_a_photo_the_account_cannot_see_keeps_its_lead(library, seed_photos_prefix, accounts):
+def test_a_group_led_by_a_photo_the_account_cannot_see_keeps_its_lead(library, seed_photos_prefix, alice_and_bob):
     library({'b': dict(aggregate=6), 'c': dict(aggregate=5)}, duplicates=True)
     seed_photos_prefix('/elsewhere/', [{
         'path': '/elsewhere/lead.jpg', 'filename': 'lead.jpg', 'phash': '0' * 16, 'aggregate': 7, 'burst_group_id': 990,

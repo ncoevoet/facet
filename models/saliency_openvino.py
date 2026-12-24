@@ -41,6 +41,8 @@ CONVERSION = 2
 MODEL_FILE = "model.xml"
 UNFINISHED_PREFIX = "converting-"
 UNFINISHED_KEPT_SECONDS = 24 * 3600
+# How long a virus scanner may hold a new file before its folder gets its name.
+HELD_SECONDS = 10 if os.name == "nt" else 0
 SETTINGS = {
     # OpenVINO picks bf16 on processors that have it, which moves the scores.
     "INFERENCE_PRECISION_HINT": "f32",
@@ -169,7 +171,26 @@ def _convert(read_torch_model, resolution, folder):
         except OSError:
             if not (folder / MODEL_FILE).is_file():  # else another process converted it meanwhile
                 _delete(folder)
-                unfinished.rename(folder)
+                _rename(unfinished, folder, MODEL_FILE)
+
+
+def _rename(unfinished, folder, needed):
+    """Give ``unfinished`` its final name, unless another process finished ``folder`` meanwhile.
+
+    ``needed`` is a file of every finished one; what Windows could not delete of a damaged one lacks it.
+    Windows refuses a new name while a virus scanner still reads a new file in the folder.
+    """
+    give_up = time.monotonic() + HELD_SECONDS
+    while True:
+        try:
+            unfinished.rename(folder)
+            return
+        except OSError as ex:
+            if (folder / needed).is_file():
+                return
+            if not isinstance(ex, PermissionError) or time.monotonic() >= give_up:
+                raise
+            time.sleep(0.1)
 
 
 @contextlib.contextmanager
@@ -316,9 +337,9 @@ def _keep(blob, prepared):
     try:
         _make_writable(blob)
         (blob.parent / CHECKSUM_FILE).write_text(sha256_file(blob))
-        blob.parent.rename(prepared)
+        _rename(blob.parent, prepared, CHECKSUM_FILE)
     except OSError as ex:
-        if not prepared.exists():  # else another process kept its own meanwhile
+        if not (prepared / CHECKSUM_FILE).is_file():  # else another process kept its own meanwhile
             _cannot_keep = True
             logger.warning("Could not keep the subject model prepared for this processor. The scan goes on, "
                            "but each load of the model takes several seconds longer: %s", ex)

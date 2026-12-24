@@ -53,7 +53,9 @@ from api.models.sidecar_jobs import SidecarJobStatus
 from api.models.export_preview import ExportApplyRequest, ExportPreviewRequest, ExportPreviewResponse
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.raw_processing import find_companion_raw, windows_entry_path
-from api.related_files import SIDECAR_EXTENSIONS, is_sidecar, numbered_name
+from api.related_files import (
+    FACET_SIDECAR, SIDECAR_EXTENSIONS, is_sidecar, numbered_name, sidecar_owners, sidecars_to_copy_last,
+)
 from comparison.training_scope import read_snapshot
 from db.file_state import FileState, mark_gone, on_disk_sql, reassign_removed_leads
 from db.maintenance import delete_photo_rows
@@ -638,13 +640,14 @@ def _shot_bundles(files):
 
     A sidecar is named after a photo, with or without the photo's extension:
     ``shot.raf.xmp`` or ``shot.xmp``. ``shot.JPG`` and ``shot.jpg`` make two lists: on a drive
-    that ignores case they cannot have the same number.
+    that ignores case they cannot have the same number. ``sidecars_to_copy_last`` come at the end.
     """
+    last = sidecars_to_copy_last(files)
     by_photo: dict[str, list[str]] = {}
     shots: dict[str, list[list[str]]] = {}
-    for src in sorted(dict.fromkeys(files), key=is_sidecar):
+    for src in sorted(dict.fromkeys(files), key=lambda src: (is_sidecar(src), os.path.normcase(src) in last)):
         shot = os.path.normcase(os.path.splitext(src)[0])
-        bundle = by_photo.get(shot) if is_sidecar(src) else None
+        bundle = next((by_photo[name] for name in map(os.path.normcase, sidecar_owners(src)) if name in by_photo), None)
         if bundle is None:
             bundles = shots.setdefault(shot, [])
             bundle = next((b for b in bundles if src.lower() not in map(str.lower, b)), None)
@@ -684,7 +687,7 @@ def _with_their_photos(bundle, failed):
     for src in bundle:
         kept = {os.path.normcase(name) for photo in bundle if photo in failed and not is_sidecar(photo)
                 for name in (photo, os.path.splitext(photo)[0])}
-        if not (is_sidecar(src) and os.path.normcase(os.path.splitext(src)[0]) in kept):
+        if kept.isdisjoint(map(os.path.normcase, sidecar_owners(src))):
             yield src
 
 
@@ -772,8 +775,12 @@ def _companion_files(disk_path):
     raw = find_companion_raw(disk_path)
     if raw and raw != disk_path:
         out.append(raw)
-    bases = (disk_path, os.path.splitext(disk_path)[0], *out)
-    for sidecar in (base + extension for extension in SIDECAR_EXTENSIONS for base in bases):
+    photos = (disk_path, *out)  # the loop below adds to ``out``
+    stem = os.path.splitext(disk_path)[0]
+    # IMG.CR2.xmp beside IMG.CR2.jpg is the sidecar of IMG.CR2 when that photo exists.
+    bases = photos if os.path.isfile(stem) else (disk_path, stem, *out)
+    for sidecar in (*(base + extension for extension in SIDECAR_EXTENSIONS for base in bases),
+                    *(photo + FACET_SIDECAR for photo in photos)):
         if os.path.exists(sidecar):
             try:
                 sidecar = windows_entry_path(sidecar)

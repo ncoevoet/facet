@@ -452,7 +452,7 @@ When an assistant connected through [AI Agents (MCP)](AGENTS.md) shows you an ex
 
 **Multi-frame sets.** With the default `hide_brackets` / `hide_panoramas`, the selection holds only a bracket's base exposure or a panorama's middle frame. So by default, culling a set acts on that **one** file. Two opt-in boxes widen it:
 
-- **Include companion RAW and sidecars** (`include_companions`) adds the same frame's RAW and its sidecar files: `.xmp`, Adobe's `.acr` (Camera Raw and Lightroom: masks and AI edits) and darktable's `.dtdata` (raster masks), also those named after the RAW (`shot.raf.xmp`).
+- **Include companion RAW and sidecars** (`include_companions`) adds the same frame's RAW and its sidecar files: `.xmp`, Adobe's `.acr` (Camera Raw and Lightroom: masks and AI edits) and darktable's `.dtdata` (raster masks), also those named after the RAW (`shot.raf.xmp`), and Facet's own `shot.jpg.facet.xmp`.
 - **Include sequence siblings** (`include_sequence_siblings`) adds the set's other frames, but only those whose own keep/reject state matches the action. Kept frames are never trashed because a sibling was rejected. A frame you deselected is never pulled back in.
 - The preview always reports how many sibling frames exist (`sequence_siblings`). `matched` tells "nothing qualified" apart from an empty result.
 - Moving or trashing a set's lead promotes a surviving sibling, so the set stays visible. The same goes for a burst's lead (for example an AI edit that led its burst): the best remaining frame becomes the lead.

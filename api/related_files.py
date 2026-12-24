@@ -17,15 +17,33 @@ from api.config import VIEWER_CONFIG, get_all_scan_directories, get_user_directo
 from api.db_helpers import get_visibility_clause
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
 from api.raw_processing import _companion_entry_path, find_companion_raw
+from processing.xmp_export import newest_sidecar
 from utils.image_loading import JPEG_EXTENSIONS, RAW_EXTENSIONS
 
 # The sidecar files that travel with a photo: XMP, Adobe's .acr (Camera Raw masks and AI
 # edits) and darktable's .dtdata (raster masks).
 SIDECAR_EXTENSIONS = ('.xmp', '.acr', '.dtdata')
+# Facet's own sidecar, ``shot.jpg.facet.xmp``: without ExifTool it does not touch an editor's ``shot.jpg.xmp``.
+FACET_SIDECAR = '.facet.xmp'
 
 
 def is_sidecar(path):
     return path.lower().endswith(SIDECAR_EXTENSIONS)
+
+
+def sidecar_owners(path):
+    """What the sidecar ``path`` can be named after: a photo, with or without its extension."""
+    return [path[:-len(ending)] for ending in (FACET_SIDECAR, *SIDECAR_EXTENSIONS) if path.lower().endswith(ending)]
+
+
+def sidecars_to_copy_last(files):
+    """The normcase names of the sidecars an import reads although the photo has another one.
+
+    On a drive that refuses dates each copy has the time it was made, so a copy of these must be made after the
+    photo's other sidecar to be the newest there too.
+    """
+    return {os.path.normcase(newest_sidecar(path[:-len(FACET_SIDECAR)]) or '')
+            for path in files if path.lower().endswith(FACET_SIDECAR)}
 
 
 def numbered_name(stem, number, tail):
@@ -118,7 +136,7 @@ def related_files(conn, path, user_id):
     candidates.extend((Path(value), kind) for value, kind in [
         (str(photo) + '.xmp', 'xmp_full'),
         (str(photo.with_suffix('.xmp')), 'xmp_basename'),
-        (str(photo) + '.facet.xmp', 'xmp_fallback'),
+        (str(photo) + FACET_SIDECAR, 'xmp_fallback'),
     ])
     candidates.extend((Path(value), extension[1:]) for extension in SIDECAR_EXTENSIONS[1:]
                       for value in (str(photo) + extension, str(photo.with_suffix(extension))))
@@ -160,7 +178,7 @@ def related_files(conn, path, user_id):
             if state == 'available':
                 raw_paths.append(actual)
                 # Read later in this loop: a RAW listed as available brings its own sidecars.
-                candidates.append((Path(actual + '.xmp'), 'xmp_full'))
+                candidates.extend([(Path(actual + '.xmp'), 'xmp_full'), (Path(actual + FACET_SIDECAR), 'xmp_fallback')])
                 candidates.extend((Path(actual + extension), extension[1:]) for extension in SIDECAR_EXTENSIONS[1:])
         if kind not in ('raw', 'jpeg') and candidate.stem == photo.stem:
             result['basename_sidecar_unverified'] = True

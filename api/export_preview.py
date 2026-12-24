@@ -20,8 +20,8 @@ from fastapi import HTTPException
 from api import config, signed_tokens
 from api.models.export_preview import ExportPreviewRequest
 from api.path_validation import PhotoFileMissing, resolve_photo_disk_path
-from api.related_files import is_sidecar, numbered_name, related_files
-from processing.xmp_export import newest_sidecar, preview_metadata_write
+from api.related_files import is_sidecar, numbered_name, related_files, sidecars_to_copy_last
+from processing.xmp_export import preview_metadata_write
 from api.logical_export import guard as logical_guard, provenance as export_provenance, representation
 
 MAX_PLAN_BYTES = 8 * 1024 * 1024
@@ -174,10 +174,6 @@ def _companions(conn, path, disk, user_id):
         raise HTTPException(409, 'Several RAW companions exist; select the intended RAW explicitly')
     permitted = {entry['name'] for entry in inventory['files'] if entry['state'] == 'available'}
     companions = _companion_files(disk)
-    fallback = disk + '.facet.xmp'
-    if os.path.lexists(fallback):
-        companions.append(fallback)
-    companions = list(dict.fromkeys(companions))
     for companion in companions:
         _identity(companion)
         if os.path.basename(companion) not in permitted:
@@ -242,18 +238,13 @@ def _missing_retry_file(old):
 
 
 def _sidecar_to_read_last(files):
-    """``files`` bundle by bundle, with a sidecar that an import reads after the photo's other one.
-
-    On a drive that refuses dates each copy has the time it was made, so it is the newest there too.
-    """
+    """``files`` bundle by bundle, each with its ``sidecars_to_copy_last`` at the end."""
     bundles: dict[tuple[str, ...], list[dict]] = {}
     for item in files:  # normcase, here and below: Windows can spell a file and its sidecar differently
         bundles.setdefault(tuple(map(os.path.normcase, item['bundle'])), []).append(item)
-    own = '.facet.xmp'
-    read = {os.path.normcase(newest_sidecar(item['source'][:-len(own)]) or '')
-            for item in files if item['source'].lower().endswith(own)}
+    last = sidecars_to_copy_last(item['source'] for item in files)
     return [item for bundle in bundles.values()
-            for item in sorted(bundle, key=lambda item: os.path.normcase(item['source']) in read)]
+            for item in sorted(bundle, key=lambda item: os.path.normcase(item['source']) in last)]
 
 
 def _allocate_bundle_destinations(files, target_dir, retry_files):

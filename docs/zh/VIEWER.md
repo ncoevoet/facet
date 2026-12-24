@@ -450,7 +450,7 @@ AI 工具可以通过助手工具 `import_ai_edit` 把照片的编辑版本导�
 
 **多帧照片组。** 在默认的 `hide_brackets` / `hide_panoramas` 之下，选择只包含包围曝光的基准曝光帧，或全景的中间帧。因此默认情况下，处理一组照片只作用于那**一个**文件。两个可选复选框可以扩大范围：
 
-- **包含配套的 RAW 和附属文件**（`include_companions`）会加上同一帧的 RAW 及其附属文件：`.xmp`、Adobe 的 `.acr`（Camera Raw 和 Lightroom：蒙版和 AI 编辑）以及 darktable 的 `.dtdata`（栅格蒙版），也包括以 RAW 文件名命名的附属文件（`shot.raf.xmp`）。
+- **包含配套的 RAW 和附属文件**（`include_companions`）会加上同一帧的 RAW 及其附属文件：`.xmp`、Adobe 的 `.acr`（Camera Raw 和 Lightroom：蒙版和 AI 编辑）以及 darktable 的 `.dtdata`（栅格蒙版），也包括以 RAW 文件名命名的附属文件（`shot.raf.xmp`），以及 Facet 自己的 `shot.jpg.facet.xmp`。
 - **包含同组其他照片**（`include_sequence_siblings`）会加上该组的其他帧，但仅限自身保留/拒绝状态与本次操作相符的帧。保留的帧绝不会因为同组某张被拒绝而被移入回收站。你取消选择的帧绝不会被重新拉回。
 - 预览始终会报告存在多少张同组照片（`sequence_siblings`）。`matched` 用来区分“没有符合条件的照片”和结果为空。
 - 移动或移入回收站某组的代表帧时，会提升一张幸存的同组照片，使该组保持可见。连拍的代表帧也是如此（例如原本作为连拍代表帧的 AI 编辑）：剩余照片中最好的一张成为代表帧。

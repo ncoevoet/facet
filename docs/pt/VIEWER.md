@@ -450,7 +450,7 @@ Quando um assistente ligado através de [Agentes de IA (MCP)](AGENTS.md) lhe mos
 
 **Séries multi-fotograma.** Com `hide_brackets` / `hide_panoramas` por padrão, a seleção contém apenas a exposição base de um bracketing ou o quadro central de uma panorâmica. Assim, por padrão, fazer a triagem de uma série age sobre esse **único** arquivo. Duas caixas opcionais ampliam o alcance:
 
-- **Incluir RAW e sidecars associados** (`include_companions`) acrescenta o RAW do mesmo quadro e os seus arquivos sidecar: `.xmp`, `.acr` da Adobe (Camera Raw e Lightroom: máscaras e edições com IA) e `.dtdata` do darktable (máscaras raster), também os que levam o nome do RAW (`shot.raf.xmp`).
+- **Incluir RAW e sidecars associados** (`include_companions`) acrescenta o RAW do mesmo quadro e os seus arquivos sidecar: `.xmp`, `.acr` da Adobe (Camera Raw e Lightroom: máscaras e edições com IA) e `.dtdata` do darktable (máscaras raster), também os que levam o nome do RAW (`shot.raf.xmp`), e o `shot.jpg.facet.xmp` do próprio Facet.
 - **Incluir irmãos de sequência** (`include_sequence_siblings`) acrescenta os outros quadros da série, mas somente aqueles cujo estado de manter/rejeitar corresponde à ação. Quadros mantidos nunca vão para a lixeira porque um irmão foi rejeitado. Um quadro que você desselecionou nunca é readicionado.
 - A prévia sempre informa quantos quadros irmãos existem (`sequence_siblings`). `matched` distingue "nada se qualificou" de um resultado vazio.
 - Mover ou descartar o líder de uma série promove um irmão sobrevivente, de modo que a série continua visível. O mesmo vale para o líder de uma rajada (por exemplo, uma edição de IA que liderava a rajada): a melhor foto restante passa a ser a líder.
