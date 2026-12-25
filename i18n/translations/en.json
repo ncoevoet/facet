@@ -1294,6 +1294,15 @@
       "click": "Click",
       "both": "Hover or click"
     },
+    "panel_side": {
+      "filters": "Filters position",
+      "details": "Photo details position",
+      "left": "Left",
+      "right": "Right",
+      "tip": "The side of the window this panel opens on",
+      "resize_filters": "Resize the filters panel",
+      "resize_details": "Resize the photo details panel"
+    },
     "hide_blinks": "Hide Blinks",
     "hide_bursts": "Best of Burst",
     "hide_duplicates": "Hide Duplicates",
@@ -1865,7 +1874,7 @@
       "card_buttons": "Choose which buttons a photo card shows on hover, and in what order",
       "tooltip_mode": "How a photo's details open: on hover, on click, in the side panel, or not at all",
       "tile_fit": "Crop thumbnails to squares, or show each photo in its original aspect ratio",
-      "reset_display": "Restore the default layout, thumbnail size and photo details. Filters, sort and selection stay as they are."
+      "reset_display": "Restore the default layout, thumbnail size, photo details and side panels. Filters, sort and selection stay as they are."
     },
     "file_state": {
       "trashed": "In Trash",
@@ -2565,6 +2574,7 @@
   "albums": {
     "list_load_error": "Could not load albums. Please try again.",
     "no_matches": "No albums match these filters.",
+    "no_search_matches": "No album matches your search.",
     "save_error": "Could not save the album. Please try again.",
     "delete_error": "Could not delete the album. Please try again.",
     "help": "Group photos into albums. Manual albums hold a fixed set; smart albums auto-collect photos matching a saved filter. Open an album to view, cull or share it.",
@@ -3926,8 +3936,25 @@
     "undo": "Undo (the Undo bar's action or a culling decision counting down, otherwise the latest change in the history)",
     "redo": "Redo the latest change undone from the history",
     "unassigned": "Unassigned",
-    "stack_hint": "Stack photos ({key})",
-    "keymap_title": "Customize shortcuts"
+    "keymap_title": "Customize shortcuts",
+    "group_select": "Selection",
+    "details_panel": "Show / hide the photo details panel",
+    "tooltip_place": "Change where photo details open: hover, click, side panel, off",
+    "hide_bursts": "Show one photo per burst, or every frame",
+    "show_hidden": "Show hidden blinks, bursts, duplicates, brackets and panoramas, or hide them again",
+    "face_boxes": "Switch the face boxes: on hover, always, off",
+    "swap_edit": "Switch between the AI edit and its original",
+    "set_previous": "Previous photo of the set",
+    "set_next": "Next photo of the set",
+    "go_to": "Go to a page: press this key, then the letter of the page",
+    "extend_selection": "Extend or shrink the selection",
+    "page_move": "Move up or down by one screen",
+    "palette": "Search actions and pages",
+    "palette_empty": "No action or page matches.",
+    "results": "{count} result",
+    "results_plural": "{count} results",
+    "global_note": "Not in the culling darkroom or a slideshow, which have their own keys.",
+    "with_key": "{label} ({key})"
   },
   "pwa": {
     "update_available": "A new version is available",

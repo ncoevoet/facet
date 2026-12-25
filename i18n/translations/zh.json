@@ -1268,6 +1268,15 @@
       "click": "点击",
       "both": "悬停或点击"
     },
+    "panel_side": {
+      "filters": "筛选位置",
+      "details": "照片详情位置",
+      "left": "左侧",
+      "right": "右侧",
+      "tip": "此面板在窗口的哪一侧打开",
+      "resize_filters": "调整筛选面板宽度",
+      "resize_details": "调整照片详情面板宽度"
+    },
     "hide_blinks": "隐藏闭眼照片",
     "hide_bursts": "连拍最佳照片",
     "hide_duplicates": "隐藏重复照片",
@@ -1840,7 +1849,7 @@
       "card_buttons": "选择照片卡片在悬停时显示哪些按钮及其顺序",
       "tooltip_mode": "照片详情的打开方式：悬停、点击、在侧边面板中，或不显示",
       "tile_fit": "将缩略图裁切为正方形，或按原有比例显示每张照片",
-      "reset_display": "恢复默认的布局、缩略图大小和照片详情。筛选、排序和选择保持不变。"
+      "reset_display": "恢复默认的布局、缩略图大小、照片详情和侧边面板。筛选、排序和选择保持不变。"
     },
     "file_state": {
       "trashed": "在回收站",
@@ -2540,6 +2549,7 @@
   "albums": {
     "list_load_error": "无法加载相册。请重试。",
     "no_matches": "没有相册符合这些筛选条件。",
+    "no_search_matches": "没有相册符合搜索条件。",
     "save_error": "无法保存相册。请重试。",
     "delete_error": "无法删除相册。请重试。",
     "help": "将照片整理为相册。普通相册包含固定的一组照片；智能相册会自动收集符合已保存筛选条件的照片。打开相册即可浏览、选片或分享。",
@@ -3901,8 +3911,25 @@
     "undo": "撤销（显示撤销栏时执行其操作，选片决定仍在倒计时时取消该决定，否则撤销历史记录中的最新更改）",
     "redo": "重做最近一次从历史记录撤销的更改",
     "unassigned": "未分配",
-    "stack_hint": "堆叠照片（{key}）",
-    "keymap_title": "自定义快捷键"
+    "keymap_title": "自定义快捷键",
+    "group_select": "选择",
+    "details_panel": "显示／隐藏照片详情面板",
+    "tooltip_place": "切换照片详情的显示方式：悬停、点击、侧边面板、关闭",
+    "hide_bursts": "每组连拍显示一张，或显示所有帧",
+    "show_hidden": "显示隐藏的闭眼照片、连拍、重复照片、包围曝光和全景，或再次隐藏",
+    "face_boxes": "切换人脸框：悬停时显示、始终显示、关闭",
+    "swap_edit": "在 AI 编辑与原图之间切换",
+    "set_previous": "组内上一张照片",
+    "set_next": "组内下一张照片",
+    "go_to": "前往页面：先按此键，再按页面对应的字母",
+    "extend_selection": "扩大或缩小选择范围",
+    "page_move": "向上或向下移动一屏",
+    "palette": "搜索操作和页面",
+    "palette_empty": "没有匹配的操作或页面。",
+    "results": "{count} 个结果",
+    "results_plural": "{count} 个结果",
+    "global_note": "在选片暗房和幻灯片播放中不可用，它们有各自的按键。",
+    "with_key": "{label}（{key}）"
   },
   "pwa": {
     "update_available": "有新版本可用",

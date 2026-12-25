@@ -83,7 +83,12 @@ export class UndoService {
   private onUndoKey(event: KeyboardEvent): void {
     const undo = isUndoChord(event);
     if (!(undo || isRedoChord(event)) || isImeOrRepeat(event) || isUndoContextBlocked(event)) return;
-    if ((undo && this.takeBackNewest()) || this.historyStep?.(undo ? 'undo' : 'redo')) event.preventDefault();
+    if (this.step(undo ? 'undo' : 'redo')) event.preventDefault();
+  }
+
+  /** What the two chords do, for the command palette too. False when there was nothing to do. */
+  step(direction: 'undo' | 'redo'): boolean {
+    return (direction === 'undo' && this.takeBackNewest()) || !!this.historyStep?.(direction);
   }
 
   /** Takes back what is on offer if nothing was changed after it. Returns whether it did. */

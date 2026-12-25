@@ -1268,6 +1268,15 @@
       "click": "Clicar",
       "both": "Passar o mouse ou clicar"
     },
+    "panel_side": {
+      "filters": "Posição dos filtros",
+      "details": "Posição dos detalhes da foto",
+      "left": "À esquerda",
+      "right": "À direita",
+      "tip": "O lado da janela em que este painel abre",
+      "resize_filters": "Redimensionar o painel dos filtros",
+      "resize_details": "Redimensionar o painel dos detalhes da foto"
+    },
     "hide_blinks": "Ocultar piscadas",
     "hide_bursts": "Melhor da rajada",
     "hide_duplicates": "Ocultar duplicatas",
@@ -1840,7 +1849,7 @@
       "card_buttons": "Escolha que botões um cartão mostra ao passar o rato, e por que ordem",
       "tooltip_mode": "Como abrem os detalhes de uma foto: ao passar o rato, ao clicar, no painel lateral ou nunca",
       "tile_fit": "Recorta as miniaturas em quadrado ou mostra cada foto na proporção original",
-      "reset_display": "Repõe o layout, o tamanho das miniaturas e os detalhes das fotos predefinidos. Os filtros, a ordenação e a seleção mantêm-se."
+      "reset_display": "Repõe o layout, o tamanho das miniaturas, os detalhes das fotos e os painéis laterais predefinidos. Os filtros, a ordenação e a seleção mantêm-se."
     },
     "file_state": {
       "trashed": "Na lixeira",
@@ -2540,6 +2549,7 @@
   "albums": {
     "list_load_error": "Não foi possível carregar os álbuns. Tente novamente.",
     "no_matches": "Nenhum álbum corresponde a estes filtros.",
+    "no_search_matches": "Nenhum álbum corresponde à pesquisa.",
     "save_error": "Não foi possível salvar o álbum. Tente novamente.",
     "delete_error": "Não foi possível excluir o álbum. Tente novamente.",
     "help": "Agrupe fotos em álbuns. Os álbuns manuais contêm um conjunto fixo; os álbuns inteligentes reúnem automaticamente as fotos correspondentes a um filtro salvo. Abra um álbum para visualizá-lo, selecioná-lo ou compartilhá-lo.",
@@ -3901,8 +3911,25 @@
     "undo": "Desfazer (a ação da barra Desfazer, uma decisão de seleção em contagem regressiva ou, se não houver, a última alteração do histórico)",
     "redo": "Refazer a última alteração desfeita a partir do histórico",
     "unassigned": "Não atribuído",
-    "stack_hint": "Empilhar fotos ({key})",
-    "keymap_title": "Personalizar atalhos"
+    "keymap_title": "Personalizar atalhos",
+    "group_select": "Seleção",
+    "details_panel": "Mostrar / ocultar o painel com os detalhes da foto",
+    "tooltip_place": "Mudar onde os detalhes da foto aparecem: passar o mouse, clicar, painel lateral, desligado",
+    "hide_bursts": "Mostrar uma foto por rajada ou todos os fotogramas",
+    "show_hidden": "Mostrar piscadas, rajadas, duplicatas, bracketings e panoramas ocultos, ou ocultá-los de novo",
+    "face_boxes": "Alternar as molduras dos rostos: ao passar o mouse, sempre, desligadas",
+    "swap_edit": "Alternar entre a edição por IA e o original",
+    "set_previous": "Foto anterior do grupo",
+    "set_next": "Próxima foto do grupo",
+    "go_to": "Ir para uma página: pressione esta tecla e depois a letra da página",
+    "extend_selection": "Ampliar ou reduzir a seleção",
+    "page_move": "Subir ou descer uma tela",
+    "palette": "Buscar ações e páginas",
+    "palette_empty": "Nenhuma ação ou página corresponde.",
+    "results": "{count} resultado",
+    "results_plural": "{count} resultados",
+    "global_note": "Não na câmara escura da seleção nem numa apresentação de slides, que têm teclas próprias.",
+    "with_key": "{label} ({key})"
   },
   "pwa": {
     "update_available": "Uma nova versão está disponível",

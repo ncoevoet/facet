@@ -427,7 +427,7 @@ describe('stack representative repairs through rendered gallery and HTTP', () =>
       // The open over-drawer hides the selection bar; close it to reach the Actions menu.
       store.filterDrawerOpen.set(false); fixture.detectChanges();
       const button = createStackDebug();
-      expect(button.injector.get(MatTooltip).message).toBe('stacks.create {"key":""}');
+      expect(button.injector.get(MatTooltip).message).toBe('stacks.create {}');
     });
 
     it('does not navigate when the gallery is already parked', async () => {
@@ -446,15 +446,19 @@ describe('stack representative repairs through rendered gallery and HTTP', () =>
     it('honours remapping and displays the actual key in the toolbar tooltip', async () => {
       select();
       const mapping = TestBed.inject(KeyboardMappingService);
-      expect(mapping.setKey('stack', 'g')).toBeNull();
+      expect(mapping.setKey('stack', 'q')).toBeNull();
       fixture.detectChanges();
       expect(key().defaultPrevented).toBe(false);
       await fixture.whenStable(); noEditor();
       const button = createStackDebug();
       expect(button).toBeDefined();
       // The real translated tooltip includes the currently mapped binding.
-      expect(button.injector.get(MatTooltip).message).toContain('G');
-      key({ key: 'g' });
+      expect(button.injector.get(MatTooltip).message).toContain('Q');
+      // The open menu has the keys until it is closed.
+      expect(key({ key: 'q' }).defaultPrevented).toBe(false);
+      document.querySelector<HTMLElement>('.cdk-overlay-backdrop')!.click();
+      fixture.detectChanges(); await fixture.whenStable();
+      key({ key: 'q' });
       await vi.waitFor(() => expect(TestBed.inject(Router).url).toBe('/stacks/edit'));
       routed.detectChanges();
       fixture.detectChanges(); http.expectOne('/api/stacks/regroup/preview').flush({}, { status: 500, statusText: 'Failed' });

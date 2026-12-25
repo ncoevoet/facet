@@ -18,6 +18,7 @@ import { AssistantChangeBatch, AssistantChangesService } from '../../core/agent/
 import { AssistantCullPlanService } from '../../core/agent/assistant-cull-plan.service';
 import { PageContextService } from '../../core/agent/page-context.service';
 import { UndoService, UndoableCommand } from '../../core/services/undo.service';
+import { closesWith, expectKeysKept } from '../../../testing/page-keys';
 
 @Component({ template: '' }) class GalleryDestination {}
 
@@ -781,6 +782,13 @@ describe('Suggested stacks routed darkroom', () => {
     expect(cull.groups().filter(item => item.group_id === 2)).toHaveLength(0);
     await settle();
     flushCullFeed();
+    await settle();
+  });
+
+  it('keeps the letters typed before the members of a suggestion are there from the page', async () => {
+    await enter(); batch(); await settle();
+    const open = vi.spyOn(TestBed.inject(MatDialog), 'open').mockReturnValue(closesWith() as never);
+    await expectKeysKept(() => page['editSuggestion'](cull.groups()[0]), open);
     await settle();
   });
 

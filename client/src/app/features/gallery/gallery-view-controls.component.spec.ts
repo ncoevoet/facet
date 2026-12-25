@@ -10,10 +10,13 @@ import { Event, NavigationCancel, NavigationCancellationCode, NavigationEnd, Nav
 import { Subject } from 'rxjs';
 import { GalleryViewControlsComponent } from './gallery-view-controls.component';
 import { GalleryStore, DEFAULT_FILTERS, ViewerConfig } from './gallery.store';
+import type { GalleryPanel } from './panel-layout.util';
+import type { PanelSide } from '../../shared/utils/panel-width';
 import { I18nService } from '../../core/services/i18n.service';
+import { KEYMAP_STORAGE_KEY, KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
 import { I18N } from '../../core/i18n/keys';
 
-afterEach(() => TestBed.resetTestingModule());
+afterEach(() => { localStorage.removeItem(KEYMAP_STORAGE_KEY); TestBed.resetTestingModule(); vi.unstubAllGlobals(); });
 
 @Component({ imports: [NgTemplateOutlet], template: '<ng-container [ngTemplateOutlet]="template" [ngTemplateOutletContext]="context" />' })
 class RehostedControls {
@@ -28,6 +31,7 @@ describe('GalleryViewControlsComponent', () => {
     const store = {
       filters: signal({ ...DEFAULT_FILTERS }), config: signal(config),
       pinnedPaths: signal<string[] | null>(null), filterDrawerOpen: signal(true), activeFilterCount: signal(0),
+      panelSides: signal<Record<GalleryPanel, PanelSide>>({ filters: 'right', details: 'right' }), setPanelSide: vi.fn(),
       slideshowActive: signal(false), setFilterDrawerOpen: vi.fn(), updateFilter: vi.fn(), setUserSort: vi.fn(() => Promise.resolve()),
       galleryMode: signal('grid'), setGalleryMode: vi.fn(), cardWidth: signal(168), resetDisplay: vi.fn(() => Promise.resolve()),
     };
@@ -154,13 +158,27 @@ describe('GalleryViewControlsComponent', () => {
       host.componentInstance.template = fixture.componentInstance.displayControls()!;
       host.detectChanges();
       const tip = (selector: string) => host.debugElement.query(By.css(selector)).injector.get(MatTooltip).message;
-      expect(tip('[data-choice="tooltip-mode"]')).toBe(I18N.gallery.display_tips.tooltip_mode);
+      expect(tip('[data-choice="tooltip-mode"]')).toBe(`${I18N.shortcuts.with_key}(${I18N.gallery.display_tips.tooltip_mode},T)`);
       expect(tip('[data-choice="tile-fit"]')).toBe(I18N.gallery.display_tips.tile_fit);
       expect(tip('[data-reset-display]')).toBe(I18N.gallery.display_tips.reset_display);
     });
 
+    it('names the current key in the tooltip of the filters button, without a reload', () => {
+      const { fixture } = render();
+      const host = TestBed.createComponent(RehostedControls);
+      host.componentInstance.template = fixture.componentInstance.filterControls()!;
+      host.detectChanges();
+      const tip = () => host.debugElement.query(By.directive(MatTooltip)).injector.get(MatTooltip).message;
+      expect(tip()).toBe(`${I18N.shortcuts.with_key}(${I18N.gallery.filters},B)`);
+      TestBed.inject(KeyboardMappingService).setKey('toggleSidebar', 'n');
+      host.detectChanges();
+      expect(tip()).toBe(`${I18N.shortcuts.with_key}(${I18N.gallery.filters},N)`);
+    });
+
     it('offers the display reset in pinned lists and blocks captured commands while parked', () => {
       const { fixture, root, store } = render();
+      const widthsReset = vi.fn();
+      fixture.componentInstance.displayReset.subscribe(widthsReset);
       fixture.componentRef.setInput('portDisplay', true);
       store.pinnedPaths.set(['/fixed']);
       fixture.detectChanges();
@@ -172,11 +190,13 @@ describe('GalleryViewControlsComponent', () => {
       expect(reset).not.toBeNull();
       reset.click();
       expect(store.resetDisplay).toHaveBeenCalledOnce();
+      expect(widthsReset).toHaveBeenCalledOnce();
       expect(store.updateFilter).not.toHaveBeenCalled();
       store.resetDisplay.mockClear();
       fixture.componentInstance.setActive(false);
       reset.click();
       expect(store.resetDisplay).not.toHaveBeenCalled();
+      expect(widthsReset).toHaveBeenCalledOnce();
     });
 
     it.each([[false, false], [true, true]])('forces the sort label on only when rehosted in the popover (%s)', (inPopover, forced) => {
@@ -203,6 +223,52 @@ describe('GalleryViewControlsComponent', () => {
       expect(rows.map(row => row.querySelector('[data-value]')!.textContent!.trim()))
         .toEqual([I18N.gallery.tooltip_mode.click, I18N.gallery.tile_fit.natural]);
       expect(rows.every(row => row.getAttribute('aria-haspopup') === 'menu')).toBe(true);
+    });
+
+    it.each(['hover', 'click', 'off'] as const)('offers no side for the details where they are not a panel (%s)', mode => {
+      vi.stubGlobal('matchMedia', (media: string) => ({ matches: true, media, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+      const { fixture, store } = render();
+      fixture.componentRef.setInput('portDisplay', true);
+      store.filters.update(filters => ({ ...filters, tooltip_mode: mode, hide_details: false }));
+      fixture.detectChanges();
+      const host = TestBed.createComponent(RehostedControls);
+      host.componentInstance.template = fixture.componentInstance.displayControls()!;
+      host.detectChanges();
+      expect(Array.from((host.nativeElement as HTMLElement).querySelectorAll('[data-choice]'), node => node.getAttribute('data-choice'))).toEqual(['tooltip-mode', 'filters-side']);
+    });
+
+    it.each([
+      ['a wide window with a pointer that hovers', true, true, ['tooltip-mode', 'filters-side', 'details-side']],
+      ['a small window', false, true, ['tooltip-mode']],
+      ['a device that does not hover', true, false, ['tooltip-mode']],
+    ] as const)('offers a side for each panel only where both have their own (%s)', (_name, wide, hovers, expected) => {
+      vi.stubGlobal('matchMedia', (media: string) => ({
+        matches: media.includes('min-width') ? wide : hovers, media,
+        addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+      }));
+      const { fixture, store } = render();
+      fixture.componentRef.setInput('portDisplay', true);
+      store.panelSides.set({ filters: 'left', details: 'right' });
+      store.filters.update(filters => ({ ...filters, hide_details: false }));
+      fixture.detectChanges();
+      const host = TestBed.createComponent(RehostedControls);
+      host.componentInstance.template = fixture.componentInstance.displayControls()!;
+      host.detectChanges();
+      const row = (id: string) => (host.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(`[data-choice="${id}"]`);
+      expect(Array.from((host.nativeElement as HTMLElement).querySelectorAll('[data-choice]'), node => node.getAttribute('data-choice'))).toEqual(expected);
+      if (expected.length > 1) {
+        expect(['filters-side', 'details-side'].map(id => row(id)!.querySelector('[data-value]')!.textContent))
+          .toEqual([I18N.gallery.panel_side.left, I18N.gallery.panel_side.right]);
+        row('details-side')!.click();
+        host.detectChanges();
+        const options = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'));
+        expect(options.map(option => option.getAttribute('aria-checked'))).toEqual(['false', 'true']);
+        options[0].click();
+        expect(store.setPanelSide).toHaveBeenCalledExactlyOnceWith('details', 'left');
+        fixture.componentInstance.setActive(false);
+        options[0].click();
+        expect(store.setPanelSide).toHaveBeenCalledOnce();
+      }
     });
 
     it.each([[true, 'grid', true], [false, 'grid', false], [true, 'mosaic', false], [true, 'list', false]] as const)(

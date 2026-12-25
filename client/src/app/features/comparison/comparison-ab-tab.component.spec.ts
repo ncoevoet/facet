@@ -11,6 +11,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { UserActivityJournal } from '../../core/agent/user-activity-journal.service';
 import { COMPARE_TAB_INDEX, CompareFiltersService } from './compare-filters.service';
 import { ComparisonAbTabComponent } from './comparison-ab-tab.component';
+import { underDialog } from '../../../testing/layer.fixture';
 
 describe('ComparisonAbTabComponent', () => {
    
@@ -270,6 +271,16 @@ describe('ComparisonAbTabComponent', () => {
       Object.defineProperty(event, 'target', { value: input });
       component.onKeydown(event);
       expect(spy).not.toHaveBeenCalled();
+    });
+
+    it('records nothing under a dialog, and leaves chords to the browser', () => {
+      const submit = vi.spyOn(component, 'submitComparison');
+      const skip = vi.spyOn(component, 'skipPair');
+      const keys = ['ArrowLeft', 'ArrowRight', 't', 's'];
+      underDialog(() => keys.forEach(key => component.onKeydown(new KeyboardEvent('keydown', { key }))));
+      keys.forEach(key => component.onKeydown(new KeyboardEvent('keydown', { key, altKey: true })));
+      expect(submit).not.toHaveBeenCalled();
+      expect(skip).not.toHaveBeenCalled();
     });
 
     it('should ignore when pairA is null', () => {

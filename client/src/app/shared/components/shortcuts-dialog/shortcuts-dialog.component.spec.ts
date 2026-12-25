@@ -1,5 +1,6 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { I18nService } from '../../../core/services/i18n.service';
 import { DEFAULT_KEYMAP, KEYMAP_STORAGE_KEY } from '../../../core/services/keyboard-mapping.service';
 import { ShortcutsDialogComponent } from './shortcuts-dialog.component';
@@ -8,12 +9,15 @@ describe('ShortcutsDialogComponent', () => {
   /** Each row as "label=keys", the label being the raw i18n key (the stub
    *  translates a key to itself), grouped by the section heading. */
   let rendered: HTMLElement;
-  function rowsBySection(): Record<string, string[]> {
+  function rowsBySection(data?: { shared: boolean }): Record<string, string[]> {
     // Some tests render the dialog twice in one test; reset keeps re-configure legal.
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       imports: [ShortcutsDialogComponent],
-      providers: [{ provide: I18nService, useValue: { translations: signal({}), t: (key: string) => key } }],
+      providers: [
+        { provide: I18nService, useValue: { translations: signal({}), t: (key: string) => key } },
+        { provide: MAT_DIALOG_DATA, useValue: data ?? { shared: false } },
+      ],
     });
     const fixture = TestBed.createComponent(ShortcutsDialogComponent);
     fixture.detectChanges();
@@ -67,6 +71,35 @@ describe('ShortcutsDialogComponent', () => {
     } finally { localStorage.removeItem(KEYMAP_STORAGE_KEY); }
   });
 
+  it('lists the go-to letters and the action search under Global', () => {
+    expect(rowsBySection()['shortcuts.section_global']).toEqual(expect.arrayContaining([
+      'shortcuts.go_to=G',
+      'nav.gallery=G G',
+      'nav.stats=G S',
+      'shortcuts.palette=⌘/Ctrl K',
+      'shortcuts.show_help=?',
+    ]));
+  });
+
+  it('lists the darkroom keys, G and S among them, and says that the global keys do not work there', () => {
+    const sections = rowsBySection();
+    expect(sections['culling.shortcuts.darkroom_title']).toEqual(expect.arrayContaining([
+      'culling.shortcuts.grid=G', 'culling.stack_group=S', 'culling.shortcuts.confirm_next=Space',
+    ]));
+    const notes = [...rendered.querySelectorAll('[data-note]')];
+    expect(notes.map(note => note.textContent)).toEqual(['shortcuts.global_note']);
+    expect(notes[0].parentElement!.querySelector('h3')!.textContent).toBe('shortcuts.section_global');
+  });
+
+  it('lists in a shared album only the keys that work there', () => {
+    expect(rowsBySection({ shared: true })).toEqual({
+      'shortcuts.section_detail': ['shortcuts.close=Esc'],
+      'shortcuts.section_slideshow': expect.arrayContaining(['shortcuts.play_pause=Space']),
+      'shortcuts.section_global': ['shortcuts.show_help=?'],
+    });
+    expect(rendered.querySelector('[data-note]')).toBeNull();
+  });
+
   it('lists the photo page rating keys 1-5, 0/X and F', () => {
     expect(rowsBySection()['shortcuts.section_detail']).toEqual(expect.arrayContaining([
       'shortcuts.rate=1 – 5',
@@ -82,8 +115,8 @@ describe('ShortcutsDialogComponent', () => {
   });
 
   it('shows a remapped Stack key only in the gallery reference', () => {
-    localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify({ ...DEFAULT_KEYMAP, stack: 'g' }));
-    try { expect(rowsBySection()['shortcuts.section_gallery']).toContain('shortcuts.stack=G'); }
+    localStorage.setItem(KEYMAP_STORAGE_KEY, JSON.stringify({ ...DEFAULT_KEYMAP, stack: 'q' }));
+    try { expect(rowsBySection()['shortcuts.section_gallery']).toContain('shortcuts.stack=Q'); }
     finally { localStorage.removeItem(KEYMAP_STORAGE_KEY); }
   });
 

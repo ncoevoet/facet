@@ -1,4 +1,5 @@
 import { DestroyRef, Directive, ElementRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
 import { measureBox, sameBox } from '../utils/canvas-box';
 import { Size, actualPixelsScale, contentRatio, fitFactor, maximumScale, panToPoint, pointAt } from './zoom-math';
 
@@ -45,6 +46,7 @@ interface Grip { x: number; y: number; pointX: number; pointY: number; scale: nu
 })
 export class ZoomPanDirective {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly keymap = inject(KeyboardMappingService);
 
   readonly resetKey = input<unknown>(undefined, { alias: 'appZoomPan' });
 
@@ -225,10 +227,11 @@ export class ZoomPanDirective {
   protected onKeydown(event: KeyboardEvent): void {
     if (event.target !== this.host.nativeElement || event.defaultPrevented
       || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    const zoom = this.zoomDirection(event);
     if (event.key === 'Home') {
       this.reset();
-    } else if (event.key === '+' || event.key === '=' || event.key === '-') {
-      this.zoomStep(event.key === '-' ? -1 : 1);
+    } else if (zoom) {
+      this.zoomStep(zoom);
     } else {
       if (this.scale() <= 1) return;
       const step = 40 / this.scale();
@@ -242,6 +245,13 @@ export class ZoomPanDirective {
     }
     event.preventDefault();
     event.stopPropagation();
+  }
+
+  /** 1 for the zoom-in key, -1 for the zoom-out key, 0 for another. `+`, `=` and `-` zoom too, unless the user gave the key to another action of the photo page. */
+  private zoomDirection(event: KeyboardEvent): number {
+    const action = this.keymap.actionOf(event, 'photo');
+    if (action) return action === 'zoomIn' ? 1 : action === 'zoomOut' ? -1 : 0;
+    return event.key === '+' || event.key === '=' ? 1 : event.key === '-' ? -1 : 0;
   }
 
   private applyPan(x: number, y: number): void {

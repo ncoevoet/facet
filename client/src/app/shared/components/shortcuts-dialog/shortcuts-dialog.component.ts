@@ -1,13 +1,14 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { MatDialogModule } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 import { i18nKeys } from '../../../core/i18n/keys';
-import { galleryShortcutSection, photoShortcutSection, ShortcutSection } from '../../../features/gallery/gallery-shortcuts';
+import { DARKROOM_SHORTCUTS } from '../../../features/gallery/culling-shortcuts';
+import { galleryShortcutSection, globalShortcutSection, photoShortcutSection, ShortcutSection } from '../../../features/gallery/gallery-shortcuts';
 import { KeyboardMappingService } from '../../../core/services/keyboard-mapping.service';
 
-/** Keyboard shortcuts reference, opened globally with '?'. */
+/** Keyboard shortcuts reference, opened globally with '?'. In a shared album it lists only the keys that work there. */
 @Component({
   selector: 'app-shortcuts-dialog',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -29,7 +30,7 @@ import { KeyboardMappingService } from '../../../core/services/keyboard-mapping.
                 <div class="flex items-center justify-between gap-4 text-sm">
                   <span>{{ row.labelKey | translate }}</span>
                   <span class="flex gap-1 shrink-0">
-                    @for (key of row.keys; track key) {
+                    @for (key of row.keys; track $index) {
                       <kbd class="px-1.5 py-0.5 rounded border border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-high)] text-xs font-mono">{{ key }}</kbd>
                     } @empty {
                       {{ I18N.shortcuts.unassigned | translate }}
@@ -38,6 +39,9 @@ import { KeyboardMappingService } from '../../../core/services/keyboard-mapping.
                 </div>
               }
             </div>
+            @if (section.noteKey) {
+              <p data-note class="m-0 mt-2 text-xs text-[var(--mat-sys-on-surface-variant)]">{{ section.noteKey | translate }}</p>
+            }
           </div>
         }
       </div>
@@ -50,21 +54,25 @@ import { KeyboardMappingService } from '../../../core/services/keyboard-mapping.
 export class ShortcutsDialogComponent {
   protected readonly I18N = i18nKeys();
   private readonly keymap = inject(KeyboardMappingService);
+  private readonly shared = inject<{ shared: boolean }>(MAT_DIALOG_DATA).shared;
 
   /** Built at open time from the live key mapping, so a remapped key shows
    *  here the moment it is saved. */
   protected readonly sections: ShortcutSection[] = [
-    galleryShortcutSection(this.keymap.keymap()),
-    photoShortcutSection(this.keymap.keymap()),
-    {
-      titleKey: 'shortcuts.section_comparison',
-      rows: [
-        { keys: ['←'], labelKey: 'shortcuts.comp_left_wins' },
-        { keys: ['→'], labelKey: 'shortcuts.comp_right_wins' },
-        { keys: ['T'], labelKey: 'comparison.tie' },
-        { keys: ['S'], labelKey: 'comparison.skip' },
-      ],
-    },
+    ...(this.shared ? [] : [galleryShortcutSection(this.keymap.keymap())]),
+    photoShortcutSection(this.keymap.keymap(), this.shared),
+    ...(this.shared ? [] : [
+      {
+        titleKey: 'shortcuts.section_comparison',
+        rows: [
+          { keys: ['←'], labelKey: 'shortcuts.comp_left_wins' },
+          { keys: ['→'], labelKey: 'shortcuts.comp_right_wins' },
+          { keys: ['T'], labelKey: 'comparison.tie' },
+          { keys: ['S'], labelKey: 'comparison.skip' },
+        ],
+      },
+      { titleKey: 'culling.shortcuts.darkroom_title', rows: DARKROOM_SHORTCUTS },
+    ]),
     {
       titleKey: this.I18N.shortcuts.section_slideshow,
       rows: [
@@ -75,11 +83,6 @@ export class ShortcutsDialogComponent {
         { keys: ['Esc'], labelKey: this.I18N.slideshow.close },
       ],
     },
-    {
-      titleKey: 'shortcuts.section_global',
-      rows: [
-        { keys: ['?'], labelKey: 'shortcuts.show_help' },
-      ],
-    },
+    globalShortcutSection(this.keymap.keymap(), this.shared),
   ];
 }

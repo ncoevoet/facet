@@ -1309,6 +1309,15 @@ export interface I18nKeys {
       readonly click: "gallery.panel_activation.click";
       readonly both: "gallery.panel_activation.both";
     };
+    readonly panel_side: {
+      readonly filters: "gallery.panel_side.filters";
+      readonly details: "gallery.panel_side.details";
+      readonly left: "gallery.panel_side.left";
+      readonly right: "gallery.panel_side.right";
+      readonly tip: "gallery.panel_side.tip";
+      readonly resize_filters: "gallery.panel_side.resize_filters";
+      readonly resize_details: "gallery.panel_side.resize_details";
+    };
     readonly hide_blinks: "gallery.hide_blinks";
     readonly hide_bursts: "gallery.hide_bursts";
     readonly hide_duplicates: "gallery.hide_duplicates";
@@ -2580,6 +2589,7 @@ export interface I18nKeys {
   readonly albums: {
     readonly list_load_error: "albums.list_load_error";
     readonly no_matches: "albums.no_matches";
+    readonly no_search_matches: "albums.no_search_matches";
     readonly save_error: "albums.save_error";
     readonly delete_error: "albums.delete_error";
     readonly help: "albums.help";
@@ -3941,8 +3951,25 @@ export interface I18nKeys {
     readonly undo: "shortcuts.undo";
     readonly redo: "shortcuts.redo";
     readonly unassigned: "shortcuts.unassigned";
-    readonly stack_hint: "shortcuts.stack_hint";
     readonly keymap_title: "shortcuts.keymap_title";
+    readonly group_select: "shortcuts.group_select";
+    readonly details_panel: "shortcuts.details_panel";
+    readonly tooltip_place: "shortcuts.tooltip_place";
+    readonly hide_bursts: "shortcuts.hide_bursts";
+    readonly show_hidden: "shortcuts.show_hidden";
+    readonly face_boxes: "shortcuts.face_boxes";
+    readonly swap_edit: "shortcuts.swap_edit";
+    readonly set_previous: "shortcuts.set_previous";
+    readonly set_next: "shortcuts.set_next";
+    readonly go_to: "shortcuts.go_to";
+    readonly extend_selection: "shortcuts.extend_selection";
+    readonly page_move: "shortcuts.page_move";
+    readonly palette: "shortcuts.palette";
+    readonly palette_empty: "shortcuts.palette_empty";
+    readonly results: "shortcuts.results";
+    readonly results_plural: "shortcuts.results_plural";
+    readonly global_note: "shortcuts.global_note";
+    readonly with_key: "shortcuts.with_key";
   };
   readonly pwa: {
     readonly update_available: "pwa.update_available";
@@ -5828,6 +5855,13 @@ panel_activation{label
 hover
 click
 both}
+panel_side{filters
+details
+left
+right
+tip
+resize_filters
+resize_details}
 sequence_override{label
 all
 any
@@ -6892,6 +6926,7 @@ counter
 fullscreen}
 albums{list_load_error
 no_matches
+no_search_matches
 save_error
 delete_error
 help
@@ -8103,8 +8138,25 @@ actual_pixels
 undo
 redo
 unassigned
-stack_hint
-keymap_title}
+keymap_title
+group_select
+details_panel
+tooltip_place
+hide_bursts
+show_hidden
+face_boxes
+swap_edit
+set_previous
+set_next
+go_to
+extend_selection
+page_move
+palette
+palette_empty
+results
+results_plural
+global_note
+with_key}
 pwa{update_available
 reload}
 moments{uncertain}

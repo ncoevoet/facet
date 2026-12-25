@@ -1,10 +1,13 @@
 import { ErrorHandler, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
+import { MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { of } from 'rxjs';
+import { pageKeys } from '../../../testing/page-keys';
 import { AuthService } from './auth.service';
 import { I18nService } from './i18n.service';
-import { injectLazyAction } from './lazy-action';
+import { injectLazyAction, injectLazyDialog } from './lazy-action';
 
 describe('lazy actions', () => {
   const owner = signal('alice');
@@ -42,6 +45,46 @@ describe('lazy actions', () => {
     expect(await pending).toBeUndefined();
     expect(open).not.toHaveBeenCalled();
     expect(handleError).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on after a navigation when the dialog belongs to no address, but not for another account', async () => {
+    const load = TestBed.runInInjectionContext(injectLazyAction);
+    const chunk = { dialog: 'palette' };
+    const late = () => load(() => new Promise<typeof chunk>(resolve => { setTimeout(() => resolve(chunk)); }), undefined, { sameAddress: false });
+    const searched = late();
+    await TestBed.inject(Router).navigateByUrl('/?search=hal');
+    expect(await searched).toBe(chunk);
+    const switched = late();
+    owner.set('bob');
+    expect(await switched).toBeUndefined();
+  });
+
+  it('keeps what is typed while the code of a dialog loads from the page', async () => {
+    const openDialog = TestBed.runInInjectionContext(injectLazyDialog);
+    const ref = { afterClosed: () => of(undefined) } as MatDialogRef<unknown>;
+    let finish!: (module: { dialog: string }) => void;
+    const show = vi.fn(() => ref);
+    const { page, press } = pageKeys();
+    const opened = openDialog(() => new Promise<{ dialog: string }>(resolve => { finish = resolve; }), show);
+    press('k');
+    expect(page).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
+    finish({ dialog: 'caption' });
+    expect(await opened).toBe(ref);
+    expect(show).toHaveBeenCalledExactlyOnceWith({ dialog: 'caption' });
+  });
+
+  it.each([
+    ['its target is gone', () => Promise.resolve({}), () => false],
+    ['its code cannot be loaded', () => Promise.reject(new Error('offline')), undefined],
+  ])('opens no dialog when %s, and gives the keys back to the page', async (_why, load, valid) => {
+    const openDialog = TestBed.runInInjectionContext(injectLazyDialog);
+    const show = vi.fn();
+    const { page, press } = pageKeys();
+    expect(await openDialog<object, unknown, unknown>(load, show, valid)).toBeUndefined();
+    expect(show).not.toHaveBeenCalled();
+    press('k');
+    expect(page).toHaveBeenCalledOnce();
   });
 
   for (const change of ['navigation', 'account']) {

@@ -6,6 +6,7 @@ import { SharedPhotoDetailComponent } from './shared-photo-detail.component';
 import { ApiService } from '../../../core/services/api.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { makePhoto } from '../../../../testing/photo.fixture';
+import { underDialog } from '../../../../testing/layer.fixture';
 
 describe('Shared photo detail extended metric availability', () => {
   beforeEach(() => TestBed.configureTestingModule({
@@ -73,6 +74,17 @@ describe('Shared photo detail album capability transport', () => {
       component.retryFullImage();
       expect(new URL(component.fullImageUrl(), 'http://facet.test').searchParams.has('facet_retry')).toBe(true);
     } finally { history.replaceState(previous, ''); fixture.destroy(); }
+  });
+
+  it('goes back on Escape, unless it is meant for a dialog', () => {
+    const { fixture, navigate } = setup();
+    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    fixture.detectChanges();
+    underDialog(escape);
+    expect(navigate).not.toHaveBeenCalled();
+    escape();
+    expect(navigate).toHaveBeenCalledOnce();
+    fixture.destroy();
   });
 
   it('shows a retryable failure instead of bouncing back when the fetch fails', async () => {

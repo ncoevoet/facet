@@ -6,6 +6,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { makePhoto } from '../../../testing/photo.fixture';
 import { LazySlideshowComponent } from './lazy-slideshow.component';
 import { SlideshowComponent } from './slideshow.component';
+import { underDialog } from '../../../testing/layer.fixture';
 
 describe('LazySlideshowComponent', () => {
   function create() {
@@ -45,6 +46,8 @@ describe('LazySlideshowComponent', () => {
     const button = (fixture.nativeElement as HTMLElement).querySelector('button');
     expect(button?.getAttribute('aria-label')).toBe('slideshow.close');
     button?.click();
+    expect(closed).toHaveBeenCalledTimes(1);
+    underDialog(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
     expect(closed).toHaveBeenCalledTimes(1);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(closed).toHaveBeenCalledTimes(2);

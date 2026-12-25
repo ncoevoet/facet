@@ -1277,11 +1277,11 @@ describe('PhotoCardComponent current-photo marker', () => {
     localStorage.removeItem(KEYMAP_STORAGE_KEY);
     const fixture = createCard({ isActive: true, gridHasActiveCard: true });
     const mapping = TestBed.inject(KeyboardMappingService);
-    mapping.setKey('favourite', 'z');
+    mapping.setKey('favourite', 'j');
     fixture.componentRef.setInput('isEditionMode', true);
     fixture.componentRef.setInput('config', { features: { show_rating_controls: true } });
     fixture.detectChanges();
-    expect(TestBed.inject(I18nService).t).toHaveBeenCalledWith('photoCard.key_hint', { favourite: 'Z', reject: 'X' });
+    expect(TestBed.inject(I18nService).t).toHaveBeenCalledWith('photoCard.key_hint', { favourite: 'J', reject: 'X' });
     mapping.resetAll();
     localStorage.removeItem(KEYMAP_STORAGE_KEY);
   });

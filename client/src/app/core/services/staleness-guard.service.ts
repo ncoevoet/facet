@@ -9,6 +9,8 @@ export interface StalenessOptions {
   /** What identifies the owner: the user id (default) or the whole auth status object, which also
    *  changes when the same session is revalidated. */
   track?: 'identity' | 'status';
+  /** False for what belongs to no page or photo, like the command palette: the address may change. */
+  sameAddress?: boolean;
   /** Extra condition that must still hold, e.g. the photo shown when the launch began. */
   valid?: () => boolean;
   /** Called on every NavigationStart, once the guard has marked itself navigated. */
@@ -16,7 +18,7 @@ export interface StalenessOptions {
 }
 
 export interface StalenessGuard {
-  /** Same owner, required edit access, page and extra condition, and no navigation since. */
+  /** Same owner, required edit access and extra condition, and no navigation since (see `sameAddress`). */
   session: () => boolean;
   /** `session()` and the owning injector is still alive. */
   current: () => boolean;
@@ -39,7 +41,8 @@ export class StalenessGuardFactory {
     const navigation = this.router.events.pipe(takeUntilDestroyed(destroyRef)).subscribe(event => {
       if (event instanceof NavigationStart) { navigated = true; options.onNavigate?.(); }
     });
-    const session = () => !navigated && read() === owner && (options.requireEdition === false || this.auth.isEdition()) && this.router.url === url && (options.valid?.() ?? true);
+    const sameAddress = () => options.sameAddress === false || !navigated && this.router.url === url;
+    const session = () => sameAddress() && read() === owner && (options.requireEdition === false || this.auth.isEdition()) && (options.valid?.() ?? true);
     return { session, current: () => !destroyRef.destroyed && session(), dispose: () => navigation.unsubscribe() };
   }
 }

@@ -12,6 +12,7 @@ import { PhotoFaceLayerComponent, PhotoFaceRow, FACE_MENU_DELAY_MS } from './pho
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
 import { By } from '@angular/platform-browser';
 import { PersonFaceMenuComponent } from '../persons/person-face-menu.component';
+import { expectKeysKept } from '../../../testing/page-keys';
 
 const ROWS: PhotoFaceRow[] = [
   { id: 1, face_index: 0, person_id: 5, person_name: 'Valerie', box: [0.1, 0.2, 0.3, 0.6] },
@@ -291,6 +292,13 @@ describe('PhotoFaceLayerComponent', () => {
     expect(invalidate).toHaveBeenCalledWith('/p/a.jpg');
     expect(mockApi.get).toHaveBeenCalledTimes(2);
     expect(changed).toHaveBeenCalled();
+  });
+
+  it.each(['changePerson', 'findMore'] as const)('keeps the letters typed before the dialog of %s is there from the page', async action => {
+    await render();
+    mockDialog.open.mockReturnValue({ afterClosed: () => of(undefined) });
+    const menu = menuFor(0);
+    await expectKeysKept(() => menu[action](), mockDialog.open);
   });
 
   it('names an unknown face as a new person', async () => {

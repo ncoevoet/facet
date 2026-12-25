@@ -10,6 +10,7 @@ import {
   buildGridRows,
   buildMosaicRows,
   gridColumnCount,
+  rowOneScreenAway,
   totalRowsHeight,
   windowRange,
 } from './gallery-rows.util';
@@ -286,6 +287,38 @@ describe('buildMosaicRows', () => {
   it('returns empty for zero width or no photos', () => {
     expect(buildMosaicRows([], 1200, 200, 8)).toEqual([]);
     expect(buildMosaicRows(photos(3), 0, 200, 8)).toEqual([]);
+  });
+});
+
+describe('rowOneScreenAway', () => {
+  /** Rows of the given heights, 8 px apart. */
+  const rowsOf = (...heights: number[]) => {
+    let offset = 0;
+    return heights.map((height, startIndex) => {
+      const row = { photos: [], widths: [], height, offset, startIndex };
+      offset += height + 8;
+      return row;
+    });
+  };
+
+  it('moves by the rows that fit', () => {
+    const rows = rowsOf(...Array.from({ length: 12 }, () => 200));
+    expect(rowOneScreenAway(rows, 0, 1, 616, 8)).toBe(3);
+    expect(rowOneScreenAway(rows, 3, 1, 615, 8)).toBe(5);
+    expect(rowOneScreenAway(rows, 9, -1, 616, 8)).toBe(6);
+  });
+
+  it('follows rows of different heights', () => {
+    const rows = rowsOf(100, 300, 100, 100, 100, 400);
+    expect(rowOneScreenAway(rows, 0, 1, 516, 8)).toBe(3);
+    expect(rowOneScreenAway(rows, 4, -1, 316, 8)).toBe(2);
+  });
+
+  it('moves one row when not even one fits, and stops at the ends', () => {
+    const rows = rowsOf(500, 500);
+    expect(rowOneScreenAway(rows, 0, 1, 300, 8)).toBe(1);
+    expect(rowOneScreenAway(rows, 1, 1, 300, 8)).toBe(1);
+    expect(rowOneScreenAway(rows, 0, -1, 2000, 8)).toBe(0);
   });
 });
 

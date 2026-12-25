@@ -22,6 +22,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { AuthService } from '../../core/services/auth.service';
 import { AlbumService } from '../../core/services/album.service';
 import { showLibraryLists } from '../../../testing/library-lists';
+import { expectKeysKept } from '../../../testing/page-keys';
 
 describe('GalleryFilterSidebarComponent', () => {
   let component: GalleryFilterSidebarComponent;
@@ -103,6 +104,11 @@ describe('GalleryFilterSidebarComponent', () => {
 
   it('should create', () => {
     expect(component).toBeTruthy();
+  });
+
+  it.each(['openGpsFilterMap', 'openFolderPicker'] as const)('keeps the letters typed before the dialog of %s is there from the page', async action => {
+    const open = vi.mocked(TestBed.inject(MatDialog).open).mockReturnValue({ afterClosed: () => of(undefined) } as never);
+    await expectKeysKept(() => component[action](), open);
   });
 
   describe('folder lists', () => {

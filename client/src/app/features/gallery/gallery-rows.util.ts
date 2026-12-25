@@ -67,6 +67,14 @@ export const MOBILE_DETAILS_MIN_COLUMNS = 2;
  */
 export const MOBILE_MIN_CARD_WIDTH_PX = 72;
 
+/** The row one screen of `room` pixels away from row `at`: as many rows further as fit, and at least one while there is one. */
+export function rowOneScreenAway(rows: readonly GalleryRow[], at: number, dir: 1 | -1, room: number, gap: number): number {
+  const fits = (row: GalleryRow) => Math.abs(row.offset - rows[at].offset) <= room + gap;
+  let to = at;
+  while (rows[to + dir] && (to === at || fits(rows[to + dir]))) to += dir;
+  return to;
+}
+
 /** One bounded metadata row per photo; height follows the rendered root rem. */
 export function buildListRows(photos: Photo[], width: number, height: number, gap: number): GalleryRow[] {
   if (width <= 0 || height <= 0) return [];

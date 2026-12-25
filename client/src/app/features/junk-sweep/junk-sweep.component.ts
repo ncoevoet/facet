@@ -13,7 +13,6 @@ import { MatDialog } from '@angular/material/dialog';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { FilenamePipe } from '../../shared/pipes/filename.pipe';
-import { isImeOrRepeat, isPageShortcutBlocked } from '../../shared/utils/keyboard';
 import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { UndoService } from '../../core/services/undo.service';
@@ -376,8 +375,7 @@ export class JunkSweepComponent implements OnInit, OnDestroy {
 
   @HostListener('document:keydown.z', ['$event'])
   protected onZoomToggle(event: Event): void {
-    if (!(event instanceof KeyboardEvent) || isPageShortcutBlocked(event) || isImeOrRepeat(event) || this.photos().length === 0) return;
-    this.loupe.toggle(event);
+    if (this.photos().length > 0) this.loupe.toggle(event);
   }
 
   protected async selectKind(kind: string): Promise<void> {

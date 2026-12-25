@@ -10,5 +10,5 @@ export interface StackDialogData extends StackEditorData {
 /** Shared by the stack navigator and the suggestion editor. */
 export function stackDialogConfig(data: StackDialogData): MatDialogConfig<StackDialogData> {
   return { data, width: '96vw', maxWidth: '1400px', height: '92dvh', maxHeight: '92dvh',
-    autoFocus: 'first-header', restoreFocus: true };
+    autoFocus: 'first-heading', restoreFocus: true };
 }

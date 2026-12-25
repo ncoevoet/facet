@@ -1268,6 +1268,15 @@
       "click": "Clic",
       "both": "Hover o clic"
     },
+    "panel_side": {
+      "filters": "Posizione dei filtri",
+      "details": "Posizione dei dettagli della foto",
+      "left": "A sinistra",
+      "right": "A destra",
+      "tip": "Il lato della finestra in cui si apre questo pannello",
+      "resize_filters": "Ridimensiona il pannello dei filtri",
+      "resize_details": "Ridimensiona il pannello dei dettagli della foto"
+    },
     "hide_blinks": "Nascondi occhi chiusi",
     "hide_bursts": "Migliore della raffica",
     "hide_duplicates": "Nascondi duplicati",
@@ -1840,7 +1849,7 @@
       "card_buttons": "Scegli quali pulsanti mostra una scheda al passaggio del mouse, e in che ordine",
       "tooltip_mode": "Come si aprono i dettagli di una foto: al passaggio del mouse, al clic, nel pannello laterale o mai",
       "tile_fit": "Ritaglia le miniature a quadrato, o mostra ogni foto nelle sue proporzioni originali",
-      "reset_display": "Ripristina layout, dimensione delle miniature e dettagli delle foto predefiniti. Filtri, ordinamento e selezione restano invariati."
+      "reset_display": "Ripristina layout, dimensione delle miniature, dettagli delle foto e pannelli laterali predefiniti. Filtri, ordinamento e selezione restano invariati."
     },
     "file_state": {
       "trashed": "Nel cestino",
@@ -2540,6 +2549,7 @@
   "albums": {
     "list_load_error": "Impossibile caricare gli album. Riprova.",
     "no_matches": "Nessun album corrisponde a questi filtri.",
+    "no_search_matches": "Nessun album corrisponde alla ricerca.",
     "save_error": "Impossibile salvare l’album. Riprova.",
     "delete_error": "Impossibile eliminare l’album. Riprova.",
     "help": "Raggruppa le foto in album. Gli album manuali contengono un insieme fisso; gli album intelligenti raccolgono automaticamente le foto corrispondenti a un filtro salvato. Apri un album per visualizzarlo, selezionarlo o condividerlo.",
@@ -3901,8 +3911,25 @@
     "undo": "Annulla (l’azione della barra Annulla o una decisione di selezione con il conto alla rovescia in corso, altrimenti l’ultima modifica della cronologia)",
     "redo": "Ripeti l’ultima modifica annullata dalla cronologia",
     "unassigned": "Non assegnato",
-    "stack_hint": "Impila foto ({key})",
-    "keymap_title": "Personalizza le scorciatoie"
+    "keymap_title": "Personalizza le scorciatoie",
+    "group_select": "Selezione",
+    "details_panel": "Mostra / nascondi il pannello con i dettagli della foto",
+    "tooltip_place": "Cambia dove si aprono i dettagli della foto: hover, clic, pannello laterale, disattivati",
+    "hide_bursts": "Mostra una foto per raffica o tutti i fotogrammi",
+    "show_hidden": "Mostra occhi chiusi, raffiche, duplicati, bracketing e panorami nascosti, o nascondili di nuovo",
+    "face_boxes": "Cambia i riquadri dei volti: al passaggio del mouse, sempre, disattivati",
+    "swap_edit": "Alterna tra la modifica IA e l’originale",
+    "set_previous": "Foto precedente del gruppo",
+    "set_next": "Foto successiva del gruppo",
+    "go_to": "Vai a una pagina: premi questo tasto, poi la lettera della pagina",
+    "extend_selection": "Estendi o riduci la selezione",
+    "page_move": "Sali o scendi di una schermata",
+    "palette": "Cerca azioni e pagine",
+    "palette_empty": "Nessuna azione o pagina corrisponde.",
+    "results": "{count} risultato",
+    "results_plural": "{count} risultati",
+    "global_note": "Non nella camera oscura della selezione né in una presentazione, che hanno tasti propri.",
+    "with_key": "{label} ({key})"
   },
   "pwa": {
     "update_available": "È disponibile una nuova versione",

@@ -1,4 +1,4 @@
-import { injectLazyAction } from '../../core/services/lazy-action';
+import { injectLazyDialog } from '../../core/services/lazy-action';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
 import { FaceOutlinePreferences } from '../../core/services/face-outline-preferences.service';
 import { closeOverlayDirectives } from '../../shared/utils/overlays';
@@ -1162,7 +1162,7 @@ export class GalleryFilterSidebarComponent {
   readonly store = inject(GalleryStore);
   readonly auth = inject(AuthService);
   private dialog = inject(MatDialog);
-  private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private albumService = inject(AlbumService);
   private readonly filterPins = inject(FilterPinsService);
   private readonly injector = inject(Injector);
@@ -1812,28 +1812,25 @@ export class GalleryFilterSidebarComponent {
     }, 400);
   }
 
-  openGpsFilterMap(): void {
-    this.loadAction(() => import('./gps-filter-map-dialog.component')).then(m => {
-      if (!m) return;
-      const ref = this.dialog.open(m.GpsFilterMapDialogComponent, {
-        width: '95vw',
-        maxWidth: '600px',
-        data: {
-          lat: this.store.filters().gps_lat ? +this.store.filters().gps_lat : undefined,
-          lng: this.store.filters().gps_lng ? +this.store.filters().gps_lng : undefined,
-          radius_km: this.store.filters().gps_radius_km ? +this.store.filters().gps_radius_km : undefined,
-        },
-      });
-      ref.afterClosed().subscribe(result => {
-        if (result) {
-          this.store.updateFilters({
-            no_gps: '',
-            gps_lat: String(result.lat),
-            gps_lng: String(result.lng),
-            gps_radius_km: String(result.radius_km),
-          });
-        }
-      });
+  async openGpsFilterMap(): Promise<void> {
+    const ref = await this.openDialog(() => import('./gps-filter-map-dialog.component'), m => this.dialog.open(m.GpsFilterMapDialogComponent, {
+      width: '95vw',
+      maxWidth: '600px',
+      data: {
+        lat: this.store.filters().gps_lat ? +this.store.filters().gps_lat : undefined,
+        lng: this.store.filters().gps_lng ? +this.store.filters().gps_lng : undefined,
+        radius_km: this.store.filters().gps_radius_km ? +this.store.filters().gps_radius_km : undefined,
+      },
+    }));
+    ref?.afterClosed().subscribe(result => {
+      if (result) {
+        this.store.updateFilters({
+          no_gps: '',
+          gps_lat: String(result.lat),
+          gps_lng: String(result.lng),
+          gps_radius_km: String(result.radius_km),
+        });
+      }
     });
   }
 
@@ -1841,19 +1838,16 @@ export class GalleryFilterSidebarComponent {
     this.store.updateFilters({ gps_lat: '', gps_lng: '', gps_radius_km: '' });
   }
 
-  openFolderPicker(): void {
-    this.loadAction(() => import('./folder-picker-dialog.component')).then(m => {
-      if (!m) return;
-      const ref = this.dialog.open(m.FolderPickerDialogComponent, {
-        width: '95vw',
-        maxWidth: '600px',
-        data: { path_prefix: this.store.filters().path_prefix },
-      });
-      ref.afterClosed().subscribe((result?: string) => {
-        if (result !== undefined && result !== this.store.filters().path_prefix) {
-          this.store.updateFilter('path_prefix', result);
-        }
-      });
+  async openFolderPicker(): Promise<void> {
+    const ref = await this.openDialog(() => import('./folder-picker-dialog.component'), m => this.dialog.open(m.FolderPickerDialogComponent, {
+      width: '95vw',
+      maxWidth: '600px',
+      data: { path_prefix: this.store.filters().path_prefix },
+    }));
+    ref?.afterClosed().subscribe((result?: string) => {
+      if (result !== undefined && result !== this.store.filters().path_prefix) {
+        this.store.updateFilter('path_prefix', result);
+      }
     });
   }
 

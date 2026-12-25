@@ -4,7 +4,9 @@ import { signal } from '@angular/core';
 import { MAT_BOTTOM_SHEET_DATA, MatBottomSheetRef } from '@angular/material/bottom-sheet';
 import { I18nService } from '../../core/services/i18n.service';
 import { I18N } from '../../core/i18n/keys';
-import { GalleryActionsSheetComponent, GalleryActionsSheetData } from './gallery-actions-sheet.component';
+import { MAX_REFRESH_PATHS } from '../../core/services/photo-actions.service';
+import { GalleryActionsSheetComponent, GalleryActionsSheetData, SheetAction } from './gallery-actions-sheet.component';
+import { selectionCommands } from './gallery-selection-commands';
 
 describe('GalleryActionsSheetComponent', () => {
   let dismiss: Mock;
@@ -39,6 +41,24 @@ describe('GalleryActionsSheetComponent', () => {
     find(el)!.click(); expect(dismiss).toHaveBeenCalledWith({ kind: 'stack' });
     expect(find(render({ isEdition: false }))).toBeUndefined();
     expect(render({ viewScoped: true }).textContent).toContain(I18N.stacks.folded_scope);
+  });
+
+  it.each<[string, Partial<GalleryActionsSheetData>]>([
+    ['edition', { canCompare: true, trashAvailable: true, downloadProfiles: ['Print'] }],
+    ['edition without a trash', {}],
+    ['a whole view', { viewScoped: true, trashAvailable: true }],
+    ['too many photos to refresh', { count: MAX_REFRESH_PATHS + 1 }],
+    ['read-only', { isEdition: false, canCompare: true, trashAvailable: true }],
+  ])('offers the same actions as the command palette: %s', (_name, over) => {
+    const el = render(over);
+    const offered = Array.from(el.querySelectorAll<HTMLButtonElement>('button:not([data-sheet-close])'))
+      .filter(button => !button.disabled)
+      .map(button => { button.click(); return dismiss.mock.lastCall![0] as SheetAction; })
+      // These have a key, so the palette lists them from the shortcut registry.
+      .filter(({ kind }) => !['stack', 'tags', 'select-all', 'album', 'create-album'].includes(kind));
+    const listed = selectionCommands(TestBed.inject<GalleryActionsSheetData>(MAT_BOTTOM_SHEET_DATA)).map(({ action }) => action);
+    const sorted = (actions: SheetAction[]) => actions.map(action => JSON.stringify(action)).sort();
+    expect(sorted(offered)).toEqual(sorted(listed));
   });
 
   it('offers the edit-tags entry to an edition user', () => {

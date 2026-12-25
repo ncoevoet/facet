@@ -12,6 +12,7 @@ import { I18nService } from '../../core/services/i18n.service';
 import { PersonFaceBoxesService } from '../../shared/components/photo-card/person-face-boxes.service';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { FaceReviewQueueComponent } from './face-review-queue.component';
+import { closesWith, expectKeysKept } from '../../../testing/page-keys';
 
 @Component({ template: '' }) class OtherPage {}
 const response = { faces: [
@@ -329,6 +330,13 @@ describe('FaceReviewQueueComponent', () => {
     const reads = api.get.mock.calls.length;
     root.querySelector<HTMLButtonElement>('[data-queue-reload]')!.click(); await fixture.whenStable(); fixture.detectChanges();
     expect(api.get).toHaveBeenCalledTimes(reads + 1);
+    fixture.destroy(); root.remove();
+  });
+
+  it('keeps the letters typed before the choice of a person is there from the page', async () => {
+    const { fixture, root, dialog } = await render('unassigned');
+    dialog.open.mockReturnValue(closesWith());
+    await expectKeysKept(() => (fixture.componentInstance as any).chooseOther(response.faces[0], root), dialog.open);
     fixture.destroy(); root.remove();
   });
 

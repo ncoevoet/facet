@@ -1,12 +1,14 @@
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { PanelWidth } from './panel-width';
+import { localSettings } from './local-settings';
+import { PanelSide, PanelWidth } from './panel-width';
 
 describe('PanelWidth', () => {
   const KEY = 'panel_width_spec';
   afterEach(() => {
     TestBed.resetTestingModule();
-    localStorage.removeItem(KEY); document.body.style.userSelect = '';
     vi.unstubAllGlobals(); vi.restoreAllMocks();
+    localSettings.removeItem(KEY); document.body.style.userSelect = '';
   });
 
   const create = (side: 'left' | 'right') =>
@@ -45,6 +47,18 @@ describe('PanelWidth', () => {
     expect(document.body.style.userSelect).toBe('text');
     expect(panel.width()).toBe(expected);
     expect(localStorage.getItem(KEY)).toBe(String(expected));
+  });
+
+  it('a pointer between two pixels, as on a scaled screen, still gives a whole number of pixels', () => {
+    const { paint } = stubFrames();
+    const panel = create('right'), handle = target();
+    const at = (type: string, x: number) => Object.defineProperty(pointer(type, 0, handle), 'clientX', { value: x });
+    panel.start(at('pointerdown', 500.4));
+    panel.move(at('pointermove', 460.27));
+    paint();
+    expect(panel.width()).toBe(340);
+    panel.finish(at('pointerup', 460.27));
+    expect(localStorage.getItem(KEY)).toBe('340');
   });
 
   it('clamps a drag and restores the starting width when the drag is cancelled', () => {
@@ -119,5 +133,93 @@ describe('PanelWidth', () => {
     expect(panel.width()).toBe(300);
     panel.key(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
     expect(panel.width()).toBe(316);
+  });
+
+  it('keeps a width the storage refused for the rest of the session', () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+    create('right').key(new KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+    expect(create('right').width()).toBe(316);
+  });
+
+  describe('when the room and the side change', () => {
+    const max = signal(400);
+    const side = signal<PanelSide>('left');
+    const key = (panel: PanelWidth, name: string) => panel.key(new KeyboardEvent('keydown', { key: name }));
+    const createLive = () => TestBed.runInInjectionContext(() =>
+      new PanelWidth({ storageKey: KEY, defaultWidth: 300, min: 200, max, side }));
+
+    beforeEach(() => { max.set(400); side.set('left'); });
+
+    it('narrows to the room there is and comes back to the chosen width, which stays stored', () => {
+      localStorage.setItem(KEY, '380');
+      const panel = createLive();
+      expect(panel.width()).toBe(380);
+      max.set(250);
+      expect([panel.width(), panel.max()]).toEqual([250, 250]);
+      expect(localStorage.getItem(KEY)).toBe('380');
+      max.set(400);
+      expect(panel.width()).toBe(380);
+    });
+
+    it('keeps the stored width when a drag or a key at the limit changes nothing', () => {
+      const { paint } = stubFrames();
+      localStorage.setItem(KEY, '380');
+      const panel = createLive(), handle = target();
+      max.set(250);
+      panel.start(pointer('pointerdown', 100, handle));
+      panel.move(pointer('pointermove', 180, handle)); paint();
+      panel.finish(pointer('pointerup', 180, handle));
+      key(panel, 'ArrowRight');
+      key(panel, 'End');
+      expect(localStorage.getItem(KEY)).toBe('380');
+      max.set(400);
+      expect(panel.width()).toBe(380);
+    });
+
+    it('starts a drag and a key step from the width on screen, not from the stored one', () => {
+      const { paint } = stubFrames();
+      localStorage.setItem(KEY, '380');
+      const panel = createLive(), handle = target();
+      max.set(250);
+      panel.start(pointer('pointerdown', 100, handle));
+      panel.move(pointer('pointermove', 90, handle)); paint();
+      expect(panel.width()).toBe(240);
+      panel.finish(pointer('pointerup', 90, handle));
+      expect(localStorage.getItem(KEY)).toBe('240');
+      key(panel, 'ArrowLeft');
+      expect(panel.width()).toBe(224);
+    });
+
+    it('puts the stored width back when a drag in a small window is cancelled', () => {
+      const { paint } = stubFrames();
+      localStorage.setItem(KEY, '380');
+      const panel = createLive(), handle = target();
+      max.set(250);
+      panel.start(pointer('pointerdown', 100, handle));
+      panel.move(pointer('pointermove', 80, handle)); paint();
+      expect(panel.width()).toBe(230);
+      key(panel, 'Escape');
+      expect([panel.width(), panel.dragging()]).toEqual([250, false]);
+      max.set(400);
+      expect(panel.width()).toBe(380);
+      expect(localStorage.getItem(KEY)).toBe('380');
+    });
+
+    it('follows the handle on the side the panel is on now', () => {
+      const panel = createLive();
+      key(panel, 'ArrowRight');
+      expect(panel.width()).toBe(316);
+      side.set('right');
+      key(panel, 'ArrowRight');
+      expect(panel.width()).toBe(300);
+    });
+
+    it('goes back to the default width and forgets the stored one on a reset', () => {
+      localStorage.setItem(KEY, '380');
+      const panel = createLive();
+      panel.reset();
+      expect(panel.width()).toBe(300);
+      expect(localStorage.getItem(KEY)).toBeNull();
+    });
   });
 });

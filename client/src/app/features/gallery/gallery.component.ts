@@ -1,7 +1,11 @@
 import { injectLazyAction } from '../../core/services/lazy-action';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
+import { PanelResizeHandleComponent } from '../../shared/components/panel-resize-handle/panel-resize-handle.component';
 import { closeDetailsOnEscape, closeOverlayDirectives } from '../../shared/utils/overlays';
+import { PanelSide, PanelWidth } from '../../shared/utils/panel-width';
+import { GalleryPanel, PANEL_DEFAULT_WIDTH_PX, PANEL_MIN_WIDTH_PX, panelLimits, panelsSideBySide } from './panel-layout.util';
 import { GallerySelectionActions, refreshBlockedReason } from './gallery-selection-actions';
+import { selectionCommands } from './gallery-selection-commands';
 import { GalleryVisitPositions, GalleryHistoryPosition } from './gallery-visit-positions.service';
 import { TagNavigation } from '../../shared/models/tag-navigation';
 import { refineTagQuery } from './tag-query.util';
@@ -22,6 +26,7 @@ import {
   OnDestroy,
   viewChild,
   viewChildren,
+  afterEveryRender,
   afterNextRender,
   effect,
   untracked,
@@ -54,8 +59,11 @@ import { ComparisonSessionService } from './comparison-session.service';
 import { GalleryStore, HiddenFilterFlags, REVIEW_RESUME_NAVIGATION } from './gallery.store';
 import { NoticeDismissals, NoticeKind, readNoticeDismissals, saveNoticeDismissals, withDismissal } from './notice-dismiss.util';
 import { Photo } from '../../shared/models/photo.model';
-import { isImeOrRepeat, isPageShortcutBlocked, isShortcutContextBlocked, isTypingContext } from '../../shared/utils/keyboard';
+import { chordLetter, isCommandChord, isCtrlOrCmd, isImeOrRepeat, isPageShortcutBlocked, isShortcutContextBlocked } from '../../shared/utils/keyboard';
 import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
+import {
+  PageAction, PageActions, PageCommand, pageCommands, PageCommandsService, runPageAction,
+} from '../../core/services/page-commands.service';
 import { GALLERY_REVISIT, PHOTO_PATH } from '../../core/gallery-reuse.strategy';
 import { SequenceKindIconPipe } from '../../shared/pipes/sequence-kind.pipe';
 import { IsSelectedPipe, isPathSelected } from '../../shared/pipes/selection.pipe';
@@ -63,10 +71,12 @@ import { PhotoSetKindIconPipe, PhotoSetKindLabelPipe } from '../../shared/pipes/
 import { AuthService } from '../../core/services/auth.service';
 import { StalenessGuardFactory } from '../../core/services/staleness-guard.service';
 import { ScanService } from '../../core/services/scan.service';
-import { useDesktopSignal, DETAILS_RAIL_MIN_WIDTH_PX, LG_BREAKPOINT_PX } from '../../shared/utils/media-query';
+import { useDesktopSignal, useHoverCapableSignal, DETAILS_RAIL_MIN_WIDTH_PX, LG_BREAKPOINT_PX } from '../../shared/utils/media-query';
 import { privateImageSessionKey } from '../../shared/utils/private-image-session';
 import { I18nService } from '../../core/services/i18n.service';
+import { UndoService } from '../../core/services/undo.service';
 import { PluralKeyPipe } from '../../shared/pipes/plural-key.pipe';
+import { ShortcutHintPipe } from '../../shared/pipes/shortcut-hint.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { STACK_MAX_MEMBERS, STACK_MIN_MEMBERS } from './stack-limits';
 import { PhotoStackService } from '../../core/services/photo-stack.service';
@@ -77,16 +87,17 @@ import { CardActionsService } from './card-actions.service';
 import { LazySlideshowComponent } from './lazy-slideshow.component';
 import { GalleryFilterSidebarComponent } from './gallery-filter-sidebar.component';
 import { GalleryPhotoMenuComponent, PhotoMenuAction, PhotoMenuActionEvent, isSheetAction } from './gallery-photo-menu.component';
-import type { SheetAction } from './gallery-actions-sheet.component';
+import type { GalleryActionsSheetData, SheetAction } from './gallery-actions-sheet.component';
 import { PhotoCardComponent } from '../../shared/components/photo-card/photo-card.component';
 import { PhotoSkeletonComponent } from '../../shared/components/photo-skeleton/photo-skeleton.component';
 import {
   GalleryRow, aspectOf, buildGridRows, buildMosaicRows, buildListRows, metadataRowHeight,
-  gridColumnCount, totalRowsHeight, windowRange, MOBILE_MIN_COLUMNS, MOBILE_DETAILS_MIN_COLUMNS,
+  gridColumnCount, rowOneScreenAway, totalRowsHeight, windowRange, MOBILE_MIN_COLUMNS, MOBILE_DETAILS_MIN_COLUMNS,
 } from './gallery-rows.util';
 import { FirstScanHintComponent } from './first-scan-hint.component';
 import { noticeLiftPx } from './selection-bar-layout.util';
 import { GalleryFilters, applyQueryParams, applySavedAlbumFilters, loadDisplayOptionsFromStorage, nextGalleryMode, inAlbum, resolveAlbumId } from './gallery-filters.util';
+import { nextTooltipPlace, TOOLTIP_PLACE_LABELS, tooltipRoom } from './tooltip-place.util';
 import { AlbumService, Album } from '../../core/services/album.service';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
@@ -96,6 +107,11 @@ import { HistogramMode, isHistogramMode } from '../../shared/utils/histogram';
 
 function assertNever(action: never): never {
   throw new Error(`Unhandled photo menu action: ${JSON.stringify(action)}`);
+}
+
+/** The part of a card that takes the focus. */
+function cardTile(card: HTMLElement): HTMLElement {
+  return card.querySelector<HTMLElement>('[tabindex]') ?? card;
 }
 
 /** Where the focused card sat in the viewport when the gallery parked. */
@@ -113,9 +129,26 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
   burst: 'hide_bursts', duplicate: 'hide_duplicates', bracket: 'hide_brackets', panorama: 'hide_panoramas',
 };
 
+/** A panel of the gallery's row. */
+interface SidePanel {
+  id: GalleryPanel;
+  label: string;
+  resizeLabel: string;
+  size: PanelWidth;
+}
+
+/** A photo to keep in place, and how far under the top of the view it starts. No path: the page is at its top. */
+interface EdgeAnchor {
+  path: string;
+  offset: number;
+  held: boolean;
+  stop: () => void;
+}
+
 @Component({
   selector: 'app-gallery',
   imports: [ControlPopoverComponent,
+    PanelResizeHandleComponent,
     FirstScanHintComponent,
     MovableToolbarDirective,
     NgTemplateOutlet,
@@ -132,6 +165,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
     MatTooltipModule,
     MatBottomSheetModule,
     PluralKeyPipe,
+    ShortcutHintPipe,
     TranslatePipe,
     SequenceKindIconPipe,
     IsSelectedPipe,
@@ -228,56 +262,34 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
     </ng-template>
 
 
-    <div #noticeHost class="relative h-full">
+    <!-- Side by side (see sideBySide) the filters and the photo details are two panels of this row, each on the
+         side the user chose. Their order here is the order on screen and the one the Tab key walks. Everywhere
+         else the row holds the photos alone, and the two share the end drawer inside. -->
+    <div #panelRow class="flex h-full">
+    @for (panel of leftPanels(); track panel) {
+      <ng-container [ngTemplateOutlet]="sidePanel" [ngTemplateOutletContext]="{ $implicit: panel, side: 'left' }" />
+    }
+    <div #noticeHost class="relative h-full min-w-0 flex-1">
     <mat-sidenav-container class="h-full !overflow-clip">
       <!-- One end drawer, two occupants. Material allows a single drawer per
-           side, which is also the behaviour we want: the details rail and the
-           filters compete for the same strip, so opening the filters hides the
-           rail and closing them brings it back, without either changing how much
-           room the grid gets. -->
-      <app-gallery-view-controls #collectionViewControls (slideshowRequested)="closeCollectionPopovers(true)" [portPrimary]="true" [portFilters]="true" [portDisplay]="true" class="contents" />
+           side, which is also the behaviour we want where the window has no room
+           for both: the details rail and the filters compete for the same strip,
+           so opening the filters hides the rail and closing them brings it back,
+           without either changing how much room the grid gets. -->
+      <app-gallery-view-controls #collectionViewControls (slideshowRequested)="closeCollectionPopovers(true)" [portPrimary]="true" [portFilters]="true" [portDisplay]="true" (displayReset)="resetPanelWidths()" class="contents" />
       <app-gallery-filter-sidebar #collectionSettings [portSettings]="true"
          [layoutControls]="collectionViewControls.sidebarLayoutControls() ?? null"
          [displayExtras]="collectionViewControls.displayControls() ?? null" />
       <mat-sidenav #filterDrawer [disableClose]="detailsRailVisible()" [mode]="isDesktop() ? 'side' : 'over'" position="end" class="w-[min(320px,100vw)] p-0"
-        (openedChange)="onFilterDrawerChange($event)">
-        @if (detailsRailVisible()) {
-          <!-- Deselect stays put above the scrolling details; the tooltip
-               background covers the whole rail instead of a rounded card. -->
-          <div class="flex flex-col h-full bg-[var(--facet-rail-bg)]" data-details-rail tabindex="-1" (keydown.escape)="onRailEscape($event)"
-               (focusout)="onGridFocusOut($event)">
-            <header class="flex items-center gap-2 px-4 py-2 border-b border-[var(--mat-sys-outline-variant)] shrink-0">
-              <div class="min-w-0 flex-1">
-                <h2 class="m-0 text-sm font-medium text-[var(--mat-sys-on-surface)]">{{ I18N.gallery.tooltip_mode.details | translate }}</h2>
-                @if (panelPhoto(); as owner) {
-                  <p data-inspector-owner class="m-0 truncate text-xs text-[var(--mat-sys-on-surface-variant)]" [title]="owner.filename">{{ owner.filename }}</p>
-                }
-              </div>
-            </header>
-            @if (hasActivePhoto()) {
-              <button mat-button class="!min-w-0 !px-0 shrink-0 self-start mx-4 mt-2" (click)="deselectFromRail()">
-                <mat-icon class="!ml-0">arrow_back</mat-icon> {{ I18N.gallery.tooltip_mode.panel_deselect | translate }}
-              </button>
+        (closedStart)="onFilterDrawerChange(false)" (openedChange)="onFilterDrawerChange($event)">
+        @if (!sideBySide()) {
+          @if (detailsRailVisible()) {
+            <ng-container [ngTemplateOutlet]="detailsBody" />
+          } @else {
+            <!-- Usually closed, and heavy enough that building it eagerly holds up the grid's first paint. -->
+            @defer (on idle; when store.filterDrawerOpen()) {
+              <div class="contents" role="presentation" (keydown.escape)="onDrawerFiltersEscape($event)"><ng-container [ngTemplateOutlet]="collectionSettings.bodyContent()" /></div>
             }
-            <div class="min-h-0 flex-1 overflow-y-auto">
-            @if (panelPhoto(); as p) {
-              <app-photo-tooltip [photo]="p" [docked]="true" [pinned]="true"
-                                 [histogramDefaultMode]="tooltipHistogramDefaultMode()"
-                                 [indicatorPercent]="clippingIndicatorPercent()"
-                                 [explainable]="railCritiqueVisible()" (explain)="openRailCritique()"
-                                 [personLinks]="!pinned()" [tagCollectionAvailable]="!store.filters().similar_to" (tagSelected)="navigateTag($event)"
-        (personSelected)="store.updateFilter('person_id', $event)" />
-            } @else {
-              <div class="p-4 text-sm text-[var(--mat-sys-on-surface-variant)] text-center">
-                {{ I18N.gallery.tooltip_mode.panel_empty | translate }}
-              </div>
-            }
-            </div>
-          </div>
-        } @else {
-          <!-- Usually closed, and heavy enough that building it eagerly holds up the grid's first paint. -->
-          @defer (on idle; when store.filterDrawerOpen()) {
-            <ng-container [ngTemplateOutlet]="collectionSettings.bodyContent()" />
           }
         }
       </mat-sidenav>
@@ -288,7 +300,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
            hides nothing from itself: with the padding, the browser takes its buttons for hidden ones and
            scrolls the photos each time a button gets the focus, for example when its menu closes. -->
       <mat-sidenav-content [style.scroll-padding-top.px]="collectionHeaderHeight()"
-          class="has-[header:focus-within]:scroll-pt-0! lg:has-[app-gallery-criteria:focus-within]:scroll-pt-0!">
+          class="[scrollbar-gutter:stable] has-[header:focus-within]:scroll-pt-0! lg:has-[app-gallery-criteria:focus-within]:scroll-pt-0!">
         <header #collectionHeader data-collection-header class="sticky top-0 z-40 @container border-b border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)] px-2 md:px-4">
           <div data-collection-bar class="-mx-2 flex flex-wrap items-center gap-x-2 gap-y-1 bg-[var(--mat-sys-surface-container)] px-2 py-2 md:-mx-4 md:px-4 @min-[480px]:@max-[639px]:grid @min-[480px]:@max-[639px]:grid-cols-[minmax(0,1fr)_auto]">
           <div class="min-w-40 flex-1 @min-[960px]:max-w-52 @min-[960px]:min-w-32 @min-[960px]:basis-0 @min-[1280px]:max-w-64 @min-[480px]:@max-[639px]:col-start-1 @min-[480px]:@max-[639px]:col-span-2 @min-[480px]:@max-[639px]:row-start-1 @min-[480px]:@max-[639px]:pr-48">
@@ -566,6 +578,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
             </div>
           } @else {
             <div
+              data-photo-collection
               role="grid"
               tabindex="0"
               [attr.aria-label]="I18N.gallery.photo_grid | translate"
@@ -784,7 +797,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
                   {{ I18N.gallery.hidden_banner.message | translate:{ n: store.hiddenSummary().total } }}
                   @if (hiddenReasons()) { ({{ hiddenReasons() }}) }
                 </span>
-                <button mat-button class="!min-w-0" (click)="setScopeKind() ? showWholeSet() : store.showAllHidden()">
+                <button mat-button class="!min-w-0" (click)="showHiddenPhotos()">
                   {{ I18N.gallery.hidden_banner.show_all | translate }}
                 </button>
                 <ng-container *ngTemplateOutlet="noticeClose; context: { $implicit: 'hidden' }" />
@@ -966,7 +979,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
               <mat-divider />
               @if (auth.isEdition()) {
                 <button mat-menu-item data-create-stack disabledInteractive [disabled]="!canCreateStack()" (click)="createStack()"
-                        [matTooltip]="(canCreateStack() ? (stackShortcut() ? I18N.shortcuts.stack_hint : I18N.stacks.create) : I18N.stacks.explicit_only) | translate:{ key: stackShortcut() }"
+                        [matTooltip]="canCreateStack() ? (I18N.stacks.create | translate | shortcutHint:'stack') : (I18N.stacks.explicit_only | translate)"
                         matTooltipPosition="right"><mat-icon>photo_library</mat-icon><span>{{ I18N.stacks.create | translate }}</span></button>
               }
               <button mat-menu-item (click)="selectionActions.copyPaths()"><mat-icon>content_copy</mat-icon><span>{{ I18N.gallery.selection.copy_filenames | translate }}</span></button>
@@ -990,7 +1003,68 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
           </mat-menu>
         </div>
       }
+      @if (scrollTopShown() && !noticeStackVisible()) {
+        <ng-container *ngTemplateOutlet="scrollTopFab; context: { $implicit: sideBySide() ? '!absolute right-6 bottom-6 z-40' : '!fixed right-4 lg:right-6 bottom-[60px] lg:bottom-6 z-40' }" />
+      }
     </div>
+    @for (panel of rightPanels(); track panel) {
+      <ng-container [ngTemplateOutlet]="sidePanel" [ngTemplateOutletContext]="{ $implicit: panel, side: 'right' }" />
+    }
+    </div>
+
+    <!-- A panel of the row. The strip on its inner edge keeps the handle's 24 px target off the panel's own controls
+         and off the photos' scrollbar: on a left panel the target reaches over the margin beside the photos, on a
+         right one over the panel's own margin. -->
+    <ng-template #sidePanel let-panel let-side="side">
+      <aside [attr.data-side-panel]="panel.id" tabindex="-1" class="relative flex h-full shrink-0 border-[var(--mat-sys-outline-variant)]"
+             [class]="panel.id === 'details' ? 'bg-[var(--facet-rail-bg)]' : 'bg-[var(--mat-sys-surface-container-lowest)]'"
+             [class.border-l]="side === 'right'" [class.border-r]="side === 'left'" [style.width.px]="panel.size.width()"
+             [attr.aria-label]="panel.label | translate" (keydown.escape)="onPanelEscape(panel.id, $event)">
+        @if (side === 'right') { <ng-container [ngTemplateOutlet]="panelHandle" [ngTemplateOutletContext]="{ $implicit: panel, place: '-left-1 pl-0.5 pr-[18px]' }" /> }
+        <div class="h-full min-w-0 flex-1"><ng-container [ngTemplateOutlet]="panel.id === 'details' ? detailsBody : (collectionSettings.bodyContent() ?? null)" /></div>
+        @if (side === 'left') { <ng-container [ngTemplateOutlet]="panelHandle" [ngTemplateOutletContext]="{ $implicit: panel, place: 'left-0 px-2.5' }" /> }
+      </aside>
+    </ng-template>
+    <ng-template #panelHandle let-panel let-place="place">
+      <div class="relative w-3 shrink-0">
+        <app-panel-resize-handle [panel]="panel.size" class="w-6 hover:bg-[var(--mat-sys-primary)]" [class]="place" [attr.aria-label]="panel.resizeLabel | translate" />
+      </div>
+    </ng-template>
+    <!-- The photo details, in the drawer or in their own panel. -->
+    <ng-template #detailsBody>
+      <!-- Deselect stays put above the scrolling details; the tooltip
+           background covers the whole rail instead of a rounded card. -->
+      <div class="flex flex-col h-full bg-[var(--facet-rail-bg)]" data-details-rail tabindex="-1" (keydown.escape)="onRailEscape($event)"
+           (focusout)="onGridFocusOut($event)">
+        <header class="flex items-center gap-2 px-4 py-2 border-b border-[var(--mat-sys-outline-variant)] shrink-0">
+          <div class="min-w-0 flex-1">
+            <h2 class="m-0 text-sm font-medium text-[var(--mat-sys-on-surface)]">{{ I18N.gallery.tooltip_mode.details | translate }}</h2>
+            @if (panelPhoto(); as owner) {
+              <p data-inspector-owner class="m-0 truncate text-xs text-[var(--mat-sys-on-surface-variant)]" [title]="owner.filename">{{ owner.filename }}</p>
+            }
+          </div>
+        </header>
+        @if (hasActivePhoto()) {
+          <button mat-button class="!min-w-0 !px-0 shrink-0 self-start mx-4 mt-2" (click)="deselectFromRail()">
+            <mat-icon class="!ml-0">arrow_back</mat-icon> {{ I18N.gallery.tooltip_mode.panel_deselect | translate }}
+          </button>
+        }
+        <div data-details-scroll class="min-h-0 flex-1 overflow-y-auto">
+        @if (panelPhoto(); as p) {
+          <app-photo-tooltip [photo]="p" [docked]="true" [pinned]="true"
+                             [histogramDefaultMode]="tooltipHistogramDefaultMode()"
+                             [indicatorPercent]="clippingIndicatorPercent()"
+                             [explainable]="railCritiqueVisible()" (explain)="openRailCritique()"
+                             [personLinks]="!pinned()" [tagCollectionAvailable]="!store.filters().similar_to" (tagSelected)="navigateTag($event)"
+    (personSelected)="store.updateFilter('person_id', $event)" />
+        } @else {
+          <div class="p-4 text-sm text-[var(--mat-sys-on-surface-variant)] text-center">
+            {{ I18N.gallery.tooltip_mode.panel_empty | translate }}
+          </div>
+        }
+        </div>
+      </div>
+    </ng-template>
 
     <!-- Scroll-to-top button: rides on top of the notice stack while one is up, so the two never share the corner -->
     <ng-template #scrollTopFab let-fabClass>
@@ -1026,9 +1100,6 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
         <mat-icon class="!text-base !w-4 !h-4 !leading-4">close</mat-icon>
       </button>
     </ng-template>
-    @if (scrollTopShown() && !noticeStackVisible()) {
-      <ng-container *ngTemplateOutlet="scrollTopFab; context: { $implicit: '!fixed right-4 lg:right-6 bottom-[60px] lg:bottom-6 z-40' }" />
-    }
 
     <!-- Slideshow overlay -->
     @if (store.slideshowActive()) {
@@ -1045,7 +1116,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
          rail renders its own, so the floating one stays away while the rail is up;
          wherever the rail cannot dock (narrow or touch viewports) the panel place
          falls back to this bubble, and hover mode still hides on pure touch. -->
-    @if (!tooltipDisabled() && !panelMode() && (tooltipMode() === 'panel' || tooltipMode() === 'click' || (isDesktop() && !isTouchDevice()))) {
+    @if (!tooltipDisabled() && !panelMode() && (tooltipMode() === 'panel' || tooltipMode() === 'click' || tooltipRoom().hover)) {
       <app-photo-tooltip
         [photo]="tooltipPhoto()"
         [x]="tooltipX()"
@@ -1080,11 +1151,7 @@ const SET_KIND_TOGGLE: Record<string, keyof HiddenFilterFlags> = {
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: {
     class: 'block h-full',
-    '(focusin)': 'saveCurrentHistoryPosition()',
-    // meta.a is Cmd+A: macOS's select-all, the key a Mac user actually presses.
-    // control.a keeps working on Windows/Linux (and on macOS for Ctrl+A).
-    '(document:keydown.control.a)': 'onSelectAllShortcut($event)',
-    '(document:keydown.meta.a)': 'onSelectAllShortcut($event)',
+    '(focusin)': 'onFocusIn()',
     '(document:keydown)': 'onGalleryShortcut($event)',
   },
 })
@@ -1103,6 +1170,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   protected readonly cardActions = this.cardActionsService.config;
   protected readonly scan = inject(ScanService);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly undoService = inject(UndoService);
   private readonly bottomSheet = inject(MatBottomSheet);
   private readonly i18n = inject(I18nService);
   private readonly dialog = inject(MatDialog);
@@ -1125,6 +1193,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private readonly outlet = inject(RouterOutlet, { optional: true });
   private readonly changeDetector = inject(ChangeDetectorRef);
   private readonly ngZone = inject(NgZone);
+  private readonly commands = inject(PageCommandsService);
+  private releaseCommands: (() => void) | null = null;
   private parked = false;
   /** An assistant change arrived while parked: check the album on return. */
   private albumCheckDue = false;
@@ -1220,9 +1290,6 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** The scroll-to-top FAB applies: scrolled down with no selection card in its corner. */
   protected readonly scrollTopShown = computed(() => this.showScrollTop() && !this.selectionCount());
 
-  // Sidebar scroll preservation
-  private savedFilterScroll = 0;
-
   // Tooltip state
   protected readonly tooltipPhoto = signal<Photo | null>(null);
   protected readonly tooltipX = signal(0);
@@ -1302,10 +1369,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
   );
 
   /** True when the device has no hover capability (touch device) */
-  protected readonly isTouchDevice = signal(false);
+  protected readonly isTouchDevice = computed(() => !this.hoverCapable.isHoverCapable());
   /** Touch-first device: the right-click menu stays off so the native
-   *  long-press behaviour is kept. Read once, unlike the looser `(hover: none)`
-   *  behind `isTouchDevice`, which only steers the tooltip. */
+   *  long-press behaviour is kept. Read once, unlike the looser
+   *  `isTouchDevice`, which steers the tooltip and the thumbnail size. */
   protected readonly touchOnly = signal(false);
   protected readonly selectionAffordance = signal(false);
   protected readonly mobileSearchOpen = signal(false);
@@ -1356,6 +1423,15 @@ export class GalleryComponent implements OnInit, OnDestroy {
    * narrow to browse, so it wants its own, higher bar.
    */
   private readonly railWide = useDesktopSignal({ breakpointPx: DETAILS_RAIL_MIN_WIDTH_PX });
+  private readonly hoverCapable = useHoverCapableSignal();
+
+  /** The filters and the photo details are two panels beside the photos, each with its own side and width,
+   *  instead of taking turns in the end drawer. */
+  protected readonly sideBySide = computed(() => panelsSideBySide(this.railWide.isDesktop(), this.hoverCapable.isHoverCapable()));
+
+  /** Where the photo details can show now. */
+  protected readonly tooltipRoom = computed(() =>
+    tooltipRoom({ desktop: this.isDesktop(), wide: this.railWide.isDesktop(), canHover: this.hoverCapable.isHoverCapable() }));
 
   /** Whether the viewport is lg+ (1024px): the notice stack floats as cards above it and is one bar below it,
    *  and the criteria row only sticks under the header from there up. */
@@ -1406,18 +1482,96 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** An assistant-pinned list is shown: the filter controls are hidden so no edit can drop it. */
   protected readonly pinned = computed(() => this.store.pinnedPaths() !== null);
 
-  /**
-   * Whether the end drawer currently shows details rather than filters.
-   *
-   * The filters win while they are open: they are an explicit, transient action,
-   * and the rail is a standing preference to come back to once they are closed.
-   */
-  readonly detailsRailVisible = computed(
-    () => this.panelMode() && this.railOpen() && (!this.store.filterDrawerOpen() || this.pinned()),
-  );
+  /** Whether the user has the filters open and they may show. */
+  private readonly filtersOpen = computed(() => this.store.filterDrawerOpen() && !this.pinned());
+  private readonly detailsSide = computed(() => this.store.panelSides().details);
 
   /**
-   * Whether the rail has been opened. The strip is 320px of the grid, so it stays
+   * Whether the photo details are docked: in their own panel, or in the end drawer.
+   *
+   * In the drawer the filters win while they are open: they are an explicit, transient
+   * action, and the rail is a standing preference to come back to once they are closed.
+   *
+   * On the left they keep their column, with or without a photo: a panel that opened there on a hover would
+   * push every photo sideways, and the click that follows would open the neighbour of the one hovered.
+   * Only the details key closes that column.
+   */
+  readonly detailsRailVisible = computed(() => this.panelMode() && (this.sideBySide()
+    ? this.railOpen() || (this.detailsSide() === 'left' && !this.railHeldShut())
+    : this.railOpen() && !this.filtersOpen()));
+
+  /** The panels of the row that are open. Empty while the two share the end drawer. */
+  private readonly openPanels = computed<Record<GalleryPanel, boolean>>(() => ({
+    filters: this.sideBySide() && this.filtersOpen(),
+    details: this.sideBySide() && this.detailsRailVisible(),
+  }));
+  private readonly panelRow = viewChild<ElementRef<HTMLElement>>('panelRow');
+  /** Width of the row the panels and the photos share; 0 until it is measured. */
+  private readonly panelRoom = signal(0);
+  private readonly widestPanels = computed<Record<GalleryPanel, number>>(() =>
+    panelLimits(this.panelRoom(), this.openPanels(), this.filtersPanel.size.chosen()));
+  private readonly filtersPanel: SidePanel = {
+    id: 'filters', label: I18N.gallery.filters, resizeLabel: I18N.gallery.panel_side.resize_filters,
+    size: this.panelWidth('filters', 'facet_gallery_filters_width'),
+  };
+  private readonly detailsPanel: SidePanel = {
+    id: 'details', label: I18N.gallery.tooltip_mode.details, resizeLabel: I18N.gallery.panel_side.resize_details,
+    size: this.panelWidth('details', 'facet_gallery_details_width'),
+  };
+  private panelWidth(panel: GalleryPanel, storageKey: string): PanelWidth {
+    return new PanelWidth({
+      storageKey, defaultWidth: PANEL_DEFAULT_WIDTH_PX, min: PANEL_MIN_WIDTH_PX,
+      max: computed(() => this.widestPanels()[panel]), side: computed(() => this.store.panelSides()[panel]),
+    });
+  }
+
+  private panelsOn(side: PanelSide, order: SidePanel[]): SidePanel[] {
+    return order.filter(({ id }) => this.openPanels()[id] && this.store.panelSides()[id] === side);
+  }
+  /** On one side the filters sit at the edge of the window and the details next to the photos. */
+  protected readonly leftPanels = computed(() => this.panelsOn('left', [this.filtersPanel, this.detailsPanel]));
+  protected readonly rightPanels = computed(() => this.panelsOn('right', [this.detailsPanel, this.filtersPanel]));
+
+  /** Before the store resets the layout, the thumbnail size and the sides: they all move the photos too. */
+  protected resetPanelWidths(): void {
+    this.keepAnchorDuring(false);
+    this.filtersPanel.size.reset();
+    this.detailsPanel.size.reset();
+  }
+
+  /** A panel that moves or comes back is a new element, and a browser may forget the scroll position of a hidden
+   *  drawer: hand the filters the last position they were seen at. */
+  private filterScroll = 0;
+  private keepPanelState(): void {
+    for (const { id, size } of [this.filtersPanel, this.detailsPanel]) if (!this.openPanels()[id]) size.cancel();
+    const row = this.panelRow()?.nativeElement;
+    if (!row) return;
+    const scroller = (panel: GalleryPanel) => row.querySelector(panel === 'filters' ? '[data-scroll]' : '[data-details-scroll]');
+    const filters = scroller('filters');
+    // In the closed drawer they have no height and read 0, wherever they were scrolled to.
+    if (filters?.clientHeight) this.filterScroll = filters.scrollTop;
+    const detailsScroll = scroller('details')?.scrollTop ?? 0;
+    const focused = this.document.activeElement;
+    const inDrawer = !!focused?.closest('mat-sidenav') && !focused.closest('[data-details-rail]');
+    const focusLost = focused?.closest('[data-side-panel="filters"]') ? !this.openPanels().filters : inDrawer && !this.filtersOpen();
+    const focusMoves = inDrawer && this.openPanels().filters;
+    const restore = (element: Element | null, top: number) => { if (element) element.scrollTop = top; };
+    afterNextRender(() => {
+      const shown = scroller('filters');
+      if (!shown?.scrollTop) restore(shown, this.filterScroll);
+      restore(scroller('details'), detailsScroll);
+      if (focusLost) this.focusFiltersToggle();
+      if (focusMoves) row.querySelector<HTMLElement>('[data-side-panel="filters"]')?.focus({ preventScroll: true });
+    }, { injector: this.injector });
+  }
+
+  private focusFiltersToggle(): void {
+    this.panelRow()?.nativeElement.querySelector<HTMLElement>('[data-filters-toggle]')?.focus({ preventScroll: true });
+  }
+
+  /**
+   * Whether the rail has been opened (on the left it does not need to be, see `detailsRailVisible`).
+   * The strip takes room from the grid, so it stays
    * closed until a photo first enters it (a hover or a click in panel mode) and then
    * stays until the user dismisses it or the view it belongs to is reset. The latch,
    * not the held photo, drives the drawer: a hover that crosses the gap between two
@@ -1428,9 +1582,54 @@ export class GalleryComponent implements OnInit, OnDestroy {
    */
   private readonly railOpen = signal(false);
 
+  /** The details key closed the rail: no photo opens it again until that key does, or Display gives the details
+   *  another side or place. */
+  private readonly railHeldShut = signal(false);
+
   /** A photo enters the rail: hovered, clicked, or under the keyboard cursor. */
   private openRail(): void {
-    if (this.panelMode()) this.railOpen.set(true);
+    if (this.panelMode() && !this.railHeldShut()) this.railOpen.set(true);
+  }
+
+  /** The details key: closes the rail, or docks the details and opens it. The held photo and the selection stay. */
+  private toggleDetailsRail(): void {
+    if (this.detailsRailVisible()) {
+      const focusInside = this.focusInDetails();
+      this.railHeldShut.set(true);
+      this.railOpen.set(false);
+      if (focusInside) this.focusAfterRail(this.railPhotoIndex());
+      return;
+    }
+    const open = () => {
+      this.railHeldShut.set(false);
+      this.railOpen.set(true);
+      // The filters win the shared drawer while they are open.
+      if (!this.detailsRailVisible()) this.store.setFilterDrawerOpen(false);
+    };
+    if (this.tooltipMode() === 'panel') {
+      open();
+      return;
+    }
+    void this.store.updateFilter('tooltip_mode', 'panel');
+    // Changing the place drops the held photo and the rail with it: open once that has run.
+    afterNextRender(open, { injector: this.injector });
+  }
+
+  /** Whether the focus is in the details or on their handle, and goes with them when a key closes them. */
+  private focusInDetails(): boolean {
+    return !!this.document.activeElement?.closest('[data-details-rail], [data-side-panel="details"]');
+  }
+
+  private cycleTooltipPlace(): void {
+    const place = nextTooltipPlace(this.tooltipMode(), this.tooltipRoom());
+    if (this.focusInDetails()) {
+      const index = this.railPhotoIndex();
+      // Leaving the panel drops the held photo: focus its card once that has run.
+      afterNextRender(() => this.focusAfterRail(index), { injector: this.injector });
+    }
+    void this.store.updateFilter('tooltip_mode', place);
+    // A message would take the place of an Undo still on offer.
+    if (!this.undoService.isShowing()) this.snackBar.open(`${this.i18n.t(I18N.gallery.tooltip_mode.details)}: ${this.i18n.t(TOOLTIP_PLACE_LABELS[place])}`, '', { duration: 2000 });
   }
 
   /** A view or collection reset drops the hovered photo; the rail closes with it unless the keyboard cursor still holds one. */
@@ -2019,11 +2218,31 @@ export class GalleryComponent implements OnInit, OnDestroy {
       if (previousMode !== null && previousMode !== mode) untracked(() => this.preserveLayoutAnchor());
       previousMode = mode;
     });
+    // Before the first paint: the panels must not start out in the drawer and move.
+    this.railWide.setup();
+    this.hoverCapable.setup();
+    effect(() => {
+      this.sideBySide();
+      this.filtersOpen();
+      this.leftPanels();
+      this.rightPanels();
+      untracked(() => this.keepPanelState());
+    });
+    let shown: Record<GalleryPanel, boolean> | null = null;
+    effect(() => {
+      const sizes = [this.filtersPanel.size, this.detailsPanel.size];
+      const moving = [this.drawerSliding(), ...sizes.map(size => size.dragging())].includes(true);
+      for (const size of sizes) size.chosen();
+      this.leftPanels();
+      this.rightPanels();
+      const before = shown;
+      shown = this.openPanels();
+      const detailsOpened = shown.details && !before?.details;
+      if (before) untracked(() => this.keepAnchorDuring(moving, detailsOpened ? this.panelPhoto()?.path : undefined));
+    });
     afterNextRender(() => {
-      this.isTouchDevice.set(window.matchMedia('(hover: none)').matches);
       this.touchOnly.set(window.matchMedia('(hover: none) and (pointer: coarse)').matches);
       this.desktop.setup();
-      this.railWide.setup();
       this.lgDesktop.setup();
       this.setupResizeObserver();
       this.setupScrollTracking();
@@ -2110,13 +2329,21 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
     // Sync store.filterDrawerOpen signal → mat-sidenav. The details rail shares
     // this drawer, so it keeps the strip open on its own once the filters close.
+    // Side by side, neither uses it.
+    let wide: boolean | null = null;
     effect(() => {
       // The persisted flag is left alone while pinned: the drawer only stays shut.
-      const open = (this.store.filterDrawerOpen() && !this.pinned()) || this.detailsRailVisible();
+      const open = !this.sideBySide() && (this.filtersOpen() || this.detailsRailVisible());
       const drawer = this.filterDrawer();
       if (!drawer) return;
-      if (open) drawer.open();
-      else drawer.close();
+      this.drawerAskedOpen = open;
+      // Untracked: both read whether the drawer is open, and tracking that would undo a close of its own.
+      const still = untracked(() => open ? drawer.open() : drawer.close());
+      const crossed = wide !== null && wide !== this.sideBySide();
+      wide = this.sideBySide();
+      if (!crossed) return;
+      this.drawerSliding.set(true);
+      void still.then(() => this.drawerSliding.set(false));
     });
 
     // Re-check sentinel whenever photos, card width, gallery mode, or hide_details change
@@ -2155,6 +2382,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
       this.tooltipMode(); // track dependency
       this.panelMode(); // the rail breakpoint flips panel mode without a mode change
       untracked(() => this.dropHeldPhoto());
+    });
+    effect(() => {
+      this.tooltipMode();
+      this.detailsSide();
+      this.railHeldShut.set(false);
     });
   }
 
@@ -2301,9 +2533,87 @@ export class GalleryComponent implements OnInit, OnDestroy {
     return this.store.photos().findIndex(photo => photo.path === path);
   }
 
-  /** The rendered card's rect for a photo index, or null when it is not in the DOM. */
+  /** The rendered card of a photo index, or null when it is not in the DOM. */
+  private cardHost(index: number): HTMLElement | null {
+    return this.document.querySelector(`[data-pidx="${index}"]`);
+  }
+
   private cardRect(index: number): DOMRect | null {
-    return index >= 0 ? document.querySelector(`[data-pidx="${index}"]`)?.getBoundingClientRect() ?? null : null;
+    return this.cardHost(index)?.getBoundingClientRect() ?? null;
+  }
+
+  /** The photo to hold on to while the rows change: `path` (the current one) when it is in view, else the first one
+   *  below the top `covered` pixels of the view. `offset` is how far under the top of the view it starts. */
+  private visibleAnchor(covered = 0, path = this.activePath()): { path: string; offset: number } | null {
+    const viewport = this.scrollContent()?.getElementRef().nativeElement;
+    if (!viewport) return null;
+    const box = viewport.getBoundingClientRect();
+    const candidates = [...viewport.querySelectorAll<HTMLElement>('[data-pidx]')]
+      .filter(node => { const rect = node.getBoundingClientRect(); return rect.bottom > box.top + covered && rect.top < box.bottom; });
+    const pathOf = (node: HTMLElement | undefined) => this.store.photos()[this.indexOfCard(node ?? null)]?.path;
+    const node = candidates.find(node => pathOf(node) === path) ?? candidates[0];
+    const found = pathOf(node);
+    return found && box.height > 0 ? { path: found, offset: node.getBoundingClientRect().top - box.top } : null;
+  }
+
+  /** The photo held in place while the panels take or give room. `held` turns false when the user turns the wheel. */
+  private edgeAnchor: EdgeAnchor | null = null;
+  private edgeAnchorEnd: number | null = null;
+  /** The window went from two panels to the drawer or back: the photos change width until the drawer is in or out. */
+  private readonly drawerSliding = signal(false);
+  /** Whether the store last asked for an open drawer. Closed all the same, the drawer did it by itself. */
+  private drawerAskedOpen = false;
+
+  /** A panel opens, closes, changes sides or width: hold the photo at the top of the view (or the current one, or
+   *  the one that opened the details) where it is, until the move is over and the last width is laid out. A wheel turn
+   *  in between wins: an edge then holds the photo the user scrolled to. `preserveLayoutAnchor` cannot do this: the
+   *  pointer and the keys that move an edge would end it. */
+  private keepAnchorDuring(moving: boolean, path = this.activePath()): void {
+    if (this.edgeAnchorEnd !== null) cancelAnimationFrame(this.edgeAnchorEnd);
+    this.edgeAnchorEnd = null;
+    if (!this.edgeAnchor?.held) {
+      this.edgeAnchor?.stop();
+      this.edgeAnchor = null;
+      const anchor = this.parked ? null : this.visibleAnchor(this.collectionHeaderHeight(), path);
+      if (!anchor) return;
+      // Unscrolled, the page keeps its top by itself, as long as the focus does not scroll it: see `keepsCardFocus`.
+      if (this.scrollContent()?.measureScrollOffset('top') === 0 && anchor.path !== this.activePath()) anchor.path = '';
+      const hold: EdgeAnchor = { ...anchor, held: true, stop: this.watchRestorationInput(() => { hold.held = false; }, ['wheel']) };
+      this.edgeAnchor = hold;
+    }
+    if (moving) return;
+    // The next frame lays the last width out. The one after it puts the photo back also where the photos kept their
+    // width and the observer has nothing to report, as when Reset display only changes the thumbnail size.
+    this.edgeAnchorEnd = requestAnimationFrame(() => {
+      this.edgeAnchorEnd = requestAnimationFrame(() => {
+        this.edgeAnchorEnd = null;
+        if (this.edgeAnchor) this.holdEdgeAnchor(this.edgeAnchor);
+        this.edgeAnchor?.stop();
+        this.edgeAnchor = null;
+        // One more render: the focus may still wait for its card, see `keepsCardFocus`.
+        this.changeDetector.markForCheck();
+      });
+    });
+  }
+
+  private scrollContentBy(content: MatSidenavContent, delta: number): void {
+    if (Math.abs(delta) >= 1) content.scrollTo({ top: Math.max(0, content.measureScrollOffset('top') + delta) });
+  }
+
+  /** Lay the rows out for the new width and scroll the held photo back to its place, before the browser paints them. */
+  private holdEdgeAnchor(anchor: EdgeAnchor): void {
+    const index = anchor.held && !this.parked && !this.destroyRef.destroyed ? this.indexOfPath(anchor.path) : -1;
+    const content = this.scrollContent();
+    if (index < 0 || !content) return;
+    const row = this.virtualOn() ? this.rowsModel().find(row => row.photos.some(photo => photo.path === anchor.path)) : null;
+    // The window of rows to draw follows the photo, which can be far from where the old rows had it.
+    if (row) this.relScrollTop.set(Math.max(0, row.offset - anchor.offset));
+    this.changeDetector.detectChanges();
+    const card = this.cardRect(index);
+    if (!card) return;
+    const delta = card.top - content.getElementRef().nativeElement.getBoundingClientRect().top - anchor.offset;
+    this.scrollContentBy(content, delta);
+    this.updateWindowPosition();
   }
 
   /** Keep a visible photo in place when changing presentation, without taking
@@ -2311,15 +2621,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private preserveLayoutAnchor(): void {
     if (this.parked || this.store.initializing()) return;
     const content = this.scrollContent(); const viewport = content?.getElementRef().nativeElement;
-    if (!content || !viewport) return;
-    const box = viewport.getBoundingClientRect();
-    const candidates = [...viewport.querySelectorAll<HTMLElement>('[data-pidx]')]
-      .filter(node => { const rect = node.getBoundingClientRect(); return rect.bottom > box.top && rect.top < box.bottom; });
-    const node = candidates.find(node => Number(node.dataset['pidx']) === this.activeIndex()) ?? candidates[0];
-    const index = Number(node?.dataset['pidx']); const photos = this.store.photos();
-    const path = photos[index]?.path;
-    if (!node || !path || box.height <= 0) return;
-    const offset = node.getBoundingClientRect().top - box.top;
+    // Reset display can change the layout and the panels at once: one photo to hold for both.
+    const anchor = this.edgeAnchor?.held && this.edgeAnchor.path ? this.edgeAnchor : this.visibleAnchor();
+    if (!content || !viewport || !anchor) return;
+    const { path, offset } = anchor; const box = viewport.getBoundingClientRect(); const photos = this.store.photos();
     const active = this.activePath(); const mode = this.effectiveGalleryMode(); const navigation = this.resumeNavigation;
     const route = this.router.url.split('?')[0]; const query = this.store.filterKey();
     let interacted = false;
@@ -2346,7 +2651,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
           if (!rect || now.height <= 0) return;
           const targetOffset = Math.max(24 - rect.height, Math.min(offset, now.height - 24));
           const delta = rect.top - now.top - targetOffset;
-          if (Math.abs(delta) >= 1) content.scrollTo({ top: Math.max(0, content.measureScrollOffset('top') + delta) });
+          this.scrollContentBy(content, delta);
           if (active && this.activePath() === null) this.setCursor(this.indexOfPath(active));
         } finally { cleanup(); }
       });
@@ -2354,8 +2659,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
   }
 
   /** User input cancels automatic positioning; listeners end on completion or destruction. */
-  private watchRestorationInput(interrupt: () => void): () => void {
-    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;
+  private watchRestorationInput(
+    interrupt: () => void, events: readonly (keyof DocumentEventMap)[] = ['pointerdown', 'keydown', 'wheel', 'touchstart'],
+  ): () => void {
     const remove = () => {
       for (const event of events) this.document.removeEventListener(event, interrupt, true);
     };
@@ -2389,9 +2695,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
         const resized = viewport.width !== anchor.width || viewport.height !== anchor.height;
         const offset = resized ? Math.max(0, Math.min(anchor.offset, viewport.height - card.height)) : anchor.offset;
         const delta = card.top - viewport.top - offset;
-        if (Math.abs(delta) >= 1) content.scrollTo({ top: Math.max(0, content.measureScrollOffset('top') + delta) });
+        this.scrollContentBy(content, delta);
         this.setCursor(index);
-        this.focusCard(index, false, false);
+        this.focusCard(index, false);
       } finally { cleanup(); }
     }));
   }
@@ -2419,6 +2725,8 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.pageHelp.setDescription(active ? I18N.gallery.help : null);
     this.viewControls()?.setActive(active);
     this.criteria()?.setActive(active);
+    this.releaseCommands?.();
+    this.releaseCommands = active ? this.commands.provide(this.paletteCommands) : null;
   }
 
   private refreshSideData(): void {
@@ -2437,6 +2745,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.criteriaObserver?.disconnect();
     this.desktop.cleanup();
     this.railWide.cleanup();
+    this.hoverCapable.cleanup();
     this.lgDesktop.cleanup();
   }
 
@@ -2494,7 +2803,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
         const at = position.path === null ? -1 : this.indexOfPath(position.path);
         this.setCursor(at);
         if (at >= 0) {
-          this.focusCard(at, false, false);
+          this.focusCard(at, false);
           if (position.anchor) this.restoreReturnAnchor(position.path!, position.anchor, current);
         }
       });
@@ -2552,8 +2861,11 @@ export class GalleryComponent implements OnInit, OnDestroy {
     return true;
   }
 
-  /** Save/restore sidebar scroll position on drawer open/close */
+  /** Tell the store what the drawer did: on Escape and on a tap beside it, it closes by itself. Heard as soon as
+   *  the closing starts, so the focus moves and the filters can open again at once. */
   onFilterDrawerChange(open: boolean): void {
+    // Side by side the drawer stays shut: what it still reports is its own closing, not the user's choice.
+    if (this.sideBySide()) return;
     // openedChange fires when an animation ends, so a close() followed quickly by
     // open() reports the stale close after the drawer is open again. Recording it
     // would make the sync effect close the drawer, whose pending open would then
@@ -2565,14 +2877,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (open && this.detailsRailVisible()) return;
     // A close caused by the pin is not the user's choice; keep the persisted flag.
     if (this.pinned()) return;
-    this.store.setFilterDrawerOpen(open);
-    const sidebarEl = document.querySelector('app-gallery-filter-sidebar div[data-scroll]') as HTMLElement | null;
-    if (!sidebarEl) return;
-
-    if (!open) {
-      this.savedFilterScroll = sidebarEl.scrollTop;
-    } else {
-      queueMicrotask(() => { sidebarEl.scrollTop = this.savedFilterScroll; });
+    // What the store asked for is no news to it: reported late, it would undo the filters button pressed meanwhile.
+    if (open !== this.drawerAskedOpen) {
+      this.store.setFilterDrawerOpen(open);
+      this.focusFiltersToggle();
     }
   }
 
@@ -2648,7 +2956,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private restoreCursorFocus(): void {
     if (!this.hasActivePhoto()) return;
     if (document.activeElement?.closest('[role="grid"], [data-photo-collection], [data-collection-header]')) return;
-    this.focusCard(this.activeIndex(), false, false);
+    this.focusCard(this.activeIndex(), false);
   }
 
   /**
@@ -2723,18 +3031,6 @@ export class GalleryComponent implements OnInit, OnDestroy {
     })) this.comparisonSession.clear();
   }
 
-  /** Ctrl+A selects all loaded photos unless focus is in an input or a dialog is open. */
-  protected onSelectAllShortcut(event: Event): void {
-    if (this.parked) return;
-    const target = event.target as HTMLElement | null;
-    if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-    if (target?.isContentEditable) return;
-    if (document.querySelector('mat-dialog-container, mat-bottom-sheet-container, [role="dialog"][aria-modal="true"]')) return;
-    if (!this.store.photos().length) return;
-    event.preventDefault();
-    this.selectAll();
-  }
-
   /**
    * "Keep top N%": ask the server for the bottom (100-N)% of the current view by
    * the current sort, select them, and let the user reject via the selection bar.
@@ -2775,7 +3071,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *  focus back to the card. A backdrop click or Tab leaves focus where the
    *  user put it. */
   protected onPhotoMenuClosed(reason: 'click' | 'keydown' | 'tab' | void): void {
-    if (reason === 'keydown' || reason === 'click') this.focusCard(this.photoMenuIndex, false, false);
+    if (reason === 'keydown' || reason === 'click') this.focusCard(this.photoMenuIndex, false);
   }
 
   protected async onPhotoMenuAction(e: PhotoMenuActionEvent): Promise<void> {
@@ -2837,7 +3133,6 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   protected readonly canCreateStack = computed(() => this.auth.isEdition() && !this.viewScoped() && this.selectionCount() >= STACK_MIN_MEMBERS && this.selectionCount() <= STACK_MAX_MEMBERS);
 
-  protected readonly stackShortcut = computed(() => this.keymap.keymap().stack.toUpperCase());
   private stackOpening = false;
 
   protected async quickStack(): Promise<void> {
@@ -2913,23 +3208,27 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const loadedAction = await this.loadAction(() => import('./gallery-actions-sheet.component'));
     if (!loadedAction) return;
     const { GalleryActionsSheetComponent } = loadedAction;
-    const ref = this.bottomSheet.open(GalleryActionsSheetComponent, {
-      data: {
-        count: this.selectionCount(),
-        isEdition: this.auth.isEdition(),
-        showAlbums: !!this.store.config()?.features?.show_albums,
-        albums: this.albumOptions(),
-        downloadProfiles: this.auth.downloadProfiles(),
-        canCompare: this.canCompareSelection(),
-        canStack: this.canCreateStack(),
-        canSelectAll: !this.allLoadedSelected(),
-        viewScoped: this.viewScoped(),
-        trashAvailable: this.store.config()?.cull?.trash_available ?? false,
-      },
-    });
+    const ref = this.bottomSheet.open(GalleryActionsSheetComponent, { data: this.selectionActionsData() });
     const action = await firstValueFrom(ref.afterDismissed());
     if (!action) return;
     await this.runSelectionAction(action);
+  }
+
+  /** What the selection allows now, for the mobile sheet and the command palette. */
+  private selectionActionsData(): GalleryActionsSheetData {
+    return {
+      count: this.selectionCount(),
+      isEdition: this.auth.isEdition(),
+      showAlbums: !!this.store.config()?.features?.show_albums,
+      albums: this.albumOptions(),
+      downloadProfiles: this.auth.downloadProfiles(),
+      canCompare: this.canCompareSelection(),
+      canStack: this.canCreateStack(),
+      canSelectAll: !this.allLoadedSelected(),
+      viewScoped: this.viewScoped(),
+      downloading: this.selectionActions.downloading(),
+      trashAvailable: this.store.config()?.cull?.trash_available ?? false,
+    };
   }
 
   /** Runs one bulk action on the current selection. Shared by the mobile
@@ -3170,43 +3469,102 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (value !== this.store.filters().search) this.store.updateFilter('search', value);
   }
 
-  /** Focuses the search (the toolbar's, else the sidebar's), toggles the
-   *  filter sidebar, switches grid/mosaic, or opens the selected-photo stack
-   *  editor. The keys come from the user's key mapping
-   *  (the keyboard settings dialog); typing contexts and open dialogs bow
-   *  out, matching the select-all shortcut's guards, and so does the
-   *  slideshow: it is an inline overlay, not a MatDialog, so the dialog
-   *  query below cannot see it. */
+  /** What the keys of the gallery do, whatever has the focus. The keys themselves come from the user's
+   *  key mapping (the keyboard settings dialog). A pinned list hides the filters, so it has no key for them either,
+   *  and a key that switches a saved setting has nothing to switch from until the settings are read. */
+  private readonly viewActions: PageActions = {
+    focusSearch: { enabled: () => !!this.toolbarSearch(), run: () => this.focusCollectionSearch() },
+    toggleSidebar: { enabled: () => !this.pinned(), run: () => this.store.setFilterDrawerOpen(!this.store.filterDrawerOpen()) },
+    swapLayout: { enabled: () => true, run: () => this.store.setGalleryMode(nextGalleryMode(this.effectiveGalleryMode())) },
+    detailsPanel: { enabled: () => !this.store.filtersHeld() && this.railWide.isDesktop(), run: () => this.toggleDetailsRail() },
+    tooltipPlace: { enabled: () => !this.store.filtersHeld(), run: () => this.cycleTooltipPlace() },
+    hideBursts: {
+      enabled: () => !this.store.filtersHeld() && !this.pinned(),
+      run: () => void this.store.updateFilter('hide_bursts', !this.store.filters().hide_bursts),
+    },
+    showHidden: {
+      enabled: () => !this.store.filtersHeld() && !this.pinned() && (this.canRestoreHidden() || this.showHiddenBanner()),
+      run: () => this.toggleHiddenPhotos(),
+    },
+    stack: { enabled: () => this.canCreateStack(), run: () => void this.createStack() },
+    addToAlbum: {
+      enabled: () => this.canActOnTarget() && !!this.store.config()?.features?.show_albums,
+      run: () => void this.selectionActions.pickAlbumAndAdd(this.targetPaths()),
+    },
+    manualTags: {
+      enabled: () => this.canActOnTarget(),
+      run: () => void this.selectionActions.openManualTagsDialog(this.targetPaths()),
+    },
+  };
+
+  /** What only the grid's own key handler runs, on the focused card, or what has a chord of its own. The
+   *  command palette offers it next to `viewActions`. */
+  private readonly gridActions: PageActions = {
+    favourite: this.cardAction(() => this.canDecide(), index => this.decideOnCard('favourite', this.store.photos(), index)),
+    reject: this.cardAction(() => this.canDecide(), index => this.decideOnCard('reject', this.store.photos(), index)),
+    keep: this.cardAction(() => this.canDecide(), index => this.decideOnCard('keep', this.store.photos(), index)),
+    openPhoto: this.cardAction(() => true, index => this.downloadPhoto(this.store.photos()[index])),
+    selectAll: { enabled: () => !!this.store.photos().length && !this.allLoadedSelected(), run: () => this.selectAll() },
+    clearSelection: { enabled: () => this.selectionCount() > 0, run: () => this.clearSelection() },
+    quickStack: { enabled: () => this.canCreateStack(), run: () => void this.quickStack() },
+  };
+
+  private cardAction(allowed: () => boolean, run: (index: number) => void): PageAction {
+    return { enabled: () => this.targetIndex() >= 0 && allowed(), run: () => run(this.targetIndex()) };
+  }
+
+  /** The gallery's part of the command palette. */
+  private readonly paletteCommands = (): PageCommand[] => [
+    ...pageCommands(this.keymap.keymap(), { ...this.viewActions, ...this.gridActions }),
+    ...selectionCommands(this.selectionActionsData()).map(({ labelKey, icon, detail, action }) => ({
+      labelKey, icon, keys: [],
+      detail: [detail, this.i18n.t(I18N.gallery.selection.count, { count: this.selectionCount() })].filter(Boolean).join(' · '),
+      run: () => void this.runSelectionAction(action),
+    })),
+  ];
+
+  /** The photo the keys of the grid act on, wherever they are handled: the marked one, else the one whose card
+   *  has the focus (reached with Tab, it has no mark yet). -1 while the focus is outside the grid. */
+  private targetIndex(): number {
+    if (this.hasActivePhoto()) return this.activeIndex();
+    const focused = this.document.activeElement;
+    const index = this.photoGrid()?.contains(focused) ? this.indexOfCard(focused) : -1;
+    return this.store.photos()[index] ? index : -1;
+  }
+
+  private canActOnTarget(): boolean {
+    return this.auth.isEdition() && (this.selectionCount() > 0 || this.targetIndex() >= 0);
+  }
+
+  /** The focused card for a command on the selection when nothing is selected; undefined for the selection itself. */
+  private targetPaths(): string[] | undefined {
+    return this.selectionCount() ? undefined : [this.store.photos()[this.targetIndex()].path];
+  }
+
+  private toggleHiddenPhotos(): void {
+    if (this.canRestoreHidden()) this.store.restoreHidden();
+    else this.showHiddenPhotos();
+  }
+
+  protected showHiddenPhotos(): void {
+    if (this.setScopeKind()) this.showWholeSet();
+    else this.store.showAllHidden();
+  }
+
+  /** Typing contexts and open dialogs keep their keys, and so
+   *  does the slideshow: it is an inline overlay, not a MatDialog, so the dialog query cannot see it. */
   protected onGalleryShortcut(event: KeyboardEvent): void {
     if (this.parked || this.store.slideshowActive() || event.defaultPrevented) return;
-    // Either Cmd or Ctrl, like select-all; never both.
-    const quickChord = event.key.toLowerCase() === 's' && event.shiftKey && !event.altKey && event.ctrlKey !== event.metaKey;
-    if (quickChord && !isImeOrRepeat(event) && !isShortcutContextBlocked(event) && this.canOpenStackFlow()) {
-      event.preventDefault(); void this.quickStack(); return;
+    if (isCtrlOrCmd(event) && !isShortcutContextBlocked(event)) {
+      const letter = chordLetter(event);
+      if (letter === 'a' && !event.shiftKey && this.store.photos().length) {
+        event.preventDefault(); this.selectAll(); return;
+      }
+      if (letter === 's' && event.shiftKey && !isImeOrRepeat(event) && this.canOpenStackFlow()) {
+        event.preventDefault(); void this.quickStack(); return;
+      }
     }
-    if (isPageShortcutBlocked(event)) return;
-
-    if (this.keymap.matches(event, 'stack')) {
-      if (event.repeat || event.isComposing || event.keyCode === 229 || !this.canCreateStack()) return;
-      event.preventDefault();
-      void this.createStack();
-      return;
-    }
-    if (this.keymap.matches(event, 'focusSearch')) {
-      if (!this.toolbarSearch()) return;
-      event.preventDefault();
-      this.focusCollectionSearch();
-      return;
-    }
-    if (this.keymap.matches(event, 'toggleSidebar')) {
-      event.preventDefault();
-      this.store.setFilterDrawerOpen(!this.store.filterDrawerOpen());
-      return;
-    }
-    if (this.keymap.matches(event, 'swapLayout')) {
-      event.preventDefault();
-      this.store.setGalleryMode(nextGalleryMode(this.effectiveGalleryMode()));
-    }
+    if (!isPageShortcutBlocked(event)) runPageAction(event, this.keymap, this.viewActions);
   }
 
   protected focusCollectionSearch(): void {
@@ -3268,13 +3626,28 @@ export class GalleryComponent implements OnInit, OnDestroy {
       if (this.parked) return;
       measureListRow();
       const header = this.collectionHeader()?.nativeElement;
+      const row = this.panelRow()?.nativeElement;
       for (const entry of entries) {
         if (header && entry.target === header) {
           this.collectionBarHeight.set(entry.target.getBoundingClientRect().height);
+        } else if (row && entry.target === row) {
+          // A parked gallery measures 0: its panels keep the widths they come back with.
+          if (entry.contentRect.width > 0) this.panelRoom.set(Math.floor(entry.contentRect.width));
         } else this.containerWidth.set(Math.floor(entry.contentRect.width));
       }
       this.updateWindowPosition();
+      // Not in here: a change to the layout inside its own observer makes the browser report a resize loop.
+      const anchor = this.edgeAnchor;
+      if (!anchor) return;
+      requestAnimationFrame(() => this.holdEdgeAnchor(anchor));
+      // The photos can still be getting narrower when the drawer has arrived: the hold ends once their width stays.
+      if (anchor.held && this.edgeAnchorEnd !== null) this.keepAnchorDuring(false);
     });
+    const row = this.panelRow()?.nativeElement;
+    if (row) {
+      this.panelRoom.set(row.clientWidth);
+      this.resizeObserver.observe(row);
+    }
 
     // Observe the sidenav-content area for width changes
     const content = document.querySelector('mat-sidenav-content');
@@ -3320,6 +3693,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *  -1 -- or any index past the end -- clears both. */
   private setCursor(index: number): void {
     this.cursorRevision++;
+    this.keyboardRange = null;
     const path = this.store.photos()[index]?.path ?? null;
     this.activeIndex.set(index);
     this.activePath.set(path);
@@ -3365,6 +3739,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
         previous = pin;
         if (first || !changed) return;
         this.setCursor(-1);
+        this.focusedCard = null;
         this.dropHeldPhoto();
       });
     });
@@ -3382,12 +3757,87 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *  the cursor moving, not going away. The selection action bar is where Clear
    *  lives, and `clearSelection` has to be able to hand focus back to the marked
    *  card afterwards, so the bar is excluded by name. The overlay container is
-   *  the photo context menu taking focus, which is not leaving either. A null relatedTarget --
+   *  the photo context menu taking focus, which is not leaving either, and the side panels and
+   *  their handles are where the held photo is read and filtered around. A null relatedTarget --
    *  focus dropped to the body, or out to the browser chrome -- does count. */
   protected onGridFocusOut(event: FocusEvent): void {
     const next = event.relatedTarget as HTMLElement | null;
-    if (next?.closest('[role="grid"], [data-photo-collection], [data-collection-header], [data-selection-bar], [data-details-rail], .cdk-overlay-container')) return;
+    if (next?.closest('[role="grid"], [data-photo-collection], [data-collection-header], [data-selection-bar], [data-details-rail], [data-side-panel], .cdk-overlay-container')) return;
+    // Nothing else is about to be drawn, so the card was left, not taken out: the focus does not come back to it.
+    if (this.drawn.photos === this.store.photos() && this.drawn.rows === this.rowsModel()) this.focusedCard = null;
     this.setCursor(-1);
+  }
+
+  /** The card that has the focus, as the last render left it, with the list and the rows it stood in. `noScroll`: it
+   *  was taken out while the panels moved, so the focus that goes back to it leaves the photos where they are. */
+  private focusedCard: { index: number; marked: boolean; revision: number; photos: Photo[]; rows: GalleryRow[]; noScroll?: boolean } | null = null;
+  /** The list and the rows on screen: the signals may already hold the next ones when a card takes the focus. */
+  private drawn: { photos: Photo[]; rows: GalleryRow[] } = { photos: [], rows: [] };
+
+  protected onFocusIn(): void {
+    this.noteFocusedCard();
+    this.saveCurrentHistoryPosition();
+  }
+
+  private noteFocusedCard(): boolean {
+    const focus = this.document.activeElement;
+    const index = this.indexOfCard(focus);
+    if (!this.drawn.photos[index] || !this.noticeHost()?.nativeElement.contains(focus)) return false;
+    this.focusedCard = { index, marked: this.activeIndex() === index, revision: this.cursorRevision, ...this.drawn };
+    return true;
+  }
+
+  /** Drawing the grid again (another filter, layout or width) takes the focused card out of the page, and the
+   *  keyboard with it. The focus goes back to the same photo, or to the nearest one left when that photo is
+   *  gone now. It does not when the rows are the same: then the card was scrolled away, or left with the mouse.
+   *  While `edgeAnchor` holds a photo in its place, the focus does not scroll, and waits for a card that is not drawn. */
+  private readonly keepsCardFocus = afterEveryRender(() => {
+    this.drawn = { photos: this.store.photos(), rows: this.rowsModel() };
+    if (this.noteFocusedCard() || !this.focusedCard) return;
+    const card = this.focusedCard;
+    const dropped = this.document.activeElement === this.document.body
+      && (card.photos !== this.drawn.photos || card.rows !== this.drawn.rows);
+    // More photos at the end leave the photo where it is. In another list, the focus scrolls to it as ever.
+    const samePlace = this.drawn.photos[card.index]?.path === card.photos[card.index].path;
+    card.noScroll = samePlace && (card.noScroll || dropped && this.edgeAnchor !== null);
+    const waits = this.store.loading() || (card.noScroll && this.edgeAnchor !== null && !this.cardHost(card.index));
+    if (dropped && !this.parked && waits) return;
+    this.focusedCard = null;
+    if (!dropped || this.parked) return;
+    // Not within the render: the focus has listeners, and what they change is drawn by the next one.
+    queueMicrotask(() => {
+      const next = this.nearestLeft(card.photos, card.index);
+      if (next < 0 || this.destroyRef.destroyed || this.document.activeElement !== this.document.body) return;
+      if (card.noScroll && !this.cardHost(next)) {
+        // Not every browser blurs a card that is taken out: without its card, the marker goes here.
+        if (this.activeIndex() === next) this.setCursor(-1);
+        return;
+      }
+      const path = this.store.photos()[next].path;
+      // The browser blurs the card that is taken out, which clears the marker: `onGridFocusOut`. If that is
+      // all that happened, a decision being saved goes on: `focusKept` checks that its photo has the focus.
+      const onlyBlurred = this.activeIndex() < 0 && this.cursorRevision === card.revision + 1;
+      if (card.marked && (this.activeIndex() !== next || this.activePath() !== path)) this.setCursor(next);
+      if (onlyBlurred) this.cursorRevision = card.revision;
+      this.focusCard(next, !card.noScroll);
+    });
+  });
+
+  /** Where the photo that was at `index` of `before` is now. When it is gone: where the frame left of its burst
+   *  is if bursts are hidden, else the photo that stood nearest to it, else the last one. -1 in an empty view. */
+  private nearestLeft(before: Photo[], index: number): number {
+    const photos = this.store.photos();
+    const at = new Map(photos.map((photo, position) => [photo.path, position]));
+    const same = at.get(before[index].path);
+    if (same !== undefined) return same;
+    const burst = this.burstFramesVisible() ? null : before[index].burst_group_id ?? null;
+    const lead = burst === null ? -1 : photos.findIndex(photo => photo.burst_group_id === burst);
+    if (lead >= 0) return lead;
+    for (let distance = 1; distance < before.length; distance++) {
+      const near = at.get(before[index + distance]?.path) ?? at.get(before[index - distance]?.path);
+      if (near !== undefined) return near;
+    }
+    return Math.min(index, photos.length - 1);
   }
 
   /** Whether the cursor is actually standing on a photo that is on screen.
@@ -3447,10 +3897,9 @@ export class GalleryComponent implements OnInit, OnDestroy {
   /** The rail is closing with focus inside it: hand focus to the card of the photo it held, or, when that
    *  card is not in the DOM, to the photo collection itself, so it never drops to the page body. */
   private focusAfterRail(index: number): void {
-    this.focusCard(index, false, false);
+    this.focusCard(index, false);
     if (document.activeElement?.closest('app-photo-card')) return;
-    (this.noticeHost()?.nativeElement.querySelector('[role="grid"], [data-photo-collection]') as HTMLElement | null)
-      ?.focus({ preventScroll: true });
+    this.photoGrid()?.focus({ preventScroll: true });
   }
 
   /** Escape: with the docked rail, first what Deselect does -- the held photo,
@@ -3460,6 +3909,15 @@ export class GalleryComponent implements OnInit, OnDestroy {
   private escapeSelection(): void {
     if (this.panelMode()) this.releasePanel();
     if (this.selectionCount() || this.viewScoped()) this.clearSelection();
+  }
+
+  /** Escape in the filters of the drawer closes it, and Material keeps the key there. While a list of theirs is
+   *  open the key is for that list, which hears it only further up the page: the drawer lets this one pass. */
+  protected onDrawerFiltersEscape(event: Event): void {
+    const drawer = this.filterDrawer();
+    if (!drawer || !(event.target as Element).closest('[aria-haspopup][aria-expanded="true"]')) return;
+    drawer.disableClose = true;
+    setTimeout(() => { drawer.disableClose = this.detailsRailVisible(); });
   }
 
   /** Escape from inside the rail. The drawer is kept open by `disableClose` while the
@@ -3475,10 +3933,22 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.focusAfterRail(index);
   }
 
+  /** Escape on the handle of the details does what it does inside them (`onRailEscape`). The filters stay open on it
+   *  and let it through: an open list, menu or calendar of theirs closes on it, and hears it
+   *  only further up the page than this. */
+  protected onPanelEscape(panel: GalleryPanel, event: Event): void {
+    if (panel === 'details' && !event.defaultPrevented) this.onRailEscape(event);
+  }
+
   /** Columns per row in grid mode (mirrors the CSS auto-fill column math). */
   private gridColumns(): number {
     const width = this.containerWidth() - (this.isDesktop() ? 32 : 16);
     return gridColumnCount(width, this.cardWidth(), GalleryComponent.ROW_GAP, this.isDesktop(), this.effectiveHideDetails() ? MOBILE_MIN_COLUMNS : MOBILE_DETAILS_MIN_COLUMNS);
+  }
+
+  /** The photo in the column of `index` in another row, or in that row's last column when it is shorter. */
+  private sameColumn(index: number, from: GalleryRow, to: GalleryRow): number {
+    return to.startIndex + Math.min(index - from.startIndex, to.photos.length - 1);
   }
 
   /** Vertical step for the active index: grid = ±columns, mosaic = same offset in adjacent row. */
@@ -3494,22 +3964,73 @@ export class GalleryComponent implements OnInit, OnDestroy {
     if (rowIdx < 0) return index;
     const targetRow = rows[rowIdx + dir];
     if (!targetRow) return index;
-    const offset = index - rows[rowIdx].startIndex;
-    return targetRow.startIndex + Math.min(offset, targetRow.photos.length - 1);
+    return this.sameColumn(index, rows[rowIdx], targetRow);
   }
 
-  /** The photo index of the card an event came from (`data-pidx`), 0 when it came from none. */
+  /** One screen of rows from the active index, in the same column. */
+  private pageTarget(index: number, dir: 1 | -1): number {
+    const rows = this.rowsModel();
+    const at = rows.findIndex(row => index < row.startIndex + row.photos.length);
+    if (at < 0) return this.verticalTarget(index, dir);
+    const gap = GalleryComponent.ROW_GAP;
+    const room = (this.viewportH() || 900) - this.collectionHeaderHeight();
+    let to: number;
+    if (this.effectiveGalleryMode() === 'grid' && !this.effectiveHideDetails()) {
+      // The model only estimates the text under these cards, so measure one.
+      const height = this.cardHost(index)?.offsetHeight || rows[at].height;
+      const count = Math.max(1, Math.floor((room + gap) / (height + gap)));
+      to = Math.max(0, Math.min(rows.length - 1, at + dir * count));
+    } else to = rowOneScreenAway(rows, at, dir, room, gap);
+    // The end of what is loaded, not of the results: have the rest ready for the next press.
+    if (dir > 0 && to === rows.length - 1) this.onScrollReached();
+    return this.sameColumn(index, rows[at], rows[to]);
+  }
+
+  /** The run Shift+arrows is selecting: where it started, the selection it added to, and the one it left. */
+  private keyboardRange: { start: string; base: ReadonlySet<string>; selection: ReadonlySet<string> } | null = null;
+
+  /** Makes the selection reach from the start of the run to `to`, so that going back takes photos out again.
+   *  A whole-view selection already holds every photo. */
+  private extendSelection(from: number, to: number): GalleryComponent['keyboardRange'] {
+    if (this.viewScoped()) return null;
+    const photos = this.store.photos();
+    let range = this.keyboardRange;
+    // Anything else that changed the selection ended the run.
+    if (!range || range.selection !== this.selectedPaths() || this.indexOfPath(range.start) < 0) {
+      range = { start: photos[from].path, base: this.selectedPaths(), selection: this.selectedPaths() };
+    }
+    const start = this.indexOfPath(range.start);
+    const run = photos.slice(Math.min(start, to), Math.max(start, to) + 1);
+    this.store.restoreSelection([...range.base, ...run.map(photo => photo.path)]);
+    return { ...range, selection: this.selectedPaths() };
+  }
+
+  /** Named by its attribute: the tag rules of the filter sidebar have the role of a grid too. */
+  private photoGrid(): HTMLElement | null {
+    return this.noticeHost()?.nativeElement.querySelector<HTMLElement>('[data-photo-collection]') ?? null;
+  }
+
+  /** The photo index of the card an event came from (`data-pidx`), -1 when it came from none. */
   private indexOfCard(target: EventTarget | null): number {
     const raw = (target as HTMLElement | null)?.closest?.('[data-pidx]')?.getAttribute('data-pidx');
     const parsed = raw == null ? NaN : Number(raw);
-    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : -1;
+  }
+
+  /** The first photo below the header, where the keys that move start while no card has the focus. */
+  private firstOnScreen(): number {
+    const anchor = this.visibleAnchor(this.collectionHeaderHeight());
+    return anchor ? this.indexOfPath(anchor.path) : 0;
   }
 
   protected onGridKeydown(event: KeyboardEvent): void {
-    if (isTypingContext(event)) return;
+    // Focus stays on the card for a moment after a dialog opens: a key typed then is the dialog's.
+    if (isShortcutContextBlocked(event)) return;
     const photos = this.store.photos();
     if (!photos.length) return;
-    const index = this.activeIndex() >= 0 ? this.activeIndex() : this.indexOfCard(event.target);
+    // -1 when the grid itself has the focus: a decision acts on no photo then.
+    const current = this.activeIndex() >= 0 ? this.activeIndex() : this.indexOfCard(event.target);
+    const index = current >= 0 ? current : this.firstOnScreen();
     let next: number | null = null;
 
     switch (event.key) {
@@ -3519,6 +4040,12 @@ export class GalleryComponent implements OnInit, OnDestroy {
       case 'ArrowUp': next = this.verticalTarget(index, -1); break;
       case 'Home': next = 0; break;
       case 'End': next = photos.length - 1; break;
+      case 'PageDown':
+      case 'PageUp':
+        // With Ctrl or Cmd they switch browser tabs.
+        if (isCommandChord(event)) return;
+        next = this.pageTarget(index, event.key === 'PageDown' ? 1 : -1);
+        break;
       case 'Escape':
         // A click-opened tooltip — and the panel place's floating fallback where
         // the rail cannot dock — is the innermost layer: close it before touching the selection.
@@ -3533,36 +4060,53 @@ export class GalleryComponent implements OnInit, OnDestroy {
         }
         return;
       default:
-        this.handleRatingKey(event, photos, index);
+        this.handleRatingKey(event, photos, current);
         return;
     }
 
     event.preventDefault();
+    const range = event.shiftKey ? this.extendSelection(index, next) : null;
     this.setCursor(next);
+    this.keyboardRange = range;
     this.focusCard(next);
   }
 
   /** Rate-and-advance shortcuts on the focused card: 1-5 set stars, the mapped
-   *  reject key (or 0) rejects (optional success-driven advance), the mapped favourite key
-   *  toggles favorite (stays put — a tag-like toggle), the mapped keep key
-   *  keeps (review queue). Edition-only and gated on the rating-controls
-   *  feature flag, mirroring the card's own template guards. */
+   *  reject key (or 0) rejects, the mapped favourite and keep keys. */
   private handleRatingKey(event: KeyboardEvent, photos: Photo[], index: number): void {
-    if (isPageShortcutBlocked(event) || isImeOrRepeat(event) || this.parked
-      || this.router.currentNavigation?.() || this.store.slideshowActive()) return;
-    if (!this.auth.isEdition() || !this.store.config()?.features?.show_rating_controls) return;
+    if (isPageShortcutBlocked(event) || isImeOrRepeat(event) || !photos[index] || !this.canDecide()) return;
+    const decision = this.decisionFor(event);
+    if (decision === null) return;
+    event.preventDefault();
+    this.decideOnCard(decision, photos, index);
+  }
+
+  private decisionFor(event: KeyboardEvent): number | 'keep' | 'reject' | 'favourite' | null {
+    if (event.key >= '1' && event.key <= '5') return Number(event.key);
+    if (this.keymap.matches(event, 'keep')) return 'keep';
+    if (event.key === '0' || this.keymap.matches(event, 'reject')) return 'reject';
+    return this.keymap.matches(event, 'favourite') ? 'favourite' : null;
+  }
+
+  /** Edition-only and gated on the rating-controls feature flag, mirroring the card's own template guards. */
+  private canDecide(): boolean {
+    return !this.parked && !this.router.currentNavigation?.() && !this.store.slideshowActive()
+      && this.auth.isEdition() && !!this.store.config()?.features?.show_rating_controls;
+  }
+
+  /** Writes a decision on one card. A star rating (a number), a keep and a reject can move on to the
+   *  next card once saved; a favorite stays put, as it is a tag-like toggle. */
+  private decideOnCard(decision: number | 'keep' | 'reject' | 'favourite', photos: Photo[], index: number): void {
     const photo = photos[index];
-    if (!photo) return;
-    let write: (() => Promise<unknown>) | null = null;
-    if (event.key >= '1' && event.key <= '5') {
-      write = () => this.store.setRating(photo.path, Number(event.key));
-    } else if (this.keymap.matches(event, 'keep')) {
+    let write: () => Promise<unknown>;
+    if (typeof decision === 'number') {
+      write = () => this.store.setRating(photo.path, decision);
+    } else if (decision === 'keep') {
       write = () => this.selectionActions.reviewSingle(photo.path, 'kept');
-    } else if (event.key === '0' || this.keymap.matches(event, 'reject')) {
+    } else if (decision === 'reject') {
       // On a card inside a multi-photo selection, reject the whole selection
       // (with Undo), the same rule the context menu uses to offer its bulk items.
       if (this.inMultiSelection(photo.path)) {
-        event.preventDefault();
         // One batch at a time: a second press while the first saves would snapshot
         // the already-rejected state, and its Undo would then restore nothing.
         if (this.keyboardDecisionPending) return;
@@ -3571,23 +4115,27 @@ export class GalleryComponent implements OnInit, OnDestroy {
         return;
       }
       write = () => this.store.toggleRejected(photo.path);
-    } else if (this.keymap.matches(event, 'favourite')) {
-      event.preventDefault();
+    } else {
       if (!this.keyboardDecisionPending) void this.store.toggleFavorite(photo.path);
       return;
-    } else return;
-    event.preventDefault();
+    }
     if (this.keyboardDecisionPending || (this.store.loading() && !this.store.isPageAppending())) return;
     const token = this.auth.token;
     const query = () => JSON.stringify({ ...this.store.filters(), page: 1 });
     const filters = query();
     const cursor = this.cursorRevision;
     const focused = this.document.activeElement;
+    // Drawing the grid again replaces the card, and the focus is on the page or back on that photo: on the
+    // tile, as a button of the card has the focus only when the user went there.
+    const focusKept = () => {
+      const now = this.document.activeElement;
+      const card = now?.closest<HTMLElement>('[data-pidx]');
+      return focused === now || focused instanceof HTMLElement && !focused.isConnected
+        && (now === this.document.body || !!card && cardTile(card) === now && this.store.photos()[this.indexOfCard(card)]?.path === photo.path);
+    };
     const advance = this.reviewNavigation.capture();
     const guard = this.staleness.create(this.destroyRef, { track: 'status', valid: () =>
-      !this.parked && token === this.auth.token && filters === query()
-      && cursor === this.cursorRevision && (focused === this.document.activeElement
-        || (focused instanceof HTMLElement && !focused.isConnected && this.document.activeElement === this.document.body)) });
+      !this.parked && token === this.auth.token && filters === query() && cursor === this.cursorRevision && focusKept() });
     this.keyboardDecisionPending = true;
     void this.liveAnnouncer.announce(this.i18n.t(I18N.ui.buttons.saving));
     void (async () => {
@@ -3599,8 +4147,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
           // Keep the rated photo, even after a sort rebuild moved its DOM node.
           // If filtering removed it, repair at its former position without an extra skip.
           const at = this.store.photos().findIndex(item => item.path === photo.path);
-          const target = at >= 0 ? at : Math.min(index, this.store.photos().length - 1);
-          if (target >= 0) { this.setCursor(target); this.focusCard(target); }
+          this.moveOnTo(at >= 0 ? at : Math.min(index, this.store.photos().length - 1));
         }
       } finally {
         this.keyboardDecisionPending = false;
@@ -3616,12 +4163,28 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   private focusAfterDecision(photos: Photo[], index: number): void {
     const nextIndex = this.store.photos().findIndex(p => p.path === photos[index + 1]?.path);
-    const target = nextIndex >= 0 ? nextIndex : Math.min(index, this.store.photos().length - 1);
-    if (target >= 0) { this.setCursor(target); this.focusCard(target); }
+    this.moveOnTo(nextIndex >= 0 ? nextIndex : Math.min(index, this.store.photos().length - 1));
+  }
+
+  /** Marks the photo a decision goes on to, and gives it the focus. When the decision has changed the list, the
+   *  focus waits until the new one is drawn: the cards on screen are still those of the old list. */
+  private moveOnTo(index: number): void {
+    const path = this.store.photos()[index]?.path;
+    if (path === undefined) return;
+    this.setCursor(index);
+    if (this.drawn.photos === this.store.photos()) { this.focusCard(index); return; }
+    afterNextRender(() => {
+      const at = this.indexOfPath(path);
+      const now = this.document.activeElement;
+      if (at < 0 || this.parked || now !== this.document.body && !this.photoGrid()?.contains(now)) return;
+      this.setCursor(at);
+      this.focusCard(at);
+    }, { injector: this.injector });
   }
 
   /** Focus a card by photo index; if windowed out of the DOM, scroll its row
-   * into view first and retry once the window has rendered it.
+   * into view first and try again once the window has rendered it, `retries`
+   * times at most; then clear the marker.
    *
    * The tile inside the card takes the focus -- it is what carries the tabindex
    * -- but the card itself is what gets scrolled: `scroll-margin` does not
@@ -3631,35 +4194,47 @@ export class GalleryComponent implements OnInit, OnDestroy {
    *
    * `scroll = false` places focus without moving the viewport, and gives up on
    * a card that is not in the DOM rather than paging it in. */
-  private focusCard(index: number, retried = false, scroll = true): void {
-    const host = document.querySelector(`[data-pidx="${index}"]`) as HTMLElement | null;
+  private focusCard(index: number, scroll = true, retries = 2): void {
+    const host = this.cardHost(index);
     if (host) {
-      const focusable = (host.querySelector('[tabindex]') as HTMLElement | null) ?? host;
       // Native focus scrolls toward the center first. Own the scroll once,
       // below, so moving the cursor cannot jump out and back into position.
-      focusable.focus({ preventScroll: true });
+      cardTile(host).focus({ preventScroll: true });
       if (scroll) host.scrollIntoView({ block: 'nearest' });
       return;
     }
-    if (retried || !scroll || !this.virtualOn()) return;
+    if (!scroll || !this.virtualOn()) return;
+    // The layout changed each time. Without the marker, the keys do not act on a photo that is not on screen.
+    if (!retries) { this.setCursor(-1); return; }
     const row = this.rowsModel().find(r =>
       index >= r.startIndex && index < r.startIndex + r.photos.length);
     const content = this.scrollContent();
     if (!row || !content) return;
+    // The rows may have changed since the last scroll, and with them the length of the page.
+    this.updateWindowPosition();
     // row.offset is relative to the rows host - convert to viewport scrollTop
     const absolute = content.measureScrollOffset('top') + row.offset - this.relScrollTop();
+    // Scrolling takes the card that has the focus out of the page, and its blur would clear the marker:
+    // the grid has the focus until the other card is drawn.
+    if (this.document.activeElement?.closest('[data-pidx]')) this.photoGrid()?.focus({ preventScroll: true });
     content.scrollTo({ top: Math.max(0, absolute) });
     const revision = this.cursorRevision;
     const path = this.store.photos()[index]?.path;
     const owner = this.auth.identity();
     const url = this.router.url;
+    const focused = this.document.activeElement;
+    // A field that takes the focus meanwhile keeps it: what is typed there must not reach the photos.
+    const focusFree = () => {
+      const now = this.document.activeElement;
+      return now === focused || now === this.document.body || !!this.photoGrid()?.contains(now);
+    };
     const current = () => !this.destroyRef.destroyed && !this.parked && !this.router.currentNavigation?.()
       && this.cursorRevision === revision && this.auth.identity() === owner && this.router.url === url
-      && this.store.photos()[index]?.path === path;
+      && this.store.photos()[index]?.path === path && focusFree();
     requestAnimationFrame(() => {
       if (!current()) return;
       this.updateWindowPosition();
-      requestAnimationFrame(() => { if (current()) this.focusCard(index, true); });
+      requestAnimationFrame(() => { if (current()) this.focusCard(index, true, retries - 1); });
     });
   }
 

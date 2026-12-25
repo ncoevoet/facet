@@ -43,6 +43,8 @@ export interface GalleryActionsSheetData {
   /** False once every loaded photo is selected, as the desktop Actions menu hides Select all then. */
   canSelectAll?: boolean;
   viewScoped?: boolean;
+  /** A download is running, so a second one cannot start. */
+  downloading?: boolean;
   /** Gates the delete entry -- `_cull_capabilities.trash_available`, never the
    *  raw `allow_trash` flag (a button gated on that alone would 400 on an
    *  install where the flag is on but `send2trash` isn't installed). */

@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { MatTooltip } from '@angular/material/tooltip';
 import { I18nService } from '../../../core/services/i18n.service';
 import { RenditionReadoutComponent } from './rendition-readout.component';
 
@@ -27,6 +29,29 @@ describe('RenditionReadoutComponent', () => {
     root.querySelector<HTMLButtonElement>('[data-rendition-fit]')!.click();
     expect(zoom).toHaveBeenCalledExactlyOnceWith(1);
     expect(fit).toHaveBeenCalledOnce();
+  });
+
+  it('names the zoom keys only for a page where they work', () => {
+    const fixture = compact();
+    fixture.componentRef.setInput('showActualPixels', true);
+    fixture.detectChanges();
+    const tips = () => fixture.debugElement.queryAll(By.directive(MatTooltip)).map(button => button.injector.get(MatTooltip).message);
+    expect(tips()).toEqual(['', '', '']);
+    const translate = vi.spyOn(TestBed.inject(I18nService), 't').mockImplementation((key, vars) => vars ? `${vars['label']} [${vars['key']}]` : key);
+    fixture.componentRef.setInput('keyHints', true);
+    fixture.detectChanges();
+    expect(tips()).toEqual(['gallery.compare.rendition.zoom_out [-]', 'gallery.compare.rendition.zoom_in [+]', 'photo_detail.actual_pixels [Z]']);
+    translate.mockRestore();
+  });
+
+  it('lets a click through a key tooltip to the Retry button next to it', async () => {
+    const fixture = compact();
+    fixture.componentRef.setInput('keyHints', true);
+    fixture.detectChanges();
+    fixture.debugElement.queryAll(By.directive(MatTooltip))[1].injector.get(MatTooltip).show(0);
+    await vi.waitFor(() => expect(document.querySelector('.mat-mdc-tooltip-panel')).not.toBeNull());
+    expect(document.querySelector('.mat-mdc-tooltip-panel')!.classList).toContain('mat-mdc-tooltip-panel-non-interactive');
+    fixture.destroy();
   });
 
   it('keeps loading and pending-rendition status visible in compact mode', () => {

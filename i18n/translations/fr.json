@@ -1268,6 +1268,15 @@
       "click": "Clic",
       "both": "Survol ou clic"
     },
+    "panel_side": {
+      "filters": "Position des filtres",
+      "details": "Position des détails de la photo",
+      "left": "À gauche",
+      "right": "À droite",
+      "tip": "Le côté de la fenêtre où s’ouvre ce panneau",
+      "resize_filters": "Redimensionner le panneau des filtres",
+      "resize_details": "Redimensionner le panneau des détails de la photo"
+    },
     "hide_blinks": "Masquer clignements",
     "hide_bursts": "Meilleure de la rafale",
     "hide_duplicates": "Masquer doublons",
@@ -1840,7 +1849,7 @@
       "card_buttons": "Choisissez les boutons qu’une vignette affiche au survol, et leur ordre",
       "tooltip_mode": "Comment s’ouvrent les détails d’une photo : au survol, au clic, dans le panneau latéral, ou jamais",
       "tile_fit": "Recadre les vignettes en carré, ou montre chaque photo dans son ratio d’origine",
-      "reset_display": "Rétablit la disposition, la taille des vignettes et les détails des photos par défaut. Les filtres, le tri et la sélection restent inchangés."
+      "reset_display": "Rétablit la disposition, la taille des vignettes, les détails des photos et les panneaux latéraux par défaut. Les filtres, le tri et la sélection restent inchangés."
     },
     "file_state": {
       "trashed": "À la corbeille",
@@ -2540,6 +2549,7 @@
   "albums": {
     "list_load_error": "Impossible de charger les albums. Veuillez réessayer.",
     "no_matches": "Aucun album ne correspond à ces filtres.",
+    "no_search_matches": "Aucun album ne correspond à votre recherche.",
     "save_error": "Impossible d’enregistrer l’album. Veuillez réessayer.",
     "delete_error": "Impossible de supprimer l’album. Veuillez réessayer.",
     "help": "Regroupez des photos dans des albums. Les albums manuels contiennent un ensemble fixe ; les albums intelligents rassemblent automatiquement les photos correspondant à un filtre enregistré. Ouvrez un album pour le consulter, le trier ou le partager.",
@@ -3901,8 +3911,25 @@
     "undo": "Annuler (l’action de la barre Annuler ou une décision de tri dont le compte à rebours est en cours, sinon la dernière modification de l’historique)",
     "redo": "Rétablir la dernière modification annulée depuis l’historique",
     "unassigned": "Non attribué",
-    "stack_hint": "Empiler les photos ({key})",
-    "keymap_title": "Personnaliser les raccourcis"
+    "keymap_title": "Personnaliser les raccourcis",
+    "group_select": "Sélection",
+    "details_panel": "Afficher / masquer le panneau des détails de la photo",
+    "tooltip_place": "Changer l’endroit où s’ouvrent les détails : survol, clic, panneau latéral, désactivés",
+    "hide_bursts": "Afficher une photo par rafale, ou toutes les images",
+    "show_hidden": "Afficher les clignements, rafales, doublons, bracketings et panoramas masqués, ou les masquer à nouveau",
+    "face_boxes": "Changer les cadres des visages : au survol, toujours, désactivés",
+    "swap_edit": "Basculer entre la retouche IA et l’original",
+    "set_previous": "Photo précédente du groupe",
+    "set_next": "Photo suivante du groupe",
+    "go_to": "Aller à une page : appuyez sur cette touche, puis sur la lettre de la page",
+    "extend_selection": "Étendre ou réduire la sélection",
+    "page_move": "Monter ou descendre d’un écran",
+    "palette": "Rechercher des actions et des pages",
+    "palette_empty": "Aucune action ni page ne correspond.",
+    "results": "{count} résultat",
+    "results_plural": "{count} résultats",
+    "global_note": "Pas dans la chambre noire du tri ni pendant un diaporama, qui ont leurs propres touches.",
+    "with_key": "{label} ({key})"
   },
   "pwa": {
     "update_available": "Une nouvelle version est disponible",

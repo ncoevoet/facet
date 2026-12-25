@@ -1268,6 +1268,15 @@
       "click": "Klick",
       "both": "Hover oder Klick"
     },
+    "panel_side": {
+      "filters": "Position der Filter",
+      "details": "Position der Fotodetails",
+      "left": "Links",
+      "right": "Rechts",
+      "tip": "Die Fensterseite, auf der sich diese Leiste öffnet",
+      "resize_filters": "Breite der Filterleiste ändern",
+      "resize_details": "Breite der Fotodetails ändern"
+    },
     "hide_blinks": "Blinzler ausblenden",
     "hide_bursts": "Beste aus Serie",
     "hide_duplicates": "Duplikate ausblenden",
@@ -1840,7 +1849,7 @@
       "card_buttons": "Wählen Sie, welche Knöpfe eine Fotokarte beim Überfahren zeigt und in welcher Reihenfolge",
       "tooltip_mode": "Wie sich die Details eines Fotos öffnen: beim Überfahren, per Klick, in der Seitenleiste oder gar nicht",
       "tile_fit": "Schneidet Miniaturbilder quadratisch zu oder zeigt jedes Foto im Originalformat",
-      "reset_display": "Stellt Standardlayout, Miniaturbildgröße und Fotodetails wieder her. Filter, Sortierung und Auswahl bleiben erhalten."
+      "reset_display": "Stellt Standardlayout, Miniaturbildgröße, Fotodetails und Seitenleisten wieder her. Filter, Sortierung und Auswahl bleiben erhalten."
     },
     "file_state": {
       "trashed": "Im Papierkorb",
@@ -2540,6 +2549,7 @@
   "albums": {
     "list_load_error": "Alben konnten nicht geladen werden. Bitte versuchen Sie es erneut.",
     "no_matches": "Keine Alben entsprechen diesen Filtern.",
+    "no_search_matches": "Kein Album entspricht Ihrer Suche.",
     "save_error": "Das Album konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
     "delete_error": "Das Album konnte nicht gelöscht werden. Bitte versuchen Sie es erneut.",
     "help": "Fassen Sie Fotos in Alben zusammen. Manuelle Alben enthalten eine feste Auswahl; intelligente Alben sammeln automatisch Fotos, die einem gespeicherten Filter entsprechen. Öffnen Sie ein Album, um es anzusehen, zu sichten oder zu teilen.",
@@ -3901,8 +3911,25 @@
     "undo": "Rückgängig (die Aktion der Rückgängig-Leiste oder eine Aussortier-Entscheidung im Countdown, sonst die letzte Änderung im Verlauf)",
     "redo": "Die zuletzt aus dem Verlauf rückgängig gemachte Änderung wiederherstellen",
     "unassigned": "Nicht zugewiesen",
-    "stack_hint": "Fotos stapeln ({key})",
-    "keymap_title": "Tastenkürzel anpassen"
+    "keymap_title": "Tastenkürzel anpassen",
+    "group_select": "Auswahl",
+    "details_panel": "Seitenleiste mit den Fotodetails ein- / ausblenden",
+    "tooltip_place": "Wechseln, wo Fotodetails erscheinen: Hover, Klick, Seitenleiste, aus",
+    "hide_bursts": "Ein Foto pro Serie oder alle Bilder anzeigen",
+    "show_hidden": "Ausgeblendete Blinzler, Serien, Duplikate, Belichtungsreihen und Panoramen anzeigen oder wieder ausblenden",
+    "face_boxes": "Gesichtsrahmen umschalten: beim Darüberfahren, immer, aus",
+    "swap_edit": "Zwischen der KI-Bearbeitung und ihrem Original wechseln",
+    "set_previous": "Vorheriges Foto der Gruppe",
+    "set_next": "Nächstes Foto der Gruppe",
+    "go_to": "Zu einer Seite gehen: diese Taste, dann den Buchstaben der Seite drücken",
+    "extend_selection": "Auswahl erweitern oder verkleinern",
+    "page_move": "Eine Bildschirmhöhe nach oben oder unten",
+    "palette": "Aktionen und Seiten suchen",
+    "palette_empty": "Keine passende Aktion oder Seite.",
+    "results": "{count} Ergebnis",
+    "results_plural": "{count} Ergebnisse",
+    "global_note": "Nicht in der Dunkelkammer der Aussortierung und nicht in einer Diashow, die eigene Tasten haben.",
+    "with_key": "{label} ({key})"
   },
   "pwa": {
     "update_available": "Eine neue Version ist verfügbar",

@@ -1,4 +1,4 @@
-import { injectLazyAction } from './lazy-action';
+import { injectLazyDialog } from './lazy-action';
 import { Injectable, inject, signal, computed, OnDestroy, effect } from '@angular/core';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { firstValueFrom, type Observable } from 'rxjs';
@@ -93,7 +93,7 @@ export class ScanService implements OnDestroy {
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthService);
   private readonly dialog = inject(MatDialog);
-  private readonly loadAction = injectLazyAction();
+  private readonly openDialog = injectLazyDialog();
   private eventSource: EventSource | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private pollRequest: object | null = null;
@@ -153,11 +153,9 @@ export class ScanService implements OnDestroy {
   async openLauncher(): Promise<boolean> {
     const session = this.capture();
     if (!this.authCurrent(session)) return false;
-    const loadedAction = await this.loadAction(() => import('../../features/scan/scan-launcher.component'), () => this.authCurrent(session));
-    if (!loadedAction) return false;
-    const { ScanLauncherComponent } = loadedAction;
-    if (!this.authCurrent(session)) return false;
-    const ref = this.dialog.open(ScanLauncherComponent, { width: '36rem' });
+    const ref = await this.openDialog(() => import('../../features/scan/scan-launcher.component'),
+      m => this.dialog.open(m.ScanLauncherComponent, { width: '36rem' }), () => this.authCurrent(session));
+    if (!ref) return false;
     const launcher = { ref, session };
     this.launcher = launcher;
     const result = await firstValueFrom(ref.afterClosed());

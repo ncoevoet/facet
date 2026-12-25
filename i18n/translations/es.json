@@ -1268,6 +1268,15 @@
       "click": "Clic",
       "both": "Hover o clic"
     },
+    "panel_side": {
+      "filters": "Posición de los filtros",
+      "details": "Posición de los detalles de la foto",
+      "left": "A la izquierda",
+      "right": "A la derecha",
+      "tip": "El lado de la ventana en el que se abre este panel",
+      "resize_filters": "Cambiar el ancho del panel de filtros",
+      "resize_details": "Cambiar el ancho del panel de detalles de la foto"
+    },
     "hide_blinks": "Ocultar parpadeos",
     "hide_bursts": "Mejor de ráfaga",
     "hide_duplicates": "Ocultar duplicados",
@@ -1840,7 +1849,7 @@
       "card_buttons": "Elige qué botones muestra una tarjeta al pasar el ratón, y en qué orden",
       "tooltip_mode": "Cómo se abren los detalles de una foto: al pasar el ratón, al hacer clic, en el panel lateral o nunca",
       "tile_fit": "Recorta las miniaturas en cuadrado o muestra cada foto en su proporción original",
-      "reset_display": "Restablece el diseño, el tamaño de las miniaturas y los detalles de las fotos predeterminados. Los filtros, el orden y la selección no cambian."
+      "reset_display": "Restablece el diseño, el tamaño de las miniaturas, los detalles de las fotos y los paneles laterales predeterminados. Los filtros, el orden y la selección no cambian."
     },
     "file_state": {
       "trashed": "En la papelera",
@@ -2540,6 +2549,7 @@
   "albums": {
     "list_load_error": "No se pudieron cargar los álbumes. Inténtalo de nuevo.",
     "no_matches": "Ningún álbum coincide con estos filtros.",
+    "no_search_matches": "Ningún álbum coincide con la búsqueda.",
     "save_error": "No se pudo guardar el álbum. Inténtalo de nuevo.",
     "delete_error": "No se pudo eliminar el álbum. Inténtalo de nuevo.",
     "help": "Agrupa fotos en álbumes. Los álbumes manuales contienen un conjunto fijo; los álbumes inteligentes reúnen automáticamente las fotos que coinciden con un filtro guardado. Abre un álbum para verlo, depurarlo o compartirlo.",
@@ -3901,8 +3911,25 @@
     "undo": "Deshacer (la acción de la barra Deshacer, una decisión de selección en cuenta atrás o, si no, el último cambio del historial)",
     "redo": "Rehacer el último cambio deshecho desde el historial",
     "unassigned": "Sin asignar",
-    "stack_hint": "Apilar fotos ({key})",
-    "keymap_title": "Personalizar atajos"
+    "keymap_title": "Personalizar atajos",
+    "group_select": "Selección",
+    "details_panel": "Mostrar / ocultar el panel con los detalles de la foto",
+    "tooltip_place": "Cambiar dónde se abren los detalles de la foto: hover, clic, panel lateral, desactivados",
+    "hide_bursts": "Mostrar una foto por ráfaga o todos los fotogramas",
+    "show_hidden": "Mostrar parpadeos, ráfagas, duplicados, horquillados y panorámicas ocultos, o volver a ocultarlos",
+    "face_boxes": "Cambiar los recuadros de caras: al pasar el ratón, siempre, desactivados",
+    "swap_edit": "Alternar entre la edición con IA y su original",
+    "set_previous": "Foto anterior del grupo",
+    "set_next": "Foto siguiente del grupo",
+    "go_to": "Ir a una página: pulsa esta tecla y luego la letra de la página",
+    "extend_selection": "Ampliar o reducir la selección",
+    "page_move": "Subir o bajar una pantalla",
+    "palette": "Buscar acciones y páginas",
+    "palette_empty": "No coincide ninguna acción ni página.",
+    "results": "{count} resultado",
+    "results_plural": "{count} resultados",
+    "global_note": "No en el cuarto oscuro de la selección ni en una presentación, que tienen sus propias teclas.",
+    "with_key": "{label} ({key})"
   },
   "pwa": {
     "update_available": "Hay una nueva versión disponible",
