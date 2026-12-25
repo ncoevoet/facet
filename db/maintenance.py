@@ -29,6 +29,7 @@ from db.problems import (
     ViewerExportDamagedError,
     ViewerExportError,
     ViewerExportIntegrityError,
+    is_disk_full,
 )
 from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
 from db.schema import table_exists
@@ -326,14 +327,23 @@ def _private_database_path(target_path, purpose):
     The 0700 directory keeps the copy and its journals unreadable while they are
     built; SQLite creates the database file itself with its default mode, as a
     direct connect to the destination would, so once linked into place it is as
-    readable as any other new database. Everything is removed on every exit.
+    readable as any other new database. Everything is removed on every exit, except while another
+    program holds the copy open.
     """
     target = Path(target_path).absolute()
     directory = _make_private_directory(target.parent, f'.{target.name}.{purpose}-')
+    copy = os.path.join(directory, target.name)
+
+    def remove(folder):
+        # A copy that stays keeps the lock file of its backup: by it, a later backup removes the folder.
+        with suppress(FileNotFoundError):
+            os.remove(copy)
+        shutil.rmtree(folder, ignore_errors=True)
+
     try:
-        yield os.path.join(directory, target.name)
+        yield copy
     finally:
-        _remove_private_directory(directory, partial(shutil.rmtree, ignore_errors=True))
+        _remove_private_directory(directory, remove)
 
 
 _SQLITE_BUSY, _SQLITE_LOCKED = 5, 6  # Python 3.10 has no names for them
@@ -546,6 +556,65 @@ def _remove_companions_without_backup(db_path, base_dir):
                     logger.warning("Could not remove %s, left by a backup that is gone: %s", path, ex)
 
 
+BACKUPS_TO_KEEP = 3
+
+# A running backup holds an exclusive SQLite lock on this file in its private folder. The system drops
+# the lock when the process ends, however it ends, and another container on the same volume sees it too.
+_BACKUP_LOCK_NAME = 'running.lock'
+_PENDING_STAMP = re.compile(r'\.backup-[0-9]{8}-[0-9]{6}\.pending-[0-9a-z_]{8}')
+
+
+@contextmanager
+def _marked_as_running(directory):
+    """Hold the lock that keeps another backup from removing this folder."""
+    with closing(sqlite3.connect(os.path.join(directory, _BACKUP_LOCK_NAME), isolation_level=None)) as lock:
+        lock.execute('PRAGMA journal_mode = MEMORY')
+        lock.execute('PRAGMA locking_mode = EXCLUSIVE')  # kept after the commit, until closed
+        lock.execute('BEGIN EXCLUSIVE')
+        lock.execute('CREATE TABLE backup_running (x)')
+        lock.execute('COMMIT')
+        yield
+
+
+def _backup_has_stopped(lock_path):
+    """Whether the backup that marked this lock file no longer runs; False when that cannot be told."""
+    try:
+        with closing(sqlite3.connect(read_write_uri(lock_path), uri=True, timeout=0)) as lock:
+            return lock.execute("SELECT 1 FROM sqlite_master WHERE name = 'backup_running'").fetchone() is not None
+    except sqlite3.Error:  # locked by its running backup, or not a file of ours
+        return False
+
+
+def _remove_stopped_backup_folders(db_path, base_dir):
+    """Remove the private folders of backups that were killed; each can hold a copy of the whole library."""
+    db_name = os.path.basename(db_path)
+    pattern = os.path.join(glob.escape(base_dir), f'.{glob.escape(db_name)}.backup-*.pending-*')
+    for folder in glob.glob(pattern):
+        name = os.path.basename(folder)
+        if not _PENDING_STAMP.fullmatch(name[len(db_name) + 1:]) or os.path.islink(folder):
+            continue
+        lock_path = os.path.join(folder, _BACKUP_LOCK_NAME)
+        if not os.path.exists(lock_path):
+            if os.path.lexists(folder):  # else its backup has just ended
+                logger.warning("Kept %s: it cannot be told whether its backup still runs. Delete it when "
+                               "no backup is running.", folder)
+            continue
+        if not _backup_has_stopped(lock_path):
+            continue
+        copy = os.path.join(folder, name[1:].rsplit('.pending-', 1)[0])
+        try:
+            # Only the files a backup writes, the lock last: anything else keeps the folder.
+            for path in (*(copy + suffix for suffix in ('', *_SQLITE_COMPANION_SUFFIXES)), lock_path):
+                with suppress(FileNotFoundError):
+                    os.remove(path)
+            os.rmdir(folder)
+        except OSError as ex:
+            if os.path.lexists(folder):  # else its backup has just ended and removed it
+                logger.warning("Could not remove %s, left by a backup that was stopped: %s", folder, ex)
+        else:
+            logger.info("Removed %s, left by a backup that was stopped.", folder)
+
+
 def log_backup_state(db_path):
     """Say in one line, before a job rewrites the library, which backup lies beside it and how to make one."""
     snapshots = _backup_snapshots(db_path, os.path.dirname(os.path.abspath(db_path)))
@@ -553,23 +622,27 @@ def log_backup_state(db_path):
     logger.info('%s To make a backup first, stop now and run: python database.py --db "%s" --backup', state, db_path)
 
 
-def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbose=True):
+def backup_database(db_path='photo_scores_pro.db', keep=BACKUPS_TO_KEEP, dest_dir=None, verbose=True):
     """Write a timestamped, WAL-safe snapshot of the DB before a destructive op.
 
     Uses sqlite3's online backup API, which handles the -wal/-shm sidecars
     correctly (a naive file copy would not). The fresh snapshot takes one
     retention slot; older snapshots are rotated by modification time. Overlapping
     publications can temporarily retain extra snapshots until the next backup.
+    The private folders that killed backups left behind are removed first.
 
     Args:
         db_path: Path to the source SQLite database.
         keep: Retention target including the snapshot just written.
         dest_dir: Directory for the backup; defaults to the DB's own directory so
             the snapshot lands on the same volume the user already sized for the DB.
-        verbose: If True, log the backup path and size.
+        verbose: If True, log the backup path and size, and what all backups take.
 
     Returns:
         The path of the backup file written.
+
+    Raises:
+        RuntimeError: there is not enough free space, before the copy or during it.
     """
     if not os.path.exists(db_path):
         raise FileNotFoundError(f"Database not found: {db_path}")
@@ -583,13 +656,19 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
     source_size = _database_disk_size(db_path)
     base_dir = dest_dir or os.path.dirname(os.path.abspath(db_path))
     os.makedirs(base_dir, exist_ok=True)
+    _remove_stopped_backup_folders(db_path, base_dir)  # before the space check: it frees space
 
-    ok, free, required = check_disk_space(base_dir, source_size)
-    if not ok:
-        raise RuntimeError(
-            f"Not enough free space to back up the database: need ~{required / 1e9:.1f} GB "
-            f"(DB is {source_size / 1e9:.1f} GB), only {free / 1e9:.1f} GB free on {base_dir}"
-        )
+    try:
+        ok, free, required = check_disk_space(base_dir, source_size)
+    except OSError as ex:
+        logger.warning("Cannot read the free space on %s (%s); the backup needs %.1f GB there",
+                       base_dir, ex, source_size / 1e9)
+    else:
+        if not ok:
+            raise RuntimeError(
+                f"Not enough free space to back up the database: need ~{required / 1e9:.1f} GB "
+                f"(DB is {source_size / 1e9:.1f} GB), only {free / 1e9:.1f} GB free on {base_dir}"
+            )
 
     db_name = os.path.basename(db_path)
     timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -597,7 +676,8 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
 
     src = sqlite3.connect(read_only_uri(db_path), uri=True)
     try:
-        with _private_database_path(backup_base, 'pending') as staging_path:
+        with _private_database_path(backup_base, 'pending') as staging_path, \
+                _marked_as_running(os.path.dirname(staging_path)):
             with closing(sqlite3.connect(staging_path)) as dst:
                 _sqlite_backup(src, dst, pages=-1)
             # The reserved random suffix prevents same-second collisions; link
@@ -608,6 +688,13 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
             previous = [path for path in _backup_snapshots(db_path, base_dir) if _named_by_backup(path, db_path)]
             backup_size = os.path.getsize(staging_path) if verbose else 0
             _publish_new_database(staging_path, backup_path)
+    except sqlite3.OperationalError as ex:
+        if not is_disk_full(ex):
+            raise
+        raise RuntimeError(
+            f"Not enough free space to back up the database: the disk of {base_dir} filled up during the "
+            f"copy of {source_size / 1e9:.1f} GB. No backup was made; free some space and run the command again."
+        ) from ex
     finally:
         src.close()
 
@@ -616,7 +703,18 @@ def backup_database(db_path='photo_scores_pro.db', keep=3, dest_dir=None, verbos
 
     if verbose:
         logger.info("Backed up DB to %s (%.1f GB)", backup_path, backup_size / 1e9)
+        _log_backup_total(db_path, base_dir)
     return backup_path
+
+
+def _log_backup_total(db_path, base_dir):
+    sizes = []
+    for path in _backup_snapshots(db_path, base_dir):
+        if _named_by_backup(path, db_path):
+            with suppress(FileNotFoundError):  # another backup may be rotating it away
+                sizes.append(os.path.getsize(path))
+    logger.info("%d backup%s %.1f GB. To keep another number, add --keep N (default %d).",
+                len(sizes), ' takes' if len(sizes) == 1 else 's take', sum(sizes) / 1e9, BACKUPS_TO_KEEP)
 
 
 def _prune_immich_synced_paths(cursor, paths):

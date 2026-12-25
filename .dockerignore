@@ -13,6 +13,7 @@ client/dist/
 # Database files
 *.db
 *.db.backup.*
+*.db.backup-*
 
 # Large data directories
 pretrained_models/
