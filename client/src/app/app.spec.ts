@@ -158,11 +158,11 @@ describe('App', () => {
     let stop: () => void;
 
     /** The shell with its document listener, as Angular binds it once rendered. */
-    function shell(url = '/', features = { show_albums: true, show_map: false }) {
+    function shell(url = '/', features = { show_albums: true, show_map: false }, signedIn = true) {
       edition = signal(true);
       dialog = { open: vi.fn(() => closesWith()), openDialogs: [] };
       const created = createApp(url, [
-        { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: () => true, isEdition: edition, isInstallAdmin: () => false, isMultiUser: () => false,
+        { provide: AuthService, useValue: { identity: () => '0|', session: () => '0|', isAuthenticated: () => signedIn, isEdition: edition, isInstallAdmin: () => false, isMultiUser: () => false,
           hasFeature: () => false, editionPasswordRequired: () => true, status: signal(null), loadStatus: () => Promise.resolve() } },
         { provide: MatDialog, useValue: dialog },
       ]);
@@ -203,6 +203,15 @@ describe('App', () => {
         press({ key: letter });
         expect(page).not.toHaveBeenCalled();
       }
+      expect(mockRouter.navigateByUrl).not.toHaveBeenCalled();
+    });
+
+    it('has no pages and no command palette before the sign-in', () => {
+      const { mockRouter } = shell('/login', undefined, false);
+      expect(press({ key: 'k', ctrlKey: true }).defaultPrevented).toBe(false);
+      press({ key: 'g' });
+      press({ key: 'p' });
+      expect(dialog.open).not.toHaveBeenCalled();
       expect(mockRouter.navigateByUrl).not.toHaveBeenCalled();
     });
 

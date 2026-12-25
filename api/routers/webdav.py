@@ -289,6 +289,27 @@ def _parse_destination(header: str) -> str:
     return path[len(DAV_PREFIX):].lstrip("/")
 
 
+def _same_file(one: str, other: str) -> bool:
+    """Whether two existing paths are one file: a Mac finds IMG.JPG under img.jpg too.
+
+    Some Windows drives have no file ids, which would make any two files the same. There the spelling decides.
+    """
+    first, second = os.stat(one), os.stat(other)
+    if not first.st_ino:
+        return os.path.normcase(one) == os.path.normcase(other)
+    return os.path.samestat(first, second)
+
+
+def _holds(folder: str, path: str, root: str) -> bool:
+    """Whether ``folder`` holds ``path``, both below ``root``."""
+    parent = os.path.dirname(path)
+    while parent != root:
+        if _same_file(parent, folder):
+            return True
+        parent = os.path.dirname(parent)
+    return False
+
+
 async def dav_move(request: Request, subpath: str = ""):
     _, root = _gate(request)
     src = _resolve(root, subpath)
@@ -303,10 +324,14 @@ async def dav_move(request: Request, subpath: str = ""):
         raise HTTPException(status_code=403, detail="Source and destination are the same")
     if not os.path.isdir(os.path.dirname(dest)):
         raise HTTPException(status_code=409, detail="Destination parent missing")
-    dest_existed = os.path.exists(dest)
+    # Where dest is the source itself in another spelling, the source only gets that spelling.
+    dest_existed = os.path.exists(dest) and not _same_file(src, dest)
     overwrite = (request.headers.get("overwrite") or "T").strip().upper() != "F"
     if dest_existed and not overwrite:
         raise HTTPException(status_code=412, detail="Destination exists")
+    # Making way for the source would delete it, or part of it.
+    if _holds(src, dest, root) or dest_existed and _holds(dest, src, root):
+        raise HTTPException(status_code=403, detail="Source and destination hold each other")
     if dest_existed:
         if os.path.isdir(dest):
             shutil.rmtree(dest)
