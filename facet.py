@@ -1285,7 +1285,8 @@ def detect_all_sequences(db_path, config_path, incremental=False, contain_failur
     panorama pass supersedes that label with `hdr_panorama` -- the panorama is
     the meaningful culling unit, and one `sequence_kind` column can hold only one
     answer. Running the bracket pass alone would leave those frames labelled as
-    brackets until this ran again, so every caller goes through here.
+    brackets until this ran again, so every caller goes through here, except
+    `InterimGrouping`, which leaves a library that has panoramas alone.
 
     Args:
         db_path: Path to the SQLite database
@@ -2676,10 +2677,18 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             proc_settings = scorer.config.get_processing_settings()
 
             if route == 'multi':
+                from processing.interim_grouping import InterimGrouping
+                interim_grouping = InterimGrouping(scorer.db_path, scorer.config.config_path)
+
+                def _on_chunk_saved(processed, total):
+                    _on_scan_progress(processed, total)
+                    if 'finalization' not in recorded_args:  # else this run leaves out the library-wide steps
+                        interim_grouping.after_chunk(processed, total)
+
                 processor = ChunkedMultiPassProcessor(
                     scorer, model_manager, scorer.config.config,
                     on_error=_on_photo_error,
-                    on_progress=_on_scan_progress,
+                    on_progress=_on_chunk_saved,
                 )
                 # The moment and junk steps below encode text prompts. Hand them this
                 # manager with their text encoder still in its RAM cache (open_clip's

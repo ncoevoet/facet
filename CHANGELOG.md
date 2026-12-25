@@ -15,6 +15,7 @@ All notable changes to Facet are documented in this file.
 
 - **Dark photos tagged only `galaxy` or `nebula` now get the `astro` category.** Run `python facet.py --recompute-average` to apply it to photos already scanned. If your `scoring_config.json` has its own `categories` list, add the two tags to `required_tags` there.
 - **Dynamic Range is now in real stops of light** ([Upgrading from 1.34](docs/DEPLOYMENT.md#upgrading-from-134)). It showed about half of them: 4 for a picture with 8 stops. The first start recalculates existing photos from their stored histograms, once, without the original photos. Scores and categories stay the same. Smart albums that filter by dynamic range keep their limits, so raise them yourself, and do not scan the library with 1.34 afterwards.
+- **During a very long scan, bursts and brackets are grouped before the last photo.** Until now the gallery of a first scan that takes days showed every frame until it ended. Facet now also groups them between chunks, at most every 2 hours and for about 1 % of the scan time at most; the steps at the end still settle everything. Not on a Mac or in a single-pass scan; see [Commands](docs/COMMANDS.md#scan-bookkeeping).
 
 ### Fixed
 

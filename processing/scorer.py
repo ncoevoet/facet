@@ -24,6 +24,7 @@ import warnings
 import json
 import logging
 import functools
+import itertools
 import re as _re
 from operator import mul
 from pathlib import Path
@@ -3389,7 +3390,15 @@ def _ai_edits_by_original(conn, photos):
     return edits_of
 
 
-def process_bursts(db_path, config_path=None):
+def _read_decisions(conn, decided_rows_sql):
+    """What ``process_bursts`` reads of the user's decisions: files gone, bursts reviewed, photos kept or rejected."""
+    from db.file_state import gone_paths
+
+    return (gone_paths(conn), {rid for (rid,) in conn.execute(_REVIEWED_ROWS_SQL)},
+            {rid: (kept, rejected) for rid, kept, rejected in conn.execute(decided_rows_sql)})
+
+
+def process_bursts(db_path, config_path=None, scan_goes_on=False):
     """Flags the best image in groups of visually similar photos: the one ``pick_burst_lead`` chooses.
 
     Reads every row once, groups the rows that carry a phash in memory, and writes ONLY the
@@ -3397,6 +3406,15 @@ def process_bursts(db_path, config_path=None):
     second run on an unchanged library writes nothing. Rows without a phash take no part in
     grouping: they are standalone (``is_burst_lead = 1``) and keep their ``burst_group_id``.
     The photos kept when a burst was culled stay its leads.
+    Returns the number of burst groups.
+
+    ``scan_goes_on`` is for a pass in the middle of a scan, while the viewer is in use. The pass at the
+    end settles everything, so this one leaves out the plugin events, and a group keeps a number its
+    photos already have: numbering by date would rewrite nearly every row, with the library locked,
+    when older photos were added. A group that nothing joined keeps its lead too, unless one of its
+    photos is marked: the gallery leaves the leads to the next pass. If somebody
+    decided about photos while it computed, it writes nothing and returns None, because it would
+    undo that.
     """
     # Load burst detection settings from config
     config = ScoringConfig(config_path)
@@ -3417,21 +3435,20 @@ def process_bursts(db_path, config_path=None):
     )
 
     from db.connection import accounts_in_use
-    from db.file_state import gone_paths, reassign_gone_leads
+    from db.file_state import reassign_gone_leads
     from utils.date_utils import parse_date
     from utils.selection import pick_burst_lead, pick_burst_leads
 
     with get_connection(db_path) as conn:
         rows = conn.execute(_BURST_ROWS_SQL).fetchall()
-        gone = gone_paths(conn)
-        reviewed = {rid for (rid,) in conn.execute(_REVIEWED_ROWS_SQL)}
-        decided = {rid: (kept, rejected) for rid, kept, rejected
-                   in conn.execute(_decided_rows_sql(accounts_in_use()))}
+        decided_rows_sql = _decided_rows_sql(accounts_in_use())
+        decisions = _read_decisions(conn, decided_rows_sql)
+        gone, reviewed, decided = decisions
 
         # Photos without phash are not part of burst detection.
         photos = [dict(r) for r in rows if r['phash'] is not None]
         if not photos:
-            return
+            return 0
 
         # The grouping order. SQLite's ``ORDER BY date_taken`` left the order of equal dates to
         # the plan; the plan the old query used (a backward walk of idx_date_taken_desc) yields
@@ -3551,6 +3568,9 @@ def process_bursts(db_path, config_path=None):
             wanted[p['rid']] = (0, None)
 
         burst_groups_for_emit = []
+        taken = {None}  # the stored numbers no further group may keep, for ``scan_goes_on``
+        new_numbers = itertools.count(1 + max(
+            (r['burst_group_id'] for r in rows if r['burst_group_id'] is not None), default=-1)) if scan_goes_on else None
 
         def finalize_burst(burst, burst_id):
             """Settle one burst, with its members' AI edits; True when it is a group (2+ frames)."""
@@ -3564,6 +3584,15 @@ def process_bursts(db_path, config_path=None):
             winner = pick_burst_lead(on_disk)
             leads = {p['rid'] for p in pick_burst_leads(on_disk)}
             grouped = len(burst) >= 2
+            if grouped and scan_goes_on:
+                stored = {p['burst_group_id'] for p in burst}
+                if len(stored) == 1 and None not in stored and not any(p['kept'] or p['rejected'] for p in on_disk):
+                    # Nothing joined it. The scores would move back a lead that the bracket pass or a
+                    # rejection by a user account chose.
+                    leads = {p['rid'] for p in on_disk if p['is_burst_lead']} or leads
+                free = [p['burst_group_id'] for p in burst if p['burst_group_id'] not in taken]
+                burst_id = free[0] if free else next(new_numbers)
+                taken.add(burst_id)
             for p in burst:
                 wanted[p['rid']] = (1 if p['rid'] in leads else 0, burst_id if grouped else None)
             if grouped:
@@ -3599,18 +3628,28 @@ def process_bursts(db_path, config_path=None):
 
         # Write only what differs from the stored pair. A row that left a group is written
         # with burst_group_id = NULL explicitly; there is no blanket reset.
-        changes = [
-            (wanted[r['rid']][0], wanted[r['rid']][1], r['rid'])
-            for r in rows
-            if (r['is_burst_lead'], r['burst_group_id']) != wanted[r['rid']]
-        ]
-        if changes:
+        changed = [r for r in rows if (r['is_burst_lead'], r['burst_group_id']) != wanted[r['rid']]]
+        if changed and scan_goes_on:
+            conn.execute("BEGIN IMMEDIATE")
+            written = 0
+            if _read_decisions(conn, decided_rows_sql) == decisions:
+                # The leads as well: a rejection by a user account shows only in them.
+                written = conn.executemany(
+                    "UPDATE photos SET is_burst_lead = ?, burst_group_id = ? WHERE rowid = ? "
+                    "AND is_burst_lead IS ? AND burst_group_id IS ? AND is_duplicate_lead IS ?",
+                    ((*wanted[r['rid']], r['rid'], r['is_burst_lead'], r['burst_group_id'], r['is_duplicate_lead'])
+                     for r in changed),
+                ).rowcount
+            if written != len(changed):
+                conn.rollback()
+                return None
+        elif changed:
             conn.executemany(
                 "UPDATE photos SET is_burst_lead = ?, burst_group_id = ? WHERE rowid = ?",
-                changes,
+                ((*wanted[r['rid']], r['rid']) for r in changed),
             )
         conn.commit()
-        logger.info("Burst state: %d rows changed", len(changes))
+        logger.info("Burst state: %d rows changed", len(changed))
         logger.info("Assigned %d burst groups", group_id)
 
     reassign_gone_leads(db_path)
@@ -3618,9 +3657,10 @@ def process_bursts(db_path, config_path=None):
     # Emit plugin events for burst groups
     from plugins import get_plugin_manager
     pm = get_plugin_manager()
-    if pm:
+    if pm and not scan_goes_on:
         for group_data in burst_groups_for_emit:
             pm.emit('on_burst_detected', group_data)
+    return group_id
 
 
 def process_single_photo(photo_path, scorer):

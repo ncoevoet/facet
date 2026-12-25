@@ -769,6 +769,24 @@ def admin_share_or_skip(path):
 
 
 @pytest.fixture
+def set_user_accounts(monkeypatch, tmp_path):
+    """Gives the viewer the user accounts ``names``, or none. Returns the path of its config."""
+    from api import config as api_config
+    from db import connection
+
+    config = tmp_path / 'scoring_config.json'
+    monkeypatch.setattr(connection, '_CONFIG_PATH', str(config))
+
+    def set_accounts(names, folder):
+        users = {name: {'password_hash': 'x', 'display_name': name, 'role': 'admin', 'directories': [folder]}
+                 for name in names}
+        monkeypatch.setitem(api_config._FULL_CONFIG, 'users', users)
+        config.write_text(json.dumps({'users': users}))
+        return str(config)
+    return set_accounts
+
+
+@pytest.fixture
 def share_safe_uri_modes(monkeypatch):
     """The mode of each SQLite URI built by ``db.connection``, the only builder that handles UNC shares."""
     from db import connection
