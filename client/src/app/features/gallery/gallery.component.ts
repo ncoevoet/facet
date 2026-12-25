@@ -3770,7 +3770,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
 
   /** The card that has the focus, as the last render left it, with the list and the rows it stood in. `noScroll`: it
    *  was taken out while the panels moved, so the focus that goes back to it leaves the photos where they are. */
-  private focusedCard: { index: number; marked: boolean; revision: number; photos: Photo[]; rows: GalleryRow[]; noScroll?: boolean } | null = null;
+  private focusedCard: { focus: Element; index: number; marked: boolean; revision: number; photos: Photo[]; rows: GalleryRow[]; noScroll?: boolean } | null = null;
   /** The list and the rows on screen: the signals may already hold the next ones when a card takes the focus. */
   private drawn: { photos: Photo[]; rows: GalleryRow[] } = { photos: [], rows: [] };
 
@@ -3783,7 +3783,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     const focus = this.document.activeElement;
     const index = this.indexOfCard(focus);
     if (!this.drawn.photos[index] || !this.noticeHost()?.nativeElement.contains(focus)) return false;
-    this.focusedCard = { index, marked: this.activeIndex() === index, revision: this.cursorRevision, ...this.drawn };
+    this.focusedCard = { focus: focus!, index, marked: this.activeIndex() === index, revision: this.cursorRevision, ...this.drawn };
     return true;
   }
 
@@ -3795,8 +3795,10 @@ export class GalleryComponent implements OnInit, OnDestroy {
     this.drawn = { photos: this.store.photos(), rows: this.rowsModel() };
     if (this.noteFocusedCard() || !this.focusedCard) return;
     const card = this.focusedCard;
-    const dropped = this.document.activeElement === this.document.body
-      && (card.photos !== this.drawn.photos || card.rows !== this.drawn.rows);
+    const unfocused = this.document.activeElement === this.document.body;
+    // Not every browser blurs a card that is taken out, which clears the marker: `onGridFocusOut`.
+    if (unfocused && !card.focus.isConnected && !this.parked && this.cursorRevision === card.revision) this.setCursor(-1);
+    const dropped = unfocused && (card.photos !== this.drawn.photos || card.rows !== this.drawn.rows);
     // More photos at the end leave the photo where it is. In another list, the focus scrolls to it as ever.
     const samePlace = this.drawn.photos[card.index]?.path === card.photos[card.index].path;
     card.noScroll = samePlace && (card.noScroll || dropped && this.edgeAnchor !== null);
@@ -3808,11 +3810,7 @@ export class GalleryComponent implements OnInit, OnDestroy {
     queueMicrotask(() => {
       const next = this.nearestLeft(card.photos, card.index);
       if (next < 0 || this.destroyRef.destroyed || this.document.activeElement !== this.document.body) return;
-      if (card.noScroll && !this.cardHost(next)) {
-        // Not every browser blurs a card that is taken out: without its card, the marker goes here.
-        if (this.activeIndex() === next) this.setCursor(-1);
-        return;
-      }
+      if (card.noScroll && !this.cardHost(next)) return;
       const path = this.store.photos()[next].path;
       // The browser blurs the card that is taken out, which clears the marker: `onGridFocusOut`. If that is
       // all that happened, a decision being saved goes on: `focusKept` checks that its photo has the focus.

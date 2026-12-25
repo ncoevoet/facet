@@ -17,6 +17,8 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **On Linux, a viewer with several workers (`--workers N`) answers small requests at once.** Each one on an open connection waited about 40 ms, a fault of uvicorn up to 0.54. The lock files and the Docker image now use 0.55; in your own install, run `pip install -U uvicorn` (0.55 needs Python 3.11 or newer).
+- **In Firefox and Safari, a photo that was scrolled away is no longer still marked.** The keys for the marked photo then changed a photo you did not see.
 - **`End` and `Home` mark the last and the first photo of a long gallery.** The page scrolled there, but no photo was marked or had the keyboard focus.
 - **The gallery no longer flickers when the photos just fill the window.** Its scroll bar came and went in every frame; its place is now kept free.
 - **On a small window, `Escape` in the filters closes them, and so does a tap beside them below 768 px.** They closed and opened again at once; only the close button, the **Filters** button and its key worked.
