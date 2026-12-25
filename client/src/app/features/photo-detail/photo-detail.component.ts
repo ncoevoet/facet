@@ -76,7 +76,7 @@ import { createLeafletMap, OSM_TILES } from '../../shared/leaflet';
 import { MapSourcePreferences } from '../../core/services/map-source-preferences.service';
 import { PhotoReadoutPreferences } from '../../core/services/photo-readout-preferences.service';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
-import { isPageShortcutBlocked } from '../../shared/utils/keyboard';
+import { isImeOrRepeat, isPageShortcutBlocked } from '../../shared/utils/keyboard';
 import { privateImageSessionKey } from '../../shared/utils/private-image-session';
 import { KeyboardMappingService } from '../../core/services/keyboard-mapping.service';
 import { PageActions, pageCommands, PageCommandsService, runPageAction } from '../../core/services/page-commands.service';
@@ -1498,7 +1498,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
    *  first. No auto-advance: a single-photo view has no "next" contract with
    *  the filters it came from. */
   protected onRatingShortcut(event: KeyboardEvent): void {
-    if (isPageShortcutBlocked(event) || !this.canRate()) return;
+    if (isPageShortcutBlocked(event) || isImeOrRepeat(event) || !this.canRate()) return;
     const path = this.photo()!.path;
     if (event.key >= '1' && event.key <= '5') {
       event.preventDefault();

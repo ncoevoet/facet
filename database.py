@@ -49,7 +49,7 @@ from db import (
     cleanup_missing_photos,
     backup_database,
 )
-from db.maintenance import log_backup_state
+from db.maintenance import BACKUPS_TO_KEEP, log_backup_state
 from db.keyword_hierarchy import HierarchyError
 from db.problems import ViewerExportError, database_problem, exit_on_database_problem
 from db.thumbnails import upgrade_space_needed_at
@@ -539,7 +539,7 @@ def main():
         '--keep',
         type=int,
         metavar='N',
-        help='Number of database backups to retain with --backup (default: 3)'
+        help=f'Number of database backups to retain with --backup (default: {BACKUPS_TO_KEEP})'
     )
 
     commands.add_argument('--relink-photos', action='store_true',
@@ -565,7 +565,7 @@ def main():
         if supplied and not getattr(args, command[2:].replace('-', '_')):
             parser.error(f"{flag} requires {command}")
     args.role = args.role if args.role is not None else 'user'
-    args.keep = args.keep if args.keep is not None else 3
+    args.keep = args.keep if args.keep is not None else BACKUPS_TO_KEEP
 
     # Before the lock, which writes a file beside the database.
     if args.shrink_face_thumbnails:
@@ -646,7 +646,11 @@ def _run_command(args):
     elif args.analyze:
         analyze_database(args.db, verbose=True)
     elif args.backup:
-        backup_database(args.db, keep=args.keep)
+        try:
+            backup_database(args.db, keep=args.keep)
+        except RuntimeError as ex:
+            logger.error("%s", ex)
+            sys.exit(1)
     elif args.shrink_face_thumbnails:
         _shrink_face_thumbnails(args.db, args.dry_run)
     elif args.cleanup_orphaned_persons:

@@ -213,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Conclusão e nova tentativa.** Uma exportação completa é preparada em um diretório temporário exclusivo do proprietário ao lado do destino, livre do estado privado da origem, compactada e verificada quanto à consistência do SQLite e das chaves estrangeiras antes da publicação. Uma saída nova só aparece quando está pronta. Substituir uma saída existente usa a transação de backup do SQLite, preservando o inode para leitores abertos e conexões WAL; se falhar, o banco anterior é mantido. Uma saída existente que o SQLite não consegue abrir, por não ser um banco de dados ou estar corrompida, é substituída como arquivo. Saídas novas e snapshots de backup exigem um sistema de arquivos com suporte a hard links. Se não houver, o comando falha sem publicar um arquivo parcial; escolha um diretório de saída compatível.
 
-Uma exportação incremental não começa (código de saída 1, nenhum arquivo alterado) enquanto um dos dois bancos de dados ainda precisar da [atualização a partir da 1.33 ou anterior](#atualizar-a-partir-da-133-ou-anterior). Caso contrário, ela primeiro atualiza o esquema do destino e depois sincroniza um snapshot da origem em uma única transação do destino. As miniaturas das fotos novas são reduzidas e a integridade do destino é verificada antes de essa transação começar, de modo que as gravações do visualizador esperam apenas enquanto as alterações são aplicadas. Uma sincronização de dados com falha ou interrompida reverte em conjunto as alterações de fotos, rostos, tags, vetores e recibos de revisão; a atualização do esquema pode permanecer. Corrija a causa informada e execute o mesmo comando novamente. Uma miniatura corrompida de uma foto nova é um erro, então repará-la na origem e tentar de novo também gera sua miniatura. As miniaturas existentes permanecem inalteradas. As edições de revisão, as tags manuais e os locais salvos/recentes do destino continuam locais e são preservados pela sincronização incremental.
+Uma exportação incremental não começa (código de saída 1, nenhum arquivo alterado) enquanto um dos dois bancos de dados ainda precisar da [atualização a partir da 1.33 ou anterior](#atualizar-a-partir-da-133-ou-anterior) ou [da 1.34](#atualizar-a-partir-da-134). Caso contrário, ela primeiro atualiza o esquema do destino e depois sincroniza um snapshot da origem em uma única transação do destino. As miniaturas das fotos novas são reduzidas e a integridade do destino é verificada antes de essa transação começar, de modo que as gravações do visualizador esperam apenas enquanto as alterações são aplicadas. Uma sincronização de dados com falha ou interrompida reverte em conjunto as alterações de fotos, rostos, tags, vetores e recibos de revisão; a atualização do esquema pode permanecer. Corrija a causa informada e execute o mesmo comando novamente. Uma miniatura corrompida de uma foto nova é um erro, então repará-la na origem e tentar de novo também gera sua miniatura. As miniaturas existentes permanecem inalteradas. As edições de revisão, as tags manuais e os locais salvos/recentes do destino continuam locais e são preservados pela sincronização incremental.
 
 Os caminhos de saída são nomes de arquivo literais, inclusive nomes que começam com `file:` em sistemas de arquivos que os aceitam; parâmetros de URI do SQLite não são aceitos.
 
@@ -771,6 +771,21 @@ As miniaturas têm agora a sua própria tabela. A primeira inicialização do vi
   A prévia de uma varredura ainda acrescenta as colunas, tabelas e índices que faltam: copie antes o banco de dados.
 - **Os bancos de dados exportados para o visualizador** são atualizados da mesma forma, pelo próprio visualizador
   ou com `python database.py --db <arquivo>`. Até lá, um `--export-viewer-db` incremental os recusa.
+
+### Atualizar a partir da 1.34
+
+A primeira inicialização do visualizador, varredura ou `python database.py` recalcula a **faixa dinâmica** de
+cada foto, uma única vez, a partir dos histogramas do banco de dados. Com 20.000 fotos isso levou 4 s em um SSD;
+um disco rígido ou uma unidade de rede leva mais tempo. Enquanto isso, o visualizador mostra a mesma página de
+progresso. Uma atualização a partir da 1.33 ou anterior inclui esta etapa.
+
+- **O que muda:** os valores são agora stops de luz reais, na maioria de 1,5 a 2 vezes mais altos do que antes.
+  As fotos originais não são necessárias, e nenhuma pontuação ou categoria muda.
+- **Os álbuns inteligentes e os favoritos** que filtram por faixa dinâmica mantêm os seus limites. Aumente-os você mesmo.
+- **Uma foto sem histograma armazenado** fica sem faixa dinâmica até você varrê-la de novo com `--force`.
+- **Não varra depois a biblioteca com a 1.34:** ela gravaria valores da escala antiga ao lado dos novos.
+  Para voltar atrás, use uma cópia do banco de dados feita antes da atualização.
+- **Os bancos de dados exportados para o visualizador** também precisam da atualização, como [acima](#atualizar-a-partir-da-133-ou-anterior).
 
 ### Início do visualizador e índices da galeria
 

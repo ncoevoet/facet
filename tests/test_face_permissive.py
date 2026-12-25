@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from analyzers import face_permissive
+from analyzers.close_up import CLOSE_UP_CANVAS
 from analyzers.face import FaceAnalyzer
 from analyzers.face_permissive import PermissiveFaceAnalyzer
 
@@ -35,7 +36,8 @@ class _StubDetector:
     def detect(self, img):
         # Report coordinates in the (possibly downscaled) space actually given.
         scale = img.shape[1] / self.scale_ref
-        if not self.rows_fullres:
+        # The second search looks at a square canvas (tests/test_close_up_faces.py); nothing to find there.
+        if not self.rows_fullres or img.shape[:2] == (CLOSE_UP_CANVAS, CLOSE_UP_CANVAS):
             return 0, None
         rows = np.array(self.rows_fullres, dtype=np.float32)
         rows[:, :14] *= scale
@@ -155,6 +157,12 @@ class TestAnalyze:
             assert isinstance(detail['bbox'], list)
             assert detail['thumbnail'][:2] == b'\xff\xd8'
         assert len(recognizer.aligned_rows) == 2
+
+    @pytest.mark.parametrize('box', [(-500, 100, 600, 300), (100, -400, 300, 480)], ids=['left', 'top'])
+    def test_eyes_outside_the_frame_have_no_sharpness(self, monkeypatch, box):
+        analyzer, *_ = _analyzer(monkeypatch, [_row(*box, 0.9)], 640)
+        result = analyzer.analyze_faces(_textured())
+        assert (result['face_count'], result['raw_eye_sharpness']) == (1, 0)
 
     def test_group_portrait_threshold(self, monkeypatch):
         rows = [_row(20 + 150 * i, 50, 100, 100, 0.9) for i in range(4)]

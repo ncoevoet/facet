@@ -1,5 +1,5 @@
 import { COMPACT_PAGE_TABS, TabLabelComponent } from '../../shared/components/tab-label/tab-label.component';
-import { Component, computed, DestroyRef, effect, inject, signal, untracked, viewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
+import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, inject, Injector, signal, untracked, viewChild, TemplateRef, ChangeDetectionStrategy } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
@@ -144,7 +144,7 @@ const COMPARE_TAB_NAMES: string[] = [...Object.keys(COMPARE_TAB_INDEX), 'context
       }
 
       @if (compareFilters.selectedCategory()) {
-        <mat-tab-group class="page-tabs mb-6" [class]="compactTabs" mat-stretch-tabs="false" mat-align-tabs="start" [selectedIndex]="compareFilters.activeTab()" (selectedIndexChange)="onTabChange($event)">
+        <mat-tab-group class="page-tabs mb-6" [class]="compactTabs" mat-stretch-tabs="false" mat-align-tabs="start" animationDuration="0ms" contentTabIndex="-1" [selectedIndex]="compareFilters.activeTab()" (selectedIndexChange)="onTabChange($event)">
           <!-- Snapshots tab -->
           <mat-tab>
             <ng-template mat-tab-label>
@@ -208,10 +208,12 @@ export class ComparisonComponent {
   protected readonly compareFilters = inject(CompareFiltersService);
   private readonly pageHelp = inject(PageHelpService);
   private readonly headerSlot = inject(HeaderSlotService);
+  private readonly injector = inject(Injector);
 
   protected readonly weightsTab = viewChild<ComparisonWeightsTabComponent>('weightsTabEl');
   protected readonly snapshotsTab = viewChild<ComparisonSnapshotsTabComponent>('snapshotsTabEl');
   protected readonly abTab = viewChild<ComparisonAbTabComponent>('abTabEl');
+  private readonly abTabElement = viewChild<unknown, ElementRef<HTMLElement>>('abTabEl', { read: ElementRef });
   protected readonly suggestionsTab = viewChild<ComparisonSuggestionsTabComponent>('suggestionsTabEl');
   protected readonly priorityTab = viewChild<ComparisonPriorityTabComponent>('priorityTabEl');
   protected readonly compareToolbar = viewChild<TemplateRef<unknown>>('compareToolbar');
@@ -294,8 +296,14 @@ export class ComparisonComponent {
   protected onTabChange(index: number): void {
     this.selectedTabIndex.set(index);
     this.compareFilters.activeTab.set(index);
-    if (index === 1 && !this.abTab()?.pairA() && !this.abTab()?.pairLoading()) {
-      void this.abTab()?.loadNextPair();
+    if (index === COMPARE_TAB_INDEX.ab) {
+      if (!this.abTab()?.pairA() && !this.abTab()?.pairLoading()) {
+        void this.abTab()?.loadNextPair();
+      }
+      // The tab just clicked would keep the arrow keys, which choose a photo here. The panel has
+      // its content by then only because the group does not animate.
+      afterNextRender(() => this.abTabElement()?.nativeElement.closest<HTMLElement>('[role="tabpanel"]')?.focus({ preventScroll: true }),
+        { injector: this.injector });
     }
     if (index === 4) {
       this.priorityTab()?.activateOverlap();

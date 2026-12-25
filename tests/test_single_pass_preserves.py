@@ -25,10 +25,14 @@ from PIL import Image
 pytest.importorskip("imagehash")
 pytest.importorskip("cv2")
 
+import numpy as np
+
+from analyzers.main_faces import no_faces_result, unknown_faces_result
 from db import init_database, get_connection
 from db.thumbnails import thumbnail_sql
 from processing.multi_pass import ChunkedMultiPassProcessor
 from processing.scorer import Facet, _load_image_modules
+from utils.photo_pixels import PhotoPixels
 
 _load_image_modules()  # scorer.py lazily binds PIL Image, BytesIO, …
 
@@ -217,6 +221,32 @@ def test_faces_refreshed_when_pass_is_insightface(seeded):
         ).fetchall()
         assert len(faces) == 1
         assert faces[0]['embedding'] == b'\x09' * 8
+
+
+@pytest.mark.parametrize('face, stored, expected', [
+    ('dark', 0, 1), ('bright', 1, 0), ('none', 1, 0), ('unknown', 1, 1), ('analysis failed', 1, 1)])
+def test_the_face_pass_stores_the_silhouette_flag(seeded, face, stored, expected):
+    """A full scan judges it later; a failed analysis leaves the stored flag alone."""
+    path, facet, db = seeded
+    pixels = np.full((64, 64, 3), 230, dtype=np.uint8)
+    pixels[20:44, 20:44] = 10 if face == 'dark' else 200
+    found = unknown_faces_result() if face == 'unknown' else no_faces_result()
+    if face not in ('none', 'unknown'):
+        found.update(face_count=1, face_area=24 * 24, face_details=[{**_FACE, 'bbox': [20, 20, 44, 44]}],
+                     face_sharpness=None if face == 'analysis failed' else 5.0)
+    with get_connection(db, row_factory=False) as conn:
+        conn.execute("UPDATE photos SET is_silhouette=? WHERE path=?", (stored, path))
+        conn.commit()
+    proc = _processor(facet, [['insightface']])
+    proc.metrics['rebuild_time'] = 0
+    images = {path: {**_images(path)[path], 'pixels': PhotoPixels(pixels)}}
+    results = {path: {}}
+
+    proc._pass_insightface(SimpleNamespace(analyze_faces=lambda img: found), images, results)
+    _persist(proc, results, images)
+
+    with get_connection(db, row_factory=False) as conn:
+        assert conn.execute("SELECT is_silhouette FROM photos WHERE path=?", (path,)).fetchone()[0] == expected
 
 
 def test_new_photo_gets_row_with_computed_columns_and_thumbnail(seeded, tmp_path):

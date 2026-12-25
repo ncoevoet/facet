@@ -47,7 +47,9 @@ every label still re-derived — coverage is unchanged — but only runs whose *
 signature** has no cached result are re-measured (`utils.panorama.run_signature` /
 `split_runs`), and only rows whose label differs are written (`utils.sequence.write_labels`,
 shared by both passes). A settled library still writes the HDR panorama frames twice per run:
-the bracket pass labels them `bracket`, the panorama pass supersedes that.
+the bracket pass labels them `bracket`, the panorama pass supersedes that. One caller runs the
+bracket pass alone: `processing.interim_grouping.InterimGrouping`, between the chunks of a very
+long scan, and only while no row has a panorama label.
 
 Measuring every run costs **~7 min on a 126k library**, which `--watch` would otherwise pay
 per settled batch. What is cached is the detector's **raw** answer for a run (before

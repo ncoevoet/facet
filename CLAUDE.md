@@ -283,8 +283,9 @@ than a copy. The semantics you cannot read off a column name:
   triggers keep `photos.thumbnail_bytes` (their size, NULL without one) and `preview_revision`
   current. `photos.thumbnail` stays, always NULL, and two triggers refuse a value in it, which is what
   stops an older Facet from scanning an upgraded library. `upgrade_library` moves the thumbnails of an
-  older library once and renames its old composition patterns (`db/pattern_names.py`), under the library
-  lock and in steps it can go on from after a stop: a command
+  older library once, renames its old composition patterns (`db/pattern_names.py`) and recalculates
+  `dynamic_range_stops` from `histogram_data` (linear light since `PRAGMA user_version` 2, which only it
+  stamps on a library with photos), under the library lock and in steps it can go on from after a stop: a command
   runs it when it takes the lock, the viewer in the background, where `api/library_upgrade.py` answers
   a progress page and 503s until it is done. A command that takes no lock calls `require_moved`.
 - **BLOB columns** (`clip_embedding`, `caption_embedding`, `face_embedding`)

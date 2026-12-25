@@ -2,7 +2,10 @@
 
 import glob
 import os
+import shutil
 import sqlite3
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +18,7 @@ import pytest
 
 from db.maintenance import backup_database, check_disk_space, export_viewer_db
 from db.schema import init_database
+from tests.conftest import symlink_or_skip
 
 
 def _make_db(path, rows):
@@ -414,3 +418,286 @@ def test_live_library_copy_finishes_while_another_connection_commits(tmp_path, o
             time.sleep(0.01)
         assert commits, 'the writer must be committing before the copy starts'
         executor.submit(copy).result(timeout=60)  # a loaded CI runner needs well over ten seconds
+
+
+# A backup in a process of its own that waits for a line on stdin, before or after it publishes.
+_PAUSED_BACKUP = """
+import sys
+import db.maintenance as maintenance
+
+publish = maintenance._publish_new_database
+
+
+def pause():
+    print('ready', flush=True)
+    sys.stdin.readline()
+
+
+def paused_publish(staging, output):
+    if sys.argv[2] == 'published':
+        publish(staging, output)
+        pause()
+    else:
+        pause()
+        publish(staging, output)
+
+
+maintenance._publish_new_database = paused_publish
+maintenance.backup_database(sys.argv[1], keep=3, verbose=False)
+"""
+
+
+def _library(path):
+    init_database(str(path), build_photo_indexes=False)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("INSERT INTO photos (path) VALUES ('/a.jpg')")
+
+
+@contextmanager
+def _paused_backup(db, where):
+    """Yield (process, private folder) of a backup that stays in the middle of its run."""
+    before = set(db.parent.glob('.*.pending-*'))
+    process = subprocess.Popen(
+        [sys.executable, '-c', _PAUSED_BACKUP, str(db), where], cwd=Path(__file__).resolve().parents[1],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert process.stdout.readline().strip() == 'ready'
+        folder, = set(db.parent.glob('.*.pending-*')) - before
+        yield process, folder
+    finally:
+        process.kill()
+        process.communicate(timeout=30)
+
+
+def _copy_in(folder):
+    return folder / folder.name[1:].rsplit('.pending-', 1)[0]
+
+
+class TestLeftoverFolders:
+    def test_a_killed_backup_loses_its_folder_and_a_running_one_keeps_it(self, tmp_path):
+        db = tmp_path / 'library.db'
+        _library(db)
+        with _paused_backup(db, 'copied') as (running, running_folder):
+            with _paused_backup(db, 'copied') as (_, killed_folder):
+                pass
+            assert _copy_in(killed_folder).stat().st_size > 0
+            # What a copy that was killed halfway leaves beside it.
+            for suffix in ('-journal', '-wal', '-shm'):
+                (killed_folder / (_copy_in(killed_folder).name + suffix)).write_bytes(b'x')
+
+            backup_database(str(db), keep=3, verbose=False)
+
+            assert not killed_folder.exists()
+            assert _copy_in(running_folder).stat().st_size > 0
+            running.communicate('\n', timeout=30)
+            assert running.returncode == 0
+        assert not running_folder.exists()
+        assert len(list(tmp_path.glob('library.db.backup-*'))) == 2
+
+    def test_the_folder_goes_even_when_there_is_too_little_space(self, tmp_path, monkeypatch):
+        db = tmp_path / 'library.db'
+        _library(db)
+        with _paused_backup(db, 'copied') as (_, folder):
+            pass
+        monkeypatch.setattr('db.maintenance.shutil.disk_usage', lambda path: mock.Mock(free=0))
+
+        with pytest.raises(RuntimeError):
+            backup_database(str(db), verbose=False)
+
+        assert not folder.exists()
+
+    def test_a_copy_that_another_program_holds_open_goes_with_the_next_backup(self, tmp_path, monkeypatch):
+        db = tmp_path / 'library.db'
+        _library(db)
+        remove = os.remove
+
+        def held_open(path):
+            if '.pending-' in str(path):
+                raise PermissionError('in use')
+            remove(path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr('db.maintenance.os.remove', held_open)
+            backup_database(str(db), keep=3, verbose=False)
+        folder, = tmp_path.glob('.*.pending-*')
+        assert _copy_in(folder).exists()
+
+        backup_database(str(db), keep=3, verbose=False)
+
+        assert not folder.exists()
+
+    def test_the_finished_backup_of_a_killed_run_stays(self, tmp_path):
+        db = tmp_path / 'library.db'
+        _library(db)
+        with _paused_backup(db, 'published') as (_, folder):
+            published, = tmp_path.glob('library.db.backup-*')
+        before = published.read_bytes()
+        assert folder.exists()
+
+        backup_database(str(db), keep=3, verbose=False)
+
+        assert not folder.exists()
+        assert published.read_bytes() == before
+
+    def test_a_backup_of_the_same_process_keeps_its_folder(self, tmp_path, monkeypatch):
+        from db.maintenance import _publish_new_database
+
+        db = tmp_path / 'library.db'
+        _library(db)
+        found = []
+
+        def publish_after_another_backup(staging, output):
+            monkeypatch.setattr('db.maintenance._publish_new_database', _publish_new_database)
+            backup_database(str(db), keep=3, verbose=False)
+            found.append(os.path.exists(staging))
+            _publish_new_database(staging, output)
+
+        monkeypatch.setattr('db.maintenance._publish_new_database', publish_after_another_backup)
+        backup_database(str(db), keep=3, verbose=False)
+
+        assert found == [True]
+
+    def test_folders_that_only_look_like_a_killed_backup_stay(self, tmp_path, caplog):
+        db = tmp_path / 'library.db'
+        _library(db)
+        with _paused_backup(db, 'copied') as (_, dead):
+            pass
+        mark = (dead / 'running.lock').read_bytes()
+
+        def folder(name, lock=mark):
+            path = tmp_path / name
+            path.mkdir()
+            (path / _copy_in(path).name).write_bytes(b'data')
+            if lock is not None:
+                (path / 'running.lock').write_bytes(lock)
+            return path
+
+        kept = [
+            folder('.library.db.backup-20200101-000000.pending-00000001', lock=None),
+            folder('.library.db.backup-20200101-000000.pending-00000002', lock=b''),
+            folder('.library.db.backup-20200101-000000.pending-00000003', lock=b'not a database' * 100),
+            folder('.library.db.backup-mine.pending-00000004'),
+            folder('.library.db.backup-20200101-000000.pending-mine'),
+            folder('.other.db.backup-20200101-000000.pending-00000005'),
+            folder('.library.db.export-00000006'),
+        ]
+        with_a_file_of_its_own = folder('.library.db.backup-20200101-000000.pending-00000007')
+        (with_a_file_of_its_own / 'notes.txt').write_bytes(b'mine')
+
+        # Up to 1.33 the ending was not hexadecimal.
+        earlier = folder('.library.db.backup-20200101-000000.pending-k3_x9qzw', lock=None)
+
+        backup_database(str(db), keep=3, verbose=False)
+
+        assert not dead.exists()
+        for path in kept:
+            assert _copy_in(path).read_bytes() == b'data', path.name
+        assert (with_a_file_of_its_own / 'notes.txt').read_bytes() == b'mine'
+        # One without the mark may be a whole copy of the library that nobody sees: it is named.
+        assert str(kept[0]) in caplog.text and str(earlier) in caplog.text
+        assert _copy_in(earlier).read_bytes() == b'data'
+
+    @pytest.mark.parametrize('ends', ['db.maintenance.glob.glob', 'db.maintenance._backup_has_stopped'])
+    def test_a_backup_that_ends_meanwhile_is_not_reported(self, tmp_path, monkeypatch, caplog, ends):
+        db = tmp_path / 'library.db'
+        _library(db)
+        with _paused_backup(db, 'copied') as (_, folder):
+            pass
+        real = glob.glob if ends.endswith('glob') else lambda lock_path: True
+
+        def ends_now(argument):
+            answer = real(argument)
+            shutil.rmtree(folder, ignore_errors=True)
+            return answer
+
+        monkeypatch.setattr(ends, ends_now)
+        backup_database(str(db), keep=3, verbose=False)
+
+        assert folder.name not in caplog.text
+
+    def test_a_link_to_a_folder_elsewhere_is_not_followed(self, tmp_path):
+        db = tmp_path / 'library.db'
+        _library(db)
+        with _paused_backup(db, 'copied') as (_, dead):
+            pass
+        elsewhere = tmp_path / 'elsewhere' / dead.name
+        elsewhere.parent.mkdir()
+        dead.rename(elsewhere)
+        symlink_or_skip(dead, elsewhere)
+
+        backup_database(str(db), keep=3, verbose=False)
+
+        assert _copy_in(elsewhere).stat().st_size > 0
+
+
+def _backup_command(monkeypatch, db):
+    import database
+
+    monkeypatch.setattr(sys, 'argv', ['database.py', '--db', str(db), '--backup'])
+    database.main()
+
+
+class TestBackupCommand:
+    def test_too_little_space_stops_with_one_sentence_before_copying(self, tmp_path, monkeypatch, caplog):
+        db = tmp_path / 'library.db'
+        _library(db)
+        monkeypatch.setattr('db.maintenance.shutil.disk_usage', lambda path: mock.Mock(free=0))
+        copy = mock.Mock()
+        monkeypatch.setattr('db.maintenance._sqlite_backup', copy)
+
+        with pytest.raises(SystemExit) as stopped:
+            _backup_command(monkeypatch, db)
+
+        assert stopped.value.code == 1
+        assert 'need ~' in caplog.text and 'only 0.0 GB free' in caplog.text
+        copy.assert_not_called()
+        assert list(tmp_path.glob('*backup*')) == []
+
+    def test_a_disk_that_fills_during_the_copy_does_not_promise_to_resume(self, tmp_path, monkeypatch, caplog):
+        db = tmp_path / 'library.db'
+        _library(db)
+        monkeypatch.setattr('db.maintenance._sqlite_backup',
+                            mock.Mock(side_effect=sqlite3.OperationalError('database or disk is full')))
+
+        with pytest.raises(SystemExit) as stopped:
+            _backup_command(monkeypatch, db)
+
+        assert stopped.value.code == 1
+        assert 'No backup was made' in caplog.text
+        assert 'finished steps' not in caplog.text
+        assert list(tmp_path.glob('*backup*')) == []
+
+    def test_another_error_of_the_copy_is_not_called_a_full_disk(self, tmp_path, monkeypatch):
+        db = tmp_path / 'library.db'
+        _library(db)
+        monkeypatch.setattr('db.maintenance._sqlite_backup',
+                            mock.Mock(side_effect=sqlite3.OperationalError('database is locked')))
+
+        with pytest.raises(sqlite3.OperationalError, match='locked'):
+            backup_database(str(db), verbose=False)
+
+        assert list(tmp_path.glob('*backup*')) == []
+
+    def test_free_space_that_cannot_be_read_does_not_stop_the_backup(self, tmp_path, monkeypatch, caplog):
+        db = tmp_path / 'library.db'
+        _library(db)
+        monkeypatch.setattr('db.maintenance.shutil.disk_usage', mock.Mock(side_effect=OSError('not supported')))
+
+        backup = backup_database(str(db), verbose=False)
+
+        assert os.path.exists(backup)
+        assert 'Cannot read the free space' in caplog.text
+
+    def test_the_total_of_all_backups_is_told(self, tmp_path, monkeypatch, caplog):
+        db = tmp_path / 'library.db'
+        _library(db)
+        (tmp_path / 'library.db.backup-mine').write_bytes(b'x' * 10)
+        backup_database(str(db), verbose=False)
+        caplog.clear()
+        monkeypatch.setattr('db.maintenance.os.path.getsize', lambda path: 2_000_000_000)
+        monkeypatch.setattr('db.maintenance.shutil.disk_usage', lambda path: mock.Mock(free=10**12))
+
+        with caplog.at_level('INFO'):
+            _backup_command(monkeypatch, db)
+
+        assert '2 backups take 4.0 GB. To keep another number, add --keep N (default 3).' in caplog.text

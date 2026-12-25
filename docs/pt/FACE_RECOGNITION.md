@@ -85,6 +85,16 @@ Consulte [Integração com o visualizador](#integração-com-o-visualizador) par
 
 No modo comercial, o detector YuNet usa valores fixos (confiança 0,7, 30 px) e ignora `min_confidence_percent` e `min_face_size`.
 
+**Rostos que preenchem o quadro.** A busca normal não encontra um rosto mais longo que cerca de dois terços do lado maior da foto. Quando ela deixa uma foto sem rosto, o Facet busca mais uma vez em uma cópia pequena da foto, com os mesmos limites, também no modo comercial. Uma foto que já tem um rosto mantém o resultado da primeira busca. Novas varreduras fazem isso sozinhas. Para fotos varridas com a versão 1.34.0 ou anterior, primeiro faça a varredura normal da pasta: de uma foto nunca varrida, o primeiro comando abaixo salva apenas os rostos, e as varreduras seguintes a ignoram. Depois execute:
+
+```bash
+python facet.py /path/to/photos --pass faces --force
+python facet.py --recompute-average
+python facet.py --cluster-faces-incremental
+```
+
+O primeiro comando lê de novo todas as fotos da pasta e busca rostos em todas; as pessoas com nome mantêm seus rostos. Ele também atualiza o sinalizador de silhueta. O segundo atualiza as categorias e as pontuações, o terceiro agrupa os novos rostos. `--extract-faces-gpu-incremental` também encontra esses rostos, mas não muda o número de rostos da foto, nem sua categoria ou pontuação.
+
 ### Agrupamento de rostos
 
 ```json

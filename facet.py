@@ -94,7 +94,8 @@ from db.connection import read_only_uri, select_in_chunks, use_command_config
 from db.problems import database_problem, exit_on_database_problem
 from db.render_version import raw_path_predicate
 from db.thumbnails import (
-    ThumbnailMoveError, get_thumbnail, upgrade_pending_at, require_moved, save_thumbnails, thumbnail_sql, upgrade_library,
+    ThumbnailMoveError, dynamic_range_function, get_thumbnail, refill_pending, require_moved, save_thumbnails,
+    thumbnail_sql, upgrade_library, upgrade_pending_at,
     upgrade_space_needed_at,
 )
 
@@ -1284,7 +1285,8 @@ def detect_all_sequences(db_path, config_path, incremental=False, contain_failur
     panorama pass supersedes that label with `hdr_panorama` -- the panorama is
     the meaningful culling unit, and one `sequence_kind` column can hold only one
     answer. Running the bracket pass alone would leave those frames labelled as
-    brackets until this ran again, so every caller goes through here.
+    brackets until this ran again, so every caller goes through here, except
+    `InterimGrouping`, which leaves a library that has panoramas alone.
 
     Args:
         db_path: Path to the SQLite database
@@ -1965,7 +1967,7 @@ def _acquire_library_lock(args, kind):
     A lock held by another job exits ``LIBRARY_LOCK_HELD_EXIT_CODE``, which the
     viewer answers 503 ``library_busy`` for the jobs it spawns; an unusable lock
     file exits 1. A ``--dry-run`` writes nothing, so it refuses a library that
-    needs the thumbnail upgrade instead of upgrading it.
+    needs the one-time library upgrade instead of upgrading it.
     """
     if args.dry_run:
         _require_moved_or_exit(args.db)
@@ -2004,7 +2006,7 @@ def hold_library_lock_or_exit(db_path, kind):
 
 
 def _require_moved_or_exit(db_path):
-    """Exit when a command that writes nothing is given a library that still needs the thumbnail upgrade."""
+    """Exit when a command that writes nothing is given a library that still needs the one-time upgrade."""
     try:
         require_moved(db_path)
     except ThumbnailMoveError as ex:
@@ -2675,10 +2677,18 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
             proc_settings = scorer.config.get_processing_settings()
 
             if route == 'multi':
+                from processing.interim_grouping import InterimGrouping
+                interim_grouping = InterimGrouping(scorer.db_path, scorer.config.config_path)
+
+                def _on_chunk_saved(processed, total):
+                    _on_scan_progress(processed, total)
+                    if 'finalization' not in recorded_args:  # else this run leaves out the library-wide steps
+                        interim_grouping.after_chunk(processed, total)
+
                 processor = ChunkedMultiPassProcessor(
                     scorer, model_manager, scorer.config.config,
                     on_error=_on_photo_error,
-                    on_progress=_on_scan_progress,
+                    on_progress=_on_chunk_saved,
                 )
                 # The moment and junk steps below encode text prompts. Hand them this
                 # manager with their text encoder still in its RAM cache (open_clip's
@@ -5137,6 +5147,18 @@ def _json_safe(value):
     return value
 
 
+def _export_rows(conn, columns):
+    """``columns`` of every photo, best first."""
+    select = f"SELECT {', '.join(columns)} FROM photos ORDER BY aggregate DESC"
+    if 'dynamic_range_stops' not in columns or not refill_pending(conn):
+        yield from conn.execute(select)
+        return
+    # Not upgraded yet, or stopped half-way: the column would mix the old scale with the new one.
+    with dynamic_range_function(conn):
+        yield from conn.execute(select.replace(
+            'dynamic_range_stops', 'stored_dynamic_range(histogram_data) AS dynamic_range_stops'))
+
+
 def write_json_export(conn, stream):
     """Write stored scores row by row, preserving the legacy JSON envelope.
 
@@ -5150,12 +5172,10 @@ def write_json_export(conn, stream):
         + tuple(column for column in JSON_SCORE_COLUMNS if column in available)
     ))
     metadata = ('path', 'filename', 'date_taken', 'category', 'tags', 'camera_model', 'lens_model')
-    columns = ', '.join(metadata + score_columns)
-    cursor = conn.execute(f'SELECT {columns} FROM photos ORDER BY aggregate DESC')
     encoder = json.JSONEncoder(indent=2, allow_nan=False)
     stream.write('{\n  "photos": [')
     count = 0
-    for row in cursor:
+    for row in _export_rows(conn, metadata + score_columns):
         photo = {
             'path': _json_safe(row['path']), 'filename': _json_safe(row['filename']),
             'date_taken': _json_safe(row['date_taken']), 'category': _json_safe(row['category']),

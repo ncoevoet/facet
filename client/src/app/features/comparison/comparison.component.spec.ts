@@ -1,7 +1,7 @@
 import { COMPACT_PAGE_TABS } from '../../shared/components/tab-label/tab-label.component';
 import type { Mock } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
+import { Component, CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { of } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ApiService } from '../../core/services/api.service';
@@ -17,6 +17,13 @@ import { ComparisonSuggestionsTabComponent } from './comparison-suggestions-tab.
 import { ComparisonPriorityTabComponent } from './comparison-priority-tab.component';
 import { PanoramaSettingsTabComponent } from './panorama-settings-tab.component';
 import { PageContextService } from '../../core/agent/page-context.service';
+
+@Component({ selector: 'app-comparison-ab-tab', template: '' })
+class AbTabStub {
+  readonly pairA = () => 'a.jpg';
+  readonly pairB = () => 'b.jpg';
+  readonly pairLoading = () => false;
+}
 
 describe('ComparisonComponent', () => {
    
@@ -167,12 +174,26 @@ describe('ComparisonComponent', () => {
       });
       TestBed.overrideComponent(ComparisonComponent, {
         remove: { imports: [ComparisonWeightsTabComponent, ComparisonSnapshotsTabComponent, ComparisonAbTabComponent, ComparisonSuggestionsTabComponent, ComparisonPriorityTabComponent, PanoramaSettingsTabComponent] },
-        add: { schemas: [CUSTOM_ELEMENTS_SCHEMA] },
+        add: { imports: [AbTabStub], schemas: [CUSTOM_ELEMENTS_SCHEMA] },
       });
       const fixture = TestBed.createComponent(ComparisonComponent);
       fixture.detectChanges();
       return fixture;
     }
+
+    it('leaves the arrow keys to the photos once the A/B tab is opened', async () => {
+      const fixture = render();
+      const tab = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>('[role="tab"]')[COMPARE_TAB_INDEX.ab];
+      fixture.autoDetectChanges(); // the focus runs after the next render
+      tab.focus();
+      tab.click();
+      await fixture.whenStable();
+      expect(document.activeElement?.getAttribute('role')).toBe('tabpanel');
+      expect(document.activeElement?.querySelector('app-comparison-ab-tab')).not.toBeNull();
+      const arrow = new KeyboardEvent('keydown', { key: 'ArrowLeft', keyCode: 37, bubbles: true, cancelable: true });
+      document.activeElement?.dispatchEvent(arrow);
+      expect(arrow.defaultPrevented).toBe(false);
+    });
 
     it('insets the page 16px (px-4) at every width, not 24px at md', () => {
       const root = (render().nativeElement as HTMLElement).firstElementChild as HTMLElement;

@@ -18,6 +18,7 @@ import zipfile
 from pathlib import Path
 
 from models.weights import PRETRAINED_MODELS_DIR, download_weights
+from utils.held_files import replace_file
 from utils.prepare_ahead import note_error
 
 log = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ def _fetch_models(root: Path) -> None:
         if old_models.is_dir():
             shutil.rmtree(old_models)
         for item in staging.iterdir():
-            os.replace(item, root / item.name)
+            replace_file(item, root / item.name)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 

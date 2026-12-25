@@ -85,6 +85,16 @@ Vedi [Integrazione nel visualizzatore](#integrazione-nel-visualizzatore) per il 
 
 In modalità commerciale il rilevatore YuNet usa valori fissi (confidenza 0,7, 30 px) e ignora `min_confidence_percent` e `min_face_size`.
 
+**Volti che riempiono l'inquadratura.** La ricerca normale non trova un volto più lungo di circa due terzi del lato lungo della foto. Quando lascia una foto senza volti, Facet cerca una seconda volta in una piccola copia della foto, con gli stessi limiti, anche in modalità commerciale. Una foto che ha già un volto mantiene il risultato della prima ricerca. Le nuove scansioni lo fanno da sole. Per le foto scansionate con la versione 1.34.0 o precedente, scansiona prima la cartella come al solito: di una foto mai scansionata, il primo comando qui sotto salva solo i volti, e le scansioni successive la saltano. Poi esegui:
+
+```bash
+python facet.py /path/to/photos --pass faces --force
+python facet.py --recompute-average
+python facet.py --cluster-faces-incremental
+```
+
+Il primo comando rilegge tutte le foto della cartella e cerca i volti in tutte; le persone con un nome mantengono i loro volti. Aggiorna anche il flag di silhouette. Il secondo aggiorna le categorie e i punteggi, il terzo raggruppa i nuovi volti. Anche `--extract-faces-gpu-incremental` trova questi volti, ma non cambia il numero di volti della foto, la sua categoria né il suo punteggio.
+
 ### Raggruppamento dei volti
 
 ```json

@@ -217,7 +217,7 @@ python database.py --export-viewer-db --force-export
 
 **Abschluss und Wiederholung.** Ein vollständiger Export wird in einem nur für den Eigentümer lesbaren temporären Verzeichnis neben dem Ziel vorbereitet, vom privaten Quellzustand befreit, verdichtet und vor der Veröffentlichung auf SQLite- und Fremdschlüssel-Konsistenz geprüft. Eine neue Ausgabe erscheint erst, wenn sie fertig ist. Das Ersetzen einer vorhandenen Ausgabe nutzt die Backup-Transaktion von SQLite und erhält ihren Inode für offene Leser und WAL-Verbindungen; bei einem Fehler bleibt die vorherige Datenbank erhalten. Eine vorhandene Ausgabe, die SQLite nicht öffnen kann, weil sie keine Datenbank oder beschädigt ist, wird als Datei ersetzt. Neue Ausgaben und Backup-Snapshots erfordern ein Dateisystem mit Hardlink-Unterstützung. Ohne diese schlägt der Befehl fehl, ohne eine unvollständige Datei zu veröffentlichen; wählen Sie dann ein kompatibles Ausgabeverzeichnis.
 
-Ein inkrementeller Export startet nicht (Exit-Code 1, keine Datei wird geändert), solange eine der beiden Datenbanken noch das [Upgrade von 1.33 oder älter](#upgrade-von-133-oder-älter) braucht. Sonst aktualisiert er zuerst das Zielschema und synchronisiert dann einen Quell-Snapshot in einer einzigen Zieltransaktion. Vorschaubilder neuer Fotos werden verkleinert und das Ziel wird auf Integrität geprüft, bevor diese Transaktion beginnt; Viewer-Schreibvorgänge warten daher nur, während die Änderungen angewendet werden. Eine fehlgeschlagene oder unterbrochene Datensynchronisierung macht Änderungen an Fotos, Gesichtern, Tags, Vektoren und Review-Quittungen gemeinsam rückgängig; das Schema-Upgrade kann bestehen bleiben. Beheben Sie die gemeldete Ursache und führen Sie denselben Befehl erneut aus. Ein beschädigtes Vorschaubild eines neuen Fotos ist ein Fehler; es in der Quelle zu reparieren und es erneut zu versuchen erzeugt auch sein Vorschaubild. Vorhandene Vorschaubilder bleiben unverändert. Review-Änderungen, manuelle Tags und gespeicherte/zuletzt verwendete Orte im Ziel bleiben lokal und werden von der inkrementellen Synchronisierung beibehalten.
+Ein inkrementeller Export startet nicht (Exit-Code 1, keine Datei wird geändert), solange eine der beiden Datenbanken noch das [Upgrade von 1.33 oder älter](#upgrade-von-133-oder-älter) oder [von 1.34](#upgrade-von-134) braucht. Sonst aktualisiert er zuerst das Zielschema und synchronisiert dann einen Quell-Snapshot in einer einzigen Zieltransaktion. Vorschaubilder neuer Fotos werden verkleinert und das Ziel wird auf Integrität geprüft, bevor diese Transaktion beginnt; Viewer-Schreibvorgänge warten daher nur, während die Änderungen angewendet werden. Eine fehlgeschlagene oder unterbrochene Datensynchronisierung macht Änderungen an Fotos, Gesichtern, Tags, Vektoren und Review-Quittungen gemeinsam rückgängig; das Schema-Upgrade kann bestehen bleiben. Beheben Sie die gemeldete Ursache und führen Sie denselben Befehl erneut aus. Ein beschädigtes Vorschaubild eines neuen Fotos ist ein Fehler; es in der Quelle zu reparieren und es erneut zu versuchen erzeugt auch sein Vorschaubild. Vorhandene Vorschaubilder bleiben unverändert. Review-Änderungen, manuelle Tags und gespeicherte/zuletzt verwendete Orte im Ziel bleiben lokal und werden von der inkrementellen Synchronisierung beibehalten.
 
 Ausgabepfade sind wörtliche Dateinamen, auch Namen, die mit `file:` beginnen, auf Dateisystemen, die sie zulassen; SQLite-URI-Parameter werden nicht akzeptiert.
 
@@ -777,6 +777,22 @@ Vorschaubilder haben jetzt ihre eigene Tabelle. Der erste Viewer-Start, Scan ode
   Kopieren Sie die Datenbank vorher.
 - **Exportierte Viewer-Datenbanken** werden genauso aktualisiert, von ihrem eigenen Viewer oder mit
   `python database.py --db <Datei>`. Bis dahin lehnt ein inkrementelles `--export-viewer-db` sie ab.
+
+### Upgrade von 1.34
+
+Der erste Viewer-Start, Scan oder Aufruf von `python database.py` berechnet den **Dynamikumfang** jedes
+Fotos einmalig neu, aus den Histogrammen in der Datenbank. Bei 20.000 Fotos dauerte das 4 s auf einer SSD;
+auf einer Festplatte oder einem Netzlaufwerk dauert es länger. Der Viewer zeigt währenddessen dieselbe
+Fortschrittsseite. Ein Upgrade von 1.33 oder älter enthält diesen Schritt.
+
+- **Was sich ändert:** Die Werte sind jetzt echte Blendenstufen, meist 1,5- bis 2-mal so hoch wie bisher.
+  Die Originalfotos werden nicht gebraucht, und keine Bewertung oder Kategorie ändert sich.
+- **Intelligente Alben und Lesezeichen**, die nach Dynamikumfang filtern, behalten ihre Grenzen. Erhöhen Sie
+  diese selbst.
+- **Ein Foto ohne gespeichertes Histogramm** hat keinen Dynamikumfang, bis Sie es mit `--force` neu scannen.
+- **Scannen Sie die Bibliothek danach nicht mit 1.34:** Es würde Werte der alten Skala neben den neuen
+  speichern. Für den Weg zurück nehmen Sie eine Kopie der Datenbank von vor dem Upgrade.
+- **Exportierte Viewer-Datenbanken** brauchen das Upgrade auch, wie [oben](#upgrade-von-133-oder-älter).
 
 ### Viewer-Start und die Galerie-Indizes
 

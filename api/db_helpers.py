@@ -46,7 +46,7 @@ from db.stacks import visibility_chunk_size
 from db.person_centroids import recompute_person_centroid
 from db.problems import BUSY_MESSAGES
 from db.manual_tags import TAG_SEPARATOR, escape_like, normalize_manual_tag, ManualTagError
-from utils.detection import DEFAULT_PHOTO_THUMBNAIL_SIZE
+from utils.detection import DEFAULT_PHOTO_THUMBNAIL_SIZE, FACE_FRAME_TOLERANCE
 from utils.exit_codes import LIBRARY_LOCK_HELD_EXIT_CODE
 from utils.panorama import KINDS as PANORAMA_KINDS
 from utils.selection import lead_columns_sql, pick_burst_leads, pick_duplicate_lead
@@ -1078,7 +1078,8 @@ def _add_tag_filter(where_clauses, sql_params, tag=None, require_tags=None, excl
         tag_list = [t.strip() for t in require_tags.split(',')]
         if use_photo_tags:
             placeholders = ','.join(['?' for _ in tag_list])
-            ai_clause = f"EXISTS (SELECT 1 FROM photo_tags WHERE photo_path = photos.path AND tag IN ({placeholders}))"
+            # LIMIT 1: SQLite 3.51.0 otherwise lists a photo once per matching tag.
+            ai_clause = f"EXISTS (SELECT 1 FROM photo_tags WHERE photo_path = photos.path AND tag IN ({placeholders}) LIMIT 1)"
             ai_params = list(tag_list)
         else:
             tag_conditions = ' OR '.join(['tags LIKE ?' for _ in tag_list])
@@ -2152,15 +2153,6 @@ def set_photos_kept(conn, paths, user_id, agent=False):
     record_label_origin(conn, agent, user_id, origin_paths, before)
     organization_capture.finish(conn, user_id, 'review', history_before)
     return len(visible)
-
-
-# How far outside the frame a face box may legitimately reach. InsightFace does
-# not clip its boxes, so a face at the edge overhangs a little; a box beyond this
-# is not an overhang but a coordinate-space mismatch — the stored dimensions are
-# not the frame the detector saw. Shared by the repair below (which reads it as
-# proof) and by normalized_face_box below (which reads it as grounds to distrust
-# a box), so the two can never drift apart.
-FACE_FRAME_TOLERANCE = 1.25
 
 
 def normalized_face_box(x1, y1, x2, y2, width, height):

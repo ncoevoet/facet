@@ -876,8 +876,9 @@ def _sface_embedder_factory(device, threshold):
 
     SFace's aligner needs the 5 landmarks only a detector provides, so each
     reference box is matched (IoU >= 0.5) to a YuNet detection and a face YuNet
-    does not find yields ``None``: that is the production path, and the coverage
-    loss it causes is reported rather than hidden.
+    does not find yields ``None``. The coverage loss is reported rather than
+    hidden. A scan loses fewer: it searches a photo without a face once more as
+    a small picture.
     """
     from analyzers.face_permissive import PermissiveFaceAnalyzer
     an = PermissiveFaceAnalyzer()

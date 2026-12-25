@@ -213,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Finalización y reintento.** Una exportación completa se prepara en un directorio temporal accesible solo al propietario junto al destino, se despoja del estado privado del origen, se compacta y se comprueba su coherencia en SQLite y en claves foráneas antes de publicarse. Una salida nueva solo aparece cuando está lista. Reemplazar una salida existente usa la transacción de copia de SQLite, que conserva su inodo para los lectores abiertos y las conexiones WAL; si falla, se mantiene la base anterior. Una salida existente que SQLite no puede abrir, porque no es una base de datos o está dañada, se reemplaza como archivo. Las salidas nuevas y las instantáneas de copia requieren un sistema de archivos que admita enlaces duros. Si no, el comando falla sin publicar un archivo parcial; elige un directorio de salida compatible.
 
-Una exportación incremental no empieza (código de salida 1, sin cambiar ningún archivo) mientras una de las dos bases de datos necesite la [actualización desde la 1.33 o anterior](#actualizar-desde-la-133-o-anterior). En los demás casos, primero actualiza el esquema del destino y luego sincroniza una instantánea del origen en una sola transacción del destino. Las miniaturas de las fotos nuevas se reducen y se comprueba la integridad del destino antes de que empiece esa transacción, de modo que las escrituras del visor solo esperan mientras se aplican los cambios. Una sincronización de datos fallida o interrumpida revierte juntos los cambios de fotos, caras, tags, vectores y recibos de revisión; la actualización del esquema puede permanecer. Corrige la causa indicada y vuelve a ejecutar el mismo comando. Una miniatura corrupta de una foto nueva es un error, así que repararla en el origen y reintentar también genera su miniatura. Las miniaturas existentes no cambian. Las ediciones de revisión, los tags manuales y los lugares guardados/recientes del destino siguen siendo locales y la sincronización incremental los conserva.
+Una exportación incremental no empieza (código de salida 1, sin cambiar ningún archivo) mientras una de las dos bases de datos necesite la [actualización desde la 1.33 o anterior](#actualizar-desde-la-133-o-anterior) o [desde la 1.34](#actualizar-desde-la-134). En los demás casos, primero actualiza el esquema del destino y luego sincroniza una instantánea del origen en una sola transacción del destino. Las miniaturas de las fotos nuevas se reducen y se comprueba la integridad del destino antes de que empiece esa transacción, de modo que las escrituras del visor solo esperan mientras se aplican los cambios. Una sincronización de datos fallida o interrumpida revierte juntos los cambios de fotos, caras, tags, vectores y recibos de revisión; la actualización del esquema puede permanecer. Corrige la causa indicada y vuelve a ejecutar el mismo comando. Una miniatura corrupta de una foto nueva es un error, así que repararla en el origen y reintentar también genera su miniatura. Las miniaturas existentes no cambian. Las ediciones de revisión, los tags manuales y los lugares guardados/recientes del destino siguen siendo locales y la sincronización incremental los conserva.
 
 Las rutas de salida son nombres de archivo literales, incluidos los que empiezan por `file:` en los sistemas de archivos que los admiten; no se aceptan parámetros URI de SQLite.
 
@@ -772,6 +772,21 @@ Las miniaturas tienen ahora su propia tabla. El primer inicio del visor, escaneo
   copia antes la base de datos.
 - **Las bases de datos exportadas para el visor** se actualizan igual, con su propio visor o con
   `python database.py --db <archivo>`. Hasta entonces, un `--export-viewer-db` incremental las rechaza.
+
+### Actualizar desde la 1.34
+
+El primer inicio del visor, escaneo o `python database.py` vuelve a calcular el **rango dinámico** de cada
+foto, una sola vez, a partir de los histogramas de la base de datos. Con 20.000 fotos tardó 4 s en un SSD;
+un disco duro o una unidad de red tardan más. Mientras tanto el visor muestra la misma página de progreso.
+Una actualización desde la 1.33 o anterior incluye este paso.
+
+- **Qué cambia:** los valores son ahora pasos de luz reales, casi siempre de 1,5 a 2 veces más altos que antes.
+  No hacen falta las fotos originales y no cambia ninguna puntuación ni categoría.
+- **Los álbumes inteligentes y los marcadores** que filtran por rango dinámico conservan sus límites. Súbelos tú mismo.
+- **Una foto sin histograma guardado** no tiene rango dinámico hasta que la escanees de nuevo con `--force`.
+- **No escanees después la biblioteca con la 1.34:** guardaría valores de la escala antigua junto a los nuevos.
+  Para volver atrás, usa una copia de la base de datos hecha antes de actualizar.
+- **Las bases de datos exportadas para el visor** también necesitan la actualización, como [arriba](#actualizar-desde-la-133-o-anterior).
 
 ### Arranque del visor e índices de la galería
 

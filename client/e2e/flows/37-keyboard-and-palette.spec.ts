@@ -530,7 +530,7 @@ test.describe('typing ahead of a dialog', () => {
     await expect(person).toBeFocused();
   });
 
-  test('no comparison is recorded for letters meant for the palette or typed over the help', async ({ page }) => {
+  test('the arrow keys choose a photo right after the A/B tab is opened, letters for the palette or typed over the help do not', async ({ page }) => {
     await unlockEdition(page);
     await page.route('**/api/type_counts**', (route) => route.fulfill({ json: { types: [{ id: '', label: 'All Photos', count: 22 }, { id: 'art', label: 'art', count: 22 }] } }));
     await page.route('**/api/comparison/next_pair**', (route) => route.fulfill({
@@ -540,6 +540,11 @@ test.describe('typing ahead of a dialog', () => {
     await page.getByRole('combobox', { name: /Type/ }).click();
     await page.getByRole('option', { name: /art/i }).click();
     await page.getByRole('tab', { name: /A\/B|Compar/i }).first().click();
+    await expect(page.getByRole('button', { name: /tie/i })).toBeEnabled();
+    await page.route('**/api/comparison/submit', (route) => route.fulfill({ json: { success: true } }));
+    const vote = page.waitForRequest('**/api/comparison/submit');
+    await page.keyboard.press('ArrowLeft');
+    expect((await vote).postDataJSON()).toMatchObject({ winner: 'a' });
     await expect(page.getByRole('button', { name: /tie/i })).toBeEnabled();
     const writes = watchWrites(page);
     await slow(page, '**/*.js', 600);

@@ -213,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Completamento e nuovo tentativo.** Un'esportazione completa viene preparata in una directory temporanea riservata al proprietario accanto alla destinazione, ripulita dallo stato privato della sorgente, compattata e controllata per la coerenza di SQLite e delle chiavi esterne prima della pubblicazione. Un nuovo output compare solo quando è pronto. La sostituzione di un output esistente usa la transazione di backup di SQLite, preservandone l'inode per i lettori aperti e le connessioni WAL; in caso di errore resta il database precedente. Un output esistente che SQLite non riesce ad aprire, perché non è un database o è danneggiato, viene sostituito come file. I nuovi output e gli snapshot di backup richiedono un filesystem che supporti gli hard link. In caso contrario il comando fallisce senza pubblicare un file parziale; scegli una directory di output compatibile.
 
-Un'esportazione incrementale non parte (codice di uscita 1, nessun file modificato) finché uno dei due database ha ancora bisogno dell'[aggiornamento dalla 1.33 o precedente](#aggiornamento-dalla-133-o-precedente). Altrimenti aggiorna prima lo schema della destinazione, poi sincronizza un unico snapshot della sorgente in un'unica transazione della destinazione. Le miniature delle nuove foto vengono ridimensionate e l'integrità della destinazione viene controllata prima che la transazione inizi, così le scritture del visualizzatore attendono solo mentre le modifiche vengono applicate. Una sincronizzazione dei dati fallita o interrotta annulla insieme le modifiche a foto, volti, tag, vettori e ricevute di revisione; l'aggiornamento dello schema può rimanere. Correggi la causa segnalata ed esegui di nuovo lo stesso comando. Una miniatura danneggiata di una nuova foto è un errore: ripararla nella sorgente e riprovare genera anche la sua miniatura. Le miniature esistenti restano invariate. Le modifiche di revisione, i tag manuali e i luoghi salvati/recenti della destinazione restano locali e vengono conservati dalla sincronizzazione incrementale.
+Un'esportazione incrementale non parte (codice di uscita 1, nessun file modificato) finché uno dei due database ha ancora bisogno dell'[aggiornamento dalla 1.33 o precedente](#aggiornamento-dalla-133-o-precedente) o [dalla 1.34](#aggiornamento-dalla-134). Altrimenti aggiorna prima lo schema della destinazione, poi sincronizza un unico snapshot della sorgente in un'unica transazione della destinazione. Le miniature delle nuove foto vengono ridimensionate e l'integrità della destinazione viene controllata prima che la transazione inizi, così le scritture del visualizzatore attendono solo mentre le modifiche vengono applicate. Una sincronizzazione dei dati fallita o interrotta annulla insieme le modifiche a foto, volti, tag, vettori e ricevute di revisione; l'aggiornamento dello schema può rimanere. Correggi la causa segnalata ed esegui di nuovo lo stesso comando. Una miniatura danneggiata di una nuova foto è un errore: ripararla nella sorgente e riprovare genera anche la sua miniatura. Le miniature esistenti restano invariate. Le modifiche di revisione, i tag manuali e i luoghi salvati/recenti della destinazione restano locali e vengono conservati dalla sincronizzazione incrementale.
 
 I percorsi di output sono nomi di file letterali, inclusi i nomi che iniziano con `file:` sui filesystem che li supportano; i parametri URI di SQLite non sono accettati.
 
@@ -773,6 +773,21 @@ Le miniature hanno ora una tabella propria. Il primo avvio del viewer, scansione
   copia prima il database.
 - **I database esportati per il viewer** si aggiornano allo stesso modo, dal proprio viewer o con
   `python database.py --db <file>`. Fino ad allora un `--export-viewer-db` incrementale li rifiuta.
+
+### Aggiornamento dalla 1.34
+
+Il primo avvio del viewer, scansione o `python database.py` ricalcola la **gamma dinamica** di ogni foto, una
+volta sola, dagli istogrammi nel database. Per 20.000 foto ci sono voluti 4 s su un SSD; un disco rigido o
+un'unità di rete richiedono più tempo. Nel frattempo il viewer mostra la stessa pagina di avanzamento. Un
+aggiornamento dalla 1.33 o precedente comprende questo passaggio.
+
+- **Cosa cambia:** i valori sono ora veri stop di luce, per lo più da 1,5 a 2 volte più alti di prima.
+  Le foto originali non servono e non cambia alcun punteggio né categoria.
+- **Gli album intelligenti e i segnalibri** che filtrano per gamma dinamica mantengono i loro limiti. Aumentali tu.
+- **Una foto senza istogramma salvato** non ha una gamma dinamica finché non la scansioni di nuovo con `--force`.
+- **Non scansionare poi la libreria con la 1.34:** salverebbe valori della vecchia scala accanto ai nuovi.
+  Per tornare indietro, usa una copia del database fatta prima dell'aggiornamento.
+- **Anche i database esportati per il viewer** hanno bisogno dell'aggiornamento, come [sopra](#aggiornamento-dalla-133-o-precedente).
 
 ### Avvio del viewer e indici della galleria
 

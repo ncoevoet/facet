@@ -85,6 +85,16 @@ See [Viewer Integration](#viewer-integration) for the full UI reference.
 
 In commercial mode the YuNet detector uses fixed values (0.7 confidence, 30 px) and ignores `min_confidence_percent` and `min_face_size`.
 
+**Faces that fill the frame.** The normal search misses a face longer than about two thirds of the photo's long side. When it leaves a photo without a face, Facet searches a small copy of the photo once more, with the same limits, also in commercial mode. A photo that already has a face keeps the result of the first search. New scans do this by themselves. For photos scanned with 1.34.0 or earlier, first scan the folder as usual: the first command below stores only the faces of a photo that was never scanned, and later scans then skip it. Then run:
+
+```bash
+python facet.py /path/to/photos --pass faces --force
+python facet.py --recompute-average
+python facet.py --cluster-faces-incremental
+```
+
+The first command reads every photo in the folder again and searches all of them for faces; named persons keep their faces. It also updates the silhouette flag. The second one updates categories and scores, the third one groups the new faces. `--extract-faces-gpu-incremental` also finds these faces, but it leaves the photo's face count, category and score as they are.
+
 ### Face Clustering
 
 ```json

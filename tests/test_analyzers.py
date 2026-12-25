@@ -9,12 +9,13 @@ sharpness normalization, monochrome detection.
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pytest
 
 from analyzers.composition import CompositionAnalyzer
 from analyzers.face import FaceAnalyzer
-from analyzers.technical import TechnicalAnalyzer
+from analyzers.technical import TechnicalAnalyzer, stored_dynamic_range
 from utils.histogram import HISTOGRAM_BLOB_SIZE
 
 
@@ -299,17 +300,43 @@ class TestDynamicRange:
         assert out['dynamic_range_stops'] == pytest.approx(0.0, abs=0.05)
 
     def test_full_range_image_max_range(self):
-        # Bottom half black, top half white -> p2~0, p98~255
+        # Top half black, bottom half white -> p2 = 0, p98 = 255
         img = np.zeros((100, 100, 3), dtype=np.uint8)
         img[50:, :, :] = 255
         out = TechnicalAnalyzer.get_dynamic_range(img)
-        # p2 clamped to 1 (function rule), p98 = 255 -> log2(255) ≈ 7.99
-        assert out['dynamic_range_stops'] >= 7.0
+        # Black counts as 1, whose light is 1 / 255 / 12.92 of white.
+        assert out['dynamic_range_stops'] == pytest.approx(np.log2(255 * 12.92), abs=0.01)
 
     def test_returns_rounded_float(self):
         img = np.full((20, 20, 3), 100, dtype=np.uint8)
         out = TechnicalAnalyzer.get_dynamic_range(img)
         assert isinstance(out['dynamic_range_stops'], float)
+
+    @pytest.mark.parametrize('brightest', [1.0, 0.5])
+    @pytest.mark.parametrize('stops', [2, 4, 6, 8])
+    def test_a_grey_wedge_has_the_stops_it_was_built_with(self, stops, brightest):
+        """Ten equal steps of light, coded to 8-bit sRGB."""
+        light = brightest * 2.0 ** np.linspace(-stops, 0, 10)
+        codes = np.where(light <= 0.0031308, light * 12.92, 1.055 * light ** (1 / 2.4) - 0.055)
+        row = np.repeat(np.rint(codes * 255).astype(np.uint8), 20)
+        img = np.repeat(np.tile(row, (40, 1))[:, :, None], 3, axis=2)
+        assert TechnicalAnalyzer.get_dynamic_range(img)['dynamic_range_stops'] == pytest.approx(stops, abs=0.12)
+
+    @pytest.mark.parametrize('legacy', [False, True])
+    @pytest.mark.parametrize('seed', range(8))
+    def test_the_stored_histogram_gives_the_number_of_the_scan(self, seed, legacy):
+        rng = np.random.default_rng(seed)
+        img = np.clip(rng.gamma(1.0 + seed, 12.0, (300, 400, 3)), 0, 255).astype(np.uint8)
+        blob = TechnicalAnalyzer.get_histogram_data(img)['histogram_bytes']
+        if legacy:
+            counts = np.bincount(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).ravel(), minlength=256)
+            blob = (counts / counts.sum()).astype('<f4').tobytes()
+        assert stored_dynamic_range(blob) == TechnicalAnalyzer.get_dynamic_range(img)['dynamic_range_stops']
+
+    @pytest.mark.parametrize('blob', [None, b'', b'short', bytes(2048), bytes(1024),
+                                      np.full(256, np.nan, '<f4').tobytes(), np.full(256, np.inf, '<f4').tobytes()])
+    def test_without_a_readable_histogram_the_number_is_unknown(self, blob):
+        assert stored_dynamic_range(blob) is None
 
 
 class TestNoiseEstimate:

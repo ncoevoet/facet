@@ -1478,7 +1478,9 @@ def _migrate_comparisons_user_id(conn):
 # (_migrate_add_missing_columns) still bootstraps every DB to the current
 # column shape; this ladder exists ONLY for non-additive ops the sweep cannot
 # express — renames, type changes, data backfills, index/constraint drops.
-SCHEMA_VERSION = 1
+# 2: photos.dynamic_range_stops in stops of light. No step of the ladder: it takes minutes
+# and the library lock, so db.thumbnails.upgrade_library does it and stamps the version.
+SCHEMA_VERSION = 2
 
 
 # Ordered ladder of non-additive migrations: (target_version, fn(conn)).
@@ -1498,7 +1500,11 @@ def _run_migration_ladder(conn, is_fresh):
     outside the ``with conn`` transaction, so a step that raises is NOT rolled
     back and can leave a half-applied schema. Each migration in MIGRATIONS must
     therefore guard itself (own savepoint, or call backup_database first).
+    A library that ``upgrade_library`` has not brought to version 2 keeps its version.
     """
+    from db.thumbnails import refill_pending
+    if not is_fresh and refill_pending(conn):
+        return
     current = conn.execute("PRAGMA user_version").fetchone()[0]
     if not is_fresh and current < SCHEMA_VERSION:
         for target, fn in sorted(MIGRATIONS, key=lambda m: m[0]):

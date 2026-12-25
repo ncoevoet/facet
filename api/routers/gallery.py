@@ -403,13 +403,16 @@ def _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=
         except (ValueError, TypeError):
             where_clauses.append('0=1')
         else:
+            # LIMIT 1, here and below: SQLite 3.51.0 otherwise counts a photo once per matching face, among the
+            # rows an OFFSET skips too, so that later pages repeat photos and leave others out.
             if person_mode == 'any':
                 placeholders = ','.join('?' for _ in person_ids)
-                where_clauses.append(f"EXISTS (SELECT 1 FROM faces WHERE photo_path = photos.path AND person_id IN ({placeholders}))")
+                where_clauses.append(
+                    f"EXISTS (SELECT 1 FROM faces WHERE photo_path = photos.path AND person_id IN ({placeholders}) LIMIT 1)")
                 sql_params.extend(person_ids)
             else:
                 for pid in person_ids:
-                    where_clauses.append("EXISTS (SELECT 1 FROM faces WHERE photo_path = photos.path AND person_id = ?)")
+                    where_clauses.append("EXISTS (SELECT 1 FROM faces WHERE photo_path = photos.path AND person_id = ? LIMIT 1)")
                     sql_params.append(pid)
 
     if params.get('faces_need_names') in ('1', 'true'):
@@ -422,7 +425,7 @@ def _apply_text_filters(where_clauses, sql_params, params, conn, include_manual=
     if params.get('manual_faces_need_review') in ('1', 'true'):
         where_clauses.append(
             'EXISTS (SELECT 1 FROM faces WHERE photo_path=photos.path '
-            'AND is_manual=1 AND manual_review_required=1)')
+            'AND is_manual=1 AND manual_review_required=1 LIMIT 1)')
 
     if params.get('is_monochrome') == '1':
         where_clauses.append("is_monochrome = 1")

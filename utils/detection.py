@@ -19,6 +19,15 @@ SILHOUETTE_RING_OUTER = 0.75        # ... and ends this far outside it
 SILHOUETTE_MIN_CORE_PX = 2          # the core must span at least this many px on both axes
 SILHOUETTE_MIN_RING_PX = 21         # the ring must hold at least this many pixels
 
+# How far outside the frame a face box may legitimately reach. InsightFace does
+# not clip its boxes, so a face at the edge overhangs a little; a box beyond this
+# is not an overhang but a coordinate-space mismatch — the stored dimensions are
+# not the frame the detector saw. Shared by the repair in api.db_helpers (which
+# reads it as proof), by normalized_face_box there (which reads it as grounds to
+# distrust a box) and by the scan, which stores no box of a face that fills the
+# frame beyond it, so they can never drift apart.
+FACE_FRAME_TOLERANCE = 1.25
+
 
 def _span(lo, hi, limit):
     """Pixel index range covering ``[lo, hi]`` (floor / ceil), clipped to ``[0, limit]``."""

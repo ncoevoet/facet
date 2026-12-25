@@ -17,11 +17,12 @@ import base64
 import os
 import sys
 import xml.etree.ElementTree as ET
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException, Request
 
-from api.routers.webdav import _TMP_PREFIX, _TMP_SUFFIX, _gate
+from api.routers.webdav import _TMP_PREFIX, _TMP_SUFFIX, _gate, _same_file
 
 USER = "phone"
 PASSWORD = "s3cret-upload-pass"
@@ -306,6 +307,51 @@ class TestMove:
         )
         assert resp.status_code == 403
         assert (inbox / "src.jpg").read_bytes() == b"payload"
+
+    @pytest.mark.parametrize("source, destination", [
+        ("trip/a.jpg", "trip"),
+        ("trip/trip", "trip"),
+        ("trip", "trip/day1"),
+        ("trip", "trip/day1/new"),
+    ])
+    def test_move_onto_its_own_folder_or_into_itself_deletes_nothing(self, client, inbox, source, destination):
+        files = ["trip/a.jpg", "trip/b.jpg", "trip/trip/c.jpg", "trip/day1/d.jpg"]
+        for name in files:
+            (inbox / name).parent.mkdir(parents=True, exist_ok=True)
+            (inbox / name).write_bytes(name.encode())
+        resp = client.request(
+            "MOVE", f"/dav/{source}", auth=AUTH,
+            headers={"Destination": f"http://testserver/dav/{destination}"},
+        )
+        assert resp.status_code == 403
+        assert sorted(p.relative_to(inbox).as_posix() for p in inbox.rglob("*.jpg")) == sorted(files)
+
+    @pytest.mark.parametrize("name, is_folder", [("IMG.JPG", False), ("Trip", True)])
+    def test_move_to_another_spelling_of_its_name_keeps_it(self, client, inbox, monkeypatch, name, is_folder):
+        def move():
+            return client.request(
+                "MOVE", f"/dav/{name}", auth=AUTH,
+                headers={"Destination": f"http://testserver/dav/{name.lower()}", "Overwrite": "F"},
+            )
+
+        if is_folder:
+            (inbox / name).mkdir()
+        else:
+            (inbox / name).write_bytes(b"payload")
+        if not (inbox / name.lower()).exists():
+            pytest.skip("this file system tells the two spellings apart")
+        if sys.platform == "win32":     # realpath takes the spelling on disk: source and destination are one path
+            assert move().status_code == 403
+            assert os.listdir(inbox) == [name]
+        monkeypatch.setattr(os.path, "realpath", os.path.abspath)   # as on a Mac, where it keeps the requested one
+        assert move().status_code == 201
+        assert os.listdir(inbox) == [name.lower()]
+
+    def test_a_drive_without_file_ids_does_not_make_all_files_the_same(self, monkeypatch):
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "stat", lambda path: SimpleNamespace(st_ino=0, st_dev=0))
+            assert _same_file("/inbox/trip", "/inbox/trip")
+            assert not _same_file("/inbox/trip", "/inbox/other")
 
 
 # --- DELETE ----------------------------------------------------------------

@@ -1976,7 +1976,7 @@ describe('GalleryComponent', () => {
       it('without a scroll at the top of the page too, which then stays there', async () => {
         renderOn(5, 'mosaic');
         const gallery = inst() as any;
-        const visible = vi.spyOn(gallery, 'visibleAnchor').mockReturnValue({ path: '/p0.jpg', offset: 0 });
+        const visible = vi.spyOn(gallery, 'visibleAnchor').mockReturnValue({ path: '/p0.jpg', offset: 40 });
         const scroll = vi.spyOn(gallery.scrollContent(), 'scrollTo');
         const intoView = Element.prototype.scrollIntoView as Mock;
         intoView.mockClear();
@@ -2106,13 +2106,24 @@ describe('GalleryComponent', () => {
         expect(focused()).toBeNull();
       });
 
-      it('but not when the card was only scrolled away', async () => {
+      it.each([
+        { blurs: true, on: '[data-pidx="5"] [tabindex]' },
+        { blurs: false, on: '[data-pidx="5"] [tabindex]' },
+        { blurs: false, on: '[data-pidx="6"] button' },
+      ])('but not when the card was only scrolled away (blurred by the browser: $blurs, focus on $on)', async ({ blurs, on }) => {
+        if (!blurs) Element.prototype.remove = remove;
+        mockStore.config.set({ features: { show_rating_controls: true } });
+        (mockAuth as { isEdition: unknown }).isEdition = vi.fn(() => true);
         renderOn(5);
+        fixture.nativeElement.querySelector(on).focus();
+        expect(inst().activeIndex()).toBe(5);
         fixture.componentInstance['relScrollTop'].set(6000);
         await draw();
         expect(document.querySelector('[data-pidx="5"]')).toBeNull();
+        expect(focused()).toBeNull();
         fixture.componentInstance['relScrollTop'].set(0);
         await draw();
+        expect(focused()).toBeNull();
         expect(document.activeElement).toBe(document.body);
       });
 
@@ -9221,7 +9232,8 @@ describe('GalleryComponent', () => {
       }
     });
 
-    it('preserves the mosaic width while parked and accepts a resize after return', () => {
+    /** Watches the width of the photos, and returns what reports one. */
+    const observeWidths = () => {
       let resize!: ResizeObserverCallback;
       const observer = { observe: vi.fn(), disconnect: vi.fn(), unobserve: vi.fn() };
       vi.spyOn(globalThis, 'ResizeObserver').mockImplementation(function (callback) {
@@ -9229,7 +9241,11 @@ describe('GalleryComponent', () => {
         return observer;
       });
       (gallery as any).setupResizeObserver();
-      const notify = (width: number) => resize([{ contentRect: { width } } as ResizeObserverEntry], observer as ResizeObserver);
+      return (width: number) => resize([{ contentRect: { width } } as ResizeObserverEntry], observer as ResizeObserver);
+    };
+
+    it('preserves the mosaic width while parked and accepts a resize after return', () => {
+      const notify = observeWidths();
       notify(1000);
       const rows = gallery.mosaicRows();
       expect(rows.length).toBeGreaterThan(0);
@@ -9242,19 +9258,13 @@ describe('GalleryComponent', () => {
     });
 
     it('holds the photo at the top until the photos keep their width, not only until the drawer is in', () => {
-      let resize!: ResizeObserverCallback;
-      vi.spyOn(globalThis, 'ResizeObserver').mockImplementation(function (callback) {
-        resize = callback;
-        return { observe: vi.fn(), disconnect: vi.fn(), unobserve: vi.fn() };
-      });
       const frames = new Map<number, FrameRequestCallback>();
       let last = 0;
       vi.spyOn(window, 'requestAnimationFrame').mockImplementation(callback => { frames.set(++last, callback); return last; });
       vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id); });
       const frame = () => { const due = [...frames]; frames.clear(); for (const [, callback] of due) callback(0); };
       const component = gallery as any;
-      component.setupResizeObserver();
-      const notify = (width: number) => resize([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
+      const notify = observeWidths();
       const stop = vi.fn();
       const hold = { path: mockStore.photos()[0].path, offset: 0, held: true, stop };
       component.edgeAnchor = hold;

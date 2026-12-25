@@ -1,5 +1,4 @@
 """Which photo the default gallery shows for a burst or a group of duplicates after Culling, undo and the next passes."""
-import json
 import os
 import sqlite3
 import sys
@@ -8,7 +7,6 @@ from contextlib import closing
 import pytest
 from fastapi import Response
 
-from api import config as api_config
 from api.auth import CurrentUser
 from api.db_helpers import HIDE_BURSTS_SQL, HIDE_DUPLICATES_SQL, PathScope, follow_decisions
 from api.routers import burst_culling, organization_history, scenes
@@ -39,18 +37,9 @@ def library(seed_photos_prefix, monkeypatch):
 
 
 @pytest.fixture
-def switch_accounts(monkeypatch, tmp_path):
+def switch_accounts(set_user_accounts):
     """Switches the user accounts of the viewer on or off, or to these ``names``. Returns the path of its config."""
-    config = tmp_path / 'scoring_config.json'
-    monkeypatch.setattr(connection, '_CONFIG_PATH', str(config))
-
-    def switch(on, names=(ALICE, BOB)):
-        users = {name: {'password_hash': 'x', 'display_name': name, 'role': 'admin', 'directories': [PREFIX]}
-                 for name in names} if on else {}
-        monkeypatch.setitem(api_config._FULL_CONFIG, 'users', users)
-        config.write_text(json.dumps({'users': users}))
-        return str(config)
-    return switch
+    return lambda on, names=(ALICE, BOB): set_user_accounts(names if on else (), PREFIX)
 
 
 @pytest.fixture

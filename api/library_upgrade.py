@@ -1,7 +1,7 @@
 """What the viewer answers while it upgrades a library of an older release.
 
 The upgrade (``db.thumbnails``) runs on the thread of ``api.schema_startup``. Until it ends
-the thumbnails are in two places and writes would wait for minutes, so nothing but the
+the library is half converted and writes would wait for minutes, so nothing but the
 paths below reaches a route: a browser gets a page that reloads itself and shows the
 progress, everything else the same 503 ``library_busy`` as a write during an index build.
 """

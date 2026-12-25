@@ -3150,6 +3150,12 @@ describe('PhotoDetailComponent', () => {
       expect(toggleFavorite).toHaveBeenCalledExactlyOnceWith('/photos/test.jpg');
     });
 
+    it.each(['0', '3', 'x', 'f'])('holding %s changes the photo once', key => {
+      press({ key });
+      for (const mark of [setRating, toggleFavorite, toggleRejected]) mark.mockClear();
+      expectNothing(press({ key, repeat: true }));
+    });
+
     it.each(['x', 'X', '0'])('%s toggles the reject', key => {
       expect(press({ key }).defaultPrevented).toBe(true);
       expect(toggleRejected).toHaveBeenCalledExactlyOnceWith('/photos/test.jpg');

@@ -128,6 +128,10 @@ describe('isPaletteChord / chordLetter', () => {
     expect(chordLetter(chord({ key: 'φ', code: 'KeyF' }))).toBe('f');
   });
 
+  it('leaves Ctrl+Shift+K to the browser', () => {
+    expect(isPaletteChord(chord({ key: 'K', code: 'KeyK', ctrlKey: true, shiftKey: true }))).toBe(false);
+  });
+
   it('takes the keydown without a key that Chrome sends when it fills in a form', () => {
     const filled = new Event('keydown') as KeyboardEvent;
     expect([isPaletteChord, isUndoChord, isRedoChord].map(is => is(filled))).toEqual([false, false, false]);
