@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.35.0] "Gros plan" — 2026-12-25
+
 ### Added
 
 - **Filters and photo details can be open at the same time** ([Display Options](docs/VIEWER.md#display-options)). With **Side panel** details, opening the filters hid the details of the photo. In a window at least 1280 px wide, with a mouse or a trackpad, they are now two panels, and closing one leaves the other. **Display** puts each on the left or the right. The inner edge of a panel resizes it, by dragging or with the arrow keys; a double click brings the default width back. Sides and widths are remembered, and the photos keep their place when a panel opens, closes, moves or changes width. In smaller windows and on touch devices the two share one drawer as before. The photo page's collection sidebar takes the double click too, as both pages now work with the resizable panel by @raysalem (#463).
