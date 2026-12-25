@@ -93,7 +93,7 @@ python facet.py --recompute-average
 python facet.py --cluster-faces-incremental
 ```
 
-La première commande relit toutes les photos du dossier et y cherche les visages ; les personnes nommées gardent leurs visages. Elle met aussi à jour le drapeau de silhouette. La deuxième met à jour les catégories et les scores, la troisième regroupe les nouveaux visages. `--extract-faces-gpu-incremental` trouve aussi ces visages, mais ne change ni le nombre de visages de la photo, ni sa catégorie, ni son score.
+La première commande relit toutes les photos du dossier et y cherche les visages ; un visage retrouvé garde son nom. Elle met aussi à jour le drapeau de silhouette. La deuxième met à jour les catégories et les scores, la troisième regroupe les nouveaux visages. `--extract-faces-gpu-incremental` trouve aussi ces visages, mais ne change ni le nombre de visages de la photo, ni sa catégorie, ni son score.
 
 ### Regroupement des visages
 

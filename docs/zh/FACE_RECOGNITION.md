@@ -93,7 +93,7 @@ python facet.py --recompute-average
 python facet.py --cluster-faces-incremental
 ```
 
-第一条命令会重新读取文件夹中的所有照片，并在每张照片中检测人脸；已命名的人物保留其人脸。它还会更新剪影标志。第二条更新类别和评分，第三条对新的人脸进行分组。`--extract-faces-gpu-incremental` 也能找到这些人脸，但不会改变照片的人脸数量、类别和评分。
+第一条命令会重新读取文件夹中的所有照片，并在每张照片中检测人脸；再次检测到的人脸保留其姓名。它还会更新剪影标志。第二条更新类别和评分，第三条对新的人脸进行分组。`--extract-faces-gpu-incremental` 也能找到这些人脸，但不会改变照片的人脸数量、类别和评分。
 
 ### 人脸聚类
 

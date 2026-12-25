@@ -93,7 +93,7 @@ python facet.py --recompute-average
 python facet.py --cluster-faces-incremental
 ```
 
-Der erste Befehl liest alle Fotos des Ordners erneut und sucht in allen nach Gesichtern; benannte Personen behalten ihre Gesichter. Er aktualisiert auch das Silhouetten-Flag. Der zweite aktualisiert Kategorien und Bewertungen, der dritte gruppiert die neuen Gesichter. `--extract-faces-gpu-incremental` findet diese Gesichter auch, ändert aber weder die Gesichterzahl des Fotos noch seine Kategorie oder Bewertung.
+Der erste Befehl liest alle Fotos des Ordners erneut und sucht in allen nach Gesichtern; ein Gesicht, das wieder gefunden wird, behält seinen Namen. Er aktualisiert auch das Silhouetten-Flag. Der zweite aktualisiert Kategorien und Bewertungen, der dritte gruppiert die neuen Gesichter. `--extract-faces-gpu-incremental` findet diese Gesichter auch, ändert aber weder die Gesichterzahl des Fotos noch seine Kategorie oder Bewertung.
 
 ### Gesichts-Clustering
 

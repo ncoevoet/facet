@@ -93,7 +93,7 @@ python facet.py --recompute-average
 python facet.py --cluster-faces-incremental
 ```
 
-O primeiro comando lê de novo todas as fotos da pasta e busca rostos em todas; as pessoas com nome mantêm seus rostos. Ele também atualiza o sinalizador de silhueta. O segundo atualiza as categorias e as pontuações, o terceiro agrupa os novos rostos. `--extract-faces-gpu-incremental` também encontra esses rostos, mas não muda o número de rostos da foto, nem sua categoria ou pontuação.
+O primeiro comando lê de novo todas as fotos da pasta e busca rostos em todas; um rosto encontrado de novo mantém seu nome. Ele também atualiza o sinalizador de silhueta. O segundo atualiza as categorias e as pontuações, o terceiro agrupa os novos rostos. `--extract-faces-gpu-incremental` também encontra esses rostos, mas não muda o número de rostos da foto, nem sua categoria ou pontuação.
 
 ### Agrupamento de rostos
 

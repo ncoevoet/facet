@@ -93,7 +93,7 @@ python facet.py --recompute-average
 python facet.py --cluster-faces-incremental
 ```
 
-The first command reads every photo in the folder again and searches all of them for faces; named persons keep their faces. It also updates the silhouette flag. The second one updates categories and scores, the third one groups the new faces. `--extract-faces-gpu-incremental` also finds these faces, but it leaves the photo's face count, category and score as they are.
+The first command reads every photo in the folder again and searches all of them for faces; a face that is found again keeps its name. It also updates the silhouette flag. The second one updates categories and scores, the third one groups the new faces. `--extract-faces-gpu-incremental` also finds these faces, but it leaves the photo's face count, category and score as they are.
 
 ### Face Clustering
 

@@ -93,7 +93,7 @@ python facet.py --recompute-average
 python facet.py --cluster-faces-incremental
 ```
 
-Il primo comando rilegge tutte le foto della cartella e cerca i volti in tutte; le persone con un nome mantengono i loro volti. Aggiorna anche il flag di silhouette. Il secondo aggiorna le categorie e i punteggi, il terzo raggruppa i nuovi volti. Anche `--extract-faces-gpu-incremental` trova questi volti, ma non cambia il numero di volti della foto, la sua categoria né il suo punteggio.
+Il primo comando rilegge tutte le foto della cartella e cerca i volti in tutte; un volto ritrovato mantiene il suo nome. Aggiorna anche il flag di silhouette. Il secondo aggiorna le categorie e i punteggi, il terzo raggruppa i nuovi volti. Anche `--extract-faces-gpu-incremental` trova questi volti, ma non cambia il numero di volti della foto, la sua categoria né il suo punteggio.
 
 ### Raggruppamento dei volti
 
