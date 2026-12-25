@@ -14,7 +14,9 @@ measured library). So every photo's boxes are classified, and mapped into the th
 with an explicit scale, never trusted raw:
 
 * ``exact``: ``sum(bbox areas) / (w * h) / face_ratio`` is 0.97-1.03, so the box space is
-  ``image_width x image_height``.
+  ``image_width x image_height``. The areas count with or without the part of a box outside
+  the frame: ``face_ratio`` leaves it out, and counted it in photos scanned with 1.34 or earlier.
+  Without that part, only when at least 70% of the boxes are inside: boxes of a larger picture would pass.
 * ``scaled``: one face row per counted face and an implied width
   ``W = sqrt(area / face_ratio * aspect)`` at least 3% above ``image_width`` that holds
   every box. ``W`` is refined by a +-12% search in 1% steps, keeping the width at which the
@@ -34,6 +36,7 @@ import math
 import numpy as np
 from PIL import Image
 
+from analyzers.main_faces import area_in_frame, face_frame_ratio
 from db.connection import get_connection
 from db.thumbnails import thumbnail_sql
 from utils.detection import detect_silhouette, silhouette_core_luma
@@ -44,6 +47,7 @@ DEFAULT_BATCH_SIZE = 500
 
 # Geometry classification (silhouette study a08_geometry).
 EXACT_AREA_RATIO_RANGE = (0.97, 1.03)
+EXACT_MIN_IN_FRAME = 0.7             # less of the boxes inside: they were measured on a larger picture
 SCALED_MIN_SCALE = 1.03              # implied width / image_width at which a box space is "scaled"
 SCALED_BOX_FIT = 1.03                # every box must end within this factor of the implied frame
 CLASS_EXACT = 'exact'
@@ -119,8 +123,11 @@ def classify_geometry(photo, faces):
     area = sum((f['x2'] - f['x1']) * (f['y2'] - f['y1']) for f in faces)
     if not _finite_positive(area):
         return (CLASS_COUNT_MISMATCH if len(faces) != photo['face_count'] else CLASS_OTHER), None
-    q_exact = area / (width * height) / ratio
-    if EXACT_AREA_RATIO_RANGE[0] <= q_exact <= EXACT_AREA_RATIO_RANGE[1]:
+    in_frame = sum(area_in_frame((f['x1'], f['y1'], f['x2'], f['y2']), width, height) for f in faces)
+    shares = [area / (width * height)]
+    if in_frame >= EXACT_MIN_IN_FRAME * area:
+        shares.append(face_frame_ratio({'face_area': in_frame}, width, height))
+    if any(EXACT_AREA_RATIO_RANGE[0] <= share / ratio <= EXACT_AREA_RATIO_RANGE[1] for share in shares):
         return CLASS_EXACT, None
     implied_w = math.sqrt(area / ratio * (width / height))
     implied_h = implied_w * height / width

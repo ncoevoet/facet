@@ -151,7 +151,7 @@ Cada categoría de `scoring_config.json` tiene estos componentes:
 
 | Filtro | Campo | Descripción |
 |--------|-------|-------------|
-| `face_ratio_min` / `face_ratio_max` | `face_ratio` | Área facial como fracción (0.0-1.0) |
+| `face_ratio_min` / `face_ratio_max` | `face_ratio` | Área facial dentro del encuadre como fracción (0.0-1.0) |
 | `face_count_min` / `face_count_max` | `face_count` | Número de rostros |
 | `iso_min` / `iso_max` | `ISO` | ISO de la cámara |
 | `shutter_speed_min` / `shutter_speed_max` | `shutter_speed` | Tiempo de exposición (segundos) |

@@ -11,16 +11,17 @@ import cv2
 import numpy as np
 
 import licensing
+from analyzers.close_up import CLOSE_UP_CANVAS, CLOSE_UP_CANVAS_CUDA, close_up_canvas
 from analyzers.image_cache import laplacian_variance
 
 logger = logging.getLogger("facet.face_analyzer")
 
-from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY
+from utils.detection import DEFAULT_FACE_THUMBNAIL_QUALITY, FACE_FRAME_TOLERANCE
 from utils.fast_load import open_face_pack
 from utils.image_transforms import crop_face_with_padding
 from utils.prepare_ahead import note_error
 from analyzers.face_blendshapes import crop_face_region, get_blendshape_scorer
-from analyzers.main_faces import face_details_eyes_open, no_faces_result, unknown_faces_result
+from analyzers.main_faces import area_in_frame, face_details_eyes_open, no_faces_result, unknown_faces_result
 
 # Set once the CPU-sessions warning has been logged. The model manager builds a
 # fresh FaceAnalyzer per chunk on CUDA (insightface is not RAM-cached there), so
@@ -53,6 +54,7 @@ class FaceAnalyzer:
         # 3D landmarks (head pose: yaw / pitch / roll) — enables future refinements
         # for silhouette/profile detection. Opens another 144 MB of ONNX weights.
         self.enable_3d_landmarks = enable_3d_landmarks
+        self._close_up_side = CLOSE_UP_CANVAS
         try:
             if device == 'cuda':
                 from utils.device import preload_cuda_runtime_libraries
@@ -86,6 +88,9 @@ class FaceAnalyzer:
             logger.warning("InsightFace not available: %s", e)
         if self.available and device == 'cuda':
             self._warn_if_sessions_on_cpu()
+            session = getattr(getattr(self.face_app, 'det_model', None), 'session', None)
+            if session is not None and 'CUDAExecutionProvider' in session.get_providers():
+                self._close_up_side = CLOSE_UP_CANVAS_CUDA
 
     def _warn_if_sessions_on_cpu(self):
         """Log once per process when CUDA was selected but InsightFace runs on the CPU.
@@ -164,23 +169,11 @@ class FaceAnalyzer:
             self._blendshape_scorer = get_blendshape_scorer(min_crop_size=self.blendshape_min_crop)
         return self._blendshape_scorer.score_face_crop(crop_face_region(img_cv, bbox))
 
-    def analyze_faces(self, img_cv):
-        """
-        Processes pre-loaded image array for counts, focus, and blink states.
-        Now handles multiple faces for group portraits.
-        Filters faces by confidence threshold and minimum size.
-        """
-        if img_cv is None:
-            return no_faces_result()
-        if not self.available:
-            return unknown_faces_result()
-
-        all_faces = self.face_app.get(img_cv)
-
-        # Filter faces by confidence threshold and minimum size
+    def _usable_faces(self, found):
+        """``(faces, highest confidence)``: the faces that are certain and large enough."""
         faces = []
         max_confidence = 0
-        for face in all_faces:
+        for face in found:
             confidence = float(face.det_score)
             max_confidence = max(max_confidence, confidence)
 
@@ -196,6 +189,47 @@ class FaceAnalyzer:
                 continue
 
             faces.append(face)
+        return faces, max_confidence
+
+    def _close_up_faces(self, img_cv):
+        """:meth:`_usable_faces` of a second search, for a face that fills the frame (see ``analyzers.close_up``).
+
+        The input size goes with the call: the detector's own one stays as it is for the
+        threads that search other photos with it at the same time.
+        """
+        from insightface.app.common import Face
+
+        side = self._close_up_side
+        canvas, offset, scale = close_up_canvas(img_cv, side)
+        boxes, points = self.face_app.det_model.detect(canvas, input_size=(side, side))
+        faces, max_confidence = self._usable_faces(
+            Face(bbox=((box[:4].reshape(2, 2) - offset) * scale).reshape(4),
+                 kps=(face_points - offset) * scale, det_score=box[4])
+            for box, face_points in zip(boxes, points))
+        for face in faces:
+            for task, model in self.face_app.models.items():
+                if task != 'detection':
+                    model.get(img_cv, face)
+        return faces, max_confidence
+
+    def analyze_faces(self, img_cv):
+        """
+        Processes pre-loaded image array for counts, focus, and blink states.
+        Now handles multiple faces for group portraits.
+        Filters faces by confidence threshold and minimum size, and searches once more
+        when that leaves none.
+        """
+        if img_cv is None:
+            return no_faces_result()
+        if not self.available:
+            return unknown_faces_result()
+
+        faces, max_confidence = self._usable_faces(self.face_app.get(img_cv))
+        close_up = not faces
+        if close_up:
+            faces, close_up_confidence = self._close_up_faces(img_cv)
+            if faces:
+                max_confidence = max(max_confidence, close_up_confidence)
 
         if not faces:
             return no_faces_result(max_confidence)
@@ -262,8 +296,8 @@ class FaceAnalyzer:
             if self.is_blinking(face):
                 any_blink = True
 
-            # Accumulate face area
-            total_face_area += (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
+            # Accumulate the face area inside the frame: a box can reach past it
+            total_face_area += area_in_frame(bbox, w, h)
 
         # Combined bounding box for all faces
         combined_bbox = np.array([min_x, min_y, max_x, max_y])
@@ -285,9 +319,13 @@ class FaceAnalyzer:
         face_details = []
         for idx, face in enumerate(faces):
             bbox = face.bbox.astype(int)
+            stored_bbox = bbox
+            if close_up:    # the viewer drops a box that reaches further past the frame
+                reach = (np.array([w, h, w, h]) * (FACE_FRAME_TOLERANCE - 1)).astype(int)
+                stored_bbox = np.clip(bbox, -reach, reach + [w, h, w, h])
             detail = {
                 'index': idx,
-                'bbox': bbox.tolist(),
+                'bbox': stored_bbox.tolist(),
                 'confidence': float(face.det_score),
                 'embedding': face.embedding.astype(np.float32).tobytes() if hasattr(face, 'embedding') and face.embedding is not None else None,
                 # Store 106-point landmarks for blink detection (848 bytes)

@@ -85,6 +85,16 @@ Consulta [Integración con la galería](#integración-con-la-galería) para la r
 
 En modo comercial, el detector YuNet usa valores fijos (0.7 de confianza, 30 px) e ignora `min_confidence_percent` y `min_face_size`.
 
+**Rostros que llenan el encuadre.** La búsqueda normal no ve un rostro más largo que unos dos tercios del lado largo de la foto. Cuando deja una foto sin rostro, Facet busca otra vez en una copia pequeña de la foto, con los mismos límites, también en modo comercial. Una foto que ya tiene un rostro conserva el resultado de la primera búsqueda. Los nuevos escaneos lo hacen solos. Para las fotos escaneadas con la versión 1.34.0 o anterior, primero escanea la carpeta como siempre: de una foto que nunca se escaneó, el primer comando de abajo solo guarda los rostros, y los escaneos posteriores la omiten. Después ejecuta:
+
+```bash
+python facet.py /path/to/photos --pass faces --force
+python facet.py --recompute-average
+python facet.py --cluster-faces-incremental
+```
+
+El primer comando vuelve a leer todas las fotos de la carpeta y busca rostros en todas; las personas con nombre conservan sus rostros. También actualiza el indicador de silueta. El segundo actualiza las categorías y las puntuaciones, y el tercero agrupa los rostros nuevos. `--extract-faces-gpu-incremental` también encuentra estos rostros, pero no cambia el número de rostros de la foto, su categoría ni su puntuación.
+
 ### Agrupamiento de rostros
 
 ```json

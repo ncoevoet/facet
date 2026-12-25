@@ -151,7 +151,7 @@ subject_sharpness、subject_prominence、subject_placement、bg_separation 和 f
 
 | 筛选条件 | 字段 | 说明 |
 |--------|-------|-------------|
-| `face_ratio_min` / `face_ratio_max` | `face_ratio` | 人脸面积占比（0.0-1.0） |
+| `face_ratio_min` / `face_ratio_max` | `face_ratio` | 画面内的人脸面积占比（0.0-1.0） |
 | `face_count_min` / `face_count_max` | `face_count` | 人脸数量 |
 | `iso_min` / `iso_max` | `ISO` | 相机 ISO |
 | `shutter_speed_min` / `shutter_speed_max` | `shutter_speed` | 曝光时间（秒） |

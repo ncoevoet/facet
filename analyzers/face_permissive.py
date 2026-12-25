@@ -20,6 +20,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from analyzers.close_up import close_up_canvas
 from analyzers.face_blendshapes import CROP_PADDING, crop_face_region, get_blendshape_scorer
 from analyzers.face_quality_ofiq import get_ofiq_scorer
 from analyzers.main_faces import face_details_eyes_open, no_faces_result, unknown_faces_result
@@ -197,22 +198,35 @@ class PermissiveFaceAnalyzer:
                 return False
 
     def _detect(self, img_cv):
-        """YuNet rows rescaled to full-res coordinates (N x 15), or an empty list."""
+        """YuNet rows (N x 15) rescaled to full-res coordinates."""
         h, w = img_cv.shape[:2]
         scale = min(1.0, DETECT_MAX_SIDE / max(h, w))
         small = img_cv
         if scale < 1.0:
             small = cv2.resize(img_cv, (max(1, round(w * scale)), max(1, round(h * scale))),
                                interpolation=cv2.INTER_AREA)
-        sh, sw = small.shape[:2]
-        with self._lock:
-            self._detector.setInputSize((sw, sh))
-            _, rows = self._detector.detect(small)
-        if rows is None or len(rows) == 0:
-            return []
-        rows = np.asarray(rows, dtype=np.float32).copy()
+        rows = self._detector_rows(small)
         rows[:, :14] /= scale
         return rows
+
+    def _detect_close_up(self, img_cv):
+        """Like :meth:`_detect`, for a face that fills the frame (see ``analyzers.close_up``)."""
+        canvas, offset, scale = close_up_canvas(img_cv)
+        rows = self._detector_rows(canvas)
+        rows[:, 2:4] += rows[:, :2]                                     # width, height -> far corner
+        rows[:, :14] = ((rows[:, :14].reshape(-1, 7, 2) - offset) * scale).reshape(-1, 14)
+        rows[:, 2:4] -= rows[:, :2]
+        return rows
+
+    def _detector_rows(self, img):
+        """YuNet rows (N x 15) in the coordinates of ``img``."""
+        h, w = img.shape[:2]
+        with self._lock:
+            self._detector.setInputSize((w, h))
+            _, rows = self._detector.detect(img)
+        if rows is None:
+            return np.empty((0, _SCORE_COL + 1), dtype=np.float32)
+        return np.asarray(rows, dtype=np.float32).copy()
 
     def _mesh_analysis(self, img_cv, bbox):
         """Landmarker on a padded crop upscaled to ``blendshape_min_crop``.
@@ -319,11 +333,20 @@ class PermissiveFaceAnalyzer:
         return feat / norm if norm > 0 else feat
 
     def _filtered_detections(self, img_cv):
-        """``([(row, bbox, confidence)], max_confidence)`` after the confidence, clip and size filters."""
+        """``([(row, bbox, confidence)], max_confidence)``, from a second search when the first leaves no face."""
+        faces, max_confidence = self._usable_faces(self._detect(img_cv), img_cv)
+        if not faces:
+            faces, close_up_confidence = self._usable_faces(self._detect_close_up(img_cv), img_cv)
+            if faces:
+                max_confidence = max(max_confidence, close_up_confidence)
+        return faces, max_confidence
+
+    def _usable_faces(self, rows, img_cv):
+        """The rows that pass the confidence, clip and size filters, and the highest confidence of all rows."""
         h, w = img_cv.shape[:2]
         max_confidence = 0
         faces = []
-        for row in self._detect(img_cv):
+        for row in rows:
             confidence = float(row[_SCORE_COL])
             max_confidence = max(max_confidence, confidence)
             if confidence < self.min_confidence:

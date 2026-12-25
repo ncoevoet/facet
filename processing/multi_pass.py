@@ -47,7 +47,8 @@ from utils.path_cache import cached_resolve
 from utils.photo_pixels import PhotoPixels, as_pil, as_processor_image
 from utils.prepare_ahead import (
     AheadGate, StoppedForRoom, note_error, out_of_memory_errors, stop_at_out_of_memory, wait_in_slices)
-from utils.image_loading import clear_decode_timeouts, consume_decode_timeout
+from utils.detection import detect_silhouette
+from utils.image_loading import bgr_to_gray, clear_decode_timeouts, consume_decode_timeout
 from utils.system_memory import BYTES_PER_GB, commit_headroom_bytes, effective_memory
 
 logger = logging.getLogger("facet.multi_pass")
@@ -83,7 +84,7 @@ SALIENCY_PASS_COLUMNS = frozenset({
 FACE_PASS_COLUMNS = frozenset({
     'face_count', 'face_quality', 'eye_sharpness', 'face_sharpness', 'face_ratio', 'is_blink', 'eyes_open_score',
     'is_group_portrait', 'face_confidence', 'raw_eye_sharpness', 'isolation_bonus',
-    'face_quality_iqa',
+    'face_quality_iqa', 'is_silhouette',
 })
 
 # Lazy imports
@@ -2357,6 +2358,12 @@ class ChunkedMultiPassProcessor:
                 img_h, img_w = img_data['height'], img_data['width']
                 results[path]['face_ratio'] = face_frame_ratio(face_res, img_w, img_h)
 
+                # A full scan judges the silhouette in _compute_aggregates, which a restricted run skips.
+                face_details = results[path]['face_details']
+                if self.restricted and face_details is not None:
+                    results[path]['is_silhouette'] = detect_silhouette(
+                        bgr_to_gray(img_cv) if face_details else None, face_details)
+
                 # Compute isolation_bonus for faces
                 if face_res['face_count'] and face_res['face_sharpness'] > 0:
                     cache = img_data.get('cache')
@@ -2587,8 +2594,6 @@ class ChunkedMultiPassProcessor:
         Rule-based composition scores come from ``images[path]['composition']``,
         computed in :meth:`_load_images`.
         """
-        from utils import detect_silhouette
-
         # Sticky per-photo scoring context/override, batched once per chunk
         # (not per photo) so a rescan preserves them instead of silently
         # dropping them. photos.path stores resolved paths.

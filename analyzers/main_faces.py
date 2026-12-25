@@ -1,4 +1,4 @@
-"""Which faces decide a photo's eyes-open value, and the results without a usable face.
+"""Which faces decide a photo's eyes-open value, the frame share of faces, and the results without a usable face.
 
 A passer-by in the background must not decide which frame of a burst is the best one, so
 only the *main* faces count: those at least ``MAIN_FACE_MIN_HEIGHT`` times as tall as the
@@ -45,7 +45,16 @@ def unknown_faces_result():
     return dict.fromkeys(no_faces_result())
 
 
+def area_in_frame(bbox, width, height):
+    """The area of a face box ``(x1, y1, x2, y2)`` without the part outside the frame."""
+    x1, y1, x2, y2 = bbox
+    return max(0, min(x2, width) - max(x1, 0)) * max(0, min(y2, height) - max(y1, 0))
+
+
 def face_frame_ratio(face_res, width, height):
-    """The share of the frame the faces of an ``analyze_faces`` result cover, None when they are unknown."""
+    """The share of the frame the faces of an ``analyze_faces`` result cover, None when they are unknown.
+
+    At most 1: where faces overlap, that part counts for each of them, and the database refuses a larger share.
+    """
     area = face_res.get('face_area', 0)
-    return None if area is None else area / (width * height)
+    return None if area is None else min(1.0, area / (width * height))
