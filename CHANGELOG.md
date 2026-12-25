@@ -19,6 +19,7 @@ All notable changes to Facet are documented in this file.
 ### Fixed
 
 - **On Linux, a viewer with several workers (`--workers N`) answers small requests at once.** Each one on an open connection waited about 40 ms, a fault of uvicorn up to 0.54. The lock files and the Docker image now use 0.55; in your own install, run `pip install -U uvicorn` (0.55 needs Python 3.11 or newer).
+- **Filters by person show every photo once with SQLite 3.51.0**, the version that comes with Anaconda, for example. With **any** of several people, a photo of two of them was listed and counted twice. With one person found twice in a photo, or with drawn faces waiting for review, the second and later pages repeated photos and left others out, and **Keep top %** could then choose photos it should keep. Several tags on a shared album had the first fault. A query optimization of that SQLite version caused it; these filters now avoid it.
 - **In Firefox and Safari, a photo that was scrolled away is no longer still marked.** The keys for the marked photo then changed a photo you did not see.
 - **`End` and `Home` mark the last and the first photo of a long gallery.** The page scrolled there, but no photo was marked or had the keyboard focus.
 - **The gallery no longer flickers when the photos just fill the window.** Its scroll bar came and went in every frame; its place is now kept free.

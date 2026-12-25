@@ -95,6 +95,7 @@ class TestFaceWeightsLoadFailure:
         analyzer = PermissiveFaceAnalyzer()
         analyzer.available = False
         proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
+        proc.restricted = False
         proc.metrics = {'rebuild_time': 0.0, 'photos_saved': 0}
         images = {'p.jpg': {'pixels': PhotoPixels(np.full((8, 8, 3), 9, dtype=np.uint8)),
                             'height': 8, 'width': 8, 'cache': None}}

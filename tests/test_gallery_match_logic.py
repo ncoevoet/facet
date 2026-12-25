@@ -34,10 +34,10 @@ def _photo(conn, path, **fields):
     )
 
 
-def _matching(conn, **filters):
-    where, params = _build_gallery_where(filters, conn=conn)
+def _matching(conn, include_manual=True, page="", **filters):
+    where, params = _build_gallery_where(filters, conn=conn, include_manual=include_manual)
     return [row[0] for row in conn.execute(
-        "SELECT photos.path FROM photos WHERE " + (" AND ".join(where) or "1=1") + " ORDER BY photos.path",
+        "SELECT photos.path FROM photos WHERE " + (" AND ".join(where) or "1=1") + f" ORDER BY photos.path {page}",
         params,
     )]
 
@@ -67,6 +67,27 @@ def test_single_tag_punctuation_is_data_while_explicit_any_and_exclusion_groups_
     assert _matching(conn, tag="coast, ridge") == ["/literal.jpg"]
     assert _matching(conn, require_tags="coast,ridge") == ["/ai.jpg", "/manual.jpg"]
     assert _matching(conn, require_tags="coast,ridge", exclude_tags="ridge") == ["/ai.jpg"]
+
+
+@pytest.mark.parametrize("filters", [
+    {"person": "1"}, {"person": "1,2"}, {"person": "1,2", "person_match": "any"}, {"manual_faces_need_review": "1"},
+], ids=["one person", "all of two", "any of two", "drawn faces to review"])
+def test_the_second_page_goes_on_where_the_first_ended(library, filters):
+    library.executemany("INSERT INTO persons (id, name) VALUES (?, ?)", [(1, "Alice"), (2, "Bob")])
+    for number in range(6):
+        _photo(library, f"/{number}.jpg")
+        library.executemany(
+            "INSERT INTO faces (photo_path, face_index, person_id, embedding, is_manual, manual_review_required) "
+            "VALUES (?, ?, ?, ?, 1, 1)",
+            [(f"/{number}.jpg", index, person, b"\x00" * 4) for index, person in enumerate([1, 1, 2, 2])])
+    assert _matching(library, page="LIMIT 2 OFFSET 2", **filters) == ["/2.jpg", "/3.jpg"]
+
+
+def test_a_shared_photo_with_two_of_the_tags_is_listed_once(library):
+    for path, tags in [("/both.jpg", ["coast", "ridge"]), ("/one.jpg", ["ridge"]), ("/none.jpg", [])]:
+        _photo(library, path)
+        library.executemany("INSERT INTO photo_tags (photo_path, tag) VALUES (?, ?)", [(path, tag) for tag in tags])
+    assert _matching(library, include_manual=False, require_tags="coast,ridge") == ["/both.jpg", "/one.jpg"]
 
 
 def test_text_search_field_alternatives_with_and_without_index(library):

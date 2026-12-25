@@ -1078,7 +1078,8 @@ def _add_tag_filter(where_clauses, sql_params, tag=None, require_tags=None, excl
         tag_list = [t.strip() for t in require_tags.split(',')]
         if use_photo_tags:
             placeholders = ','.join(['?' for _ in tag_list])
-            ai_clause = f"EXISTS (SELECT 1 FROM photo_tags WHERE photo_path = photos.path AND tag IN ({placeholders}))"
+            # LIMIT 1: SQLite 3.51.0 otherwise lists a photo once per matching tag.
+            ai_clause = f"EXISTS (SELECT 1 FROM photo_tags WHERE photo_path = photos.path AND tag IN ({placeholders}) LIMIT 1)"
             ai_params = list(tag_list)
         else:
             tag_conditions = ' OR '.join(['tags LIKE ?' for _ in tag_list])
