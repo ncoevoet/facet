@@ -112,8 +112,8 @@ def _ensure_weights():
 
 def _laplacian_ratio(img, x1, y1, x2, y2):
     """Laplacian variance / (mean + 1) of a patch, or None if it is empty."""
-    h, w = img.shape[:2]
-    roi = img[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
+    # A negative end would count from the far edge: an eye outside the frame then takes most of the photo.
+    roi = img[max(0, y1):max(0, y2), max(0, x1):max(0, x2)]
     if roi.size == 0:
         return None
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)

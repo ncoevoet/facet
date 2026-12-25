@@ -277,7 +277,8 @@ class FaceAnalyzer:
                     ex1, ex2 = int(ex - offset), int(ex + offset)
                     ey1, ey2 = int(ey - offset), int(ey + offset)
 
-                    eye_roi = img_cv[max(0, ey1):min(h, ey2), max(0, ex1):min(w, ex2)]
+                    # A negative end would count from the far edge: an eye outside the frame then takes most of the photo.
+                    eye_roi = img_cv[max(0, ey1):max(0, ey2), max(0, ex1):max(0, ex2)]
                     if eye_roi.size > 0:
                         gray_eye = cv2.cvtColor(eye_roi, cv2.COLOR_BGR2GRAY)
                         # CV_16S: exact integer Laplacian, ~5x the float64 path,

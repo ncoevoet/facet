@@ -118,6 +118,16 @@ class TestInsightFace:
         # Recognition sees the box as it was found.
         assert np.frombuffer(detail['embedding'], dtype=np.float32)[1:] == pytest.approx(far, abs=20)
 
+    @pytest.mark.parametrize('eyes', [((-600, 700), (-100, 700)), ((1000, -100), (1500, -100))], ids=['left', 'top'])
+    def test_eyes_outside_the_frame_have_no_sharpness(self, monkeypatch, eyes):
+        points = np.random.default_rng(1).uniform(300, 900, (106, 2))
+        points[[38, 92]] = eyes
+        found = _found(CLOSE_UP, 0.9)
+        found['landmark_2d_106'] = points
+        analyzer, _ = _analyzer(monkeypatch, first=[found])
+        noise = np.random.default_rng(1).integers(0, 256, _photo().shape, dtype=np.uint8)
+        assert analyzer.analyze_faces(noise)['raw_eye_sharpness'] == 0
+
     @pytest.mark.parametrize('device, running_on, side', [
         ('cpu', 'CPU', CLOSE_UP_CANVAS), ('mps', 'CPU', CLOSE_UP_CANVAS),
         ('cuda', 'CUDA', CLOSE_UP_CANVAS_CUDA), ('cuda', 'CPU', CLOSE_UP_CANVAS)])
