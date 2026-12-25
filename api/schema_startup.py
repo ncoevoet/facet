@@ -19,10 +19,10 @@ is already running" instead of timing out on ``database is locked``, and with
 transaction, so only the one in progress is rolled back and the next start resumes
 from there.
 
-A library whose thumbnails are still in the photos table (``db.thumbnails``), or whose photos
-or smart albums carry old composition pattern names (``db.pattern_names``), is upgraded
-first, on the same thread and under the same lock. Nothing is served meanwhile but what
-``api.library_upgrade`` lets through, and it is retried until it is done.
+A library whose thumbnails are still in the photos table or whose dynamic range is on the old
+scale (``db.thumbnails``), or whose photos or smart albums carry old composition pattern names
+(``db.pattern_names``), is upgraded first, on the same thread and under the same lock. Nothing is
+served meanwhile but what ``api.library_upgrade`` lets through, and it is retried until it is done.
 """
 
 import errno

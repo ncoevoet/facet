@@ -213,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Completion and retry.** A full export is prepared in an owner-only temporary directory beside the destination, stripped of private source state, compacted and checked for SQLite and foreign-key consistency before publication. A new output appears only when ready. Replacing an existing output uses SQLite's backup transaction, preserving its inode for open readers and WAL connections; failure keeps the previous database. An existing output that SQLite cannot open, because it is not a database or is corrupt, is replaced as a file. New outputs and backup snapshots require a filesystem that supports hard links. If it does not, the command fails without publishing a partial file; choose a compatible output directory.
 
-An incremental export refuses to start (exit code 1, no file is changed) while either database still needs the [upgrade from 1.33 or earlier](#upgrading-from-133-or-earlier). Otherwise it first updates the destination schema, then synchronizes one source snapshot in one destination transaction. New-photo thumbnails are downsized and the destination is integrity-checked before that transaction starts, so viewer writes wait only while the changes are applied. A failed or interrupted data sync rolls back photo, face, tag, vector and review-receipt changes together; the schema upgrade may remain. Fix the reported cause and rerun the same command. A corrupt new-photo thumbnail is an error, so repairing it in the source and retrying also generates its thumbnail. Existing thumbnails stay unchanged. Destination review edits, manual tags and saved/recent places remain local and are preserved by incremental sync.
+An incremental export refuses to start (exit code 1, no file is changed) while either database still needs the [upgrade from 1.33 or earlier](#upgrading-from-133-or-earlier) or [from 1.34](#upgrading-from-134). Otherwise it first updates the destination schema, then synchronizes one source snapshot in one destination transaction. New-photo thumbnails are downsized and the destination is integrity-checked before that transaction starts, so viewer writes wait only while the changes are applied. A failed or interrupted data sync rolls back photo, face, tag, vector and review-receipt changes together; the schema upgrade may remain. Fix the reported cause and rerun the same command. A corrupt new-photo thumbnail is an error, so repairing it in the source and retrying also generates its thumbnail. Existing thumbnails stay unchanged. Destination review edits, manual tags and saved/recent places remain local and are preserved by incremental sync.
 
 Output paths are literal filenames, including names beginning with `file:` on filesystems that support them; SQLite URI parameters are not accepted.
 
@@ -770,6 +770,21 @@ that opens an older database moves them, once. For 127,000 photos (15 GB) this t
   The preview of a scan still adds missing columns, tables and indexes, so copy the database first.
 - **Exported viewer databases** are upgraded the same way, by their own viewer or by
   `python database.py --db <file>`. Until then an incremental `--export-viewer-db` refuses them.
+
+### Upgrading from 1.34
+
+The first viewer start, scan or `python database.py` calculates the **Dynamic Range** of every photo
+again, once, from the histograms in the database. For 20,000 photos this took 4 s on an SSD; a hard
+disk or a network drive takes longer. The viewer shows the same progress page meanwhile. An upgrade
+from 1.33 or earlier includes this step.
+
+- **What changes:** the values are now real stops of light, mostly 1.5 to 2 times as high as before.
+  The original photos are not needed, and no score or category changes.
+- **Smart albums and bookmarks** that filter by dynamic range keep their limits. Raise them yourself.
+- **A photo without a stored histogram** has no dynamic range until you scan it again with `--force`.
+- **Do not scan the library with 1.34 afterwards:** it would store values on the old scale beside the
+  new ones. To go back, use a copy of the database made before the upgrade.
+- **Exported viewer databases** need the upgrade too, as [above](#upgrading-from-133-or-earlier).
 
 ### Viewer start and the gallery indexes
 

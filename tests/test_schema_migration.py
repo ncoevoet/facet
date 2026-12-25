@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 from db.schema import PHOTOS_COLUMNS, SCHEMA_VERSION, init_database
+from db.thumbnails import upgrade_library
 
 
 def _build_v0_db(path):
@@ -37,6 +38,9 @@ class TestSchemaMigrationLadder:
         _build_v0_db(db)
 
         init_database(db)
+        # Version 2 is minutes of work on a large library, so opening it does not claim it.
+        assert _user_version(db) == 0
+        assert upgrade_library(db)
 
         assert _user_version(db) == SCHEMA_VERSION
         conn = sqlite3.connect(db)

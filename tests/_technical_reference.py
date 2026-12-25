@@ -3,7 +3,8 @@
 ``tests/test_technical_exact.py`` and ``scripts/perf/verify_technical_exact.py`` compare the
 shipped code against these. They are frozen on purpose: do not "tidy" or speed them up, and
 do not import anything from ``analyzers`` here, or the reference would follow the code under
-test instead of checking it.
+test instead of checking it. The one formula that changed since is the dynamic range, now in
+linear light; it still reads the percentiles off the pixels.
 """
 
 import cv2
@@ -55,15 +56,14 @@ def old_dynamic_range(image_cv, cache=None):
     else:
         gray = cv2.cvtColor(image_cv, cv2.COLOR_BGR2GRAY)
 
-    p2 = np.percentile(gray, 2)
-    p98 = np.percentile(gray, 98)
+    def light(value):
+        code = value / 255.0
+        return code / 12.92 if code <= 0.04045 else ((code + 0.055) / 1.055) ** 2.4
 
-    if p2 < 1:
-        p2 = 1
+    p2 = max(np.percentile(gray, 2), 1)
+    p98 = max(np.percentile(gray, 98), p2)
 
-    dynamic_range = np.log2(max(p98, 1) / p2)
-
-    return {'dynamic_range_stops': round(dynamic_range, 2)}
+    return {'dynamic_range_stops': round(np.log2(light(p98) / light(p2)), 2)}
 
 
 def old_noise_estimate(image_cv, cache=None):

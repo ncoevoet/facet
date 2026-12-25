@@ -15,6 +15,11 @@ minutes on a large library and is never part of ``init_database``: whoever holds
 library lock calls it, a command line job before its own work and the viewer on a
 background thread.
 
+``upgrade_library`` also calculates ``photos.dynamic_range_stops`` again, once: releases up to
+1.34 took gamma-coded grey values for light, so their numbers were about half the real stops.
+The stored histogram gives the number of a scan (rarely one a few hundredths beside it). A stopped
+calculation leaves both scales in the library; ``refill_pending`` is True until it is complete.
+
 The empty ``photos.thumbnail`` column stays, with two triggers that refuse a value in it.
 Without the column an older release would add it back and store thumbnails where nothing
 reads them. The triggers also say that a library has been converted.
@@ -41,6 +46,10 @@ _SAVE_SQL = (
 
 # Photos moved per commit: about 10 MB, so a writer that waits is not kept waiting long.
 MOVE_BATCH_PHOTOS = 200
+# Rewritten per commit: about 5 MB, because an update rewrites the embeddings of the row too.
+REFILL_BATCH_PHOTOS = 500
+# PRAGMA user_version of a library whose dynamic_range_stops are stops of light.
+DYNAMIC_RANGE_VERSION = 2
 _COPY_BATCH_PHOTOS = 2000
 # The copy of a photo without its thumbnail, its indexes and the WAL: 7 KB in a viewer export without vectors,
 # 13 KB with one 768-dimension vector, 27 KB with two of 1152.
@@ -105,13 +114,20 @@ def move_pending(conn, schema='main') -> bool:
         not object_exists(conn, 'trigger', _GUARD_TRIGGER, schema) or object_exists(conn, 'table', _OLD_TABLE, schema))
 
 
+def refill_pending(conn) -> bool:
+    """True when ``photos.dynamic_range_stops`` still holds the numbers of a release up to 1.34."""
+    return (conn.execute('PRAGMA user_version').fetchone()[0] < DYNAMIC_RANGE_VERSION
+            and object_exists(conn, 'table', 'photos')
+            and conn.execute('SELECT 1 FROM photos LIMIT 1').fetchone() is not None)
+
+
 def upgrade_pending_at(db_path) -> bool:
     """True when ``upgrade_library`` has work to do in a database file. False when there is no file."""
     from db.connection import read_only_uri
     if not os.path.exists(db_path):
         return False
     with closing(sqlite3.connect(read_only_uri(db_path), uri=True)) as conn:
-        return move_pending(conn) or rename_pending(conn)
+        return move_pending(conn) or rename_pending(conn) or refill_pending(conn)
 
 
 def require_moved(db_path) -> None:
@@ -225,6 +241,54 @@ def _rowid_ranges(conn, table, size, should_stop):
         last = upto
 
 
+@contextmanager
+def dynamic_range_function(conn):
+    """``stored_dynamic_range`` for SQL. SQLite makes a Ctrl+C inside it an OperationalError; this makes it one again."""
+    from analyzers.technical import stored_dynamic_range  # OpenCV, which no other use of this module needs
+    failures = []
+
+    def calculate(histogram):
+        try:
+            return stored_dynamic_range(histogram)
+        except Exception as error:
+            failures.append(error)
+            raise
+
+    conn.create_function('stored_dynamic_range', 1, calculate, deterministic=True)
+    try:
+        yield
+    except sqlite3.OperationalError as ex:
+        # Python mostly raises the interrupt before the first line of calculate, where nothing can note it.
+        if not failures and 'user-defined function raised exception' in str(ex):
+            raise KeyboardInterrupt from None
+        raise
+
+
+def _refill_dynamic_range(conn, should_stop, on_progress) -> bool:
+    """Calculate ``dynamic_range_stops`` from the stored histograms. True once complete, False when stopped before.
+
+    A stopped one starts over but writes only what is not right yet. Without a readable histogram
+    the number is unknown and becomes NULL.
+    """
+    if not refill_pending(conn):
+        return True
+    from db.stats_cache import invalidate_metric_ranges
+    total = conn.execute('SELECT COUNT(*) FROM photos').fetchone()[0]
+    try:
+        with dynamic_range_function(conn):
+            for after, upto, done in _rowid_ranges(conn, 'photos', REFILL_BATCH_PHOTOS, should_stop):
+                conn.execute(
+                    'UPDATE photos SET dynamic_range_stops = stored_dynamic_range(histogram_data) '
+                    'WHERE rowid > ? AND rowid <= ? '
+                    'AND dynamic_range_stops IS NOT stored_dynamic_range(histogram_data)', (after, upto))
+                on_progress(done / total)
+    except _Stopped:
+        return False
+    invalidate_metric_ranges(conn)
+    conn.execute(f'PRAGMA user_version = {DYNAMIC_RANGE_VERSION}')
+    return True
+
+
 def _rewrite_photos(conn, should_stop, on_progress) -> None:
     """Replace ``photos`` by a copy without thumbnails and keep the old table as ``_OLD_TABLE``.
 
@@ -235,7 +299,7 @@ def _rewrite_photos(conn, should_stop, on_progress) -> None:
     conn.execute('PRAGMA foreign_keys = OFF')
     conn.execute('PRAGMA legacy_alter_table = ON')
     try:
-        with _transaction(conn):
+        with dynamic_range_function(conn), _transaction(conn):
             create = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'photos'").fetchone()[0]
             attached = conn.execute(
                 "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = 'photos' "
@@ -243,7 +307,8 @@ def _rewrite_photos(conn, should_stop, on_progress) -> None:
             conn.execute('CREATE TABLE photos_moved ' + create[create.index('('):])
             columns = [row[1] for row in conn.execute('PRAGMA table_info(photos)')]
             values = {'thumbnail': 'NULL', 'thumbnail_bytes': 'length(thumbnail)',
-                      'composition_pattern': RENAMED_PATTERN_SQL}
+                      'composition_pattern': RENAMED_PATTERN_SQL,
+                      'dynamic_range_stops': 'stored_dynamic_range(histogram_data)'}
             copy = (f"INSERT INTO photos_moved (rowid, {', '.join(columns)}) "
                     f"SELECT rowid, {', '.join(values.get(c, c) for c in columns)} FROM photos "
                     "WHERE rowid > ? AND rowid <= ? ORDER BY rowid")
@@ -289,7 +354,8 @@ def upgrade_library(db_path, should_stop: Callable[[], bool] = lambda: False,
                     on_progress: Callable[[float], None] = lambda share: None,
                     on_connect: Callable[[sqlite3.Connection | None], None] = lambda conn: None,
                     name_backup: bool = True) -> bool:
-    """Bring ``db_path`` up to date, move its thumbnails and rename its old composition patterns.
+    """Bring ``db_path`` up to date: move its thumbnails, rename its old composition patterns and
+    calculate its dynamic range again.
 
     The caller holds the library lock. ``name_backup`` is False for a private copy, which needs none.
 
@@ -330,11 +396,19 @@ def _upgrade_library(db_path, should_stop, on_progress, on_connect) -> bool:
             if move_pending(conn):
                 logger.info("Moving the thumbnails to their own table, once. This takes minutes on a "
                             "large library. Stopping it is safe: the next start goes on from there.")
-                complete = move_thumbnails(conn, should_stop, report) and rename_patterns(
-                    conn, should_stop, lambda share: None)
+                # The copy of photos has the new names and numbers already, so the last two find little to do.
+                complete = (move_thumbnails(conn, should_stop, report)
+                            and rename_patterns(conn, should_stop, lambda share: None)
+                            and _refill_dynamic_range(conn, should_stop, lambda share: None))
             else:
-                logger.info("Renaming four composition patterns")
-                complete = rename_patterns(conn, should_stop, report)
+                complete = True
+                if rename_pending(conn):
+                    logger.info("Renaming four composition patterns")
+                    complete = rename_patterns(conn, should_stop, report)
+                if complete and refill_pending(conn):
+                    logger.info("Calculating the dynamic range again from the stored histograms, once. "
+                                "Stopping it is safe: the next start goes on from there.")
+                    complete = _refill_dynamic_range(conn, should_stop, report)
         finally:
             on_connect(None)
     if complete:

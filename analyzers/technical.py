@@ -11,13 +11,16 @@ import numpy as np
 
 from analyzers.image_cache import gray_histogram, hue_sat_histogram, laplacian_variance
 from utils.histogram import (
-    CLIP_MEASURED_CHANNELS, HIGHLIGHT_CLIP_BIN, SHADOW_CLIP_BIN, pack_histogram,
+    CLIP_MEASURED_CHANNELS, HIGHLIGHT_CLIP_BIN, SHADOW_CLIP_BIN, pack_histogram, unpack_histogram,
 )
 
 # Immerkaer's 3x3 noise kernel is the outer product of this row with itself, so two 1-D passes
 # give it. On a uint8 image they stay integers (+-510, then +-2040), which the 16-bit signed
 # output of ``cv2.sepFilter2D`` holds, so every step is exact.
 _NOISE_KERNEL_1D = np.array([1, -2, 1], dtype=np.float32)
+
+# A stored histogram holds shares, not pixels; they are read as an image of this many.
+_STORED_HISTOGRAM_PIXELS = 1 << 40
 
 
 def _gray_hist(gray, cache):
@@ -58,6 +61,35 @@ def histogram_std(hist):
     bins = np.arange(256, dtype=np.float64)
     mean = float((hist * bins).sum()) / n
     return np.float64(math.sqrt(float((hist * (bins - mean) ** 2).sum()) / n))
+
+
+def _linear_light(grey):
+    """The light of an sRGB grey value (0-255), 1.0 for white (IEC 61966-2-1)."""
+    code = grey / 255.0
+    return code / 12.92 if code <= 0.04045 else ((code + 0.055) / 1.055) ** 2.4
+
+
+def _dynamic_range_stops(hist):
+    """Stops of light between the 2nd and the 98th percentile of a 256-bin grey histogram.
+
+    A grey value is gamma-coded, so its ratio is not one of light: 128 against 255 is 2.2 stops,
+    not 1. Black (0) has no light to divide by and counts as 1, the darkest value above it, which
+    makes 11.69 stops the most an 8-bit picture can show.
+    """
+    # Percentiles instead of the extremes, to avoid outliers.
+    dark = max(histogram_percentile(hist, 2), 1)
+    bright = max(histogram_percentile(hist, 98), dark)
+    return round(np.log2(_linear_light(bright) / _linear_light(dark)), 2)
+
+
+def stored_dynamic_range(histogram_data):
+    """``photos.dynamic_range_stops`` from ``photos.histogram_data``; None without a readable one."""
+    decoded = unpack_histogram(histogram_data)
+    total = decoded['luma'].sum() if decoded else 0
+    if not 0 < total < math.inf:
+        return None
+    hist = np.rint(decoded['luma'] * (_STORED_HISTOGRAM_PIXELS / total)).astype(np.int64)
+    return float(_dynamic_range_stops(hist))
 
 
 def _mean_saturation(hsv, hist):
@@ -329,8 +361,7 @@ class TechnicalAnalyzer:
     @staticmethod
     def get_dynamic_range(image_cv, cache=None):
         """
-        Calculate dynamic range in approximate stops using percentile ratio.
-        Returns dynamic range in stops (typical good photos: 8-12 stops).
+        Dynamic range of the picture in stops of light, 0 to 11.69 (see ``_dynamic_range_stops``).
 
         Args:
             image_cv: OpenCV BGR image array
@@ -344,21 +375,8 @@ class TechnicalAnalyzer:
         else:
             gray = cv2.cvtColor(image_cv, cv2.COLOR_BGR2GRAY)
 
-        # Use 2nd and 98th percentile to avoid outliers (read off the grey histogram: exact,
-        # and no sort of the whole frame)
         # The cache holds the exact histogram the exposure analyzer already walked.
-        hist = _gray_hist(gray, cache)
-        p2 = histogram_percentile(hist, 2)
-        p98 = histogram_percentile(hist, 98)
-
-        # Avoid division by zero
-        if p2 < 1:
-            p2 = 1
-
-        # Calculate dynamic range in stops (log2 of ratio)
-        dynamic_range = np.log2(max(p98, 1) / p2)
-
-        return {'dynamic_range_stops': round(dynamic_range, 2)}
+        return {'dynamic_range_stops': _dynamic_range_stops(_gray_hist(gray, cache))}
 
     @staticmethod
     def get_noise_estimate(image_cv, cache=None):

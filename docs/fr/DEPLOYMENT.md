@@ -213,7 +213,7 @@ python database.py --export-viewer-db --force-export
 
 **Achèvement et nouvelle tentative.** Un export complet est préparé dans un répertoire temporaire réservé au propriétaire à côté de la destination, débarrassé de l'état privé de la source, compacté et vérifié pour la cohérence SQLite et des clés étrangères avant publication. Une nouvelle sortie n'apparaît que lorsqu'elle est prête. Le remplacement d'une sortie existante utilise la transaction de sauvegarde de SQLite, en préservant son inode pour les lecteurs ouverts et les connexions WAL ; en cas d'échec, la base précédente est conservée. Une sortie existante que SQLite ne peut pas ouvrir, parce qu'elle n'est pas une base ou qu'elle est corrompue, est remplacée comme un fichier. Les nouvelles sorties et les instantanés de sauvegarde exigent un système de fichiers qui prend en charge les liens physiques. Sinon, la commande échoue sans publier de fichier partiel ; choisissez un répertoire de sortie compatible.
 
-Un export incrémental ne démarre pas (code de sortie 1, aucun fichier modifié) tant que l'une des deux bases a besoin de la [mise à niveau depuis la 1.33 ou une version antérieure](#mise-à-niveau-depuis-la-133-ou-une-version-antérieure). Sinon, il met d'abord à niveau le schéma de la destination, puis synchronise un instantané de la source dans une seule transaction de la destination. Les vignettes des nouvelles photos sont réduites et l'intégrité de la destination est vérifiée avant le début de cette transaction, si bien que les écritures de la visionneuse n'attendent que pendant l'application des changements. Une synchronisation de données en échec ou interrompue annule ensemble les changements de photos, visages, tags, vecteurs et reçus de révision ; la mise à niveau du schéma peut subsister. Corrigez la cause signalée et relancez la même commande. Une vignette corrompue sur une nouvelle photo est une erreur : la réparer dans la source puis réessayer génère aussi sa vignette. Les vignettes existantes restent inchangées. Les modifications de révision, les tags manuels et les lieux enregistrés/récents de la destination restent locaux et sont conservés par la synchronisation incrémentale.
+Un export incrémental ne démarre pas (code de sortie 1, aucun fichier modifié) tant que l'une des deux bases a besoin de la [mise à niveau depuis la 1.33 ou une version antérieure](#mise-à-niveau-depuis-la-133-ou-une-version-antérieure) ou [depuis la 1.34](#mise-à-niveau-depuis-la-134). Sinon, il met d'abord à niveau le schéma de la destination, puis synchronise un instantané de la source dans une seule transaction de la destination. Les vignettes des nouvelles photos sont réduites et l'intégrité de la destination est vérifiée avant le début de cette transaction, si bien que les écritures de la visionneuse n'attendent que pendant l'application des changements. Une synchronisation de données en échec ou interrompue annule ensemble les changements de photos, visages, tags, vecteurs et reçus de révision ; la mise à niveau du schéma peut subsister. Corrigez la cause signalée et relancez la même commande. Une vignette corrompue sur une nouvelle photo est une erreur : la réparer dans la source puis réessayer génère aussi sa vignette. Les vignettes existantes restent inchangées. Les modifications de révision, les tags manuels et les lieux enregistrés/récents de la destination restent locaux et sont conservés par la synchronisation incrémentale.
 
 Les chemins de sortie sont des noms de fichier littéraux, y compris les noms commençant par `file:` sur les systèmes de fichiers qui les acceptent ; les paramètres d'URI SQLite ne sont pas acceptés.
 
@@ -773,6 +773,21 @@ Les miniatures ont désormais leur propre table. Le premier démarrage de la vis
   copiez la base avant.
 - **Les bases exportées pour la visionneuse** sont mises à niveau de la même façon, par leur propre visionneuse
   ou par `python database.py --db <fichier>`. D'ici là, un `--export-viewer-db` incrémental les refuse.
+
+### Mise à niveau depuis la 1.34
+
+Le premier démarrage de la visionneuse, scan ou `python database.py` recalcule la **plage dynamique** de
+chaque photo, une seule fois, à partir des histogrammes de la base. Pour 20 000 photos, cela a pris 4 s sur
+un SSD ; un disque dur ou un lecteur réseau prend plus de temps. Pendant ce temps, la visionneuse affiche la
+même page de progression. Une mise à niveau depuis la 1.33 ou une version antérieure comprend cette étape.
+
+- **Ce qui change :** les valeurs sont désormais de vrais IL (diaphragmes), le plus souvent 1,5 à 2 fois
+  plus élevées qu'avant. Les photos originales ne sont pas nécessaires, et aucun score ni aucune catégorie ne change.
+- **Les albums intelligents et les favoris** qui filtrent par plage dynamique gardent leurs limites. Augmentez-les vous-même.
+- **Une photo sans histogramme enregistré** n'a pas de plage dynamique tant que vous ne la scannez pas de nouveau avec `--force`.
+- **Ne scannez plus ensuite la bibliothèque avec la 1.34 :** elle enregistrerait des valeurs de l'ancienne échelle à
+  côté des nouvelles. Pour revenir en arrière, utilisez une copie de la base faite avant la mise à niveau.
+- **Les bases exportées pour la visionneuse** ont aussi besoin de la mise à niveau, comme [ci-dessus](#mise-à-niveau-depuis-la-133-ou-une-version-antérieure).
 
 ### Démarrage de la visionneuse et index de la galerie
 

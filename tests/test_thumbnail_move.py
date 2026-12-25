@@ -99,14 +99,15 @@ class TestMovingAReleasedLibrary:
                 assert conn.execute(
                     f'SELECT COUNT(*) FROM {table} WHERE photo_path = ?', (photo_path(1),)).fetchone() == (0,), table
 
-    @pytest.mark.parametrize('stop', [*range(6), *range(-8, 0)])
+    @pytest.mark.parametrize('stop', [*range(6), *range(-10, 0)])
     def test_a_move_stopped_anywhere_is_completed_by_the_next_one(self, library, stop):
-        """``stop`` counts the chances to stop: the first ones copy photos, the last ones move thumbnails."""
+        """``stop`` counts the chances to stop: the first ones copy photos, the next ones move thumbnails
+        and the last two look for a dynamic range on the old scale."""
         photos = _read_photos(library)
         assert not thumbnails.upgrade_library(library, should_stop=_stop_at(library, stop))
         assert _read_photos(library) == photos
         assert thumbnails.upgrade_pending_at(library)
-        assert _has_old_table(library) == (stop < 0)
+        assert _has_old_table(library) == (-10 <= stop < -2)
         assert thumbnails.upgrade_library(library)
         _assert_moved(library, photos)
 
@@ -163,8 +164,8 @@ class TestALibraryThatHoldsNone:
             conn.execute('UPDATE photos SET thumbnail = NULL')
         init_database(library)
         init_database(tmp_path / 'new.db')
-        assert not thumbnails.upgrade_pending_at(library)
         with sqlite3.connect(library) as conn, sqlite3.connect(tmp_path / 'new.db') as new:
+            assert not thumbnails.move_pending(conn)
             assert _objects(conn, 'trigger') == _objects(new, 'trigger')
             assert _objects(conn, 'index') == _objects(new, 'index')
 
