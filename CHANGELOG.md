@@ -4,6 +4,10 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Add-ons can ask for four more permissions** ([#505](https://github.com/ncoevoet/facet/issues/505), [Add-ons](docs/AGENTS.md#add-ons), thanks @raysalem). `tags.write` adds and removes manual tags, `annotations.write` stores overlays, `ratings.write` sets stars, favourites and rejects, and `dates.write` corrects capture dates. An add-on reads, replaces and removes only the overlays stored under its own id. Without `photos.read` it names its photos by path and cannot search. Dates and ratings can be undone, tags cannot. A token made before keeps the permissions it had.
+
 ## [1.35.0] "Gros plan" — 2026-12-25
 
 ### Added

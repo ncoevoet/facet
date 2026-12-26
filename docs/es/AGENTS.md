@@ -93,10 +93,17 @@ Un complemento es un programa independiente que trabaja con tu biblioteca, como 
 | Permiso | Herramientas | Nivel del token |
 |---|---|---|
 | `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | siempre `readonly` cuando es el único permiso |
-| `gps.write` | `status`, `set_location` | el nivel que pidas, como para un asistente; `set_location` necesita `edition`. **Sin `photos.read`** solo acepta los `paths` exactos de las fotos, no `filters`, y su vista previa muestra recuentos pero no `samples` (rutas y ubicaciones anteriores) |
+| `gps.write` | `status`, `set_location` | el nivel que pidas, como para un asistente; `set_location` necesita `edition` |
+| `dates.write` | `status`, `set_capture_dates` | como arriba; las herramientas necesitan `edition` |
+| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | como arriba; las herramientas necesitan `edition` |
+| `tags.write` | `status`, `add_tags`, `remove_tags` | como arriba; las herramientas necesitan `edition` |
+| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | como arriba; `get_annotations` también funciona con `readonly`, las demás necesitan `edition` |
 
+- **Sin `photos.read`, un permiso de escritura solo alcanza fotos nombradas.** Las herramientas solo aceptan los `paths` exactos de las fotos, no `filters` ni `target`, y las vistas previas de `set_location` y `set_capture_dates` muestran recuentos pero no `samples` (rutas, ubicaciones y fechas anteriores).
+- **Las superposiciones de un complemento son solo suyas.** Con `annotations.write` lee, guarda y quita únicamente las superposiciones cuyo `source` es su propio id, sean cuales sean sus otros permisos. Puede omitir `source`.
+- **Lo que puedes deshacer.** Las ubicaciones, las fechas y las valoraciones están en el historial (`undo_change`). Guarda los últimos 50 cambios de tu cuenta, incluidos los de un complemento, así que muchas llamadas expulsan los más antiguos. Las etiquetas no se pueden deshacer, y `tags.write` puede quitar cualquier etiqueta manual, también las tuyas; nunca quita una etiqueta de la IA. `ratings.write` puede cambiar o quitar las estrellas que pusiste; marcar una foto como favorita anula su rechazo, y rechazarla borra sus estrellas y su marca de favorita.
 - **Los lugares guardados siguen siendo privados.** Ningún complemento puede usar `place` en `set_location`, sean cuales sean sus permisos: envía `latitude` y `longitude`.
-- **Lo que `gps.write` por sí solo revela a un complemento** sobre una ruta que ya conoce: si esa foto se puede cambiar y si ya tiene una ubicación, o exactamente la enviada. Una foto que el propietario del token no puede ver recibe la misma respuesta que una que no existe.
+- **Lo que un permiso de escritura por sí solo revela a un complemento** sobre una ruta que ya conoce: si esa foto se puede cambiar; con `gps.write`, si ya tiene una ubicación, o exactamente la enviada; con `dates.write`, si tiene una fecha y si ya está corregida, y la propia fecha si la desplaza miles de veces; con `tags.write`, si ya tiene la etiqueta enviada; con `ratings.write`, si dos archivos son una misma foto, como un RAW y su JPEG. Esos archivos comparten una sola valoración: valorar uno valora también el otro. Una foto que el propietario del token no puede ver recibe la misma respuesta que una que no existe.
 - **`photos.read` muestra todo lo que estas herramientas devuelven sobre una foto**, incluidos los nombres de las personas, las rutas de archivo y las posiciones GPS, para las fotos que el propietario del token puede ver.
 - **Todo lo demás se rechaza**: las otras herramientas, los prompts, los recursos, tu pestaña abierta, y `/api`, las imágenes y las rutas de tokens.
 - **Sin `viewer.password` el límite solo cubre `/mcp`.** Cualquiera que llegue a una instalación así puede leer la biblioteca por `/api` sin token, y un complemento también. Si además `viewer.trusted_local_editing` está activo, cualquier programa del mismo equipo también puede editar por `/api`.
@@ -346,8 +353,8 @@ Las herramientas de escritura figuran en la misma lista `/mcp` que las de lectur
 | `undo_change` | `edition` | Deshace uno de ellos | 1 entrada |
 | `set_caption` | `edition` | Establece el pie de una foto (semántica de conjunto; un pie sin cambios vuelve como `already`) | 1 foto, 2000 caracteres |
 | `get_annotations` | `readonly` | Las superposiciones de plugins guardadas para una foto (todos los plugins o solo `source`): por defecto un resumen sin geometría (fuente, título, leyenda, marco, grupos con número de elementos, rangos), acortado y marcado con `truncated: true` si supera `viewer.mcp.max_bytes`; `summary: false` devuelve los payloads, rechazados como `too_large` por encima del mismo límite | 1 foto |
-| `set_annotations` | `edition` | Guarda o reemplaza la superposición de un plugin para una foto (payload v1, ver API.md); `source` es obligatorio | 1 foto, 512 KB |
-| `clear_annotations` | `edition` | Quita la superposición de un plugin de una foto (`removed: false` si no había ninguna); `source` es obligatorio | 1 foto |
+| `set_annotations` | `edition` | Guarda o reemplaza la superposición de un plugin para una foto (payload v1, ver API.md); `source` es obligatorio, salvo para un complemento | 1 foto, 512 KB |
+| `clear_annotations` | `edition` | Quita la superposición de un plugin de una foto (`removed: false` si no había ninguna); `source` es obligatorio, salvo para un complemento | 1 foto |
 | `export_metadata` | `edition` | Escribe sidecars XMP junto a los archivos | 100 rutas, o `filters`, o `target` |
 | `junk_list` | `readonly` | Lista los candidatos de la limpieza de descartes, opcionalmente de un solo `kind`; `show: true` abre `/junk` con ese `kind` | 100 por página |
 | `junk_reject` | `edition` | Descarta candidatos de la limpieza (igual que `batch_set_rejected`) | 1000 rutas, o `target: "selection"` (solo en la página de la galería) |

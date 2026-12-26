@@ -93,10 +93,17 @@ Um complemento é um programa independente que trabalha com a sua biblioteca, co
 | Permissão | Ferramentas | Nível do token |
 |---|---|---|
 | `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | sempre `readonly` quando é a única permissão |
-| `gps.write` | `status`, `set_location` | o nível que você pedir, como para um assistente; `set_location` exige `edition`. **Sem `photos.read`** aceita apenas os `paths` exatos das fotos, não `filters`, e a prévia mostra contagens, mas não `samples` (caminhos e localizações antigas) |
+| `gps.write` | `status`, `set_location` | o nível que você pedir, como para um assistente; `set_location` exige `edition` |
+| `dates.write` | `status`, `set_capture_dates` | como acima; as ferramentas exigem `edition` |
+| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | como acima; as ferramentas exigem `edition` |
+| `tags.write` | `status`, `add_tags`, `remove_tags` | como acima; as ferramentas exigem `edition` |
+| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | como acima; `get_annotations` também funciona com `readonly`, as outras exigem `edition` |
 
+- **Sem `photos.read`, uma permissão de escrita só alcança fotos indicadas pelo caminho.** As ferramentas aceitam apenas os `paths` exatos das fotos, não `filters` nem `target`, e as prévias de `set_location` e `set_capture_dates` mostram contagens, mas não `samples` (caminhos, localizações e datas antigas).
+- **As sobreposições de um complemento são só dele.** Com `annotations.write` ele lê, salva e remove apenas as sobreposições cujo `source` é o seu próprio id, sejam quais forem as outras permissões. Ele pode omitir `source`.
+- **O que você pode desfazer.** Localizações, datas e avaliações ficam no histórico (`undo_change`). Ele guarda as últimas 50 alterações da sua conta, inclusive as de um complemento; muitas chamadas empurram as mais antigas para fora. As tags não podem ser desfeitas, e `tags.write` pode remover qualquer tag manual, inclusive as suas; nunca remove uma tag da IA. `ratings.write` pode mudar ou remover as estrelas que você deu; marcar uma foto como favorita anula a rejeição, e rejeitá-la apaga as estrelas e a marca de favorita.
 - **Os lugares salvos continuam privados.** Nenhum complemento pode usar `place` em `set_location`, sejam quais forem as suas permissões: ele envia `latitude` e `longitude`.
-- **O que `gps.write` sozinho revela a um complemento** sobre um caminho que ele já conhece: se a foto pode ser alterada e se já tem uma localização, ou exatamente a enviada. Uma foto que o proprietário do token não pode ver recebe a mesma resposta que uma que não existe.
+- **O que uma permissão de escrita sozinha revela a um complemento** sobre um caminho que ele já conhece: se a foto pode ser alterada; com `gps.write`, se já tem uma localização, ou exatamente a enviada; com `dates.write`, se tem uma data e se ela já foi corrigida, e a própria data se a deslocar milhares de vezes; com `tags.write`, se já tem a tag enviada; com `ratings.write`, se dois arquivos são a mesma foto, como um RAW e o seu JPEG. Esses arquivos compartilham uma única avaliação: avaliar um avalia também o outro. Uma foto que o proprietário do token não pode ver recebe a mesma resposta que uma que não existe.
 - **`photos.read` mostra tudo o que essas ferramentas devolvem sobre uma foto**, incluindo nomes de pessoas, caminhos de arquivo e posições GPS, para as fotos que o proprietário do token pode ver.
 - **Todo o resto é recusado**: as outras ferramentas, os prompts, os recursos, a sua aba aberta, e `/api`, as imagens e as rotas de tokens.
 - **Sem `viewer.password`, o limite cobre apenas `/mcp`.** Quem alcança uma instalação assim pode ler a biblioteca por `/api` sem token, e um complemento também. Se `viewer.trusted_local_editing` também estiver ativo, qualquer programa no mesmo computador também pode editar por `/api`.
@@ -346,8 +353,8 @@ As ferramentas de escrita estão na mesma lista `/mcp` que as de leitura. Cada u
 | `undo_change` | `edition` | Desfaz uma delas | 1 entrada |
 | `set_caption` | `edition` | Define a legenda de uma foto (semântica de conjunto; uma legenda inalterada volta como `already`) | 1 foto, 2000 caracteres |
 | `get_annotations` | `readonly` | As sobreposições de plugins salvas para uma foto (todos os plugins ou só `source`): por padrão um resumo sem geometria (fonte, título, legenda, quadro, grupos com número de itens, intervalos), encurtado e marcado com `truncated: true` acima de `viewer.mcp.max_bytes`; `summary: false` retorna os payloads, recusados como `too_large` acima do mesmo limite | 1 foto |
-| `set_annotations` | `edition` | Salva ou substitui a sobreposição de um plugin para uma foto (payload v1, veja API.md); `source` é obrigatório | 1 foto, 512 KB |
-| `clear_annotations` | `edition` | Remove a sobreposição de um plugin de uma foto (`removed: false` quando não havia nenhuma); `source` é obrigatório | 1 foto |
+| `set_annotations` | `edition` | Salva ou substitui a sobreposição de um plugin para uma foto (payload v1, veja API.md); `source` é obrigatório, exceto para um complemento | 1 foto, 512 KB |
+| `clear_annotations` | `edition` | Remove a sobreposição de um plugin de uma foto (`removed: false` quando não havia nenhuma); `source` é obrigatório, exceto para um complemento | 1 foto |
 | `export_metadata` | `edition` | Escreve sidecars XMP junto aos arquivos | 100 caminhos, ou `filters`, ou `target` |
 | `junk_list` | `readonly` | Lista os candidatos da limpeza de rejeitadas, opcionalmente de um só `kind`; `show: true` abre `/junk` nesse `kind` | 100 por página |
 | `junk_reject` | `edition` | Rejeita candidatos da limpeza (igual a `batch_set_rejected`) | 1000 caminhos, ou `target: "selection"` (só na página da galeria) |

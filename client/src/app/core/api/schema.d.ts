@@ -6334,7 +6334,7 @@ export interface components {
             /** Name */
             name: string;
             /** Permissions */
-            permissions: ("photos.read" | "gps.write")[];
+            permissions: ("photos.read" | "gps.write" | "dates.write" | "ratings.write" | "tags.write" | "annotations.write")[];
             /** Version */
             version: string;
         };

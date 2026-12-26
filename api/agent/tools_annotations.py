@@ -3,7 +3,8 @@
 ``get_annotations`` reads the overlays stored for one photo, as a summary without geometry unless
 the caller asks for the payloads (``summary: false``); ``set_annotations`` and ``clear_annotations``
 write one source's.
-The caller names the source: the plugin id the overlay belongs to.
+The caller names the source: the plugin id the overlay belongs to. An add-on reaches the overlays
+stored under its own id only, so its token names the source for it.
 """
 
 import asyncio
@@ -23,6 +24,16 @@ from db.annotations import MAX_ITEMS, MAX_PAYLOAD_BYTES, AnnotationError, valida
 Path = Annotated[str, Field(min_length=1, max_length=4096)]
 Source = Annotated[Optional[str], Field(min_length=1, max_length=64)]
 SOURCE_REQUIRED = "Pass source: the plugin id the overlay belongs to"
+
+
+def _source_for(resolved: Any, source: Optional[str]) -> tuple[Optional[dict], Optional[str]]:
+    """``(refusal, source)``: an add-on's own id, whether it names it or not; any other caller's as given."""
+    if not resolved.is_addon or source == resolved.addon_id:
+        return None, source
+    if source is None:
+        return None, resolved.addon_id
+    return err("invalid_input", f"An add-on reaches only its own overlays: leave `source` out, or pass {resolved.addon_id}"), None
+
 
 # What a summary quotes of a plugin's own metadata: characters per text, then groups and metrics listed.
 # A later step is for an answer that is over the result cap.
@@ -82,7 +93,10 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
     async def get_annotations(ctx: Context, path: Path, source: Source = None,
                               summary: bool = True) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            query = {"path": path, **({"source": source} if source is not None else {})}
+            refusal, own = _source_for(resolved, source)
+            if refusal is not None:
+                return refusal
+            query = {"path": path, **({"source": own} if own is not None else {})}
             r = await client.call(grant, "annotations.get", query=query, timeout=settings["call_timeout_s"])
             if not r["ok"]:
                 return r
@@ -94,7 +108,7 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
 
     register_tool(
         server, get_annotations, "get_annotations",
-        "The plugin overlays stored for one photo, every source unless `source` names one. By default a summary "
+        "The plugin overlays stored for one photo, every source unless `source` names one (an add-on: its own only). By default a summary "
         "with no geometry, long texts cut and at most 30 groups and metrics listed: `summary: [{source, version, title, legend, image, groups "
         "(with item counts), metrics, score, items}]`. A summary over the result cap is shortened further and says "
         "`truncated: true`: shorter texts, fewer groups and metrics (`group_total`, `metric_total`), then fewer sources "
@@ -106,24 +120,27 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
 
     async def set_annotations(ctx: Context, path: Path, payload: dict[str, Any], source: Source = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            if not source:
+            refusal, own = _source_for(resolved, source)
+            if refusal is not None:
+                return refusal
+            if not own:
                 return err("invalid_input", SOURCE_REQUIRED)
             # Checked here too: a NaN or an infinite number cannot be sent on, so the route would never see it.
             try:
-                await asyncio.to_thread(validate_payload, payload, source)
+                await asyncio.to_thread(validate_payload, payload, own)
             except AnnotationError as ex:
                 return err("invalid_input", str(ex))
-            r = await client.call(grant, "annotations.set", json={"path": path, "source": source, "payload": payload},
+            r = await client.call(grant, "annotations.set", json={"path": path, "source": own, "payload": payload},
                                   timeout=settings["call_timeout_s"])
             if not r["ok"]:
                 return r
-            return ok({"path": path, "source": source, "items": len(payload["items"])})
+            return ok({"path": path, "source": own, "items": len(payload["items"])})
         return await run_tool(ctx, "set_annotations", handler, write=True)
 
     register_tool(
         server, set_annotations, "set_annotations",
         "Store one plugin's overlay for one photo. Replaces that source's earlier overlay. `source` is the plugin id "
-        "and is required. `payload` needs `version: 1`, `image: {width, height}` and `items`; coordinates are pixels of "
+        "and is required, except from an add-on, which stores under its own id. `payload` needs `version: 1`, `image: {width, height}` and `items`; coordinates are pixels of "
         "`image`. Each item needs an `id` used once, a `label`, a `group` and a `shape`: `point` (`x`, `y`, optional "
         "`r`), `circle` (`x`, `y`, `r`) or `lines` (`segments: [[[x1, y1], [x2, y2]]]`). Optional: `groups: [{id}]` (then "
         "every item's `group` is one of these ids), `metrics: [{key, min, max, direction}]` (`direction` is `max` or "
@@ -133,16 +150,20 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
 
     async def clear_annotations(ctx: Context, path: Path, source: Source = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            if not source:
+            refusal, own = _source_for(resolved, source)
+            if refusal is not None:
+                return refusal
+            if not own:
                 return err("invalid_input", SOURCE_REQUIRED)
-            r = await client.call(grant, "annotations.clear", query={"path": path, "source": source},
+            r = await client.call(grant, "annotations.clear", query={"path": path, "source": own},
                                   timeout=settings["call_timeout_s"])
             if not r["ok"]:
                 return r
-            return ok({"path": path, "source": source, "removed": bool((r["data"] or {}).get("removed"))})
+            return ok({"path": path, "source": own, "removed": bool((r["data"] or {}).get("removed"))})
         return await run_tool(ctx, "clear_annotations", handler, write=True)
 
     register_tool(
         server, clear_annotations, "clear_annotations",
-        "Remove one plugin's overlay from one photo (`removed: false` when there was none). `source` is required.",
+        "Remove one plugin's overlay from one photo (`removed: false` when there was none). `source` is required, except "
+        "from an add-on.",
         WRITE_ANNOTATIONS, WRITE_TOOL_LEVELS["clear_annotations"])

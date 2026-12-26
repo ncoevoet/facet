@@ -30,7 +30,7 @@ from api.agent.runtime import run_tool
 from api.agent.requirements import destructive_allowed, scan_available
 from api.agent.tools_common import (
     ARG_REQUIRES, DESTRUCTIVE_ANNOTATIONS, READ_ANNOTATIONS, UNREPEATABLE_ANNOTATIONS, WRITE_ANNOTATIONS, OR_TAB_ID,
-    OPTIONAL_TAB_ID, Requirement, RowId, over_mcp, register_tool,
+    OPTIONAL_TAB_ID, Requirement, RowId, over_mcp, reads_photos, register_tool,
 )
 from api.agent.target import SELECTION_RULE, VIEW, VIEW_ROUTE, resolve_selection, resolve_view, with_target
 from api.agent.tools_read import SHOW_LIST_DESCRIPTION, SearchFilters, _hide_defaults, _list_result, show_list
@@ -149,7 +149,12 @@ async def resolve_target(
 
     Exactly one of ``paths`` / ``filters`` / ``target``. ``need_paths`` is for routes that take
     only a path list (a view selection is then expanded to its paths).
+
+    An add-on without ``photos.read`` names its photos by ``paths``: filters and the tab's selection find
+    photos, and the count alone would answer any question about the library.
     """
+    if (filters is not None or target is not None) and not reads_photos(resolved):
+        return err("invalid_input", "This add-on may not read photos: name them by `paths`"), {}, None
     given = sum(value is not None for value in (paths, filters, target))
     if given != 1:
         return err("invalid_input", "Give exactly one of `paths`, `filters` or `target`"), {}, None
