@@ -99,7 +99,7 @@ An add-on is a program of its own that works with your library, such as a tool t
 | `tags.write` | `status`, `add_tags`, `remove_tags` | as above; the tools need `edition` |
 | `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | as above; `get_annotations` works with `readonly` too, the others need `edition` |
 
-- **Without `photos.read`, a permission to write reaches named photos only.** The tools take the exact `paths` of photos, no `filters` and no `target`, and the previews of `set_location` and `set_capture_dates` show counts but no `samples` (paths, old locations and dates).
+- **Without `photos.read`, a permission to write reaches named photos only.** The tools take exact `paths` (one `path` for overlays), no `filters` and no `target`, and the previews of `set_location` and `set_capture_dates` show counts but no `samples` (paths, old locations and dates).
 - **An add-on's overlays are its own.** With `annotations.write` it reads, stores and removes only the overlays whose `source` is its own id, whatever its other permissions. It can leave `source` out.
 - **What you can take back.** Locations, dates and ratings are in the history (`undo_change`). It keeps the latest 50 changes of your account, an add-on's included, so many calls push older ones out. Tags have no undo, and `tags.write` can remove any manual tag, yours included; it never removes an AI tag. `ratings.write` can change or remove the stars you gave; marking a photo as favourite clears a reject, and rejecting it clears its stars and favourite.
 - **Saved places stay private.** No add-on can use `place` in `set_location`, whatever its permissions: it sends `latitude` and `longitude`.

@@ -99,7 +99,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `tags.write` | `status`, `add_tags`, `remove_tags` | 同上；这些工具需要 `edition` |
 | `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | 同上；`get_annotations` 用 `readonly` 也可以，其他工具需要 `edition` |
 
-- **没有 `photos.read` 时，写入权限只能用于指明的照片**。这些工具只接受照片的确切 `paths`，不接受 `filters` 或 `target`，`set_location` 和 `set_capture_dates` 的预览只显示数量，不显示 `samples`（路径、原位置和原日期）。
+- **没有 `photos.read` 时，写入权限只能用于指明的照片**。这些工具只接受照片的确切 `paths`（叠加层工具只接受一个 `path`），不接受 `filters` 或 `target`，`set_location` 和 `set_capture_dates` 的预览只显示数量，不显示 `samples`（路径、原位置和原日期）。
 - **附加组件只能使用自己的叠加层**。有了 `annotations.write`，它只能读取、存储和移除 `source` 为其自身 id 的叠加层，无论它还有哪些权限。它可以省略 `source`。
 - **哪些更改可以撤销**。位置、日期和评分会记入历史记录（`undo_change`）。历史记录保留您账户最近的 50 次更改，包括附加组件所做的更改，因此大量调用会挤掉较早的记录。标签无法撤销，而且 `tags.write` 可以移除任何手动标签，包括您自己添加的；它绝不会移除 AI 标签。`ratings.write` 可以更改或移除您给出的星级；把照片标为收藏会取消拒绝，拒绝照片则会清除其星级和收藏。
 - **已保存的地点保持私密**。无论拥有哪些权限，任何附加组件都不能在 `set_location` 中使用 `place`：它须发送 `latitude` 和 `longitude`。

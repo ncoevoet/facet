@@ -26,11 +26,12 @@ Source = Annotated[Optional[str], Field(min_length=1, max_length=64)]
 SOURCE_REQUIRED = "Pass source: the plugin id the overlay belongs to"
 
 
-def _source_for(resolved: Any, source: Optional[str]) -> tuple[Optional[dict], Optional[str]]:
-    """``(refusal, source)``: an add-on's own id, whether it names it or not; any other caller's as given."""
-    if not resolved.is_addon or source == resolved.addon_id:
-        return None, source
-    if source is None:
+def _source_for(resolved: Any, source: Optional[str], required: bool = False) -> tuple[Optional[dict], Optional[str]]:
+    """``(refusal, source)``: an add-on's own id, whether it names it or not; any other caller's as given,
+    refused when it is ``required`` and left out."""
+    if not resolved.is_addon:
+        return (err("invalid_input", SOURCE_REQUIRED) if required and not source else None), source
+    if source is None or source == resolved.addon_id:
         return None, resolved.addon_id
     return err("invalid_input", f"An add-on reaches only its own overlays: leave `source` out, or pass {resolved.addon_id}"), None
 
@@ -120,11 +121,9 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
 
     async def set_annotations(ctx: Context, path: Path, payload: dict[str, Any], source: Source = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            refusal, own = _source_for(resolved, source)
+            refusal, own = _source_for(resolved, source, required=True)
             if refusal is not None:
                 return refusal
-            if not own:
-                return err("invalid_input", SOURCE_REQUIRED)
             # Checked here too: a NaN or an infinite number cannot be sent on, so the route would never see it.
             try:
                 await asyncio.to_thread(validate_payload, payload, own)
@@ -150,11 +149,9 @@ def register_annotation_tools(server: MCPServer, client: InternalClient) -> None
 
     async def clear_annotations(ctx: Context, path: Path, source: Source = None) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            refusal, own = _source_for(resolved, source)
+            refusal, own = _source_for(resolved, source, required=True)
             if refusal is not None:
                 return refusal
-            if not own:
-                return err("invalid_input", SOURCE_REQUIRED)
             r = await client.call(grant, "annotations.clear", query={"path": path, "source": own},
                                   timeout=settings["call_timeout_s"])
             if not r["ok"]:
