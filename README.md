@@ -6,7 +6,7 @@ Facet is a local photo-analysis and culling engine. It scores each image across 
 
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![Angular](https://img.shields.io/badge/Angular-22-dd0031)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.137+-009688)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Docker-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
