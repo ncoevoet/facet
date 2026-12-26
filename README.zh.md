@@ -6,7 +6,7 @@ Facet 是一款本地的照片分析与选片引擎。它从美观度到人脸�
 
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![Angular](https://img.shields.io/badge/Angular-22-dd0031)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.137+-009688)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Docker-lightgrey)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
