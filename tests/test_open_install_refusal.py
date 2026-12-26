@@ -14,6 +14,7 @@ new ``require_edition`` route joins the sweep without anyone remembering to.
 from unittest import mock
 
 import pytest
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
 from api import create_app
@@ -39,20 +40,13 @@ def _depends_on(dependant, target):
 
 
 def _walk_routes(routes):
-    """Yield every leaf route of the app, however deeply routers are nested.
+    """Every leaf route of the app, however deeply routers are nested, as FastAPI's own schema reads them.
 
-    FastAPI wraps each ``include_router`` in an ``_IncludedRouter`` whose
-    ``effective_candidates()`` carry the prefix and the ``dependencies=``
-    passed at include time, so reading the original routers would miss a
-    dependency declared there. Leaves are read through ``dependant`` and
-    ``methods``; anything without both (static Route, WebSocket) is skipped by
-    the caller.
+    Each one carries the prefix and the ``dependencies=`` passed at include time, which the original
+    routers do not. Leaves are read through ``dependant`` and ``methods``; anything without both
+    (static Route, WebSocket) is skipped by the caller.
     """
-    for route in routes:
-        if hasattr(route, "effective_candidates"):
-            yield from _walk_routes(route.effective_candidates())
-        else:
-            yield route
+    return iter_route_contexts(routes)
 
 
 def _routes_requiring(dep):

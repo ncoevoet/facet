@@ -93,10 +93,17 @@ Un componente aggiuntivo è un programma a sé che lavora con la tua libreria, p
 | Permesso | Strumenti | Livello del token |
 |---|---|---|
 | `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | sempre `readonly` quando è l'unico permesso |
-| `gps.write` | `status`, `set_location` | il livello che chiedi, come per un assistente; `set_location` richiede `edition`. **Senza `photos.read`** accetta solo i `paths` esatti delle foto, non i `filters`, e la sua anteprima mostra i conteggi ma non i `samples` (percorsi e vecchie posizioni) |
+| `gps.write` | `status`, `set_location` | il livello che chiedi, come per un assistente; `set_location` richiede `edition` |
+| `dates.write` | `status`, `set_capture_dates` | come sopra; gli strumenti richiedono `edition` |
+| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | come sopra; gli strumenti richiedono `edition` |
+| `tags.write` | `status`, `add_tags`, `remove_tags` | come sopra; gli strumenti richiedono `edition` |
+| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | come sopra; `get_annotations` funziona anche con `readonly`, gli altri richiedono `edition` |
 
+- **Senza `photos.read`, un permesso di scrittura raggiunge solo foto indicate per nome.** Gli strumenti accettano solo i `paths` esatti (un solo `path` per gli overlay), non i `filters` né `target`, e le anteprime di `set_location` e `set_capture_dates` mostrano i conteggi ma non i `samples` (percorsi, vecchie posizioni e date).
+- **Gli overlay di un componente sono solo suoi.** Con `annotations.write` legge, salva e rimuove soltanto gli overlay il cui `source` è il suo id, qualunque siano gli altri permessi. Può omettere `source`.
+- **Che cosa puoi annullare.** Posizioni, date e valutazioni sono nella cronologia (`undo_change`). Conserva le ultime 50 modifiche del tuo account, comprese quelle di un componente, quindi molte chiamate fanno uscire le più vecchie. I tag non si possono annullare, e `tags.write` può rimuovere qualsiasi tag manuale, anche i tuoi; non rimuove mai un tag dell'IA. `ratings.write` può cambiare o togliere le stelle che hai dato; segnare una foto come preferita annulla il rifiuto, e rifiutarla cancella le stelle e il segno di preferita.
 - **I luoghi salvati restano privati.** Nessun componente può usare `place` in `set_location`, qualunque siano i suoi permessi: invia `latitude` e `longitude`.
-- **Che cosa rivela il solo `gps.write` a un componente** su un percorso che conosce già: se quella foto si può modificare e se ha già una posizione, o esattamente quella inviata. Una foto che il proprietario del token non può vedere riceve la stessa risposta di una che non esiste.
+- **Che cosa rivela un solo permesso di scrittura a un componente** su un percorso che conosce già: se quella foto si può modificare; con `gps.write`, se ha già una posizione, o esattamente quella inviata; con `dates.write`, se ha una data e se è già corretta, e la data stessa se la sposta migliaia di volte; con `tags.write`, se ha già il tag inviato; con `ratings.write`, se due file sono la stessa foto, come un RAW e il suo JPEG. Questi file condividono una sola valutazione: valutarne uno valuta anche l'altro. Una foto che il proprietario del token non può vedere riceve la stessa risposta di una che non esiste.
 - **`photos.read` mostra tutto ciò che questi strumenti restituiscono su una foto**, compresi i nomi delle persone, i percorsi dei file e le posizioni GPS, per le foto che il proprietario del token può vedere.
 - **Tutto il resto è rifiutato**: gli altri strumenti, i prompt, le risorse, la tua scheda aperta, e `/api`, le immagini e le route dei token.
 - **Senza `viewer.password` il limite copre solo `/mcp`.** Chiunque raggiunga un'installazione simile può leggere la libreria tramite `/api` senza token, e quindi anche un componente. Se è attivo anche `viewer.trusted_local_editing`, qualsiasi programma sullo stesso computer può anche modificare tramite `/api`.
@@ -346,8 +353,8 @@ Gli strumenti di scrittura stanno nella stessa lista `/mcp` di quelli di lettura
 | `undo_change` | `edition` | Ne annulla una | 1 voce |
 | `set_caption` | `edition` | Imposta la didascalia di una foto (semantica di insieme; una didascalia invariata torna come `already`) | 1 foto, 2000 caratteri |
 | `get_annotations` | `readonly` | Gli overlay dei plugin salvati per una foto (tutti i plugin o solo `source`): per impostazione predefinita un riepilogo senza geometria (sorgente, titolo, legenda, riquadro, gruppi con numero di elementi, intervalli), accorciato e segnato con `truncated: true` oltre `viewer.mcp.max_bytes`; `summary: false` restituisce i payload, rifiutati come `too_large` oltre lo stesso limite | 1 foto |
-| `set_annotations` | `edition` | Salva o sostituisce l'overlay di un plugin per una foto (payload v1, vedi API.md); `source` è obbligatorio | 1 foto, 512 KB |
-| `clear_annotations` | `edition` | Rimuove l'overlay di un plugin da una foto (`removed: false` se non c'era); `source` è obbligatorio | 1 foto |
+| `set_annotations` | `edition` | Salva o sostituisce l'overlay di un plugin per una foto (payload v1, vedi API.md); `source` è obbligatorio, tranne che per un componente aggiuntivo | 1 foto, 512 KB |
+| `clear_annotations` | `edition` | Rimuove l'overlay di un plugin da una foto (`removed: false` se non c'era); `source` è obbligatorio, tranne che per un componente aggiuntivo | 1 foto |
 | `export_metadata` | `edition` | Scrive sidecar XMP accanto ai file | 100 percorsi, oppure `filters`, oppure `target` |
 | `junk_list` | `readonly` | Elenca i candidati della pulizia degli scarti, eventualmente di un solo `kind`; `show: true` apre `/junk` su quel `kind` | 100 per pagina |
 | `junk_reject` | `edition` | Scarta i candidati della pulizia (come `batch_set_rejected`) | 1000 percorsi, oppure `target: "selection"` (solo pagina galleria) |

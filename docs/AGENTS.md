@@ -93,10 +93,17 @@ An add-on is a program of its own that works with your library, such as a tool t
 | Permission | Tools | Token level |
 |---|---|---|
 | `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | always `readonly` when it is the only permission |
-| `gps.write` | `status`, `set_location` | the level you ask for, as for an assistant; `set_location` needs `edition`. **Without `photos.read`** it takes only the exact `paths` of photos, no `filters`, and its preview shows counts but no `samples` (paths and old locations) |
+| `gps.write` | `status`, `set_location` | the level you ask for, as for an assistant; `set_location` needs `edition` |
+| `dates.write` | `status`, `set_capture_dates` | as above; the tools need `edition` |
+| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | as above; the tools need `edition` |
+| `tags.write` | `status`, `add_tags`, `remove_tags` | as above; the tools need `edition` |
+| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | as above; `get_annotations` works with `readonly` too, the others need `edition` |
 
+- **Without `photos.read`, a permission to write reaches named photos only.** The tools take exact `paths` (one `path` for overlays), no `filters` and no `target`, and the previews of `set_location` and `set_capture_dates` show counts but no `samples` (paths, old locations and dates).
+- **An add-on's overlays are its own.** With `annotations.write` it reads, stores and removes only the overlays whose `source` is its own id, whatever its other permissions. It can leave `source` out.
+- **What you can take back.** Locations, dates and ratings are in the history (`undo_change`). It keeps the latest 50 changes of your account, an add-on's included, so many calls push older ones out. Tags have no undo, and `tags.write` can remove any manual tag, yours included; it never removes an AI tag. `ratings.write` can change or remove the stars you gave; marking a photo as favourite clears a reject, and rejecting it clears its stars and favourite.
 - **Saved places stay private.** No add-on can use `place` in `set_location`, whatever its permissions: it sends `latitude` and `longitude`.
-- **What `gps.write` alone tells an add-on** about a path it already knows: whether that photo can be changed, and whether it already has a location, or exactly the one sent. A photo the token's owner cannot see gets the same answer as one that does not exist.
+- **What a permission to write alone tells an add-on** about a path it already knows: whether that photo can be changed; with `gps.write`, whether it already has a location, or exactly the one sent; with `dates.write`, whether it has a date, and one already corrected, and the date itself if it shifts it thousands of times; with `tags.write`, whether it already has the tag sent; with `ratings.write`, whether two files are one photo, such as a RAW and its JPEG. Such files share one rating, so rating one of them rates the other. A photo the token's owner cannot see gets the same answer as one that does not exist.
 - **`photos.read` shows everything about a photo that these tools return**, including people's names, file paths and GPS positions, for the photos the token's owner can see.
 - **Everything else is refused**: the other tools, the prompts, the resources, your open tab, and `/api`, the images and the token routes.
 - **Without `viewer.password` the limit covers `/mcp` only.** Anyone who can reach such an install can read the library through `/api` without any token, and so can an add-on. If `viewer.trusted_local_editing` is on too, any program on the same computer can also edit through `/api`.
@@ -346,8 +353,8 @@ Write tools are in the same `/mcp` list as the read tools. Each goes through the
 | `undo_change` | `edition` | Undo one of them | 1 entry |
 | `set_caption` | `edition` | Set a photo's caption (set semantics; an unchanged caption comes back as `already`) | 1 photo, 2000 characters |
 | `get_annotations` | `readonly` | The plugin overlays stored for one photo (every plugin, or only `source`): a summary without geometry by default (source, title, legend, frame, groups with item counts, ranges), shortened and marked `truncated: true` when it is over `viewer.mcp.max_bytes`; `summary: false` returns the payloads, refused as `too_large` over the same cap | 1 photo |
-| `set_annotations` | `edition` | Store or replace one plugin's overlay for one photo (payload v1, see API.md); `source` is required | 1 photo, 512 KB |
-| `clear_annotations` | `edition` | Remove one plugin's overlay from one photo (`removed: false` when there was none); `source` is required | 1 photo |
+| `set_annotations` | `edition` | Store or replace one plugin's overlay for one photo (payload v1, see API.md); `source` is required, except from an add-on | 1 photo, 512 KB |
+| `clear_annotations` | `edition` | Remove one plugin's overlay from one photo (`removed: false` when there was none); `source` is required, except from an add-on | 1 photo |
 | `export_metadata` | `edition` | Write XMP sidecars next to the files | 100 paths, or `filters`, or `target` |
 | `junk_list` | `readonly` | List junk-sweep candidates, optionally of one `kind`; `show: true` opens `/junk` on that kind | 100 per page |
 | `junk_reject` | `edition` | Reject junk-sweep candidates (same as `batch_set_rejected`) | 1000 paths, or `target: "selection"` (gallery page only) |

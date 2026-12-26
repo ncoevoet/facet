@@ -32,13 +32,19 @@ _KEYS = frozenset({"id", "name", "version", "facet_api", "permissions"})
 # reach for every add-on. Never name a destructive tool or a ``ui_*`` one (a test refuses both). A tool here
 # may still offer to show its result in the open tab or to read its selection: ``show.call_tab`` refuses that
 # at run time. A tool whose answer shows library data must hold it back without ``photos.read``, as
-# ``set_location`` does (``tools_common.reads_photos``).
+# ``set_location`` does (``tools_common.reads_photos``); ``resolve_target`` already refuses filters and the
+# selection then. ``ratings.write`` holds the batch tools only: each call is one entry of the undo history,
+# where the per-photo tools write one per photo and would push the user's own out of it.
 PERMISSION_TOOLS: Mapping[str, frozenset[str]] = {
     "photos.read": frozenset({"status", "search_photos", "get_photo", "filter_options", "list_albums",
                               "get_thumbnail", "contact_sheet"}),
     "gps.write": frozenset({"status", "set_location"}),
+    "dates.write": frozenset({"status", "set_capture_dates"}),
+    "ratings.write": frozenset({"status", "batch_set_rating", "batch_set_favorite", "batch_set_rejected"}),
+    "tags.write": frozenset({"status", "add_tags", "remove_tags"}),
+    "annotations.write": frozenset({"status", "get_annotations", "set_annotations", "clear_annotations"}),
 }
-WRITE_PERMISSIONS = frozenset({"gps.write"})
+WRITE_PERMISSIONS = frozenset({"gps.write", "dates.write", "ratings.write", "tags.write", "annotations.write"})
 
 
 @dataclass(frozen=True)

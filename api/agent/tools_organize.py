@@ -47,21 +47,6 @@ async def _named_place(client: InternalClient, grant: Any, name: str, timeout: f
                saved_places=[place["name"] for place in places])
 
 
-def _addon_refusal(resolved: Any, place: Optional[str], filters: Any, target: Target) -> Optional[dict]:
-    """What an add-on may not ask ``set_location`` for, refused before anything is looked up.
-
-    Saved places are the user's own and no permission covers them. Filters and the tab's selection find
-    photos, and the count alone would answer any question about the library, so they need ``photos.read``.
-    """
-    if not resolved.is_addon:
-        return None
-    if place is not None:
-        return err("invalid_input", "An add-on cannot use saved places: give `latitude` and `longitude`")
-    if (filters is not None or target is not None) and not reads_photos(resolved):
-        return err("invalid_input", "This add-on may not read photos: name them by `paths`")
-    return None
-
-
 def _album(album: dict) -> dict:
     return {"id": album["id"], "name": album.get("name"), "description": album.get("description"),
             "cover_path": album.get("cover_photo_path"), "is_smart": bool(album.get("is_smart")),
@@ -108,7 +93,7 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
         data = dict(preview["data"] or {})
         token = data.pop("preview_token")
         if not reads_photos(resolved):
-            data.pop("samples", None)  # paths, and the location each photo had
+            data.pop("samples", None)  # paths, and the location or date each photo had
         shown = {"would_change": data.pop("changed"), **data}
         if not shown["would_change"]:
             return with_target(ok({"dry_run": dry_run, "affected": 0, **shown, "note": "nothing to change"}), meta)
@@ -130,9 +115,9 @@ def register_organize_tools(server: MCPServer, client: InternalClient, registry:
         dry_run: bool = True, confirm: Optional[str] = None, tab_id: Optional[str] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            refusal = _addon_refusal(resolved, place, filters, target)
-            if refusal is not None:
-                return refusal
+            if resolved.is_addon and place is not None:
+                # They are the user's own and no permission covers them: refused before anything is looked up.
+                return err("invalid_input", "An add-on cannot use saved places: give `latitude` and `longitude`")
             point = (latitude, longitude)
             if (place is None) == (point == (None, None)) or (place is None and None in point):
                 return err("invalid_input", "Give either `latitude` and `longitude`, or `place` (a saved place's name)")

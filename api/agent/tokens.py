@@ -284,6 +284,8 @@ class ResolvedGrant:
     caller_tab: Optional[str] = None
     # An add-on's token: the only tools it may see or call. None for every other grant, which has no allowlist.
     allowed_tools: Optional[frozenset[str]] = None
+    # Whose token it is, for the same grants: the only annotation source it may read or write.
+    addon_id: Optional[str] = None
 
     @property
     def is_addon(self) -> bool:
@@ -461,7 +463,7 @@ class TokenGrant:
         if resolved is None or self.addon_id is None:
             return resolved
         allowed = tools_for(self.addon_id, self.addon_permissions)
-        return None if allowed is None else replace(resolved, allowed_tools=allowed)
+        return None if allowed is None else replace(resolved, allowed_tools=allowed, addon_id=self.addon_id)
 
     def _resolve_owner(self) -> Optional[ResolvedGrant]:
         mode = install_mode()

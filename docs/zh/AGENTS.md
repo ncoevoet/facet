@@ -93,10 +93,17 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | 权限 | 工具 | 令牌级别 |
 |---|---|---|
 | `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | 如果这是唯一的权限，则始终为 `readonly` |
-| `gps.write` | `status`, `set_location` | 您申请的级别，与助手相同；`set_location` 需要 `edition`**。没有 `photos.read` 时**，它只接受照片的确切 `paths`，不接受 `filters`，预览只显示数量，不显示 `samples`（路径和原位置） |
+| `gps.write` | `status`, `set_location` | 您申请的级别，与助手相同；`set_location` 需要 `edition` |
+| `dates.write` | `status`, `set_capture_dates` | 同上；这些工具需要 `edition` |
+| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | 同上；这些工具需要 `edition` |
+| `tags.write` | `status`, `add_tags`, `remove_tags` | 同上；这些工具需要 `edition` |
+| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | 同上；`get_annotations` 用 `readonly` 也可以，其他工具需要 `edition` |
 
+- **没有 `photos.read` 时，写入权限只能用于指明的照片**。这些工具只接受照片的确切 `paths`（叠加层工具只接受一个 `path`），不接受 `filters` 或 `target`，`set_location` 和 `set_capture_dates` 的预览只显示数量，不显示 `samples`（路径、原位置和原日期）。
+- **附加组件只能使用自己的叠加层**。有了 `annotations.write`，它只能读取、存储和移除 `source` 为其自身 id 的叠加层，无论它还有哪些权限。它可以省略 `source`。
+- **哪些更改可以撤销**。位置、日期和评分会记入历史记录（`undo_change`）。历史记录保留您账户最近的 50 次更改，包括附加组件所做的更改，因此大量调用会挤掉较早的记录。标签无法撤销，而且 `tags.write` 可以移除任何手动标签，包括您自己添加的；它绝不会移除 AI 标签。`ratings.write` 可以更改或移除您给出的星级；把照片标为收藏会取消拒绝，拒绝照片则会清除其星级和收藏。
 - **已保存的地点保持私密**。无论拥有哪些权限，任何附加组件都不能在 `set_location` 中使用 `place`：它须发送 `latitude` 和 `longitude`。
-- **仅有 `gps.write` 时，附加组件能得知的信息**仅限于它已知道的路径：该照片能否更改，以及是否已有位置，或位置是否恰好与所发送的相同。令牌所有者无法看到的照片与不存在的照片得到相同的答复。
+- **仅有写入权限时，附加组件能得知的信息**仅限于它已知道的路径：该照片能否更改；有 `gps.write` 时，是否已有位置，或位置是否恰好与所发送的相同；有 `dates.write` 时，是否有日期，以及日期是否已更正过，若将日期移动数千次还能推算出日期本身；有 `tags.write` 时，是否已有所发送的标签；有 `ratings.write` 时，两个文件是否为同一张照片，例如 RAW 及其 JPEG。这类文件共用一个评分：给其中一个评分，另一个也会得到相同评分。令牌所有者无法看到的照片与不存在的照片得到相同的答复。
 - **`photos.read` 会显示这些工具返回的有关照片的一切信息**，包括人物姓名、文件路径和 GPS 位置，范围是令牌所有者能看到的照片。
 - **其他一切都会被拒绝**：其余工具、提示词、资源、您打开的标签页，以及 `/api`、图片和令牌路由。
 - **没有 `viewer.password` 时，限制仅适用于 `/mcp`**。能访问这种安装的任何人都可以不用令牌，通过 `/api` 读取图库，附加组件也一样。如果还启用了 `viewer.trusted_local_editing`，同一台计算机上的任何程序还可以通过 `/api` 进行编辑。
@@ -346,8 +353,8 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `undo_change` | `edition` | 撤销其中一项 | 1 条 |
 | `set_caption` | `edition` | 设置照片的说明文字(集合语义;未变化的说明文字返回 `already`) | 1 张照片,2000 个字符 |
 | `get_annotations` | `readonly` | 一张照片已存储的插件叠加层(全部插件,或仅 `source` 指定的插件)：默认返回不含几何数据的摘要(来源、标题、图例、画面尺寸、各组及其条目数、范围),超过 `viewer.mcp.max_bytes` 时会缩短并标记 `truncated: true`;`summary: false` 时返回完整 payload,超过同一上限时以 `too_large` 拒绝 | 1 张照片 |
-| `set_annotations` | `edition` | 为一张照片存储或替换某个插件的叠加层(payload v1,见 API.md);必须提供 `source` | 1 张照片,512 KB |
-| `clear_annotations` | `edition` | 从一张照片移除某个插件的叠加层(若原本没有则返回 `removed: false`);必须提供 `source` | 1 张照片 |
+| `set_annotations` | `edition` | 为一张照片存储或替换某个插件的叠加层(payload v1,见 API.md);必须提供 `source`,附加组件除外 | 1 张照片,512 KB |
+| `clear_annotations` | `edition` | 从一张照片移除某个插件的叠加层(若原本没有则返回 `removed: false`);必须提供 `source`,附加组件除外 | 1 张照片 |
 | `export_metadata` | `edition` | 在文件旁写入 XMP 附属文件 | 100 个路径,或 `filters`,或 `target` |
 | `junk_list` | `readonly` | 列出废片清理的候选，可只列某一种 `kind`;`show: true` 会在 `/junk` 上打开该 `kind` | 每页 100 条 |
 | `junk_reject` | `edition` | 淘汰废片清理的候选（与 `batch_set_rejected` 相同） | 1000 个路径,或 `target: "selection"`(仅限图库页面) |

@@ -16,6 +16,7 @@ from api import config as api_config
 from api.agent import prompts, tokens
 from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, TOOL_LEVELS
 from api.models.addons import AddonPermission
+from db.annotations import upsert_annotation
 from tests.conftest import _TEST_DB_FILE, AGENT_DIR, agent_db
 
 MANIFEST = {"id": "sky", "name": "Sky", "version": "1.0", "facet_api": 1, "permissions": ["photos.read"]}
@@ -310,6 +311,9 @@ class TestToken:
         assert "semantic_search" in env.tool_names(created["token"])
 
 
+ONLY_PATHS = {"ok": False, "error": "invalid_input", "message": "This add-on may not read photos: name them by `paths`"}
+
+
 class TestSetLocation:
     """What ``set_location`` tells an add-on: ``gps.write`` alone must not read the library."""
 
@@ -362,8 +366,7 @@ class TestSetLocation:
         token = _token(env, "edition")
         self._no_upstream(monkeypatch)
         answer = env.call(token, "set_location", {**self.POINT, **scope})
-        assert answer == {"ok": False, "error": "invalid_input",
-                          "message": "This add-on may not read photos: name them by `paths`"}
+        assert answer == ONLY_PATHS
 
     def test_a_manifest_that_loses_photos_read_loses_the_samples(self, agent_app, folder, library):
         folder(permissions=["photos.read", "gps.write"])
@@ -421,6 +424,199 @@ class TestSetLocation:
         assert {"path": self.PATHS[1], "old_latitude": 12.25, "old_longitude": 34.5} in shown["data"]["samples"]
         assert env.call(token, "set_location", {**scope, "expected_count": 9, **self.POINT})["actual_count"] == 2
         assert env.call(token, "set_location", {"paths": self.PATHS, "place": "nope"})["saved_places"] == ["Home"]
+
+
+WRITES = [
+    ("dates.write", "set_capture_dates", {"offset_seconds": 60}),
+    ("ratings.write", "batch_set_rating", {"rating": 3}),
+    ("ratings.write", "batch_set_favorite", {}),
+    ("ratings.write", "batch_set_rejected", {}),
+    ("tags.write", "add_tags", {"tags": ["orion"]}),
+    ("tags.write", "remove_tags", {"tags": ["orion"]}),
+]
+
+
+class TestOtherWrites:
+    """``dates.write``, ``ratings.write`` and ``tags.write``: named photos only, unless the add-on may read."""
+
+    PATHS = [AGENT_DIR + "dated.jpg", AGENT_DIR + "other.jpg"]
+
+    @pytest.fixture()
+    def library(self, seed_photos_prefix):
+        agent_db("DELETE FROM organization_history")
+        seed_photos_prefix(AGENT_DIR, [
+            {"path": path, "filename": os.path.basename(path), "aggregate": 8.0, "date_taken": "2024:03:0%d 21:00:00" % day}
+            for day, path in enumerate(self.PATHS, 1)])
+        yield
+        agent_db("DELETE FROM organization_history")
+        agent_db("DELETE FROM photo_manual_tags WHERE photo_path LIKE ?", AGENT_DIR + "%")
+
+    def test_the_cases_name_every_tool_that_takes_filters(self, agent_app):
+        """A write tool added to a permission later must be added to ``WRITES`` too."""
+        manager = agent_app("legacy").app.state.mcp_server._tool_manager
+        scoped = {(permission, name) for permission in addons.WRITE_PERMISSIONS
+                  for name in addons.PERMISSION_TOOLS[permission]
+                  if "filters" in manager.get_tool(name).parameters["properties"]}
+        assert scoped == {(permission, name) for permission, name, _ in WRITES} | {("gps.write", "set_location")}
+
+    @pytest.mark.parametrize("scope", [
+        {"filters": {}, "expected_count": 1}, {"filters": {"path_prefix": AGENT_DIR}}, {"target": "selection"},
+        {"paths": PATHS, "filters": {}},
+    ], ids=["filters", "no-count", "selection", "both"])
+    @pytest.mark.parametrize("permission,tool,change", WRITES, ids=[case[1] for case in WRITES])
+    def test_without_photos_read_only_paths_are_taken(self, agent_app, folder, monkeypatch, permission, tool, change, scope):
+        folder(permissions=[permission])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        TestSetLocation._no_upstream(monkeypatch)
+        assert env.call(token, tool, {**change, **scope}) == ONLY_PATHS
+
+    @pytest.mark.parametrize("permission,tool,change", WRITES, ids=[case[1] for case in WRITES])
+    def test_a_read_only_token_changes_nothing(self, agent_app, folder, monkeypatch, permission, tool, change):
+        folder(permissions=[permission])
+        env = agent_app("legacy")
+        token = _token(env)
+        TestSetLocation._no_upstream(monkeypatch)
+        assert env.call(token, tool, {**change, "paths": self.PATHS})["error"] == "forbidden_level"
+
+    def test_with_photos_read_filters_work(self, agent_app, folder, library):
+        folder(permissions=["photos.read", "tags.write"])
+        env = agent_app("legacy")
+        scope = {"filters": {"path_prefix": AGENT_DIR}, "expected_count": 2}
+        assert env.call(_token(env, "edition"), "add_tags", {"tags": ["orion"], **scope})["data"]["affected"] == 2
+
+    def test_dates_show_counts_only_and_can_be_undone(self, agent_app, folder, library):
+        folder(permissions=["dates.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        request = {"paths": self.PATHS, "offset_seconds": 3600}
+        preview = env.call(token, "set_capture_dates", request)
+        assert preview["data"].keys() == {
+            "dry_run", "affected", "would_change", "skipped", "already_corrected", "confirm", "confirm_expires_in_s"}
+        done = env.call(token, "set_capture_dates", {**request, "dry_run": False, "confirm": preview["data"]["confirm"]})
+        assert done["data"] == {"affected": 2, "skipped": 0}
+        answers = json.dumps([preview, done])
+        assert not [secret for secret in ("2024", "21:00", "dated.jpg") if secret in answers]
+        assert agent_db("SELECT date_taken FROM photos WHERE path = ?", self.PATHS[0]) == [("2024:03:01 22:00:00",)]
+        assert agent_db("SELECT kind FROM organization_history") == [("date",)]
+
+    @pytest.mark.parametrize("tool,change,column,value", [
+        ("batch_set_rating", {"rating": 4}, "star_rating", 4), ("batch_set_favorite", {}, "is_favorite", 1),
+        ("batch_set_rejected", {}, "is_rejected", 1)])
+    def test_a_rating_of_many_photos_is_one_entry_of_the_history(self, agent_app, folder, library, tool, change, column, value):
+        folder(permissions=["ratings.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        assert env.tool_names(token) == {"status", "batch_set_rating", "batch_set_favorite", "batch_set_rejected"}
+        done = env.call(token, tool, {"paths": self.PATHS, **change})
+        assert done["data"] == {"affected": 2, "requested": 2, "skipped_count": 0}
+        assert agent_db(f"SELECT {column} FROM photos WHERE path IN (?, ?)", *self.PATHS) == [(value,), (value,)]
+        assert agent_db("SELECT kind FROM organization_history") == [("review",)]
+
+    def test_tags_are_added_and_removed(self, agent_app, folder, library):
+        folder(permissions=["tags.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        request = {"paths": self.PATHS, "tags": ["Orion", "m45 pleiades"]}
+        assert env.call(token, "add_tags", request)["data"] == {"affected": 4}
+        assert env.call(token, "add_tags", request)["data"] == {"affected": 0}
+        assert env.call(token, "remove_tags", {**request, "tags": ["orion"]})["data"] == {"affected": 2}
+        assert agent_db("SELECT DISTINCT tag FROM photo_manual_tags WHERE photo_path LIKE ?", AGENT_DIR + "%") == [("m45 pleiades",)]
+
+    @pytest.mark.parametrize("permission,tool,change", WRITES, ids=[case[1] for case in WRITES])
+    def test_a_photo_the_owner_cannot_see_answers_like_a_missing_one(self, agent_app, folder, library, permission, tool, change):
+        folder(permissions=[permission])
+        env = agent_app("multi")
+        api_config._FULL_CONFIG["users"]["bob"]["role"] = "admin"
+        token = _token(env, "edition", user="bob")
+        if tool == "remove_tags":
+            agent_db("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES (?, 'orion', 'user')", self.PATHS[0])
+        tables = {"photos": "path", "user_preferences": "photo_path", "photo_manual_tags": "photo_path"}
+
+        def rows():
+            return [agent_db(f"SELECT * FROM {table} WHERE {column} = ?", self.PATHS[0]) for table, column in tables.items()]
+        before = rows()
+        hidden, missing = (env.call(token, tool, {**change, "paths": [path]})
+                           for path in (self.PATHS[0], AGENT_DIR + "none.jpg"))
+        assert hidden["ok"] and hidden == missing
+        assert rows() == before
+
+
+class TestAnnotations:
+    """``annotations.write`` reaches the overlays stored under the add-on's own id, and no other."""
+
+    PATH = AGENT_DIR + "sky.jpg"
+    OVERLAY = {"version": 1, "image": {"width": 100, "height": 50}, "items": [
+        {"id": "m45", "label": "Pleiades", "group": "messier", "shape": "point", "x": 10, "y": 20}]}
+
+    @pytest.fixture()
+    def library(self, seed_photos_prefix):
+        seed_photos_prefix(AGENT_DIR, [{"path": self.PATH, "filename": "sky.jpg", "aggregate": 8.0}])
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            upsert_annotation(conn, self.PATH, "birds", {**self.OVERLAY, "title": "secret"})
+        yield
+        agent_db("DELETE FROM photo_annotations WHERE photo_path LIKE ?", AGENT_DIR + "%")
+
+    @staticmethod
+    def _sources():
+        return [row[0] for row in agent_db("SELECT source FROM photo_annotations WHERE photo_path LIKE ? ORDER BY source",
+                                           AGENT_DIR + "%")]
+
+    @pytest.mark.parametrize("named", [{}, {"source": "sky"}], ids=["left-out", "named"])
+    @pytest.mark.parametrize("permissions", [["annotations.write"], ["photos.read", "annotations.write"]])
+    def test_it_writes_reads_and_clears_its_own(self, agent_app, folder, library, permissions, named):
+        folder(permissions=permissions)
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        request = {"path": self.PATH, **named}
+        assert env.call(token, "get_annotations", request)["data"]["summary"] == []
+        stored = env.call(token, "set_annotations", {**request, "payload": self.OVERLAY})
+        assert stored["data"] == {"path": self.PATH, "source": "sky", "items": 1}
+        assert self._sources() == ["birds", "sky"]
+        for summary, key in ((True, "summary"), (False, "annotations")):
+            answer = env.call(token, "get_annotations", {**request, "summary": summary})
+            assert [row["source"] for row in answer["data"][key]] == ["sky"] and "secret" not in json.dumps(answer)
+        assert env.call(token, "clear_annotations", request)["data"]["removed"] is True
+        assert self._sources() == ["birds"]
+
+    @pytest.mark.parametrize("source", ["birds", "Sky", "none"])
+    @pytest.mark.parametrize("tool,extra", [
+        ("get_annotations", {}), ("set_annotations", {"payload": OVERLAY}), ("clear_annotations", {})])
+    def test_another_source_is_refused_before_anything_runs(self, agent_app, folder, monkeypatch, tool, extra, source):
+        folder(permissions=["photos.read", "annotations.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        TestSetLocation._no_upstream(monkeypatch)
+        assert env.call(token, tool, {"path": self.PATH, "source": source, **extra}) == {
+            "ok": False, "error": "invalid_input",
+            "message": "An add-on reaches only its own overlays: leave `source` out, or pass sky"}
+
+    def test_a_payload_that_names_another_source_is_refused(self, agent_app, folder, library):
+        folder(permissions=["annotations.write"])
+        env = agent_app("legacy")
+        answer = env.call(_token(env, "edition"), "set_annotations",
+                          {"path": self.PATH, "payload": {**self.OVERLAY, "source": "birds"}})
+        assert answer["error"] == "invalid_input" and self._sources() == ["birds"]
+
+    def test_a_photo_the_owner_cannot_see_answers_like_a_missing_one(self, agent_app, folder, library):
+        folder(permissions=["annotations.write"])
+        env = agent_app("multi")
+        api_config._FULL_CONFIG["users"]["bob"]["role"] = "admin"
+        token = _token(env, "edition", user="bob")
+        with sqlite3.connect(_TEST_DB_FILE.name) as conn:
+            upsert_annotation(conn, self.PATH, "sky", self.OVERLAY)
+        for tool, extra in (("get_annotations", {}), ("set_annotations", {"payload": self.OVERLAY}), ("clear_annotations", {})):
+            hidden, missing = (json.dumps(env.call(token, tool, {"path": path, **extra})).replace(path, "")
+                               for path in (self.PATH, AGENT_DIR + "none.jpg"))
+            assert hidden == missing, tool
+        assert self._sources() == ["birds", "sky"]
+
+    def test_an_assistant_still_names_any_source(self, agent_app, folder, library):
+        env = agent_app("legacy")
+        token = env.token(env.login(edition=True), "edition")
+        assert [row["source"] for row in env.call(token, "get_annotations", {"path": self.PATH})["data"]["summary"]] == ["birds"]
+        assert "Pass source" in env.call(token, "clear_annotations", {"path": self.PATH})["message"]
+        assert env.call(token, "clear_annotations", {"path": self.PATH, "source": "birds"})["data"]["removed"] is True
 
 
 def _names(env):
