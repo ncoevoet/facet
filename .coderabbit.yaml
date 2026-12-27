@@ -2,6 +2,8 @@
 # CodeRabbit reads pull requests as a second reviewer. It never approves, blocks or pushes: the
 # maintainer's review and the required CI checks decide what merges.
 # It picks up CLAUDE.md, AGENTS.md and .claude/skills as review guidelines by default.
+tone_instructions: "Plain, short sentences. Per finding: the problem, when it happens, the fix. No emoji."
+
 reviews:
   profile: chill
   auto_approvals:
@@ -9,6 +11,11 @@ reviews:
   # Leave the author's PR description alone; the summary goes in CodeRabbit's own comment.
   high_level_summary: false
   high_level_summary_in_walkthrough: true
+  high_level_summary_instructions: "At most 5 short bullets."
+  # Keep the comments short. review_status stays on: it says when a review did not run.
+  changed_files_summary: false
+  review_info: false
+  enable_prompt_for_ai_agents: false
   sequence_diagrams: false
   estimate_code_review_effort: false
   related_issues: false
