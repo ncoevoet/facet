@@ -871,6 +871,14 @@ describe('PhotoDetailComponent', () => {
       expect(down()).toBe(true);
     });
 
+    it('forgets a press on the inspector, whose arrows it covers', () => {
+      const component = view.componentInstance as unknown as { lastPointerTarget: Element | null };
+      component.lastPointerTarget = (view.nativeElement as HTMLElement).querySelector('[data-photo-inspector]');
+      expect(component.lastPointerTarget).not.toBeNull();
+      press();
+      expect(component.lastPointerTarget).toBeNull();
+    });
+
     it('Escape closes it first and stays on the photo', () => {
       const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => undefined);
       const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);

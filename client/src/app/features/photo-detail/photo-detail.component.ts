@@ -1467,6 +1467,8 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   protected toggleImageFullscreen(event: Event): void {
     if (this.imageFullscreen()) { this.leaveImageFullscreen(); return; }
     this.imageFullscreen.set(true);
+    // Up/Down belong to the photo now, even after a press on the inspector it covers.
+    this.lastPointerTarget = null;
     // Safari does not focus a clicked button, and Tab must start inside the panel.
     (event.currentTarget as HTMLElement).focus({ preventScroll: true });
     // The photo or the page may have been left before the browser answers.
