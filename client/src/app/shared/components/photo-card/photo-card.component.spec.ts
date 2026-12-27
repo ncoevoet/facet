@@ -681,6 +681,93 @@ describe('PhotoCardComponent', () => {
     });
   });
 
+  describe('icon tooltips', () => {
+    const FADE = 'md:group-hover/img:opacity-0';
+    const LET_THROUGH = 'md:group-hover/img:pointer-events-none';
+    const host = () => fixture.nativeElement as HTMLElement;
+
+    function show(photo: Partial<Photo>, config: Record<string, unknown> | null = null): void {
+      fixture.componentInstance.isEditionMode.set(true);
+      fixture.componentInstance.config.set(config);
+      fixture.componentInstance.photo.set(makePhoto(photo));
+      fixture.detectChanges();
+    }
+
+    /** The badge labelled `label`, after checking that its tooltip says the same and can be reached. */
+    function badge(label: string): HTMLElement {
+      const element = host().querySelector(`.group\\/img > [aria-label="${label}"]`) as HTMLElement;
+      expect(element, label).not.toBeNull();
+      const tip = fixture.debugElement.query(node => node.nativeElement === element).injector.get(MatTooltip);
+      expect(tip.message).toBe(label);
+      expect(element.classList).not.toContain('pointer-events-none');
+      expect(element.classList).toContain('!touch-auto');
+      return element;
+    }
+
+    it.each([
+      ['rating.favorite', { is_favorite: true }],
+      ['rating.rating_badge', { star_rating: 4 }],
+      ['rating.rejected_badge', { is_rejected: true }],
+      ['gallery.file_state.moved', { file_state: 'moved' }],
+      ['photo_detail.ai_edit.badge', { ai_edit_of: '/original.jpg' }],
+      ['culling.reason.better_shot', { keeper_hint: { has_better: true, best_path: '/o.jpg', keeper_prob: 0.2 } }],
+      ['gallery.clipping.badge_highlight', { channel_clip_highlight_pct: 41.7 }],
+    ] as [string, Partial<Photo>][])('names the %s badge', (label, photo) => {
+      show(photo);
+      badge(label);
+    });
+
+    it('a click on a badge still reaches the tile', () => {
+      show({ is_favorite: true });
+      badge('rating.favorite').click();
+      expect(fixture.componentInstance.selected).toHaveLength(1);
+    });
+
+    it.each([
+      ['photo_detail.ai_edit.badge', { ai_edit_of: '/original.jpg' }, 'pt-8'],
+      ['gallery.file_state.moved', { file_state: 'moved' }, 'pt-8'],
+      ['culling.reason.better_shot', { keeper_hint: { has_better: true, best_path: '/o.jpg', keeper_prob: 0.2 } }, 'pl-11'],
+      ['gallery.clipping.badge_highlight', { channel_clip_highlight_pct: 41.7 }, 'pr-10'],
+      ['culling.reason.better_shot', { keeper_hint: { has_better: true, best_path: '/o.jpg', keeper_prob: 0.2 }, channel_clip_highlight_pct: 41.7 }, 'pt-8'],
+    ] as [string, Partial<Photo>, string][])('keeps %s under the pointer and moves the hover actions aside', (label, photo, inset) => {
+      show(photo);
+      expect(badge(label).classList).not.toContain(FADE);
+      expect(badge(label).classList).not.toContain(LET_THROUGH);
+      expect(host().querySelector('[data-hover-actions]')!.classList).toContain(inset);
+    });
+
+    it('leaves the hover actions in place on a photo without a top badge', () => {
+      show({ is_favorite: true });
+      const actions = host().querySelector('[data-hover-actions]')!.classList;
+      expect(['pt-8', 'pl-11', 'pr-10'].filter(name => actions.contains(name))).toEqual([]);
+    });
+
+    it('fades a rating badge only where the hover bar draws the control that replaces it', () => {
+      const ratings = { features: { show_rating_controls: true } };
+      const fades = (label: string) => [FADE, LET_THROUGH].map(name => badge(label).classList.contains(name));
+      show({ star_rating: 4, is_favorite: true }, ratings);
+      expect(fades('rating.rating_badge')).toEqual([true, true]);
+      expect(fades('rating.favorite')).toEqual([true, true]);
+      show({ star_rating: 4 });
+      expect(fades('rating.rating_badge')).toEqual([false, false]);
+      show({ is_rejected: true }, ratings);
+      expect(fades('rating.rejected_badge')).toEqual([true, true]);
+      show({ is_rejected: true, star_rating: 4 }, ratings);
+      expect(fades('rating.rejected_badge')).toEqual([false, false]);
+    });
+
+    it('names the icons of a list row', () => {
+      fixture.componentInstance.listMode.set(true);
+      show({ stack_id: 'stack', stack_count: 3, is_favorite: true, star_rating: 4 });
+      const tips = fixture.debugElement.queryAll(By.directive(MatTooltip));
+      for (const label of ['photoCard.stack_set', 'rating.favorite', 'rating.stars_out_of_five', 'gallery.metadata.photo_actions']) {
+        const tip = tips.find(el => el.injector.get(MatTooltip).message === label);
+        expect(tip, label).toBeDefined();
+        expect((tip!.nativeElement as HTMLElement).classList, label).toContain('!touch-auto');
+      }
+    });
+  });
+
   describe('badge visibility config', () => {
     function iconNames(): string[] {
       return (Array.from(fixture.nativeElement.querySelectorAll('mat-icon')) as HTMLElement[])
