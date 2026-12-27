@@ -6,7 +6,18 @@ All notable changes to Facet are documented in this file.
 
 ### Added
 
+- **Show a photo full screen on a phone or tablet** ([Viewer](docs/VIEWER.md)). Below 1024 px wide, a button at the top left of the photo on its page fills the screen with it. Pinching, dragging and double-tapping then act on the photo; until now a finger scrolled the page unless the photo was already zoomed in.
 - **Add-ons can ask for four more permissions** ([#505](https://github.com/ncoevoet/facet/issues/505), [Add-ons](docs/AGENTS.md#add-ons), thanks @raysalem). `tags.write` adds and removes manual tags, `annotations.write` stores overlays, `ratings.write` sets stars, favourites and rejects, and `dates.write` corrects capture dates. An add-on reads, replaces and removes only the overlays stored under its own id. Without `photos.read` it names its photos by path and cannot search. Dates and ratings can be undone, tags cannot. A token made before keeps the permissions it had.
+
+### Changed
+
+- **Every icon on a gallery photo has a tooltip.** Favourite, stars, rejected, AI edit, clipping, "a better shot exists" and the state of a missing file had none. The last four also stay visible under the pointer; the buttons that appear there move aside.
+- **In French, the Review menu of the gallery is called "Revue".** "Tri" also means sorting, which this menu does not do. The review progress uses the same word.
+- **The photo page shows all its buttons from 600 px wide.** Below 768 px, half of them were in the **More** menu; that menu now appears only under 600 px, with three dots in a row like the other **More** buttons.
+
+### Fixed
+
+- **Q-ReAlign, Aesthetic v2.5 and DeQA look like the other scores in the photo details**, with an icon and the same layout.
 
 ## [1.35.0] "Gros plan" — 2026-12-25
 

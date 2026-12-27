@@ -11,6 +11,7 @@ import { PhotoRelatedFilesComponent } from './photo-related-files.component';
 import { PhotoAlbumsComponent } from './photo-albums.component';
 import { TimelineFeedCache } from '../timeline/timeline-feed-cache.service';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
+import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { Component, inject, signal, computed, effect, linkedSignal, untracked, OnInit, HostListener, DestroyRef, ElementRef, viewChild, ChangeDetectionStrategy, Injector, afterNextRender } from '@angular/core';
 import { Location } from '@angular/common';
 import { ActivatedRoute, Router, NavigationStart, NavigationEnd } from '@angular/router';
@@ -123,6 +124,7 @@ function inDetectedSet(photo: Photo): boolean {
   selector: 'app-photo-detail',
   imports: [ControlPopoverComponent, PhotoCollectionSidebarComponent, ContextHelpComponent, PhotoProvenanceComponent, PhotoRelatedFilesComponent, PhotoAlbumsComponent, IsLensNamePipe,
     StackNavigatorComponent,
+    CdkTrapFocus,
     ZoomPanDirective,
     PhotoObjectLayerComponent,
     PhotoAnnotationLayerComponent,
@@ -156,18 +158,18 @@ function inDetectedSet(photo: Photo): boolean {
   template: `
     @if (photo(); as p) {
       <!-- Header bar -->
-      <div data-photo-detail-header class="@container flex max-md:flex-wrap shrink-0 items-center gap-2 px-2 py-1 border-b border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)]">
+      <div data-photo-detail-header [attr.inert]="imageFullscreen() ? '' : null" class="@container flex max-md:flex-wrap shrink-0 items-center gap-2 min-[600px]:max-md:gap-0 px-2 py-1 border-b border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)]">
         <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11" (click)="goBack()" [matTooltip]="I18N.photo_detail.back | translate | shortcutHint:'back'" [attr.aria-label]="I18N.photo_detail.back | translate">
           <mat-icon>arrow_back</mat-icon>
         </button>
         <h1 class="m-0 min-w-0 flex-1 truncate text-base font-medium leading-6 max-md:whitespace-normal max-md:[overflow-wrap:anywhere] max-md:line-clamp-2 max-md:order-last max-md:basis-full" [title]="p.filename"><span class="md:hidden" aria-hidden="true">{{ p.filename | filename:64 }}</span><span class="max-md:sr-only">{{ p.filename }}</span></h1>
         @if (auth.isEdition()) {
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="refreshPhoto(p)" [matTooltip]="I18N.photo_refresh.title | translate" [attr.aria-label]="I18N.photo_refresh.title | translate"><mat-icon>refresh</mat-icon></button>
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden" (click)="refreshPhoto(p)" [matTooltip]="I18N.photo_refresh.title | translate" [attr.aria-label]="I18N.photo_refresh.title | translate"><mat-icon>refresh</mat-icon></button>
         }
 
 
         @if (store.config()?.features?.show_similar_button) {
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" [matMenuTriggerFor]="similarMenu"
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden" [matMenuTriggerFor]="similarMenu"
             [matTooltip]="I18N.similar.find_similar | translate" [attr.aria-label]="I18N.similar.find_similar | translate">
             <mat-icon>image_search</mat-icon>
           </button>
@@ -188,20 +190,20 @@ function inDetectedSet(photo: Photo): boolean {
         }
 
         @if (auth.isEdition() && p.is_rejected && !p.is_kept && store.config()?.cull?.trash_available) {
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden !text-[var(--mat-sys-error)]" (click)="deletePhoto()"
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden !text-[var(--mat-sys-error)]" (click)="deletePhoto()"
             [matTooltip]="I18N.photo_detail.delete.button_label | translate" [attr.aria-label]="I18N.photo_detail.delete.button_label | translate">
             <mat-icon>delete</mat-icon>
           </button>
         }
 
         @if (auth.isEdition()) {
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" [matMenuTriggerFor]="categoryOverrideMenu"
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden" [matMenuTriggerFor]="categoryOverrideMenu"
             [matTooltip]="I18N.photo.category_override.menu_tooltip | translate" [attr.aria-label]="I18N.photo.category_override.menu_tooltip | translate">
             <mat-icon>category</mat-icon>
           </button>
         }
 
-        <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="cycleFaceBoxMode()"
+        <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden" (click)="cycleFaceBoxMode()"
           data-face-box-mode
           [matTooltip]="faceBoxModeLabel() | translate | shortcutHint:'faceBoxes'"
           [attr.aria-label]="faceBoxModeLabel() | translate">
@@ -209,7 +211,7 @@ function inDetectedSet(photo: Photo): boolean {
         </button>
 
         @if (annotations.switchable()) {
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="annotations.toggle()"
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden" (click)="annotations.toggle()"
             data-annotations-toggle [attr.aria-pressed]="annotations.enabled()"
             [matTooltip]="I18N.photo_annotations.title | translate" [attr.aria-label]="I18N.photo_annotations.title | translate">
             <mat-icon>{{ annotations.enabled() ? 'label' : 'label_off' }}</mat-icon>
@@ -217,14 +219,14 @@ function inDetectedSet(photo: Photo): boolean {
         }
 
         @if (auth.isEdition()) {
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="openManualFaces(p)"
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden" (click)="openManualFaces(p)"
             [matTooltip]="I18N.manual_faces.title | translate" [attr.aria-label]="I18N.manual_faces.title | translate">
             <mat-icon>highlight_alt</mat-icon>
           </button>
         }
 
         @if (auth.isEdition() && p.unassigned_faces > 0) {
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" (click)="openAddPerson(p)"
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden" (click)="openAddPerson(p)"
             [matTooltip]="I18N.manage_persons.assign_face | translate" [attr.aria-label]="I18N.manage_persons.assign_face | translate">
             <mat-icon>person_add</mat-icon>
           </button>
@@ -262,7 +264,7 @@ function inDetectedSet(photo: Photo): boolean {
         }
 
         @if (socialExportEnabled()) {
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-md:!hidden" [matMenuTriggerFor]="socialMenu" [disabled]="downloading()"
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 max-[600px]:!hidden" [matMenuTriggerFor]="socialMenu" [disabled]="downloading()"
             [matTooltip]="(socialCropTooltipKey() | translate)" [attr.aria-label]="I18N.photo_detail.social_crop | translate">
             <mat-icon>crop</mat-icon>
           </button>
@@ -297,11 +299,11 @@ function inDetectedSet(photo: Photo): boolean {
           }
         </mat-menu>
 
-        <!-- Below md the secondary actions fold into this menu so the filename keeps its room;
+        <!-- Below 600px the secondary actions fold into this menu, as they no longer fit one row;
              back, critique and download stay in the row. Same handlers and conditions as the inline buttons. -->
-          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 md:!hidden" [matMenuTriggerFor]="moreActionsMenu"
+          <button mat-icon-button class="max-sm:!h-11 max-sm:!w-11 pointer-coarse:!h-11 pointer-coarse:!w-11 min-[600px]:!hidden" [matMenuTriggerFor]="moreActionsMenu"
             [matTooltip]="I18N.nav.more | translate" [attr.aria-label]="I18N.nav.more | translate">
-            <mat-icon>more_vert</mat-icon>
+            <mat-icon>more_horiz</mat-icon>
           </button>
           <mat-menu #moreActionsMenu="matMenu">
             <button mat-menu-item data-photo-face-menu (click)="cycleFaceBoxMode()"><mat-icon>{{ faceBoxModeIcon() }}</mat-icon>{{ faceBoxModeLabel() | translate }}</button>
@@ -330,19 +332,21 @@ function inDetectedSet(photo: Photo): boolean {
           </mat-menu>
       </div>
 
-      <app-stack-navigator [path]="p.path" [allowedPaths]="store.pinnedPaths()" [stacked]="!!p.stack_id"
+      <app-stack-navigator [attr.inert]="imageFullscreen() ? '' : null" [path]="p.path" [allowedPaths]="store.pinnedPaths()" [stacked]="!!p.stack_id"
         (memberOpened)="openSetMember($event)" />
 
       <!-- Main content: originating collection + image + info -->
       <div class="flex flex-col lg:flex-row lg:flex-1 lg:min-h-0 lg:overflow-hidden">
         @if (collectionSidebarAvailable()) {
-          <app-photo-collection-sidebar [photos]="store.photos()" [currentPath]="collectionEntry()?.path ?? p.path"
+          <app-photo-collection-sidebar [attr.inert]="imageFullscreen() ? '' : null" [photos]="store.photos()" [currentPath]="collectionEntry()?.path ?? p.path"
             [title]="collectionSidebarTitle()" [total]="store.total()" [hasMore]="store.hasMore()" [loading]="store.loading()"
             (choose)="openCollectionPhoto($event)" (more)="loadCollectionPage()" (step)="stepCollection($event)" />
         }
-        <!-- Image panel -->
-        <div class="relative flex min-h-40 max-h-[62dvh] min-w-0 shrink-0 flex-col lg:max-h-none lg:min-h-0 lg:flex-1">
-        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" [imageSize]="zoomImageSize()" #zoom="zoomPan" [style.aspect-ratio]="photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
+        <!-- Image panel. In full screen its borders keep the corner controls, placed inside them, off the notch and home bar. -->
+        <div data-photo-panel [cdkTrapFocus]="imageFullscreen()" class="flex min-w-0 flex-col" [class]="imageFullscreen()
+          ? 'fixed inset-0 z-[60] touch-none border-solid border-[var(--facet-image-canvas)] bg-[var(--facet-image-canvas)] border-t-[length:env(safe-area-inset-top)] border-r-[length:env(safe-area-inset-right)] border-b-[length:env(safe-area-inset-bottom)] border-l-[length:env(safe-area-inset-left)]'
+          : 'relative min-h-52 max-h-[62dvh] shrink-0 lg:max-h-none lg:min-h-0 lg:flex-1'">
+        <div #canvas data-photo-canvas tabindex="0" role="group" [attr.aria-label]="I18N.photo_detail.inspection.title | translate" aria-describedby="photo-inspection-help" [appZoomPan]="p.path" [imageSize]="zoomImageSize()" #zoom="zoomPan" [style.aspect-ratio]="imageFullscreen() ? null : photoAspect()" class="group/photo focus-visible:!outline-2 focus-visible:!-outline-offset-4 focus-visible:!outline-white flex flex-auto min-h-0 items-center justify-center bg-[var(--facet-image-canvas)] relative overflow-hidden cursor-grab lg:!aspect-auto lg:flex-1">
           @for (imagePhoto of [p]; track imagePhoto.path) {
           <!-- The collection already loads this thumbnail; keep it underneath
                the larger renditions so a cold image request doesn't flash black. -->
@@ -386,12 +390,15 @@ function inDetectedSet(photo: Photo): boolean {
                 (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="stepCollectionPhoto(-1); $event.stopPropagation()"><mat-icon aria-hidden="true">chevron_left</mat-icon></button>
               <span data-collection-position [attr.title]="I18N.photo_detail.collection.title | translate"
                 class="absolute bottom-2 whitespace-nowrap rounded-full bg-black/60 px-3 py-1 text-xs tabular-nums text-white"
-                [class]="readoutPreferences.visible() ? 'left-1/2 -translate-x-1/2' : 'left-2 max-w-[calc(100%_-_14rem)] truncate'">{{ I18N.photo_detail.collection.position | translate:{ position: collectionNavigation().position, total: store.total() } }}</span>
+                [class]="readoutDocked() ? 'left-1/2 -translate-x-1/2' : 'left-2 max-w-[calc(100%_-_14rem)] truncate'">{{ I18N.photo_detail.collection.position | translate:{ position: collectionNavigation().position, total: store.total() } }}</span>
               <button type="button" data-photo-next class="pointer-events-auto inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white disabled:invisible"
                 [disabled]="!collectionNavigation().next || store.loading()" [attr.aria-label]="I18N.photo_detail.collection.next | translate"
                 (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="stepCollectionPhoto(1); $event.stopPropagation()"><mat-icon aria-hidden="true">chevron_right</mat-icon></button>
             </div>
           }
+          <button type="button" data-photo-fullscreen class="absolute left-2 top-2 z-20 inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white hover:bg-black/80 focus-visible:outline-2 focus-visible:outline-white"
+            [class.lg:hidden]="!imageFullscreen()" [attr.aria-pressed]="imageFullscreen()" [matTooltip]="I18N.slideshow.fullscreen | translate" [attr.aria-label]="I18N.slideshow.fullscreen | translate"
+            (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (click)="toggleImageFullscreen($event); $event.stopPropagation()"><mat-icon aria-hidden="true">{{ imageFullscreen() ? 'fullscreen_exit' : 'fullscreen' }}</mat-icon></button>
           <!-- Under the face layer, so a large annotated region never covers a clickable face. -->
           <app-photo-annotation-layer [class.invisible]="!overlaysFit()" [transform]="zoom.transform()" />
           <app-photo-face-layer #faceOverlay [class.invisible]="!overlaysFit()"
@@ -441,19 +448,19 @@ function inDetectedSet(photo: Photo): boolean {
               }
             </div>
           }
-          <div data-image-readout [class]="readoutPreferences.visible()
+          <div data-image-readout [class]="readoutDocked()
             ? 'flex shrink-0 items-center gap-1 border-t border-[var(--facet-image-rule)] bg-[var(--facet-image-chrome)] px-4 py-1 text-[var(--facet-image-ink)] cursor-auto'
             : 'absolute bottom-2 right-2 z-10 w-52 max-w-[calc(100%_-_1rem)] rounded bg-black/80 px-2 py-1 text-white shadow cursor-auto'"
             role="presentation" (pointerdown)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()">
-            <app-rendition-readout class="flex-1" [showInfo]="readoutPreferences.visible()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale()" [showActualPixels]="true" [keyHints]="true" [atActualPixels]="zoom.atActualPixels()" (actualPixels)="zoom.showActualPixels()" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
-            @if (readoutPreferences.visible()) {
+            <app-rendition-readout class="flex-1" [showInfo]="readoutDocked()" [state]="displayedRendition()" [pending]="picturePending()" [attemptFailed]="sourceRendition().phase === 'failed'" [failureLabel]="I18N.photo_detail.rendition.source_failed" [scale]="zoom.scale()" [minimumScale]="1" [maximumScale]="zoom.maximumScale()" [showActualPixels]="true" [keyHints]="true" [atActualPixels]="zoom.atActualPixels()" (actualPixels)="zoom.showActualPixels()" (zoomStep)="zoom.zoomStep($event)" (fit)="zoom.reset()" (retry)="retryFullImage()" />
+            @if (readoutDocked()) {
               <app-context-help [label]="I18N.gallery.compare.rendition.sources" [keys]="[I18N.photo_detail.rendition.note]" [iconOnly]="true" />
             }
           </div>
         </div>
 
         <!-- Info panel -->
-        <aside data-photo-inspector [attr.aria-label]="I18N.photo_detail.details | translate" class="[overflow-wrap:anywhere] lg:w-80 xl:w-[360px] lg:shrink-0 lg:overflow-y-auto lg:border-l border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)] p-4 space-y-4 text-sm text-[var(--mat-sys-on-surface)]">
+        <aside data-photo-inspector [attr.inert]="imageFullscreen() ? '' : null" [attr.aria-label]="I18N.photo_detail.details | translate" class="[overflow-wrap:anywhere] lg:w-80 xl:w-[360px] lg:shrink-0 lg:overflow-y-auto lg:border-l border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container-lowest)] p-4 space-y-4 text-sm text-[var(--mat-sys-on-surface)]">
           <ng-template #categoryExplanation>
               <mat-form-field class="w-full" subscriptSizing="dynamic">
                 <mat-label>{{ I18N.photo.category_override.target_category_label | translate }}</mat-label>
@@ -835,6 +842,10 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   private readonly stacks = inject(PhotoStackService);
   private readonly mapSource = inject(MapSourcePreferences);
   protected readonly readoutPreferences = inject(PhotoReadoutPreferences);
+  /** The photo fills the window, where a finger pans and pinches it instead of scrolling the page. */
+  protected readonly imageFullscreen = signal(false);
+  /** The readout has its own row under the photo; otherwise only its zoom controls float on the photo. */
+  protected readonly readoutDocked = computed(() => this.readoutPreferences.visible() && !this.imageFullscreen());
   private readonly stackNavigator = viewChild(StackNavigatorComponent);
   private readonly faceLayer = viewChild(PhotoFaceLayerComponent);
   private readonly personMenu = viewChild(PersonFaceMenuComponent);
@@ -1296,6 +1307,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     this.destroyRef.onDestroy(() => {
       if (this.locationMapTimeout !== null) clearTimeout(this.locationMapTimeout);
       if (this.locationMap) { this.locationMap.remove(); this.locationMap = null; }
+      if (this.imageFullscreen()) this.leaveImageFullscreen();
     });
     this.assistantChanges.batch$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(batch => void this.refreshAfterAssistant(batch));
     this.store.organizationRestored$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => void this.refreshAfterRestore());
@@ -1383,6 +1395,7 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
     if (this.destroyRef.destroyed || !context() || this.route.snapshot.queryParamMap.get('path') !== path) return;
     if (!photo) {
       // Say so rather than keep the previous photo under this address (e.g. Forward to one deleted since).
+      if (this.imageFullscreen()) this.leaveImageFullscreen();
       this.photo.set(null);
       this.photoMissing.set(true);
       return;
@@ -1442,8 +1455,37 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
   protected goBack(event?: Event): void {
     if (event && (this.shortcutBlocked(event) || (event as KeyboardEvent).repeat)) return;
     event?.preventDefault();
+    if (event && this.imageFullscreen()) { this.leaveImageFullscreen(); return; }
     if (this.openedFromGallery) this.location.back();
     else void this.router.navigate(['/'], { queryParams: this.store.readGallerySessionQuery() ?? undefined, replaceUrl: true });
+  }
+
+  /**
+   * The panel covers the window by itself: Safari on the iPhone has no full screen for a page. Elsewhere the
+   * whole page goes full screen rather than the panel, as menus and tooltips are drawn outside the panel.
+   */
+  protected toggleImageFullscreen(event: Event): void {
+    if (this.imageFullscreen()) { this.leaveImageFullscreen(); return; }
+    this.imageFullscreen.set(true);
+    // Safari does not focus a clicked button, and Tab must start inside the panel.
+    (event.currentTarget as HTMLElement).focus({ preventScroll: true });
+    // The photo or the page may have been left before the browser answers.
+    void document.documentElement.requestFullscreen?.()
+      .then(() => { if (!this.imageFullscreen()) return document.exitFullscreen(); return undefined; })
+      .catch(() => undefined);
+  }
+
+  private leaveImageFullscreen(): void {
+    this.imageFullscreen.set(false);
+    // A photo left zoomed in would keep one-finger drags from scrolling the page.
+    this.zoomPan()?.reset();
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+  }
+
+  /** The browser's own way out: Escape, or Back on Android. */
+  @HostListener('document:fullscreenchange')
+  protected onFullscreenChange(): void {
+    if (!document.fullscreenElement && this.imageFullscreen()) this.leaveImageFullscreen();
   }
 
   @HostListener('document:keydown.arrowleft', ['$event'])
@@ -1468,11 +1510,14 @@ export class PhotoDetailComponent extends PhotoDetailBase implements OnInit {
 
   /**
    * Up/Down move along the collection, past any stack or set, while Left/Right walk
-   * the open photo's set first. Only where the page itself does not scroll (lg+), and
+   * the open photo's set first. Only where the page itself does not scroll (lg+, or full screen), and
    * never inside the inspector or the collection list, whose arrows scroll them.
    */
   private collectionArrow(event: Event, delta: number): void {
-    if (this.shortcutBlocked(event) || !matchMedia('(min-width: 1024px)').matches || this.inScrollRegion(event.target)
+    if (this.shortcutBlocked(event)) return;
+    if (this.imageFullscreen()) event.preventDefault(); // The covered page must not scroll.
+    else if (!matchMedia('(min-width: 1024px)').matches) return;
+    if (this.inScrollRegion(event.target)
       || (this.lastPointerTarget?.isConnected && this.inScrollRegion(this.lastPointerTarget))
       || (!this.timelineOrigin && !this.collectionNavigation().visible)) return;
     event.preventDefault();
