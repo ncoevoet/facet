@@ -1,8 +1,9 @@
-import { MetricDistributionComponent } from '../metric-distribution/metric-distribution.component';
+import { MetricScoreRowComponent } from '../metric-score-row/metric-score-row.component';
 import { Component, computed, input } from '@angular/core';
 import { I18N } from '../../../core/i18n/keys';
 import { Photo } from '../../models/photo.model';
 import { FixedPipe } from '../../pipes/fixed.pipe';
+import { SORT_ICONS } from '../../pipes/sort-option-icon.pipe';
 import { TranslatePipe } from '../../pipes/translate.pipe';
 
 type ExtendedQuality = Pick<Photo, 'aesthetic_v25' | 'qrealign_score' | 'deqa_score'>;
@@ -25,13 +26,19 @@ const METRIC_KEYS = Object.keys(METRIC_LABELS) as (keyof typeof METRIC_LABELS)[]
  * Omitted API fields stay hidden. A finite score always shows; a present null
  * reads "Not computed" only when the metric is populated somewhere in the library
  * (`populated`), otherwise the row is hidden. Non-finite values hide the row.
+ * With `distributions`, each score is drawn like the other scores of the photo
+ * details; without, as the plain label and value of the shared photo page.
  */
 @Component({
   selector: 'app-extended-quality',
-  imports: [FixedPipe, TranslatePipe, MetricDistributionComponent],
-  host: { class: 'block' },
+  imports: [FixedPipe, TranslatePipe, MetricScoreRowComponent],
+  host: { '[class]': "distributions() ? 'flex flex-col gap-0.5' : 'block'" },
   template: `
     @for (metric of metrics(); track metric.key) {
+      @if (distributions()) {
+        <app-metric-score-row [icon]="icons[metric.key]" [label]="metric.label | translate" [column]="metric.key" [category]="category()" [value]="metric.value"
+          [missingLabel]="I18N.tooltip.not_computed" [valueTestId]="metric.key + '-score'" [attr.data-testid]="metric.key + '-row'">{{ metric.value | fixed:1 }}</app-metric-score-row>
+      } @else {
       <div class="flex justify-between items-baseline gap-2" [attr.data-testid]="metric.key + '-row'">
         <span [style.color]="tooltip() ? 'var(--facet-tooltip-text-secondary)' : 'var(--mat-sys-on-surface-variant)'">{{ metric.label | translate }}</span>
         <span class="text-[var(--mat-sys-primary)] font-medium" [attr.data-testid]="metric.key + '-score'">@if (metric.value !== null) {
@@ -39,13 +46,14 @@ const METRIC_KEYS = Object.keys(METRIC_LABELS) as (keyof typeof METRIC_LABELS)[]
         } @else {
           {{ I18N.tooltip.not_computed | translate }}
         }</span>
-        @if (distributions() && metric.value !== null) { <app-metric-distribution [column]="metric.key" [label]="metric.label | translate" [value]="metric.value" [category]="category()" /> }
       </div>
+      }
     }
   `,
 })
 export class ExtendedQualityComponent {
   protected readonly I18N = I18N;
+  protected readonly icons = SORT_ICONS;
   photo = input.required<ExtendedQuality>();
   tooltip = input(false);
   readonly distributions = input(false);

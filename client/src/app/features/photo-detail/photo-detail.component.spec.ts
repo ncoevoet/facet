@@ -771,17 +771,131 @@ describe('PhotoDetailComponent', () => {
     expect(snack).not.toHaveBeenCalled();
   });
 
-  it('folds the secondary header actions into a More menu below md while the title keeps min-w-0', () => {
+  it('folds the secondary header actions into a More menu below 600px while the title keeps min-w-0', () => {
     const view = renderDetail();
     view.componentInstance.photo.set(makePhoto({}));
     view.detectChanges();
     const root = view.nativeElement as HTMLElement;
     const more = root.querySelector('button[aria-label="nav.more"]') as HTMLButtonElement;
-    expect(more.classList.contains('md:!hidden')).toBe(true);
+    expect(more.classList.contains('min-[600px]:!hidden')).toBe(true);
     const refresh = root.querySelector('button[aria-label="photo_refresh.title"]') as HTMLButtonElement;
-    expect(refresh.classList.contains('max-md:!hidden')).toBe(true);
+    expect(refresh.classList.contains('max-[600px]:!hidden')).toBe(true);
+    expect(more.querySelector('mat-icon')!.textContent).toBe('more_horiz');
     expect(root.querySelector('h1')?.textContent).toContain(view.componentInstance.photo()!.filename);
     expect(root.querySelector('h1')?.getAttribute('title')).toBe(view.componentInstance.photo()!.filename);
+  });
+
+  describe('full screen photo', () => {
+    const setElement = (value: Element | null) => Object.defineProperty(document, 'fullscreenElement', { value, configurable: true });
+    const page = document.documentElement as unknown as { requestFullscreen?: () => Promise<void> };
+    let view: ReturnType<typeof renderDetail>;
+    const panel = () => (view.nativeElement as HTMLElement).querySelector('[data-photo-panel]') as HTMLElement;
+    const button = () => (view.nativeElement as HTMLElement).querySelector('[data-photo-fullscreen]') as HTMLButtonElement;
+    const icon = () => button().querySelector('mat-icon')!.textContent;
+    const press = () => { button().click(); view.detectChanges(); };
+
+    beforeEach(() => {
+      setElement(null);
+      document.exitFullscreen = vi.fn().mockResolvedValue(undefined);
+      view = renderDetail();
+      view.componentInstance.photo.set(makePhoto({}));
+      view.detectChanges();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      delete page.requestFullscreen;
+      delete (document as unknown as Record<string, unknown>)['fullscreenElement'];
+      delete (document as unknown as Record<string, unknown>)['exitFullscreen'];
+    });
+
+    it('covers the window and leaves touches to the photo, also without a browser full screen', () => {
+      expect(panel().classList).not.toContain('fixed');
+      expect(button().classList).toContain('lg:hidden');
+      press();
+      expect([...panel().classList]).toEqual(expect.arrayContaining(['fixed', 'inset-0', 'touch-none']));
+      expect(panel().classList).not.toContain('max-h-[62dvh]');
+      expect(button().classList).not.toContain('lg:hidden');
+      expect(icon()).toBe('fullscreen_exit');
+      press();
+      expect(panel().classList).not.toContain('fixed');
+      expect(panel().classList).not.toContain('touch-none');
+      expect(icon()).toBe('fullscreen');
+      expect(document.exitFullscreen).not.toHaveBeenCalled();
+    });
+
+    it('asks the browser for full screen, and closes with it', () => {
+      page.requestFullscreen = vi.fn().mockResolvedValue(undefined);
+      press();
+      expect(page.requestFullscreen).toHaveBeenCalledTimes(1);
+      setElement(document.documentElement);
+      document.dispatchEvent(new Event('fullscreenchange'));
+      view.detectChanges();
+      expect(panel().classList).toContain('fixed');
+      setElement(null);
+      document.dispatchEvent(new Event('fullscreenchange'));
+      view.detectChanges();
+      expect(panel().classList).not.toContain('fixed');
+    });
+
+    it('gives back a browser full screen that was granted after leaving', async () => {
+      let grant = () => {};
+      page.requestFullscreen = vi.fn(() => new Promise<void>(resolve => { grant = resolve; }));
+      press();
+      press();
+      expect(document.exitFullscreen).not.toHaveBeenCalled();
+      grant();
+      await vi.waitFor(() => expect(document.exitFullscreen).toHaveBeenCalledTimes(1));
+    });
+
+    it('takes the covered page out of reach of Tab and screen readers', () => {
+      const covered = () => ['[data-photo-detail-header]', '[data-photo-inspector]', 'app-stack-navigator'].map(selector =>
+        (view.nativeElement as HTMLElement).querySelector(selector)!.hasAttribute('inert'));
+      const anchors = () => (view.nativeElement as HTMLElement).querySelectorAll('.cdk-focus-trap-anchor[tabindex="0"]').length;
+      expect([covered(), anchors()]).toEqual([[false, false, false], 0]);
+      press();
+      expect([covered(), anchors()]).toEqual([[true, true, true], 2]);
+      press();
+      expect([covered(), anchors()]).toEqual([[false, false, false], 0]);
+    });
+
+    it('keeps Up/Down from scrolling the covered page on a narrow window', () => {
+      vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: false } as MediaQueryList);
+      const down = () => {
+        const event = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+        document.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      expect(down()).toBe(false);
+      press();
+      expect(down()).toBe(true);
+    });
+
+    it('forgets a press on the inspector, whose arrows it covers', () => {
+      const component = view.componentInstance as unknown as { lastPointerTarget: Element | null };
+      component.lastPointerTarget = (view.nativeElement as HTMLElement).querySelector('[data-photo-inspector]');
+      expect(component.lastPointerTarget).not.toBeNull();
+      press();
+      expect(component.lastPointerTarget).toBeNull();
+    });
+
+    it('Escape closes it first and stays on the photo', () => {
+      const back = vi.spyOn(TestBed.inject(Location), 'back').mockImplementation(() => undefined);
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      press();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      view.detectChanges();
+      expect(panel().classList).not.toContain('fixed');
+      expect(back).not.toHaveBeenCalled();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('leaves the browser full screen with the page', () => {
+      press();
+      setElement(document.documentElement);
+      view.destroy();
+      expect(document.exitFullscreen).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('uses distinct icons for face visibility and drawing a manual face box', () => {
@@ -1492,10 +1606,12 @@ describe('PhotoDetailComponent', () => {
       await openedFromGallery();
       component.store.photos.set([samplePhoto]);
       mockApi.get.mockReturnValue(throwError(() => new Error('404')));
+      component.imageFullscreen.set(true);
 
       await urlMovesTo(earlier.path);
       expect(component.photo()).toBeNull();
       expect(component.photoMissing()).toBe(true);
+      expect(component.imageFullscreen()).toBe(false);
 
       await urlMovesTo(samplePhoto.path);
       expect(component.photo().path).toBe(samplePhoto.path);

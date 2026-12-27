@@ -174,9 +174,9 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
               </div>
             }
             <div class="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-[var(--mat-sys-on-surface-variant)]">
-              @if (photo().stack_id) { <span class="inline-flex items-center gap-1" [attr.aria-label]="I18N.photoCard.stack_set | translate"><mat-icon class="!h-4 !w-4 !text-base">layers</mat-icon>{{ photo().stack_count }}</span> }
-              @if (collapsedSetKind()) { <span class="min-w-0 truncate" [attr.aria-label]="listGroupLabel() | translate">{{ listGroupLabel() | translate }}</span> }
-              @if (photo().is_favorite) { <mat-icon class="!h-4 !w-4 !text-base" [attr.aria-label]="I18N.rating.favorite | translate">favorite</mat-icon> }
+              @if (photo().stack_id) { <span class="!touch-auto inline-flex items-center gap-1" [matTooltip]="I18N.photoCard.stack_set | translate" [attr.aria-label]="I18N.photoCard.stack_set | translate"><mat-icon class="!h-4 !w-4 !text-base">layers</mat-icon>{{ photo().stack_count }}</span> }
+              @if (collapsedSetKind()) { <span class="!touch-auto min-w-0 truncate" [matTooltip]="listGroupLabel() | translate" [attr.aria-label]="listGroupLabel() | translate">{{ listGroupLabel() | translate }}</span> }
+              @if (photo().is_favorite) { <mat-icon class="!touch-auto !h-4 !w-4 !text-base" [matTooltip]="I18N.rating.favorite | translate" [attr.aria-label]="I18N.rating.favorite | translate">favorite</mat-icon> }
             </div>
           </div>
           <div data-list-sort class="min-w-0 whitespace-nowrap text-right text-xs tabular-nums">
@@ -208,9 +208,9 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
           <div class="col-span-3 flex items-center justify-between gap-1 @[36rem]:col-span-1" (click)="$event.stopPropagation()" (dblclick)="$event.stopPropagation()" (keydown)="$event.stopPropagation()" tabindex="-1" role="group" [attr.aria-label]="I18N.gallery.metadata.photo_actions | translate">
             <div class="min-w-0 text-right text-xs leading-5">
               <span class="flex min-w-0 items-center justify-end gap-1"><mat-icon aria-hidden="true" class="shrink-0 !h-4 !w-4 !text-base">{{ photo().is_rejected ? 'block' : photo().is_kept ? 'flag' : 'radio_button_unchecked' }}</mat-icon><span class="line-clamp-2 min-w-0 break-words">{{ listDecision() | translate }}</span></span>
-              <span class="flex items-center justify-end gap-1 text-[var(--mat-sys-on-surface-variant)]">@if (photo().star_rating) { <mat-icon aria-hidden="true" class="!h-4 !w-4 !text-base">star</mat-icon>{{ photo().star_rating }} } @else { {{ I18N.gallery.metadata.unrated | translate }} }</span>
+              <span class="flex items-center justify-end gap-1 text-[var(--mat-sys-on-surface-variant)]">@if (photo().star_rating) { <mat-icon aria-hidden="true" class="!touch-auto !h-4 !w-4 !text-base" [matTooltip]="I18N.rating.stars_out_of_five | translate:{ stars: photo().star_rating ?? 0 }">star</mat-icon>{{ photo().star_rating }} } @else { {{ I18N.gallery.metadata.unrated | translate }} }</span>
             </div>
-            <button mat-icon-button class="shrink-0 !h-11 !w-11" [matMenuTriggerFor]="listMenu" [attr.aria-label]="I18N.gallery.metadata.photo_actions | translate"><mat-icon>more_horiz</mat-icon></button>
+            <button mat-icon-button class="!touch-auto shrink-0 !h-11 !w-11" [matMenuTriggerFor]="listMenu" [matTooltip]="I18N.gallery.metadata.photo_actions | translate" [attr.aria-label]="I18N.gallery.metadata.photo_actions | translate"><mat-icon>more_horiz</mat-icon></button>
           </div>
           <mat-menu #listMenu="matMenu">
             <ng-template matMenuContent>
@@ -218,7 +218,7 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
             @if (isEditionMode()) {
               <button mat-menu-item (click)="favoriteToggled.emit(photo().path)"><mat-icon>favorite</mat-icon>{{ (photo().is_favorite ? I18N.rating.remove_favorite : I18N.rating.add_favorite) | translate }}</button>
               <button mat-menu-item (click)="rejectedToggled.emit(photo().path)"><mat-icon>block</mat-icon>{{ (photo().is_rejected ? I18N.rating.unmark_rejected : I18N.rating.mark_rejected) | translate }}</button>
-              @if (config()?.features?.show_rating_controls) {
+              @if (showsRatingControls()) {
                 <button mat-menu-item [matMenuTriggerFor]="listRatingMenu"><mat-icon>star</mat-icon>{{ I18N.rating.set_rating | translate }}</button>
               }
             }
@@ -280,10 +280,16 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
              for -- same w-7 h-7, same bottom-1, same left-1.5 / right-1.5 /
              right-9 the bar's own px-1.5 py-1 and gap-0.5 produce. They were
              6px off before, which read as the icons jumping every time the
-             pointer entered or left the tile. -->
+             pointer entered or left the tile.
+             Every badge names itself in a tooltip. One that fades also stops
+             taking the pointer, so the control that replaces it gets the click
+             and shows its own tooltip; it fades only while that control is
+             drawn. The touch-auto class undoes the touch-action none matTooltip
+             sets, which would keep a swipe that starts on a badge from scrolling. -->
         @if (showsFavoriteBadge()) {
-          <div class="absolute right-1.5 w-7 h-7 z-20 pointer-events-none inline-flex items-center justify-center transition-opacity md:group-hover/img:opacity-0 bottom-1">
-            <mat-icon class="!text-base !w-4 !h-4 !leading-4 !text-red-400 drop-shadow-md">favorite</mat-icon>
+          <div class="absolute right-1.5 w-7 h-7 z-20 !touch-auto inline-flex items-center justify-center transition-opacity md:group-hover/img:opacity-0 md:group-hover/img:pointer-events-none bottom-1"
+               role="img" [matTooltip]="I18N.rating.favorite | translate" [attr.aria-label]="I18N.rating.favorite | translate">
+            <mat-icon class="!text-base !w-4 !h-4 !leading-4 !text-red-400 drop-shadow-md" aria-hidden="true">favorite</mat-icon>
           </div>
         }
 
@@ -291,7 +297,9 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
              should not take a hover to see it. Carries the same count bubble the
              control does. -->
         @if (badges().star_rating && isEditionMode() && photo().star_rating) {
-          <div class="absolute left-1.5 w-7 h-7 z-20 pointer-events-none inline-flex items-center justify-center transition-opacity md:group-hover/img:opacity-0 bottom-1"
+          <div class="absolute left-1.5 w-7 h-7 z-20 !touch-auto inline-flex items-center justify-center transition-opacity bottom-1"
+               [class]="showsRatingControls() ? 'md:group-hover/img:opacity-0 md:group-hover/img:pointer-events-none' : ''"
+               role="img" [matTooltip]="'rating.rating_badge' | translate:{ stars: photo().star_rating ?? 0 }"
                [attr.aria-label]="'rating.rating_badge' | translate:{ stars: photo().star_rating ?? 0 }">
             <mat-icon class="!text-lg !w-[18px] !h-[18px] !leading-[18px] !text-yellow-400 drop-shadow-md"
                       aria-hidden="true">star</mat-icon>
@@ -366,10 +374,12 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
              heart. It does NOT yield to a star rating: the two occupy opposite
              corners so they never collided, and hiding it left desaturation as
              the only signal -- which conveys nothing to a screen reader and
-             nothing at all on an already-monochrome photo. -->
+             nothing at all on an already-monochrome photo. The hover bar has no
+             reject button on a rated photo, so there the badge does not fade. -->
         @if (showsRejectedBadge()) {
-          <div class="absolute right-9 w-7 h-7 z-20 pointer-events-none inline-flex items-center justify-center transition-opacity md:group-hover/img:opacity-0 bottom-1"
-               [attr.aria-label]="'rating.rejected_badge' | translate">
+          <div class="absolute right-9 w-7 h-7 z-20 !touch-auto inline-flex items-center justify-center transition-opacity bottom-1"
+               [class]="photo().star_rating ? '' : 'md:group-hover/img:opacity-0 md:group-hover/img:pointer-events-none'"
+               role="img" [matTooltip]="'rating.rejected_badge' | translate" [attr.aria-label]="'rating.rejected_badge' | translate">
             <mat-icon class="!text-base !w-4 !h-4 !leading-4 !text-red-400 drop-shadow-md" aria-hidden="true">thumb_down</mat-icon>
           </div>
         }
@@ -377,39 +387,42 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
         <!-- The file is gone (trashed, moved or marked missing): the row stays for
              My Taste, so say plainly that only the stored thumbnail is left. -->
         @if (photo().file_state; as state) {
-          <div data-file-state class="absolute top-1.5 left-1.5 z-30 pointer-events-none flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[11px] font-semibold"
-               role="img" [attr.aria-label]="'gallery.file_state.' + state | translate">
+          <div data-file-state class="absolute top-1.5 left-1.5 z-30 !touch-auto flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[11px] font-semibold"
+               role="img" [matTooltip]="'gallery.file_state.' + state | translate" [attr.aria-label]="'gallery.file_state.' + state | translate">
             <mat-icon class="!text-sm !w-3.5 !h-3.5 !leading-[14px]" aria-hidden="true">{{ fileStateIcon() }}</mat-icon>
             <span aria-hidden="true">{{ 'gallery.file_state.' + state | translate }}</span>
           </div>
         }
 
         <!-- An AI edit: ✨ is kept for what an AI made or picked. Top centre, the one
-             edge no other badge uses; like the clipping badge it fades under the hover bar. -->
+             edge no other badge uses. The hover bar never repeats it, so it does not fade:
+             the hover actions make room instead (hoverActionsInset()). -->
         @if (photo().ai_edit_of) {
-          <div class="absolute top-1.5 left-1/2 -translate-x-1/2 z-20 pointer-events-none flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[11px] font-semibold transition-opacity md:group-hover/img:opacity-0"
-               [attr.aria-label]="'photo_detail.ai_edit.badge' | translate">
+          <div class="absolute top-1.5 left-1/2 -translate-x-1/2 z-20 !touch-auto flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60 text-white text-[11px] font-semibold"
+               role="img" [matTooltip]="'photo_detail.ai_edit.badge' | translate" [attr.aria-label]="'photo_detail.ai_edit.badge' | translate">
             <mat-icon class="!text-sm !w-4 !h-4 !leading-4 !text-amber-300" aria-hidden="true">auto_awesome</mat-icon>
             <span aria-hidden="true">{{ 'photo_detail.ai_edit.badge_short' | translate }}</span>
           </div>
         }
 
         <!-- Keeper hint: a better shot exists in this group (learned keeper head) -->
-        @if (badges().keeper_hint && photo().keeper_hint?.has_better) {
-          <div class="absolute top-1.5 left-3 z-20 pointer-events-none flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60 transition-opacity md:group-hover/img:opacity-0">
+        @if (showsKeeperHint()) {
+          <div class="absolute top-1.5 left-3 z-20 !touch-auto flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60"
+               role="img" [matTooltip]="'culling.reason.better_shot' | translate" [attr.aria-label]="'culling.reason.better_shot' | translate">
             <mat-icon class="!text-base !w-4 !h-4 !leading-4 !text-amber-300 drop-shadow-md" aria-hidden="true">arrow_circle_up</mat-icon>
           </div>
         }
 
         <!-- Clipping: a channel ran out of range and lost its detail. Top
-             right, fading on hover so it never sits under the overlay's own
-             buttons. Highlight and shadow are separate badges because they are
+             right; the hover actions leave it its corner (hoverActionsInset()).
+             Highlight and shadow are separate badges because they are
              separate decisions -- a blown sky is usually a mistake, crushed
              blacks are routinely the point -- which is why shadow is off by
              default. A photo whose row was never measured has no percentage at
              all and is silent, rather than claiming to be clean. -->
         @if (clipping(); as clip) {
-          <div class="absolute top-1.5 right-1.5 z-20 pointer-events-none flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60 transition-opacity md:group-hover/img:opacity-0"
+          <div class="absolute top-1.5 right-1.5 z-20 !touch-auto flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/60"
+               role="img" [matTooltip]="clip.label | translate:{ percent: clip.percentText }"
                [attr.aria-label]="clip.label | translate:{ percent: clip.percentText }">
             <mat-icon class="!text-base !w-4 !h-4 !leading-4 drop-shadow-md"
                       [class]="clip.colorClass" aria-hidden="true">{{ clip.icon }}</mat-icon>
@@ -419,7 +432,7 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
         <!-- Hover overlay (image area only, md+ only, disabled when tooltip hidden) -->
         <div class="absolute inset-x-0 top-0 bottom-0 opacity-0 transition-opacity flex flex-col justify-between pointer-events-none z-10 md:group-hover/img:opacity-100 md:group-hover/img:pointer-events-auto">
           <!-- Top row: the configured hover actions, in the user's order -->
-          <div class="flex flex-wrap justify-end items-center gap-1 p-1.5">
+          <div data-hover-actions class="flex flex-wrap justify-end items-center gap-1" [class]="hoverActionsInset()">
             @for (id of visibleActions(); track id) {
               @switch (id) {
                 @case ('similar') {
@@ -465,7 +478,7 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
           @if (isEditionMode()) {
             <div class="flex items-center justify-between px-1.5 py-1 bg-gradient-to-t from-black/70 to-transparent">
               <!-- Left: compact star rating -->
-              @if (config()?.features?.show_rating_controls) {
+              @if (showsRatingControls()) {
                 <button
                   [attr.tabindex]="innerTabIndex()"
                   class="relative w-7 h-7 shrink-0 rounded-full inline-flex items-center justify-center hover:bg-white/20 transition-colors text-yellow-400 cursor-pointer"
@@ -528,7 +541,7 @@ const FILE_STATE_ICONS: Record<NonNullable<Photo['file_state']>, string> = {
              only help a user who knows they exist, and the ? reference is
              easy to never open. Rendered for keyboard-adjacent discovery on
              the single non-dimmed card, never per-hover across the grid. -->
-        @if (isActive() && isEditionMode() && config()?.features?.show_rating_controls && gridHasActiveCard() && !mosaicMode()) {
+        @if (isActive() && isEditionMode() && showsRatingControls() && gridHasActiveCard() && !mosaicMode()) {
           <div class="absolute bottom-10 left-1.5 z-20 px-1.5 py-0.5 rounded-md
                       bg-black/60 text-white/90 text-[10px] leading-4 pointer-events-none
                       hidden md:@[200px]/photo:block max-w-[calc(100%-0.75rem)] whitespace-normal break-words" aria-hidden="true">
@@ -712,6 +725,28 @@ export class PhotoCardComponent {
       };
     }
     return null;
+  });
+
+  /** Whether the viewer draws rating controls: the hover bar's star button, and so the star badge's fade. */
+  protected readonly showsRatingControls = computed(() => !!this.config()?.features?.show_rating_controls);
+
+  /** Single source of truth for the "better shot" badge's @if and for the room it needs. */
+  protected readonly showsKeeperHint = computed(() =>
+    this.badges().keeper_hint && !!this.photo().keeper_hint?.has_better);
+
+  /**
+   * Padding of the hover actions, leaving the top badges they would otherwise
+   * cover. A wide label, or a badge in each corner, moves the whole row down; a
+   * single corner badge only takes its own side.
+   */
+  protected readonly hoverActionsInset = computed(() => {
+    const photo = this.photo();
+    const hint = this.showsKeeperHint();
+    const clip = this.clipping() !== null;
+    if (photo.file_state || photo.ai_edit_of || (hint && clip)) return 'px-1.5 pt-8';
+    if (clip) return 'p-1.5 pr-10';
+    if (hint) return 'p-1.5 pl-11';
+    return 'p-1.5';
   });
 
   /**

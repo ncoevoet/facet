@@ -81,6 +81,19 @@ describe('ExtendedQualityComponent score availability', () => {
     }
   });
 
+  it('draws the scores of the photo details as metric rows with their own icon', () => {
+    const fixture = render({ aesthetic_v25: 6, qrealign_score: null, deqa_score: 5 });
+    expect(fixture.nativeElement.querySelector('app-metric-score-row')).toBeNull();
+    fixture.componentRef.setInput('distributions', true);
+    fixture.detectChanges();
+    const rows = [...(fixture.nativeElement as HTMLElement).querySelectorAll('app-metric-score-row')];
+    expect(rows.map(row => row.getAttribute('data-testid'))).toEqual(ALL.map(key => key + '-row'));
+    expect(rows.map(row => row.querySelector('mat-icon')!.textContent!.trim())).toEqual(['wallpaper', 'verified', 'troubleshoot']);
+    expect(ALL.map(key => fixture.nativeElement.querySelector(`[data-testid="${key}-score"]`).textContent.trim()))
+      .toEqual(['6.0', 'Not computed', '5.0']);
+    expect(rows.map(row => row.querySelector('app-metric-distribution') !== null)).toEqual([true, false, true]);
+  });
+
   it('colours the label by tooltip mode', () => {
     const label = (tooltip: boolean) =>
       render({ deqa_score: 5 }, tooltip).nativeElement.querySelector('[data-testid="deqa_score-row"] span') as HTMLElement;
