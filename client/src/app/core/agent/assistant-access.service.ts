@@ -17,8 +17,6 @@ export class AssistantAccessService {
 
   /** The last answer for this session; null until one arrives. */
   readonly state = signal<McpAccess | null>(null);
-  /** The first read of this session has answered or failed, so an unknown state may count as on. */
-  readonly settled = signal(false);
   readonly busy = signal(false);
 
   /** The session to ask for, or null without one or with the feature off. */
@@ -33,7 +31,6 @@ export class AssistantAccessService {
       this.session();
       untracked(() => {
         this.state.set(null);
-        this.settled.set(false);
         void this.load();
       });
     });
@@ -55,17 +52,18 @@ export class AssistantAccessService {
     const request = ++this.request;
     try {
       const state = await firstValueFrom(this.api.setMcpAccess(enabled));
-      if (request !== this.request) return false;
-      this.state.set(state);
-      this.settled.set(true);
-      return true;
+      if (request === this.request) {
+        this.state.set(state);
+        return true;
+      }
     } catch {
-      // The change may still have landed, so ask rather than assume.
-      if (request === this.request) void this.load();
-      return false;
+      // The change may still have landed.
     } finally {
       this.busy.set(false);
     }
+    // It failed, or a read started meanwhile and may hold the old state: ask rather than assume.
+    void this.load();
+    return false;
   }
 
   private async load(): Promise<void> {
@@ -78,6 +76,5 @@ export class AssistantAccessService {
     } catch {
       // The last known state stays.
     }
-    if (request === this.request) this.settled.set(true);
   }
 }

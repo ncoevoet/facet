@@ -41,7 +41,7 @@ describe('AgentWebMcpService', () => {
   let secure: boolean;
   let resolveLoad: (() => void) | null;
   let service: AgentWebMcpService;
-  let access: { settled: WritableSignal<boolean>; state: WritableSignal<McpAccess | null> };
+  let access: { state: WritableSignal<McpAccess | null> };
   const noteCall = vi.fn();
   const account = (enabled: boolean): McpAccess => ({ enabled, assistants: 0, can_turn_off: true, can_turn_on: true });
 
@@ -70,7 +70,7 @@ describe('AgentWebMcpService', () => {
     }));
     secure = true;
     authStatus = signal<AuthStatus | null>(status());
-    access = { settled: signal(true), state: signal<McpAccess | null>(account(true)) };
+    access = { state: signal<McpAccess | null>(account(true)) };
     TestBed.configureTestingModule({
       providers: [
         { provide: AuthService, useValue: { status: authStatus } },
@@ -261,12 +261,11 @@ describe('AgentWebMcpService', () => {
     expect(service.state()).toBe('active');
   });
 
-  it('offers nothing before the switch is known, and offers the tools when it could not be read', async () => {
-    access.settled.set(false);
+  it('offers nothing while the switch is not known', async () => {
     access.state.set(null);
     await settle();
     expect(live.size).toBe(0);
-    access.settled.set(true);
+    access.state.set(account(true));
     await settle();
     expect(live.size).toBe(2);
   });

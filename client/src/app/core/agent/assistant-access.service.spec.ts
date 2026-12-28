@@ -43,7 +43,7 @@ describe('AssistantAccessService', () => {
     signIn('a', { mcp: false });
     window.dispatchEvent(new Event('focus'));
     http.expectNone(URL);
-    expect(service.settled()).toBe(false);
+    expect(service.state()).toBeNull();
   });
 
   it('reads the switch at sign-in and again for another session', async () => {
@@ -51,10 +51,8 @@ describe('AssistantAccessService', () => {
     http.expectOne(URL).flush(access({ enabled: false }));
     await settle();
     expect(service.state()?.enabled).toBe(false);
-    expect(service.settled()).toBe(true);
     signIn('b');
     expect(service.state()).toBeNull();
-    expect(service.settled()).toBe(false);
     http.expectOne(URL).flush(access());
     await settle();
     expect(service.state()?.enabled).toBe(true);
@@ -70,7 +68,7 @@ describe('AssistantAccessService', () => {
     expect(service.state()?.enabled).toBe(false);
   });
 
-  it.each([['a server error', 500], ['no connection', 0]])('settles without a state after %s, and keeps a known state after a later one', async (_name, code) => {
+  it.each([['a server error', 500], ['no connection', 0]])('has no state after %s, and keeps a known state after a later one', async (_name, code) => {
     const fail = (): void => {
       const request = http.expectOne(URL);
       if (code) request.flush('no', { status: code, statusText: 'x' });
@@ -79,7 +77,6 @@ describe('AssistantAccessService', () => {
     signIn('a');
     fail();
     await settle();
-    expect(service.settled()).toBe(true);
     expect(service.state()).toBeNull();
     window.dispatchEvent(new Event('focus'));
     http.expectOne(URL).flush(access({ enabled: false }));
@@ -104,6 +101,25 @@ describe('AssistantAccessService', () => {
     expect(await done).toBe(true);
     expect(service.state()?.enabled).toBe(false);
     expect(service.busy()).toBe(false);
+  });
+
+  it('asks again when the session was confirmed anew during a change, as that read may hold the old state', async () => {
+    signIn('a');
+    http.expectOne(URL).flush(access());
+    await settle();
+    const done = service.setEnabled(false);
+    const put = http.expectOne(URL);
+    status.set(null);
+    TestBed.tick();
+    signIn('a');
+    http.expectOne(URL).flush(access());
+    await settle();
+    expect(service.state()?.enabled).toBe(true);
+    put.flush(access({ enabled: false }));
+    expect(await done).toBe(false);
+    http.expectOne(URL).flush(access({ enabled: false }));
+    await settle();
+    expect(service.state()?.enabled).toBe(false);
   });
 
   it('asks again after a change that failed', async () => {

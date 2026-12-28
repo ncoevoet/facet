@@ -59,7 +59,8 @@ export class AgentWebMcpService {
     effect(() => {
       const status = this.auth.status();
       const enabled = !!status?.authenticated && status.features['mcp'] === true;
-      const allowed = this.access.settled() && this.access.state()?.enabled !== false;
+      // Until the server says it is on: the page's own tools answer without asking it.
+      const allowed = this.access.state()?.enabled === true;
       // The contract is fetched only for a session that has the feature on.
       const wanted = contractReadyWhen(this.registry, enabled && allowed);
       untracked(() => {

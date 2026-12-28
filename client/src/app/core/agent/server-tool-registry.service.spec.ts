@@ -138,6 +138,21 @@ describe('ServerToolRegistry', () => {
     expect(localStorage.getItem(INPAGE_OPT_IN_KEY)).toBeNull();
   });
 
+  it('follows the choice made in another tab, a sign-out there included', async () => {
+    setup(status());
+    await settle();
+    localStorage.removeItem(INPAGE_OPT_IN_KEY);
+    window.dispatchEvent(new StorageEvent('storage', { key: INPAGE_OPT_IN_KEY }));
+    await settle();
+    expect(live.size).toBe(0);
+    localStorage.setItem(INPAGE_OPT_IN_KEY, '1');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'another_key' }));
+    expect(service.optedIn()).toBe(false);
+    window.dispatchEvent(new StorageEvent('storage', { key: INPAGE_OPT_IN_KEY }));
+    await settle();
+    expect([...live.keys()]).toEqual(['search_photos']);
+  });
+
   it('fetches nothing when features.mcp_inpage is false', async () => {
     setup(status({}, { mcp_inpage: false }));
     await settle();

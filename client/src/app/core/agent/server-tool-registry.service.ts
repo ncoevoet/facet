@@ -1,5 +1,6 @@
 import { randomUuid } from '../../shared/utils/random-uuid';
 import {
+  DestroyRef,
   EnvironmentInjector,
   Injectable,
   computed,
@@ -78,6 +79,12 @@ export class ServerToolRegistry {
       const session = this.web.sessionInjector();
       untracked(() => void this.apply(session && level ? level : null, session));
     });
+    // Another tab changed the choice, or signed out, which forgets it.
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === INPAGE_OPT_IN_KEY || event.key === null) this.optedIn.set(readOptIn());
+    };
+    window.addEventListener('storage', onStorage);
+    inject(DestroyRef).onDestroy(() => window.removeEventListener('storage', onStorage));
   }
 
   setOptIn(on: boolean): void {
