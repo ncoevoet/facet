@@ -16,6 +16,7 @@ All notable changes to Facet are documented in this file.
 - **Every icon on a gallery photo has a tooltip.** Favourite, stars, rejected, AI edit, clipping, "a better shot exists" and the state of a missing file had none. The last four also stay visible under the pointer; the buttons that appear there move aside.
 - **In French, the Review menu of the gallery is called "Revue".** "Tri" also means sorting, which this menu does not do. The review progress uses the same word.
 - **The photo page shows all its buttons from 600 px wide.** Below 768 px, half of them were in the **More** menu; that menu now appears only under 600 px, with three dots in a row like the other **More** buttons.
+- **FastAPI 0.137.2 is the new minimum.** Only an installation whose packages you installed yourself needs the update: `pip install -U "fastapi>=0.137.2"`.
 
 ### Fixed
 
