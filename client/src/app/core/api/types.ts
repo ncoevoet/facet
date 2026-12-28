@@ -51,6 +51,10 @@ export type McpTokenList = components['schemas']['McpTokenList'];
 
 export type McpTokenRevoked = components['schemas']['McpTokenRevoked'];
 
+export type McpAccess = components['schemas']['McpAccess'];
+
+export type McpAccessUpdate = components['schemas']['McpAccessUpdate'];
+
 export type McpInpageTool = components['schemas']['McpInpageTool'];
 
 export type McpInpageTools = components['schemas']['McpInpageTools'];

@@ -9,9 +9,10 @@ import { ApiService } from '../../core/services/api.service';
 import { AuthService, AuthStatus } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { AgentWebMcpService, WebMcpState } from '../../core/agent/agent-web-mcp.service';
+import { AssistantAccessService } from '../../core/agent/assistant-access.service';
 import { ServerToolRegistry } from '../../core/agent/server-tool-registry.service';
 import { AgentBridgeService } from '../../core/agent/agent-bridge.service';
-import { McpTokenCreated, McpTokenItem } from '../../core/api/types';
+import { McpAccess, McpTokenCreated, McpTokenItem } from '../../core/api/types';
 import { EditionDialogComponent } from '../../shared/components/edition-dialog/edition-dialog.component';
 import { ConnectAssistantDialogComponent, TOKENS_POLL_MS } from './connect-assistant-dialog.component';
 
@@ -37,6 +38,9 @@ describe('ConnectAssistantDialogComponent', () => {
   let optedIn: ReturnType<typeof signal<boolean>>;
   let setOptIn: Mock;
   let webState: WritableSignal<WebMcpState>;
+  let access: { state: WritableSignal<McpAccess | null>; busy: WritableSignal<boolean>; refresh: Mock; setEnabled: Mock };
+  const account = (over: Partial<McpAccess> = {}): McpAccess => ({ enabled: true, assistants: 1, can_turn_off: true, can_turn_on: true, ...over });
+  const accountBox = (): HTMLInputElement | null => query<HTMLInputElement>('[data-testid="account-access"] input');
 
   const text = (): string => (fixture.nativeElement as HTMLElement).textContent ?? '';
   const query = <T extends HTMLElement>(selector: string): T | null => (fixture.nativeElement as HTMLElement).querySelector<T>(selector);
@@ -67,6 +71,10 @@ describe('ConnectAssistantDialogComponent', () => {
     listMcpTokens = vi.fn(() => of({ tokens: [TOKEN_ROW] }));
     inpage = true;
     webState = signal<WebMcpState>('active');
+    access = {
+      state: signal<McpAccess | null>(account()), busy: signal(false), refresh: vi.fn(() => Promise.resolve()),
+      setEnabled: vi.fn((enabled: boolean) => { access.state.set(account({ enabled })); return Promise.resolve(true); }),
+    };
     optedIn = signal(false);
     setOptIn = vi.fn((on: boolean) => optedIn.set(on));
     createMcpToken = vi.fn((body: { name: string; level: McpTokenItem['level'] }) =>
@@ -82,6 +90,7 @@ describe('ConnectAssistantDialogComponent', () => {
         { provide: AgentBridgeService, useValue: { tabId: 'tab123', connected } },
         { provide: ServerToolRegistry, useValue: { optedIn: optedIn, setOptIn } },
         { provide: AgentWebMcpService, useValue: { state: webState } },
+        { provide: AssistantAccessService, useValue: access },
       ],
     });
   });
@@ -120,6 +129,60 @@ describe('ConnectAssistantDialogComponent', () => {
     expect(optin()).not.toContain('dialog.connect_assistant.inpage_hint');
   });
 
+  it('switches the account off and on, and leaves the in-page choice alone', async () => {
+    optedIn.set(true);
+    await create();
+    expect(accountBox()!.checked).toBe(true);
+    expect(query('[data-testid="account-access"]')!.textContent).toContain('assistant_access.account_on');
+    accountBox()!.click();
+    await flush();
+    expect(access.setEnabled).toHaveBeenLastCalledWith(false);
+    expect(accountBox()!.checked).toBe(false);
+    expect(query('[data-testid="account-access"]')!.textContent).toContain('assistant_access.account_off');
+    accountBox()!.click();
+    await flush();
+    expect(access.setEnabled).toHaveBeenLastCalledWith(true);
+    expect(setOptIn).not.toHaveBeenCalled();
+  });
+
+  it('puts the account switch back and says so when the server did not take the change', async () => {
+    access.setEnabled.mockResolvedValue(false);
+    await create();
+    accountBox()!.click();
+    await flush();
+    expect(accountBox()!.checked).toBe(true);
+    expect(query('[role="alert"]')!.textContent).toContain('assistant_access.failed');
+  });
+
+  it('shows the account switch only to a session that may use it, and locks one that may not turn it on', async () => {
+    access.state.set(null);
+    await create();
+    expect(accountBox()).toBeNull();
+    access.state.set(account({ can_turn_off: false }));
+    await flush();
+    expect(accountBox()).toBeNull();
+    access.state.set(account({ enabled: false, can_turn_on: false }));
+    await flush();
+    expect(accountBox()!.disabled).toBe(true);
+    access.state.set(account({ can_turn_on: false }));
+    await flush();
+    expect(accountBox()!.disabled).toBe(false);
+  });
+
+  it('reads the account switch again on opening, after a new token and after a revoked one', async () => {
+    await create();
+    expect(access.refresh).toHaveBeenCalledTimes(1);
+    await mintAs('x');
+    expect(access.refresh).toHaveBeenCalledTimes(2);
+    buttonByText('dialog.connect_assistant.done')!.click();
+    await flush();
+    buttonByText('dialog.connect_assistant.revoke')!.click();
+    await flush();
+    buttonByText('dialog.connect_assistant.revoke_confirm_yes')!.click();
+    await flush();
+    expect(access.refresh).toHaveBeenCalledTimes(3);
+  });
+
   it('hides the in-page opt-in when the server has the feature off', async () => {
     inpage = false;
     await create();
@@ -156,6 +219,7 @@ describe('ConnectAssistantDialogComponent', () => {
         { provide: AgentBridgeService, useValue: { tabId: 'tab123', connected } },
         { provide: ServerToolRegistry, useValue: { optedIn: optedIn, setOptIn } },
         { provide: AgentWebMcpService, useValue: { state: webState } },
+        { provide: AssistantAccessService, useValue: access },
       ],
     });
     await create();

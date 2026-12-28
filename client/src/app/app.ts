@@ -54,6 +54,7 @@ import { closeHoldingKeys } from './shared/utils/held-keys';
 import { isImeOrRepeat, isPageShortcutBlocked, isPaletteChord, isPaletteChordBlocked, takeNextKey } from './shared/utils/keyboard';
 import { HistoryUndoService } from './core/services/history-undo.service';
 import { AssistantActivityChipComponent } from './features/agent/assistant-activity-chip.component';
+import { AssistantSwitchService } from './core/agent/assistant-switch.service';
 import { CONNECT_ASSISTANT_DIALOG_ID } from './core/agent/page-context.service';
 import { LazySlideshowComponent } from './features/gallery/lazy-slideshow.component';
 import { Photo, normalisePhotoFlagsAll } from './shared/models/photo.model';
@@ -127,6 +128,7 @@ export class App implements OnInit {
   protected readonly themeService = inject(ThemeService);
   protected readonly photoReadout = inject(PhotoReadoutPreferences);
   protected readonly pageHelp = inject(PageHelpService);
+  protected readonly assistants = inject(AssistantSwitchService);
   private readonly keymap = inject(KeyboardMappingService);
   private readonly pageCommands = inject(PageCommandsService);
   private readonly undo = inject(UndoService);
@@ -516,6 +518,7 @@ export class App implements OnInit {
   }
 
   protected logout(): void {
+    this.assistants.forgetBrowser();
     this.auth.logout();
   }
 
@@ -530,6 +533,10 @@ export class App implements OnInit {
       await this.store.loadTypeCounts();
       await this.store.reloadPhotos();
     }
+  }
+
+  protected async pressAssistantSwitch(): Promise<void> {
+    await (this.assistants.needsConnect() ? this.showConnectAssistantDialog() : this.assistants.toggle());
   }
 
   protected async showConnectAssistantDialog(): Promise<void> {

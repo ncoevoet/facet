@@ -8,6 +8,7 @@ import { ThumbnailUrlPipe, ThumbnailSrcsetPipe } from '../../shared/pipes/thumbn
 import { TimelineDatePipe } from './timeline-date.pipe';
 import { TimelineFiltersService } from './timeline-filters.service';
 import { GalleryStore, type ViewFilterParams } from '../gallery/gallery.store';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { i18nKeys } from '../../core/i18n/keys';
 import { TimelineLoadFailureComponent } from './timeline-load-failure.component';
 
@@ -74,6 +75,7 @@ export class TimelineMonthsComponent extends TimelineCollectionReader {
   protected readonly I18N = i18nKeys();
   private readonly filters = inject(TimelineFiltersService);
   private readonly store = inject(GalleryStore);
+  private readonly openFolder = inject(OpenFolderService);
 
   readonly year = input.required<string>();
   readonly monthSelected = output<string>();
@@ -96,7 +98,7 @@ export class TimelineMonthsComponent extends TimelineCollectionReader {
   private load(
     year: string, dateFrom: string, dateTo: string, viewParams: ViewFilterParams,
   ): void {
-    const params: Record<string, string | number> = { year: +year, ...viewParams };
+    const params: Record<string, string | number> = { year: +year, ...viewParams, ...this.openFolder.params() };
     if (dateFrom) params['date_from'] = dateFrom;
     if (dateTo) params['date_to'] = dateTo;
     this.loadData<{ months: MonthSummary[] }>('/timeline/months', params, res => this.months.set(res.months));

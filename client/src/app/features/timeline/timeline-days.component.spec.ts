@@ -9,6 +9,8 @@ import { ApiService } from '../../core/services/api.service';
 import { TimelineFiltersService } from './timeline-filters.service';
 import { GalleryStore } from '../gallery/gallery.store';
 import { TimelineDaysComponent } from './timeline-days.component';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 
 describe('TimelineDaysComponent', () => {
   let component: any;
@@ -41,6 +43,25 @@ describe('TimelineDaysComponent', () => {
       component = new TimelineDaysComponent();
       component.year = signal('2024');
       component.month = signal('6');
+    });
+  });
+
+  describe('open folder', () => {
+    afterEach(() => saveGalleryFolder(''));
+
+    it('limits the days to the folder open in the gallery and loads all of them once it is cleared', () => {
+      const requested = () => mockApi.get.mock.lastCall as [string, Record<string, string>];
+      const folder = TestBed.inject(OpenFolderService);
+      saveGalleryFolder('/photos/2024/');
+      folder.sync();
+      TestBed.flushEffects();
+      expect(requested()[0]).toBe('/timeline/dates');
+      expect(requested()[1]).toMatchObject({ path_prefix: '/photos/2024/' });
+      mockApi.get.mockClear();
+      folder.clear();
+      TestBed.flushEffects();
+      expect(requested()[0]).toBe('/timeline/dates');
+      expect(requested()[1]).not.toHaveProperty('path_prefix');
     });
   });
 

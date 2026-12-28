@@ -4,10 +4,12 @@ Authentication router.
 Handles login, logout, edition auth, and auth status.
 """
 
+import logging
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 
+from api.agent import tokens
 from api.auth import (
     create_access_token, verify_password, verify_legacy_password,
     upgrade_legacy_password, _login_limiter, _is_open_install, VIEWER_PASSWORD_KEY,
@@ -23,6 +25,8 @@ from api.config import (
 from api.models.auth import (
     LoginRequest, LoginResponse, EditionLoginRequest, AuthStatusResponse
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -185,9 +189,27 @@ def edition_logout(response: Response, user: CurrentUser = Depends(require_authe
     return LoginResponse(access_token=token)
 
 
+def _end_assistant_access(credentials: Optional[HTTPAuthorizationCredentials], user: Optional[CurrentUser]) -> None:
+    """Switch off the assistant access of the person signing out. A failure is logged: signing out must not fail."""
+    payload = decode_access_token(credentials.credentials) if credentials else None
+    if user is None or payload is None or payload.get('mcp') or not mcp_settings()['enabled'] \
+            or tokens.install_mode() not in ('multi', 'legacy'):
+        return
+    try:
+        tokens.end_access(tokens.session_principal(user.user_id))
+    except Exception:
+        logger.exception("Could not switch assistant access off at sign-out")
+
+
 @router.post("/logout")
-def logout(response: Response):
+def logout(
+    response: Response,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_scheme),
+    user: Optional[CurrentUser] = Depends(get_optional_user),
+):
     """Clear the HttpOnly auth cookie; the client drops its Bearer token.
+
+    With a valid Bearer it also switches the account's assistant access off (``PUT /api/mcp/access``).
 
     Logout is a client-side token drop, not a revocation — a JWT already handed
     out cannot be invalidated individually without server-side session state.
@@ -195,6 +217,7 @@ def logout(response: Response):
     multi-user account's password/role (or delete it) to invalidate its sessions.
     """
     clear_auth_cookie(response)
+    _end_assistant_access(credentials, user)
     return {"ok": True}
 
 

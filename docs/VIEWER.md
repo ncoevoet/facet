@@ -435,6 +435,8 @@ When an assistant connected through [AI Agents (MCP)](AGENTS.md) shows you an ex
 
 **Assistant active chip.** While an assistant works in your tab, an **Assistant active** chip shows in the header for a few seconds after each write or command. Click it for **Assistant activity**: the last 50 actions of this session (lost on reload), with tool, photo count and time. Actions that named photos have **Show photos**. When the assistant asks, the tab tells it which photo your cursor is on (`focused`) and what you did since its last look (`user_activity`). Nothing is sent unprompted. See [Control your open tab](AGENTS.md#control-your-open-tab).
 
+**Assistant button.** The robot button in the header (on a phone, a line of the user menu) lets assistants use your account or stops them all with one press. Signing out stops them too. See [Turn access on and off](AGENTS.md#turn-access-on-and-off).
+
 ### Cull to folder
 
 **Cull to folder…** on the bulk-action bar (edition mode) copies keeps, or moves/trashes rejects, to a target folder. Trash means the OS trash, never a permanent delete, and needs `viewer.cull.allow_trash`.
@@ -815,7 +817,7 @@ Controlled by `viewer.features.show_memories` (default: `true`).
 
 Browse chronologically: years drill down to months, then to a calendar of days that fills the width and height left under the toolbar. Each tile shows a photo count and a cover photo. Click a day to open the gallery filtered to that date; sort there.
 
-The five gallery hide toggles (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) apply, defaulting to `viewer.defaults`, so tile counts match what the gallery shows. When something is hidden, a `visibility_off` button appears in the toolbar ("Some photos are hidden by your filters"); click it to clear all five.
+The five gallery hide toggles (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) apply, defaulting to `viewer.defaults`, so tile counts match what the gallery shows. When something is hidden, a `visibility_off` button appears in the toolbar ("Some photos are hidden by your filters"); click it to clear all five. With a [folder](#folder-filter) open in the gallery, counts and photos are those of that folder.
 
 **Toolbar.** The bar under the navigation holds, from the left: the breadcrumb and the photo count of the current scope, the **Photos** / **Calendar** toggle, **Jump to month** and the sort direction (Photos view), **Dates** for a capture-date range, the date-density toggle and, when a range is set, its chip. On small screens the top row keeps the breadcrumb, the count and the range chip, and the other controls move to a bar at the bottom of the screen: Jump to month, the sort direction, **Dates** (marked with a dot while a range is set), the date-density toggle and the **Photos** / **Calendar** toggle. The **Photos** / **Calendar** choice is remembered per browser.
 
@@ -827,7 +829,7 @@ Open `/timeline`. Controlled by `viewer.features.show_timeline` (default: `true`
 
 ## Map View
 
-See photos on an interactive Leaflet map, clustered by zoom level, from their EXIF GPS coordinates.
+See photos on an interactive Leaflet map, clustered by zoom level, from their EXIF GPS coordinates. With a [folder](#folder-filter) open in the gallery, the map shows only its photos.
 
 ### Setup
 
@@ -942,7 +944,7 @@ Browse by directory at `/folders`.
 
 The filter sidebar's **Folder** section has **Choose folder…**, a picker that walks the tree. Applying it restricts the gallery to that folder **and its subfolders**. It shows as a chip, combines with other filters, survives a reload (`path_prefix` URL parameter) and saves into smart albums.
 
-It narrows the photo grid, the type counts and the camera, lens, tag, person, composition pattern and colour lists of the sidebar, which then show what the folder holds. List numbers count all photos of the folder, before the hide toggles, as the library numbers do; type counts follow the hide toggles. A person is offered when you can see enough of their photos in the whole library (`min_photos_for_person`) and at least one is in the folder. Statistics, timeline, map, search and sliders stay library-wide.
+It narrows the photo grid, the type counts and the camera, lens, tag, person, composition pattern and colour lists of the sidebar, which then show what the folder holds. List numbers count all photos of the folder, before the hide toggles, as the library numbers do; type counts follow the hide toggles. A person is offered when you can see enough of their photos in the whole library (`min_photos_for_person`) and at least one is in the folder. The **Statistics**, **Timeline** and **Map** pages follow the folder too: a chip names it, and its cross shows the whole library again. The folder is back after a reload or the next visit to the gallery; to leave it for good, remove it there. The sidebar sliders stay library-wide.
 
 ## GPS Filter Dialog
 
@@ -1249,7 +1251,7 @@ The photo lightbox has the same actions under **Set scoring category…** / **Cl
 
 ## EXIF Statistics
 
-The Stats page (`/stats`) has 5 tabs. Its overview shows photo, person and face counts and the average score; the filters are available on mobile as well as desktop. The **category** and **date range** selectors filter every chart. In multi-user mode each user sees statistics for their own visible photos.
+The Stats page (`/stats`) has 5 tabs. Its overview shows photo, person and face counts and the average score; the filters are available on mobile as well as desktop. The **category** and **date range** selectors filter every chart. With a [folder](#folder-filter) open in the gallery, every chart covers only that folder. In multi-user mode each user sees statistics for their own visible photos.
 
 ### Tabs
 

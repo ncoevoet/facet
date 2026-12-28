@@ -46,7 +46,7 @@ Developers: `cd client && npm run gen:api` regenerates the client types in `clie
 | `GET /api/photo/histogram?path=&bins=` | Draw-ready luminance + R/G/B bins from the full-resolution image at scan time; `bins` ∈ 32/64/128/256, default 64. All channels share one global max. `r`/`g`/`b` are `null` for rows stored before the per-channel format; `404` when the row has no histogram |
 | `GET /api/type_counts?hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=&path_prefix=` | Photo counts per type for the sidebar chips (`hide_*` fallback applies). `path_prefix` counts one folder and its subfolders |
 | `GET /api/similar_photos/{path}` | Similar photos (modes: `visual`, `color`, `person`). Errors: `422` for `limit` outside 1–500, negative `offset`, or `min_similarity` outside 0–1 |
-| `GET /api/search?q=&limit=&threshold=&scope=` | Semantic text-to-image search; `scope=text` = OCR/caption text only. Omitted `threshold` uses the active encoder's `models.*.search_threshold_percent` (`/api/config`'s `search_threshold_default`); an explicit value, including `0.0`, overrides it. Only used when an embedding search runs (`scope != 'text'`) |
+| `GET /api/search?q=&limit=&threshold=&scope=&path_prefix=` | Semantic text-to-image search; `scope=text` = OCR/caption text only. `path_prefix` searches one folder and its subfolders. Omitted `threshold` uses the active encoder's `models.*.search_threshold_percent` (`/api/config`'s `search_threshold_default`); an explicit value, including `0.0`, overrides it. Only used when an embedding search runs (`scope != 'text'`) |
 | `GET /api/critique?path=&mode=&lang=` | AI critique (rule-based, or with `mode=vlm` plus the cached VLM critique). Read-only: never generates, translates or writes; `vlm_available` says whether `POST /api/critique/vlm` can produce one for this caller |
 | `POST /api/critique/vlm` | Generate and store the VLM critique (edition mode). Body: `path`, `lang`, `refresh` (regenerate a cached one). Concurrent requests for one photo share a single generation |
 | `GET /api/ranker/status` | Personal-ranker status for the "My Taste" sort (learned coverage %, held-out accuracy) |
@@ -170,12 +170,12 @@ invalidates them. Reload the shared album after rotation to obtain current asset
 | `GET /api/caption?path=&lang=` | Get the stored AI caption (or stored translation). Read-only: never generates, translates or writes; `source: "none"` when nothing is stored |
 | `POST /api/caption` | Generate, translate and store the AI caption (edition mode). Body: `path`, `lang`. Concurrent requests for one photo share a single generation |
 | `PUT /api/caption` | Update photo caption (edition mode) |
-| `GET /api/timeline?cursor=&limit=&direction=&hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=` | Paginated timeline photos (`hide_*` fallback applies) |
-| `GET /api/timeline/dates?year=&month=&hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=` | Available dates for navigation |
-| `GET /api/timeline/years?hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=` | Available years with photo counts |
-| `GET /api/timeline/months?hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=` | Available months for a year |
-| `GET /api/photos/map?bounds=&zoom=&limit=` | Geotagged photos within bounds |
-| `GET /api/photos/map/count` | Count of geotagged photos |
+| `GET /api/timeline?cursor=&limit=&direction=&hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=&path_prefix=` | Paginated timeline photos (`hide_*` fallback applies). `path_prefix` keeps one folder and its subfolders, here and in the three routes below |
+| `GET /api/timeline/dates?year=&month=&hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=&path_prefix=` | Available dates for navigation |
+| `GET /api/timeline/years?hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=&path_prefix=` | Available years with photo counts |
+| `GET /api/timeline/months?hide_blinks=&hide_bursts=&hide_duplicates=&hide_brackets=&hide_panoramas=&path_prefix=` | Available months for a year |
+| `GET /api/photos/map?bounds=&zoom=&limit=&path_prefix=` | Geotagged photos within bounds. Optional `path_prefix` keeps one folder and its subfolders |
+| `GET /api/photos/map/count?path_prefix=` | Count of geotagged photos. Optional `path_prefix` counts one folder and its subfolders |
 | `PUT /api/photo/gps` | `[Edition]` Set or clear a photo's GPS. Body `{path, gps_latitude, gps_longitude, saved_place_id?}`; both coordinates null, or finite within latitude ±90 / longitude ±180. Returns the saved coordinates |
 | `POST /api/photos/batch_gps` | `[Edition]` Preview, then apply, a location for up to 1000 visible photos; no file writes. Body `{photo_paths}` or `{filters, exclude?}`, paired finite coordinates, optional `saved_place_id`, `only_missing` (default true; false replaces existing locations). Send `preview: true` first, then apply with the returned `preview_token` (detects stale inputs; does not authorize). Returns `changed`, `skipped`, `overwritten` (changed photos that already had a location), `samples` (up to 20 changed photos with the location each one had) and `preview_token`. Errors: `409` stale preview; `412` oversized scope |
 | `DELETE /api/photo/gps?path=` | `[Edition]` Drop a hand-set location and re-read the file's GPS (NULL if none). Returns the stored coordinates |
@@ -197,6 +197,8 @@ Timeline routes return 503 when the query fails. Week keys use ISO 8601 week yea
 | `POST /api/capsules/{id}/save-album` | Save capsule as album (edition mode). Body: `{"name": "…", "description": "…"}`; `name` is required (1–200 characters), `description` defaults to empty |
 
 ## Statistics
+
+`overview`, `score_distribution`, `top_cameras`, `categories`, `gear`, `settings`, `timeline` and `correlations` take the optional filters `date_from`, `date_to`, `category` and `path_prefix` (one folder and its subfolders).
 
 | Endpoint | Description |
 |----------|-------------|

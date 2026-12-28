@@ -7,6 +7,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { ThumbnailUrlPipe, ThumbnailSrcsetPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { TimelineFiltersService } from './timeline-filters.service';
 import { GalleryStore, type ViewFilterParams } from '../gallery/gallery.store';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { i18nKeys } from '../../core/i18n/keys';
 import { TimelineLoadFailureComponent } from './timeline-load-failure.component';
 
@@ -73,6 +74,7 @@ export class TimelineYearsComponent extends TimelineCollectionReader {
   protected readonly I18N = i18nKeys();
   private readonly filters = inject(TimelineFiltersService);
   private readonly store = inject(GalleryStore);
+  private readonly openFolder = inject(OpenFolderService);
 
   protected readonly years = signal<YearSummary[]>([]);
 
@@ -91,7 +93,7 @@ export class TimelineYearsComponent extends TimelineCollectionReader {
   }
 
   private load(dateFrom: string, dateTo: string, viewParams: ViewFilterParams): void {
-    const params: Record<string, string> = { ...viewParams };
+    const params: Record<string, string> = { ...viewParams, ...this.openFolder.params() };
     if (dateFrom) params['date_from'] = dateFrom;
     if (dateTo) params['date_to'] = dateTo;
     this.loadData<{ years: YearSummary[] }>('/timeline/years', params, res => this.years.set(res.years));

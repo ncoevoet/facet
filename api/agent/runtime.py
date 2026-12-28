@@ -86,6 +86,7 @@ async def run_tool(ctx: Context, name: str, handler: Handler, *, write: bool = F
     Handlers never raise to the SDK: transport-level failure is reserved for the
     auth gate (401/403/429), so a tool problem reaches the model as data.
 
+    Nothing runs while the account's assistant access is off (``tokens.access_enabled``; add-ons are exempt).
     The tool's floor (``min_level``, else its ``TOOL_LEVELS`` entry) is checked here
     BEFORE the rate limit and before ``handler`` runs, so a refused tool makes no
     upstream call at all (not even a read-only pre-count). The tool's requirement predicate
@@ -108,7 +109,9 @@ async def run_tool(ctx: Context, name: str, handler: Handler, *, write: bool = F
             token_id = grant.token_id
             actor = grant.rate_key
             per_min = settings["write_rate_per_min" if write else "rate_per_min"]
-            if (below := level_refusal(name, resolved, floor)) is not None:
+            if not resolved.is_addon and not await asyncio.to_thread(tokens.access_enabled, resolved.principal):
+                envelope = err("feature_disabled", tokens.ACCESS_OFF)
+            elif (below := level_refusal(name, resolved, floor)) is not None:
                 envelope = below
             elif (refusal := tool_refusal(name, resolved, settings, args)) is not None:
                 envelope = err(refusal[0], refusal[1])

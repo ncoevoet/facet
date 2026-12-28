@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { StatsFiltersService } from './stats-filters.service';
 
 describe('StatsFiltersService', () => {
@@ -34,5 +36,19 @@ describe('StatsFiltersService', () => {
   it('should update dateTo', () => {
     service.dateTo.set('2025-12-31');
     expect(service.dateTo()).toBe('2025-12-31');
+  });
+
+  it('sends only the filters in use, and the open folder', () => {
+    expect(service.params()).toEqual({});
+    service.dateTo.set('2025-12-31');
+    expect(service.params()).toEqual({ date_to: '2025-12-31' });
+    service.dateFrom.set('2025-01-01');
+    service.filterCategory.set('portrait');
+    saveGalleryFolder('/photos/2025/');
+    TestBed.inject(OpenFolderService).sync();
+    expect(service.params()).toEqual({
+      path_prefix: '/photos/2025/', date_from: '2025-01-01', date_to: '2025-12-31', category: 'portrait',
+    });
+    saveGalleryFolder('');
   });
 });

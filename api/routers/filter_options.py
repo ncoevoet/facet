@@ -10,14 +10,15 @@ import math
 import sqlite3
 import threading
 import time
-from typing import Annotated, Optional
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from api.auth import CurrentUser, get_optional_user, require_authenticated
 from api.config import VIEWER_CONFIG, is_multi_user_enabled
 from api.database import get_async_db, get_db
 from api.db_helpers import (
-    folder_filter_clause, get_visibility_clause, is_album_tags_available, is_manual_tags_available, is_photo_tags_available,
+    FolderPrefix, folder_filter_clause, folder_scope, get_visibility_clause,
+    is_album_tags_available, is_manual_tags_available, is_photo_tags_available,
     on_disk_vis_where, on_disk_where,
 )
 from db.manual_tags import CONTENT_MANUAL_TAG_SQL
@@ -71,8 +72,6 @@ async def _prepare_like(conn, needle: str) -> None:
 # reads keep their existing shape for the viewer dropdowns.
 QUERY_MATCH_LIMIT = 500
 
-FolderPrefix = Annotated[Optional[str], Query(max_length=4096)]
-
 
 def _like_needle(query: str) -> str:
     """`query` as a literal-substring LIKE needle ('' when absent), wildcards escaped."""
@@ -102,20 +101,12 @@ def _vis_where(user: Optional[CurrentUser], path_prefix: Optional[str] = None, *
     fragment the whole-library caches answer. A caller who may see nothing gets
     ``AND 0=1`` from ``get_visibility_clause``: never return before calling it.
 
-    The folder is a set of rowids, because a list's index holds no path: comparing
-    ``photos.path`` itself reads every photo row, embeddings included. The ``+`` keeps
-    SQLite on that index when the folder holds most of the library. A query that starts
-    from the photo paths anyway says so with ``reads_paths`` and compares them directly.
+    A list's index holds no path, hence ``folder_scope``. A query that starts from the photo
+    paths anyway says so with ``reads_paths`` and compares them directly.
     """
     vis, params = on_disk_vis_where(*get_visibility_clause(user.user_id if user else None))
-    if reads_paths:
-        folder_sql, folder_params = folder_filter_clause(path_prefix, 'photos.path')
-        return f'{vis} AND {folder_sql}' if folder_sql else vis, params + folder_params
-    folder_sql, folder_params = folder_filter_clause(path_prefix, 'p.path')
-    if folder_sql:
-        return (f'{vis} AND +photos.rowid IN (SELECT p.rowid FROM photos p WHERE {folder_sql})',
-                params + folder_params)
-    return vis, params
+    folder_sql, folder_params = (folder_filter_clause if reads_paths else folder_scope)(path_prefix)
+    return f'{vis} AND {folder_sql}' if folder_sql else vis, params + folder_params
 
 
 async def _cached_filter_query(cache_key, result_key, query_fn, vis):

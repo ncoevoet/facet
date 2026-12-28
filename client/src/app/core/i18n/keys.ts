@@ -3246,6 +3246,8 @@ export interface I18nKeys {
     readonly photos_count: "folders.photos_count";
     readonly find_folder: "folders.find_folder";
     readonly filter_gallery: "folders.filter_gallery";
+    readonly scope_label: "folders.scope_label";
+    readonly scope_clear: "folders.scope_clear";
     readonly load_error: {
       readonly message: "folders.load_error.message";
     };
@@ -3485,6 +3487,7 @@ export interface I18nKeys {
     readonly date_from: "map.date_from";
     readonly date_to: "map.date_to";
     readonly no_gps_title: "map.no_gps_title";
+    readonly no_gps_folder_title: "map.no_gps_folder_title";
     readonly no_gps_hint: "map.no_gps_hint";
     readonly basemap: "map.basemap";
     readonly basemap_osm: "map.basemap_osm";
@@ -4201,6 +4204,19 @@ export interface I18nKeys {
       readonly ui_suggest_culling: "assistant_activity.ui.ui_suggest_culling";
       readonly ui_show_comparison: "assistant_activity.ui.ui_show_comparison";
     };
+  };
+  readonly assistant_access: {
+    readonly label: "assistant_access.label";
+    readonly on: "assistant_access.on";
+    readonly off: "assistant_access.off";
+    readonly locked: "assistant_access.locked";
+    readonly allow: "assistant_access.allow";
+    readonly stop: "assistant_access.stop";
+    readonly turned_on: "assistant_access.turned_on";
+    readonly turned_off: "assistant_access.turned_off";
+    readonly failed: "assistant_access.failed";
+    readonly account_on: "assistant_access.account_on";
+    readonly account_off: "assistant_access.account_off";
   };
   readonly review: {
     readonly all: "review.all";
@@ -7499,6 +7515,8 @@ root
 photos_count
 find_folder
 filter_gallery
+scope_label
+scope_clear
 load_error{message}}
 albums_sharing{share
 copy_link
@@ -7726,6 +7744,7 @@ score
 date_from
 date_to
 no_gps_title
+no_gps_folder_title
 no_gps_hint
 basemap
 basemap_osm
@@ -8348,6 +8367,17 @@ ui_show_culling_group
 ui_show_culling_plan
 ui_suggest_culling
 ui_show_comparison}}
+assistant_access{label
+on
+off
+locked
+allow
+stop
+turned_on
+turned_off
+failed
+account_on
+account_off}
 review{all
 kept
 rejected

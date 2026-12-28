@@ -9,6 +9,8 @@ import { ApiService } from '../../core/services/api.service';
 import { TimelineFiltersService } from './timeline-filters.service';
 import { GalleryStore } from '../gallery/gallery.store';
 import { TimelineMonthsComponent } from './timeline-months.component';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 
 describe('TimelineMonthsComponent', () => {
 
@@ -45,6 +47,26 @@ describe('TimelineMonthsComponent', () => {
     vi.spyOn(TestBed.inject(Router), 'url', 'get').mockReturnValue('/timeline');
     TestBed.runInInjectionContext(() => {
       component = new TimelineMonthsComponent();
+    });
+  });
+
+  describe('open folder', () => {
+    afterEach(() => saveGalleryFolder(''));
+
+    it('limits the months to the folder open in the gallery and loads all of them once it is cleared', () => {
+      const requested = () => mockApi.get.mock.lastCall as [string, Record<string, string>];
+      component.year = signal('2024');
+      const folder = TestBed.inject(OpenFolderService);
+      saveGalleryFolder('/photos/2024/');
+      folder.sync();
+      TestBed.flushEffects();
+      expect(requested()[0]).toBe('/timeline/months');
+      expect(requested()[1]).toMatchObject({ path_prefix: '/photos/2024/' });
+      mockApi.get.mockClear();
+      folder.clear();
+      TestBed.flushEffects();
+      expect(requested()[0]).toBe('/timeline/months');
+      expect(requested()[1]).not.toHaveProperty('path_prefix');
     });
   });
 

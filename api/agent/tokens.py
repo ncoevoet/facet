@@ -62,6 +62,10 @@ PUBLIC_COLUMNS = ("id", "user_id", "name", "token_prefix", "level", "created_at"
                   "last_used_at", "revoked", "revoked_at", "addon_id",
                   "addon_permissions")
 
+_GRANT_COLUMNS = "id, user_id, name, level, user_gen, edition_gen, minted_level, addon_id, addon_permissions"
+
+ACCESS_OFF = "Assistant access is off in Facet; ask the user to turn it on with the assistant button in Facet's header"
+
 _last_touched: dict[int, float] = {}
 _touch_lock = threading.Lock()
 
@@ -205,11 +209,12 @@ def verify(plaintext: Optional[str]) -> Optional["TokenGrant"]:
             or len(plaintext) > MAX_TOKEN_LENGTH:
         return None
     with get_db() as conn:
-        row = conn.execute(
-            "SELECT id, user_id, name, level, user_gen, edition_gen, minted_level, addon_id, addon_permissions "
-            "FROM mcp_tokens WHERE token_hash = ? AND revoked = 0", (_hash(plaintext),)).fetchone()
-    if row is None:
-        return None
+        row = conn.execute(f"SELECT {_GRANT_COLUMNS} FROM mcp_tokens WHERE token_hash = ? AND revoked = 0",
+                           (_hash(plaintext),)).fetchone()
+    return None if row is None else _grant(row)
+
+
+def _grant(row: sqlite3.Row) -> "TokenGrant":
     return TokenGrant(row["id"], row["user_id"], row["name"], row["level"],
                       row["user_gen"], row["edition_gen"], row["minted_level"] or row["level"],
                       addon_id=row["addon_id"], addon_permissions=tuple(json.loads(row["addon_permissions"] or "[]")))
@@ -245,6 +250,43 @@ def revoke(token_id: int, user_id: Optional[str] = None) -> bool:
         changed = conn.execute(sql, params).rowcount > 0
         conn.commit()
         return changed
+
+
+def working_assistants(principal: str) -> list["ResolvedGrant"]:
+    """``principal``'s tokens that work now, add-ons left out, each at the most it may do (as from this computer)."""
+    with get_db() as conn:
+        rows = conn.execute(f"SELECT {_GRANT_COLUMNS} FROM mcp_tokens "
+                            "WHERE user_id = ? AND revoked = 0 AND addon_id IS NULL", (principal,)).fetchall()
+    grants = (replace(_grant(row), local=True, trusted_local=True).resolve() for row in rows)
+    return [grant for grant in grants if grant is not None]
+
+
+def _stored_access(principal: str) -> Optional[bool]:
+    with get_db() as conn:
+        row = conn.execute("SELECT enabled FROM mcp_access WHERE user_id = ?", (principal,)).fetchone()
+    return None if row is None else bool(row["enabled"])
+
+
+def access_enabled(principal: str) -> bool:
+    """Whether ``principal`` lets assistants in: on until switched off. A database error is raised, never read as on."""
+    return _stored_access(principal) is not False
+
+
+@retry_on_locked()
+def set_access(principal: str, enabled: bool) -> None:
+    """Switch assistant access of ``principal`` on or off; tokens stay as they are."""
+    with get_db() as conn:
+        conn.execute("INSERT INTO mcp_access (user_id, enabled, changed_at) VALUES (?, ?, ?) "
+                     "ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, changed_at = excluded.changed_at",
+                     (principal, int(enabled), _now_iso()))
+        conn.commit()
+
+
+def end_access(principal: str) -> None:
+    """Switch access off at sign-out, for an account that has an assistant set up or ever used the switch."""
+    stored = _stored_access(principal)
+    if stored or (stored is None and working_assistants(principal)):
+        set_access(principal, False)
 
 
 @retry_on_locked()

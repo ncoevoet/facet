@@ -14,6 +14,7 @@ import { CaptureDatePipe } from '../../shared/pipes/capture-date.pipe';
 import { TimelineDayQueryPipe, TimelinePhotoLinkPipe } from './timeline-day-query.pipe';
 import { TimelineFiltersService } from './timeline-filters.service';
 import { GalleryStore } from '../gallery/gallery.store';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { TimelineFeedCache, type TimelineGroup, type TimelinePage } from './timeline-feed-cache.service';
 import type { Photo } from '../../shared/models/photo.model';
 import { timelineWindow } from './timeline-density.util';
@@ -35,7 +36,7 @@ import { privateImageSessionKey } from '../../shared/utils/private-image-session
                [style.content-visibility]="'auto'" [style.contain-intrinsic-size]="'auto 22rem'">
         <header class="flex min-h-11 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-0">
           <h2 class="m-0 text-base font-semibold tabular-nums">{{ group.date | captureDate: locale() }}</h2>
-          <a mat-button routerLink="/" [queryParams]="group.date | timelineDayQuery:visibility()">
+          <a mat-button routerLink="/" [queryParams]="group.date | timelineDayQuery:visibility():openFolder.params()">
             {{ I18N.timeline.view_day | translate: { count: group.count } }}
             <mat-icon iconPositionEnd>chevron_right</mat-icon>
           </a>
@@ -76,6 +77,7 @@ export class TimelineFeedComponent {
   protected readonly I18N = i18nKeys();
   protected readonly filters = inject(TimelineFiltersService);
   private readonly store = inject(GalleryStore);
+  protected readonly openFolder = inject(OpenFolderService);
   private readonly api = inject(ApiService);
   private readonly auth = inject(AuthService);
   private readonly cache = inject(TimelineFeedCache);
@@ -102,7 +104,7 @@ export class TimelineFeedComponent {
 
   private readonly params = computed(() => {
     const { from, to } = timelineWindow(this.year(), this.month(), this.filters.dateFrom(), this.filters.dateTo());
-    return { ...this.visibility(), date_from: from, date_to: to, direction: this.filters.sortDirection(),
+    return { ...this.visibility(), ...this.openFolder.params(), date_from: from, date_to: to, direction: this.filters.sortDirection(),
       limit: 8, photos_per_group: 8, sort_by: 'date_taken', granularity: 'day' };
   });
 

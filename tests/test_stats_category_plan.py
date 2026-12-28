@@ -181,10 +181,17 @@ def test_overlap_scan_uses_covering_index(conn, dated_photos, edition_client, mo
     "x=camera_model&y=aggregate,noise_sigma&group_by=iso",
     "x=iso&y=aggregate&date_from=2024-01-01&date_to=2024-12-31",
     "x=iso&y=aggregate&group_by=lens_model&date_from=2024-01-01&date_to=2024-12-31",
+    "x=iso&y=aggregate&path_prefix=/stats-plan/shared",
+    "x=iso&y=aggregate&group_by=lens_model&date_from=2024-01-01&date_to=2024-12-31&path_prefix=/stats-plan/shared",
 ])
 def test_a_correlation_the_index_covers_scans_it(conn, query, dated_photos, edition_client, monkeypatch):
     for plan in _correlation_plans(conn, query, edition_client, monkeypatch):
         assert f"USING COVERING INDEX {INDEX}" in plan, plan
+
+
+def test_the_category_averages_of_a_folder_still_scan_the_index(conn, dated_photos, edition_client, monkeypatch):
+    plans = _endpoint_plans(conn, "/api/stats/categories?path_prefix=/stats-plan/shared", edition_client, monkeypatch)
+    assert plans and all(f"USING COVERING INDEX {INDEX}" in plan for plan in plans), plans
 
 
 @pytest.mark.parametrize("query, seek", [

@@ -18,7 +18,9 @@ from db.preview_versions import attach_preview_versions_async
 from api.auth import CurrentUser, get_optional_user, require_edition
 from api import organization_capture
 from api.database import get_async_db, get_db
-from api.db_helpers import get_existing_columns, get_on_disk_visibility_clause, get_visibility_clause, to_exif_date
+from api.db_helpers import (
+    FolderPrefix, folder_scope, get_existing_columns, get_on_disk_visibility_clause, get_visibility_clause, to_exif_date,
+)
 from api.models.discovery import PhotoMapCountResponse, PhotoMapResponse
 from api.logical_collection import read_source_async
 from api.path_validation import resolve_photo_disk_path
@@ -120,6 +122,7 @@ async def api_photos_map(
     limit: int = Query(500, ge=1, le=2000),
     date_from: str = Query(None, description="Filter photos from this date (YYYY-MM-DD)"),
     date_to: str = Query(None, description="Filter photos to this date (YYYY-MM-DD)"),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Return photo locations within bounds, clustered at low zoom or individual at high zoom."""
@@ -167,6 +170,10 @@ async def api_photos_map(
                 raise HTTPException(status_code=400, detail='Invalid date_to format. Expected: YYYY-MM-DD')
             base_where += " AND date_taken <= ?"
             base_params.append(to_exif_date(date_to) + " 23:59:59")
+        folder_sql, folder_params = folder_scope(path_prefix)
+        if folder_sql:
+            base_where += f" AND {folder_sql}"
+            base_params.extend(folder_params)
 
         if zoom < _get_cluster_zoom_threshold():
             return await _get_clustered_photos(
@@ -180,9 +187,10 @@ async def api_photos_map(
 
 @router.get("/api/photos/map/count", response_model=PhotoMapCountResponse, response_model_exclude_unset=True)
 async def api_photos_map_count(
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
-    """Return the authorized geotagged count and full extent, independent of viewport."""
+    """Return the authorized geotagged count and full extent of the library or folder, independent of viewport."""
     existing_cols = get_existing_columns()
     if 'gps_latitude' not in existing_cols or 'gps_longitude' not in existing_cols:
         return {'count': 0}
@@ -192,12 +200,16 @@ async def api_photos_map_count(
         user_id = user.user_id if user else None
         vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
         from_clause, from_params, _ = await read_source_async(conn, user_id)
+        where = "gps_latitude BETWEEN -90 AND 90 AND gps_longitude BETWEEN -180 AND 180"
+        folder_sql, folder_params = folder_scope(path_prefix)
+        if folder_sql:
+            where += f" AND {folder_sql}"
 
         cur = await conn.execute(
             f"SELECT COUNT(*) AS cnt, MIN(gps_latitude) AS south, MAX(gps_latitude) AS north, "
             f"MIN(gps_longitude) AS west, MAX(gps_longitude) AS east FROM {from_clause} "
-            f"WHERE gps_latitude BETWEEN -90 AND 90 AND gps_longitude BETWEEN -180 AND 180 AND {vis_sql}",
-            from_params + vis_params,
+            f"WHERE {where} AND {vis_sql}",
+            from_params + folder_params + vis_params,
         )
         row = await cur.fetchone()
         await cur.close()

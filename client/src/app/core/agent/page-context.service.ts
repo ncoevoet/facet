@@ -11,7 +11,7 @@ export type OverlayKind = 'dialog' | 'bottom_sheet' | 'slideshow';
 
 /** Free-text fields are cut here; path fields are never cut. */
 const MAX_TEXT_LENGTH = 200;
-const isPathField = (key: string): boolean => key === 'pair_a' || key === 'pair_b' || key.endsWith('_path');
+const isPathField = (key: string): boolean => key === 'pair_a' || key === 'pair_b' || key === 'path_prefix' || key.endsWith('_path');
 
 /**
  * Root registry of what the open page shows (`ui_get_context.page`) and of the modal surfaces covering it

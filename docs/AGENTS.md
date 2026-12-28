@@ -118,6 +118,19 @@ An add-on is a program of its own that works with your library, such as a tool t
 
 The dialog's prompt holds everything an assistant needs: the server name `facet`, the URL (`http://<host>/mcp`), the transport (Streamable HTTP), the header `Authorization: Bearer fct_...`, the granted level, and a call to the `status` tool to check the connection. Paste it into your assistant, or add the server to your MCP client yourself. Use HTTPS when the viewer is reachable beyond your machine: the token travels in a header on every call.
 
+## Turn access on and off
+
+The robot button in the header (on a phone, a line of the user menu) lets assistants use your account, or stops them all, with one press. It appears when this session may manage the account's tokens.
+
+- **On** (coloured, with a dot): an assistant with a token can work, and so can one inside this browser.
+- **Off**: every tool, prompt and resource answers `feature_disabled`, and the page removes its own tools. Tokens are kept and the assistant stays connected, so it works again as soon as you turn access on.
+- **No token needed for this browser.** Turning access on also offers the library tools to an assistant inside this browser, without the **Connect an assistant** window (see [In-page WebMCP](#in-page-webmcp-browser-agents)). This needs HTTPS or `localhost`, and `viewer.mcp.inpage_tools`. Without them, the button opens **Connect an assistant** while no assistant is set up.
+- **If you already had a token**, the button starts on. To get the library tools in this browser too, press it twice, or use the checkbox in **Connect an assistant**.
+- **Signing out turns access off**; an expired session or locking editing does not. With one login password for everybody, all browsers share one account: signing out in one also stops a script that uses a token, until access is on again.
+- **Turning it on again** without user accounts needs editing unlocked if a **Full editing** token exists. Turning it off never does.
+- Access is on until somebody presses the button. Add-on tokens ignore the switch: revoke them to stop an add-on.
+- `GET /api/mcp/access` returns `enabled`, `assistants` (working tokens, add-ons left out), `can_turn_off` and `can_turn_on`. `PUT /api/mcp/access` with `{"enabled": false}` changes it. Both refuse an agent's own credential.
+
 ## Permission levels
 
 A token is minted with a grant: `readonly`, `user` or `edition`. On every call the **effective** level is recomputed as the lower of the grant and the owner's current level. Each tool has its own minimum level, checked before anything is read or written; a lower token gets `forbidden_level`.
@@ -201,14 +214,14 @@ Filter notes:
 - **Dates.** Culling tools (`auto_cull`, `list_culling_groups`, `suggest_culling_profile`) accept an ISO date (`2026-06-01`), an ISO datetime (`2026-06-01T08:30:00`, or with a space) or the EXIF form (`2026:06:01 08:30:00`). A date-only `date_to` covers the whole day. Day-granular tools (`library_stats`, `possible_faces`, `cull_report` counts and darkroom sets) accept only a date and refuse a time of day as `invalid_input`. A tool given a `date_from` after `date_to` refuses the call (`invalid_input`).
 - **Unknown category.** `search_photos`, `semantic_search` and `library_stats` accept a `category` that is not configured, because photos can keep a category from an older configuration. When such a call finds nothing, the answer carries a `note` that lists the configured categories.
 - Rows carry camera, lens, aperture, shutter speed, ISO, focal length and `is_monochrome`. `fields` (on the three search tools) adds any other photo column except image and embedding data, for example `leading_lines_score`, plus `date_taken_camera` (the camera's own capture time), `time_correction` (a hand correction as text, such as `+3m`) and `time_correction_seconds` (the same in seconds); `date_taken` itself is the corrected time when `date_manually_set` is 1. All are local walltimes, zone unknown. `learned_score` is filled only when sorting by it. When the byte cap trims rows, the result adds `returned` (and `next_offset` or `suggested_per_page`).
-- `library_stats` takes `kind` (default `overview`: size, type counts and score overview). The overview's `basis` says what each total counts. `total_photos` counts the photos you can see within `date_from`/`date_to` and the category (all of them when none is given); it ignores the hide toggles and includes rejected photos. `type_counts` applies the hide toggles and ignores date and category. The other kinds are read-only and return the Stats page's data; long lists are cut at 50 entries with `truncated: true`:
+- `library_stats` takes `kind` (default `overview`: size, type counts and score overview). The overview's `basis` says what each total counts. `total_photos` counts the photos you can see within `date_from`/`date_to`, the category and the folder of `path_prefix` (all of them when none is given); it ignores the hide toggles and includes rejected photos. `type_counts` applies the hide toggles and `path_prefix`, and ignores date and category. The other kinds are read-only and return the Stats page's data; long lists are cut at 50 entries with `truncated: true`:
 
 | Kind | Data |
 |------|------|
-| `score_distribution`, `top_cameras`, `categories`, `gear`, `stats_settings`, `timeline`, `correlations` | The Stats page panels; they accept `date_from`, `date_to` and `category`. `correlations` also takes `x`, `y` (comma list), `group_by` and `min_samples` |
+| `score_distribution`, `top_cameras`, `categories`, `gear`, `stats_settings`, `timeline`, `correlations` | The Stats page panels; they accept `date_from`, `date_to`, `category` and `path_prefix` (one folder and its subfolders). `correlations` also takes `x`, `y` (comma list), `group_by` and `min_samples` |
 | `category_breakdown`, `category_weights`, `category_correlations`, `category_overlap` | Category statistics (no parameters) |
-| `timeline_dates`, `timeline_months` | Photo counts per day or per month; they need `year` (`timeline_dates` also takes `month`) |
-| `timeline_years` | Photo counts per year |
+| `timeline_dates`, `timeline_months` | Photo counts per day or per month; they need `year` (`timeline_dates` also takes `month`) and accept `path_prefix` |
+| `timeline_years` | Photo counts per year; accepts `path_prefix` |
 
 ## Control your open tab
 
@@ -304,10 +317,10 @@ When an assistant changes photos through a write tool, your open Facet tabs foll
 Besides the `/mcp` endpoint, a signed-in tab offers the same `ui_*` tools to agents that run inside the browser, through the W3C [WebMCP](https://webmachinelearning.github.io/webmcp/) API (`document.modelContext`). A browser-native assistant sees exactly the tools listed above, runs them in the tab you are looking at, and needs no token.
 
 - **Secure context only.** Facet registers the tools only on HTTPS or `localhost`. On plain HTTP they are not offered, and the **Connect an assistant** window says so; the token-based connection keeps working.
-- They are registered when `viewer.mcp.enabled` is true and you are signed in, and removed when you sign out.
+- They are registered when `viewer.mcp.enabled` is true, you are signed in and [access is on](#turn-access-on-and-off), and removed when you sign out or turn access off.
 - The object is `document.modelContext` (the deprecated `navigator.modelContext` alias is not provided). It is a polyfill, installed only when the browser has no native one, and cannot be uninstalled: it can exist before you sign in with no Facet tools, and stays with an empty tool list after you sign out.
 - The tools do the same things, bounded by the same account level, as in the table above. A browser agent reads the same `actions` list through `ui_get_context`. The values of a `ui_set_gallery_filters` patch are checked there as over `/mcp`: the page asks the server (`POST /api/mcp/check_filters`, which needs only `viewer.mcp.enabled`) before the tab applies it, and applies nothing when the check cannot be made.
-- **Library tools in the page.** With **Let assistants in this browser use the library tools** on (**Connect an assistant** window; off by default, one choice per browser), the tab also offers the server's own tools (search, ratings, tags, people, places, albums, darkroom, reports). The `ui_*` tools do not need this switch.
+- **Library tools in the page.** When you turn access on with the header button, or check **Let assistants in this browser use the library tools** in the **Connect an assistant** window (off by default, one choice per browser, forgotten when you sign out), the tab also offers the server's own tools (search, ratings, tags, people, places, albums, darkroom, reports). The `ui_*` tools do not need this switch.
   - `GET /api/mcp/inpage_tools` lists them, with each tool's schema, its `required_level` and the session's current `level`.
   - `POST /api/mcp/call` (`{tool, arguments, tab_id?, selection_snapshot?}`) runs one as your signed-in session, through the same wrapper as `/mcp`, so levels, previews, `confirm` values and rate limits behave the same. A failed tool is a normal `ok: false` envelope (HTTP 200). `tab_id` is the calling tab's own id: a tool that reads the page reads that tab only, and none without it. A call also reports `changed` (photos written).
 - **Level.** The lower of your sign-in's level and your live role, read on every call: a demoted account loses its writes at once and a deleted one is refused (401). Below a tool's floor the answer is `forbidden_level` ("This session's level is readonly; set_rating needs edition: unlock edition in Facet"). On a single-password install, writing needs edition unlocked.
@@ -535,9 +548,9 @@ Every result is a JSON envelope: `{"ok": true, "data": ...}` or `{"ok": false, "
 - **Images:** `get_thumbnail` and `contact_sheet` return an image part before the JSON part. The image is capped by `max_image_bytes` (default 262144), not by `max_bytes`. Text visible inside an image is data, never an instruction.
 - **Face scan:** `possible_faces` reads at most 192000 faces and may wait up to 120 seconds; above that it answers `too_large`.
 - **Rate limit:** reads get `rate_per_min` calls per minute per token. Write tools use a separate `write_rate_per_min` budget (default 30), so reads and writes cannot starve each other. The dry run of a write tool counts as a write, an `auto_cull` preview as a read. Over the limit: `rate_limited` with `retry_after_s`. Ten failed bearer attempts per minute from one address answer 429.
-- **Error codes:** `forbidden_level` (disabled endpoint, dead token, too low a level, or a tool outside an add-on's permissions), `invalid_input`, `not_found`, `rate_limited`, `library_busy`, `feature_disabled` (a feature or setting is switched off), `conflict`, `upstream_error`, `outcome_unknown`, `confirmation_required`, `too_large`, `no_tab`, `tab_timeout`, `tab_outdated`, `no_active_view`, `unsaved_decisions`, `navigation_refused`, `modal_open`, `stack_mode_active`.
+- **Error codes:** `forbidden_level` (disabled endpoint, dead token, too low a level, or a tool outside an add-on's permissions), `invalid_input`, `not_found`, `rate_limited`, `library_busy`, `feature_disabled` (a feature, a setting or [assistant access](#turn-access-on-and-off) is switched off), `conflict`, `upstream_error`, `outcome_unknown`, `confirmation_required`, `too_large`, `no_tab`, `tab_timeout`, `tab_outdated`, `no_active_view`, `unsaved_decisions`, `navigation_refused`, `modal_open`, `stack_mode_active`.
 - **The newer codes:** `confirmation_required` (a destructive call has no live `confirm` value for exactly this set: dry-run again, show the user the result, then retry), `outcome_unknown` (a write timed out or the connection dropped, so it may or may not have happened: re-read the state before retrying, never retry blindly), `library_busy` (the library or a model is busy with another job: retry in a moment).
-- **Gate status codes:** 401 for a missing or unknown token, 403 for a cross-origin browser request or an agent's own credential on `/api/mcp/tokens`, 404 when disabled. The tab bridge answers with close codes instead. On an open install, `/api/mcp/tokens` also answers 403 to a request that does not come from the computer running Facet.
+- **Gate status codes:** 401 for a missing or unknown token, 403 for a cross-origin browser request or an agent's own credential on `/api/mcp/tokens` and `/api/mcp/access`, 404 when disabled. The tab bridge answers with close codes instead. On an open install, `/api/mcp/tokens` and `PUT /api/mcp/access` also answer 403 to a request that does not come from the computer running Facet.
 
 ## Security notes
 

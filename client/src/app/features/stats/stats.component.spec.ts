@@ -13,6 +13,10 @@ import { StatsNumberPipe } from './stats-locale-number.pipe';
 import { PageContextService } from '../../core/agent/page-context.service';
 import { Router, ActivatedRoute } from '@angular/router';
 import { HeaderSlotService } from '../../core/services/header-slot.service';
+import { By } from '@angular/platform-browser';
+import { MatSelect } from '@angular/material/select';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 
 describe('StatsComponent', () => {
   let component: StatsComponent;
@@ -518,6 +522,54 @@ describe('StatsComponent', () => {
       expect(labels.map(label => label.querySelector('mat-icon')?.textContent)).toEqual(['camera_alt', 'category', 'timeline', 'insights']);
       expect(labels.map(label => label.querySelector('[data-tab-name]')?.textContent?.trim()))
         .toEqual(['stats.gear', 'stats.categories.tab', 'stats.timeline', 'stats.tabs.correlations']);
+    });
+  });
+
+  describe('open folder', () => {
+    const folder = '/photos/2019/';
+    const prefixes = () => mockApi.get.mock.calls.map(([path, params]) => [path, params?.['path_prefix']]);
+    afterEach(() => saveGalleryFolder(''));
+
+    it('limits every chart to the folder open in the gallery, and reloads the whole library once it is cleared', async () => {
+      saveGalleryFolder(folder);
+      createComponent();
+      TestBed.tick();
+      await vi.waitFor(() => expect(new Set(prefixes().map(([path]) => path))).toEqual(new Set([
+        '/stats/overview', '/stats/score_distribution', '/stats/gear', '/stats/categories',
+      ])));
+      expect(prefixes().every(([, prefix]) => prefix === folder)).toBe(true);
+      expect(TestBed.inject(PageContextService).snapshot()).toMatchObject({ id: 'stats', path_prefix: folder });
+      mockApi.get.mockClear();
+      TestBed.inject(OpenFolderService).clear();
+      TestBed.tick();
+      await vi.waitFor(() => expect(prefixes().length).toBe(4));
+      expect(prefixes().every(([, prefix]) => prefix === undefined)).toBe(true);
+    });
+
+    it('leaves the library counts out of the category menu while a folder is open', async () => {
+      saveGalleryFolder(folder);
+      createComponent();
+      TestBed.resetTestingModule();
+      const fixture = TestBed.configureTestingModule({ providers: [
+        { provide: ApiService, useValue: mockApi },
+        { provide: AuthService, useValue: mockAuth },
+        { provide: GalleryStore, useValue: { types: signal([{ id: 'portrait', count: 42 }]), loadTypeCounts: vi.fn(() => Promise.resolve()) } },
+        { provide: I18nService, useValue: { t: (key: string) => key, locale: signal('en'), translations: () => ({}) } },
+        { provide: Router, useValue: { navigate: vi.fn(), events: NEVER } },
+        { provide: ActivatedRoute, useValue: { snapshot: { queryParams: {} } } },
+      ] }).createComponent(StatsComponent);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect((fixture.nativeElement as HTMLElement).querySelector('[data-folder-scope-chip]')?.textContent).toContain('2019');
+      const select: MatSelect = fixture.debugElement.query(By.directive(MatSelect)).componentInstance;
+      const option = () => select.options.find(entry => entry.value === 'portrait')!.viewValue.trim();
+      select.open();
+      fixture.detectChanges();
+      expect(option()).toBe('category_names.portrait');
+      TestBed.inject(OpenFolderService).clear();
+      fixture.detectChanges();
+      expect(option()).toBe('category_names.portrait (42)');
+      fixture.destroy();
     });
   });
 

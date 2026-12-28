@@ -6,6 +6,8 @@ import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { StatsFiltersService } from './stats-filters.service';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 import { StatsTimelineTabComponent, HeatmapColorPipe, HeatmapSizePipe, formatStatsMonth } from './stats-timeline-tab.component';
 
 describe('StatsTimelineTabComponent', () => {
@@ -20,7 +22,6 @@ describe('StatsTimelineTabComponent', () => {
         { provide: ApiService, useValue: { get: vi.fn(() => of({})) } },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: owner, isAuthenticated: signal(true), token: 'token-a' } },
         { provide: I18nService, useValue: { t: vi.fn((k: string) => k), locale: signal('en'), currentLang: vi.fn(() => 'en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     component = TestBed.inject(StatsTimelineTabComponent);
@@ -39,6 +40,26 @@ describe('StatsTimelineTabComponent', () => {
     expect(component.timelineFailed()).toBe(true);
     expect(component.timeline()).toEqual([]);
     expect(component.heatmapGrid()).toEqual([]);
+  });
+
+  it('limits its requests to the open folder and loads again when it is cleared', async () => {
+    const get = vi.mocked(TestBed.inject(ApiService).get);
+    const lastRequest = () => get.mock.lastCall?.[1] as Record<string, string>;
+    saveGalleryFolder('/photos/2019/');
+    TestBed.inject(OpenFolderService).sync();
+    TestBed.tick();
+    expect(lastRequest()).toMatchObject({ path_prefix: '/photos/2019/' });
+    const pending = new Subject<any>();
+    get.mockReturnValueOnce(pending);
+    const request = component.loadTimeline();
+    TestBed.inject(OpenFolderService).clear();
+    pending.next({ monthly: [{ month: '2019-01', count: 8 }] });
+    pending.complete();
+    await request;
+    expect(component.timeline()).toEqual([]);
+    TestBed.tick();
+    expect(lastRequest()).not.toHaveProperty('path_prefix');
+    saveGalleryFolder('');
   });
 
   it('ignores a response for an earlier filter', async () => {
@@ -137,7 +158,6 @@ describe('Timeline loaded ownership', () => {
         { provide: ApiService, useValue: api },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: signal('owner'), isAuthenticated: signal(true), token: 'token' } },
         { provide: I18nService, useValue: { t: vi.fn((k: string) => k), locale: signal('en'), currentLang: vi.fn(() => 'en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     component = TestBed.inject(StatsTimelineTabComponent);
@@ -218,7 +238,6 @@ describe('Timeline retry focus', () => {
         { provide: ApiService, useValue: api },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: signal('owner'), isAuthenticated: signal(true), token: 'token' } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: signal({}), locale: signal('en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     const fixture = TestBed.createComponent(StatsTimelineTabComponent);

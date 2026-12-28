@@ -477,6 +477,8 @@ export interface paths {
          * Logout
          * @description Clear the HttpOnly auth cookie; the client drops its Bearer token.
          *
+         *     With a valid Bearer it also switches the account's assistant access off (``PUT /api/mcp/access``).
+         *
          *     Logout is a client-side token drop, not a revocation — a JWT already handed
          *     out cannot be invalidated individually without server-side session state.
          *     Rotate ``viewer.password`` to invalidate all sessions, or change a
@@ -2794,6 +2796,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/mcp/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Access
+         * @description Whether assistants may use this account, and whether this session may switch it.
+         */
+        get: operations["get_access_api_mcp_access_get"];
+        /**
+         * Set Access
+         * @description Switch assistant access of the account on or off. Tokens are kept, and work again once it is on.
+         *
+         *     Any session of the account may switch it off. On a shared password, switching it on needs the level of the
+         *     strongest assistant it lets back in, as revoking that one does.
+         */
+        put: operations["set_access_api_mcp_access_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/mcp/call": {
         parameters: {
             query?: never;
@@ -4543,7 +4572,7 @@ export interface paths {
         };
         /**
          * Api Photos Map Count
-         * @description Return the authorized geotagged count and full extent, independent of viewport.
+         * @description Return the authorized geotagged count and full extent of the library or folder, independent of viewport.
          */
         get: operations["api_photos_map_count_api_photos_map_count_get"];
         put?: never;
@@ -5339,6 +5368,9 @@ export interface paths {
          *     ``scope='text'`` restricts results to FTS5 matches in the OCR/caption text
          *     columns and skips the embedding search entirely, so the query behaves as a
          *     literal "find words in the image / its caption" lookup.
+         *
+         *     ``path_prefix`` keeps the photos of one folder. It applies before the ``limit`` cut, but not
+         *     to the semantic candidates, which are cached for the next folder too.
          *
          *     ``threshold`` is optional: omitted, it resolves to the active encoder's
          *     `models.*.search_threshold_percent` (via `search_threshold_default()`) —
@@ -9118,6 +9150,28 @@ export interface components {
             marked: string[];
             /** Unconfirmed */
             unconfirmed: number;
+        };
+        /**
+         * McpAccess
+         * @description The account's assistant access and what this session may do with it.
+         */
+        McpAccess: {
+            /**
+             * Assistants
+             * @description Tokens that work now, add-ons left out; 0 where this session may not manage tokens.
+             */
+            assistants: number;
+            /** Can Turn Off */
+            can_turn_off: boolean;
+            /** Can Turn On */
+            can_turn_on: boolean;
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** McpAccessUpdate */
+        McpAccessUpdate: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** McpCallRequest */
         McpCallRequest: {
@@ -16987,6 +17041,101 @@ export interface operations {
             };
         };
     };
+    get_access_api_mcp_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAccess"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An agent credential was used. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The agent endpoint is disabled (viewer.mcp.enabled). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_access_api_mcp_access_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpAccessUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAccess"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An agent credential was used, the session is below an assistant it would let back in, or the install is open and the request is not local. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The agent endpoint is disabled (viewer.mcp.enabled). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     call_tool_api_mcp_call_post: {
         parameters: {
             query?: never;
@@ -19828,6 +19977,7 @@ export interface operations {
                 date_from?: string;
                 /** @description Filter photos to this date (YYYY-MM-DD) */
                 date_to?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -19857,7 +20007,9 @@ export interface operations {
     };
     api_photos_map_count_api_photos_map_count_get: {
         parameters: {
-            query?: never;
+            query?: {
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -19871,6 +20023,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoMapCountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -20959,6 +21120,7 @@ export interface operations {
                 threshold?: number | null;
                 /** @description 'text' restricts to OCR/caption text only */
                 scope?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -21691,6 +21853,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -21874,6 +22037,7 @@ export interface operations {
                 date_from?: string;
                 date_to?: string;
                 category?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -21907,6 +22071,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -21972,6 +22137,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22005,6 +22171,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22038,6 +22205,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22071,6 +22239,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22104,6 +22273,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22137,11 +22307,12 @@ export interface operations {
                 cursor?: string | null;
                 limit?: number;
                 direction?: string;
-                date_from?: string | null;
-                date_to?: string | null;
                 photos_per_group?: number | null;
                 sort_by?: string;
                 granularity?: string;
+                date_from?: string | null;
+                date_to?: string | null;
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;
@@ -22181,6 +22352,7 @@ export interface operations {
                 month?: number | null;
                 date_from?: string | null;
                 date_to?: string | null;
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;
@@ -22219,6 +22391,7 @@ export interface operations {
                 year: number;
                 date_from?: string | null;
                 date_to?: string | null;
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;
@@ -22256,6 +22429,7 @@ export interface operations {
             query?: {
                 date_from?: string | null;
                 date_to?: string | null;
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;

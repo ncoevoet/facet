@@ -19,6 +19,7 @@ import { AlbumsFiltersService } from './features/albums/albums-filters.service';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { I18N } from './core/i18n/keys';
+import { AssistantSwitchMode, AssistantSwitchService } from './core/agent/assistant-switch.service';
 import { ScanService } from './core/services/scan.service';
 import { By } from '@angular/platform-browser';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -37,6 +38,15 @@ class NavigationFixturePage {}
 @Component({ selector: 'app-header-slot-host', template: '<ng-template #slot><span>slot</span></ng-template>' })
 class HeaderSlotHost {
   readonly slot = viewChild.required<TemplateRef<unknown>>('slot');
+}
+
+/** The header's assistant button; hidden (`mode` null) unless a test sets it. */
+function assistantSwitch() {
+  return {
+    mode: signal<AssistantSwitchMode | null>(null), disabled: signal(false), needsConnect: signal(false),
+    tooltipKey: signal<string>(I18N.assistant_access.allow), actionKey: signal<string>(I18N.assistant_access.allow),
+    toggle: vi.fn(() => Promise.resolve()), forgetBrowser: vi.fn(),
+  };
 }
 
 function createApp(routerUrl = '/', extraProviders: Provider[] = []) {
@@ -80,6 +90,7 @@ function createApp(routerUrl = '/', extraProviders: Provider[] = []) {
       { provide: MatDialog, useValue: { open: vi.fn() } },
       { provide: ApiService, useValue: { get: vi.fn(() => NEVER), post: vi.fn(() => NEVER) } },
       { provide: ThemeService, useValue: { theme: signal(''), darkMode: signal(true), THEMES: [], setTheme: vi.fn(), toggleDarkMode: vi.fn(), accentColor: signal('#ff6600'), complementaryColor: signal('#0099ff') } },
+      { provide: AssistantSwitchService, useValue: assistantSwitch() },
       ...extraProviders,
     ],
   });
@@ -675,6 +686,7 @@ describe('App', () => {
           { provide: MatDialog, useValue: { open: vi.fn() } },
           { provide: ApiService, useValue: { get: vi.fn(() => NEVER), post: vi.fn(() => NEVER) } },
           { provide: ThemeService, useValue: { theme: signal(''), darkMode: signal(true), THEMES: [], setTheme: vi.fn(), toggleDarkMode: vi.fn(), accentColor: signal('#ff6600'), complementaryColor: signal('#0099ff') } },
+          { provide: AssistantSwitchService, useValue: assistantSwitch() },
         ],
       });
       const fixture = TestBed.createComponent(App);
@@ -720,6 +732,7 @@ describe('App', () => {
           { provide: MatDialog, useValue: { open: vi.fn() } },
           { provide: ApiService, useValue: { get: vi.fn(() => NEVER), post: vi.fn(() => NEVER) } },
           { provide: ThemeService, useValue: { theme: signal(''), darkMode: signal(true), THEMES: [], setTheme: vi.fn(), toggleDarkMode: vi.fn(), accentColor: signal('#ff6600'), complementaryColor: signal('#0099ff') } },
+          { provide: AssistantSwitchService, useValue: assistantSwitch() },
         ],
       });
       const fixture = TestBed.createComponent(App);
@@ -895,6 +908,7 @@ describe('App', () => {
           { provide: MatDialog, useValue: { open: vi.fn(() => historyRef(false)) } },
           { provide: ApiService, useValue: { get: vi.fn(() => NEVER), post: vi.fn(() => NEVER) } },
           { provide: ThemeService, useValue: { theme: signal(''), darkMode: signal(true), THEMES: [], setTheme: vi.fn(), toggleDarkMode: vi.fn(), accentColor: signal('#ff6600'), complementaryColor: signal('#0099ff') } },
+          { provide: AssistantSwitchService, useValue: assistantSwitch() },
         ],
       });
       const fixture = TestBed.createComponent(App);
@@ -1355,6 +1369,73 @@ describe('App', () => {
         dialog.open.mockReturnValue(closesWith());
         await expectKeysKept(() => app[action](), dialog.open);
       });
+
+    const assistants = () => TestBed.inject(AssistantSwitchService) as unknown as ReturnType<typeof assistantSwitch>;
+    const switchButton = (root: HTMLElement) => root.querySelector<HTMLButtonElement>('header [data-testid="assistant-switch"]');
+    const switchItem = () => document.querySelector<HTMLButtonElement>('.mat-mdc-menu-panel [data-testid="assistant-switch-item"]');
+
+    it('shows the assistant button, pressed while assistants may work, only to a session that may switch it', () => {
+      const { fixture, root } = render(false);
+      expect(switchButton(root)).toBeNull();
+      assistants().mode.set('idle');
+      fixture.detectChanges();
+      expect(switchButton(root)!.getAttribute('aria-pressed')).toBe('false');
+      expect(switchButton(root)!.getAttribute('aria-label')).toBe(I18N.assistant_access.label);
+      assistants().mode.set('on');
+      fixture.detectChanges();
+      expect(switchButton(root)!.getAttribute('aria-pressed')).toBe('true');
+      expect(switchButton(root)!.querySelectorAll('[aria-hidden="true"].rounded-full')).toHaveLength(1);
+      assistants().mode.set('off');
+      fixture.detectChanges();
+      expect(switchButton(root)!.getAttribute('aria-pressed')).toBe('false');
+    });
+
+    it('has the same switch in the user menu, named after what it does', () => {
+      const { fixture, root } = render(false);
+      openUserMenu(fixture, root);
+      expect(switchItem()).toBeNull();
+      assistants().mode.set('on');
+      assistants().actionKey.set(I18N.assistant_access.stop);
+      fixture.detectChanges();
+      expect(switchItem()!.textContent).toContain(I18N.assistant_access.stop);
+      switchItem()!.click();
+      expect(assistants().toggle).toHaveBeenCalledOnce();
+    });
+
+    it('switches with one press, and opens the Connect window only where this page cannot offer its tools', async () => {
+      const { fixture, root } = render(false);
+      const { mode, needsConnect, toggle } = assistants();
+      const open = TestBed.inject(MatDialog).open as Mock;
+      mode.set('idle');
+      fixture.detectChanges();
+      switchButton(root)!.click();
+      expect(toggle).toHaveBeenCalledOnce();
+      expect(open).not.toHaveBeenCalled();
+      needsConnect.set(true);
+      switchButton(root)!.click();
+      await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+      expect(toggle).toHaveBeenCalledOnce();
+    });
+
+    it('stays focusable with its reason while the switch is locked', () => {
+      const { fixture, root } = render(false);
+      const { mode, disabled, tooltipKey } = assistants();
+      mode.set('off');
+      disabled.set(true);
+      tooltipKey.set(I18N.assistant_access.locked);
+      fixture.detectChanges();
+      expect(switchButton(root)!.getAttribute('aria-disabled')).toBe('true');
+      expect(switchButton(root)!.disabled).toBe(false);
+      const tooltip = fixture.debugElement.query(By.css('header [data-testid="assistant-switch"]')).injector.get(MatTooltip);
+      expect(tooltip.message).toBe(I18N.assistant_access.locked);
+    });
+
+    it("forgets this browser's choice when the user signs out", () => {
+      const { fixture, root } = render(false, true);
+      openUserMenu(fixture, root).at(-1)!.click();
+      expect(assistants().forgetBrowser).toHaveBeenCalledOnce();
+      expect(TestBed.inject(AuthService).logout).toHaveBeenCalledOnce();
+    });
 
     it('puts Logout last in the menu', () => {
       const { fixture, root } = render(false, true);

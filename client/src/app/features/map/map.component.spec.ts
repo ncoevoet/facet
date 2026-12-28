@@ -7,6 +7,8 @@ import { I18nService } from '../../core/services/i18n.service';
 import { PageContextService } from '../../core/agent/page-context.service';
 import { MapFiltersService } from './map-filters.service';
 import { GalleryStore } from '../gallery/gallery.store';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 
 // Mock Leaflet before importing the component. vi.doMock + dynamic import is
 // used instead of vi.mock because the unit-test builder wraps spec modules,
@@ -489,7 +491,7 @@ describe('MapComponent', () => {
       serve(0);
       component.initMap();
       await settle();
-      expect(mockApi.get).toHaveBeenCalledWith('/photos/map/count');
+      expect(mockApi.get).toHaveBeenCalledWith('/photos/map/count', {});
       expect(component.noGpsResults()).toBe(true);
     });
 
@@ -516,6 +518,64 @@ describe('MapComponent', () => {
       component.initMap();
       await settle();
       expect(component.noGpsResults()).toBe(false);
+    });
+
+    describe('with a folder open in the gallery', () => {
+      const folder = { path_prefix: '/photos/2019/' };
+      beforeEach(() => {
+        saveGalleryFolder(folder.path_prefix);
+        TestBed.inject(OpenFolderService).sync();
+      });
+      afterEach(() => saveGalleryFolder(''));
+
+      it('counts and marks the photos of the folder, then those of the library once it is cleared', async () => {
+        mockApi.get.mockImplementation((url: string, params: Record<string, string>) =>
+          url === '/photos/map/count' ? of({ count: params['path_prefix'] ? 0 : 12 }) : of({ clusters: [], photos: [] }));
+        component.initMap();
+        await settle();
+        expect(mockApi.get).toHaveBeenCalledWith('/photos/map/count', folder);
+        expect(mockApi.get).toHaveBeenCalledWith('/photos/map', expect.objectContaining(folder));
+        expect(component.noGpsResults()).toBe(true);
+        expect(TestBed.inject(PageContextService).snapshot()).toMatchObject({ id: 'map', ...folder });
+        mockApi.get.mockClear();
+        TestBed.inject(OpenFolderService).clear();
+        TestBed.tick();
+        await settle();
+        expect(component.noGpsResults()).toBe(false);
+        expect(mockApi.get).toHaveBeenCalledWith('/photos/map/count', {});
+        const markers = mockApi.get.mock.calls.filter(([url]) => url === '/photos/map');
+        expect(markers.length).toBeGreaterThan(0);
+        expect(markers.every(([, params]) => !('path_prefix' in params))).toBe(true);
+      });
+
+      it('ignores the late count of a cleared folder', async () => {
+        const late = new Subject<{ count: number }>();
+        mockApi.get.mockImplementation((url: string, params: Record<string, string>) =>
+          url !== '/photos/map/count' ? of({ clusters: [], photos: [] }) : params['path_prefix'] ? late : of({ count: 12 }));
+        component.initMap();
+        await settle();
+        TestBed.inject(OpenFolderService).clear();
+        TestBed.tick();
+        await settle();
+        late.next({ count: 0 });
+        late.complete();
+        await settle();
+        expect(component.noGpsResults()).toBe(false);
+      });
+
+      it('names the folder over the map and in the empty card', () => {
+        const fixture = TestBed.createComponent(MapComponent);
+        (fixture.componentInstance as unknown as { noGpsResults: { set(v: boolean): void } }).noGpsResults.set(true);
+        fixture.detectChanges();
+        const root = fixture.nativeElement as HTMLElement;
+        expect(root.querySelector('[data-folder-scope-chip]')?.textContent).toContain('2019');
+        expect(root.textContent).toContain('map.no_gps_folder_title');
+        TestBed.inject(OpenFolderService).clear();
+        fixture.detectChanges();
+        expect(root.querySelector('[data-folder-scope-chip]')).toBeNull();
+        expect(root.textContent).not.toContain('map.no_gps_folder_title');
+        fixture.destroy();
+      });
     });
 
     it('never captures the pointer, so the map under it still pans and zooms', () => {

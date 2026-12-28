@@ -18,7 +18,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import Annotated, NamedTuple, Optional
 
 from fastapi import HTTPException, Query
 from fastapi.requests import HTTPConnection
@@ -585,6 +585,10 @@ def album_filter_clause(album_id, table_alias='photos'):
     )
 
 
+# The folder a route is narrowed to, as the gallery's ``path_prefix``.
+FolderPrefix = Annotated[Optional[str], Query(max_length=4096)]
+
+
 def folder_filter_clause(path_prefix, path_col='photos.path'):
     """WHERE fragment restricting rows to a folder and its subfolders.
 
@@ -597,6 +601,19 @@ def folder_filter_clause(path_prefix, path_col='photos.path'):
         return '', []
     norm = path_prefix.replace('\\', '/').rstrip('/') + '/'
     return f"REPLACE({path_col}, '\\', '/') LIKE ? ESCAPE '\\'", [escape_like(norm) + '%']
+
+
+def folder_scope(path_prefix):
+    """``folder_filter_clause`` for a query that reads ``photos`` through an index without the path.
+
+    The folder is a set of rowids there: comparing ``photos.path`` itself reads every photo row,
+    embeddings included. The ``+`` keeps SQLite on that index when the folder holds most of the
+    library. Returns ``(sql, params)``, and ``('', [])`` without a folder.
+    """
+    sql, params = folder_filter_clause(path_prefix, 'p.path')
+    if not sql:
+        return '', []
+    return f'+photos.rowid IN (SELECT p.rowid FROM photos p WHERE {sql})', params
 
 
 def time_window_clauses(date_from=None, date_to=None, column='date_taken'):

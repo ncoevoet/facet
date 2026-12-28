@@ -32,12 +32,12 @@ import type { components } from '../../core/api/schema';
 import {
   type GalleryFilters, type GalleryMode, type TooltipMode, type PanelActivation, type DisplayOptions,
   type ViewFilterParams,
-  ALBUM_VIEW_KEYS, DEFAULT_FILTERS, DISPLAY_OPTION_KEYS,
+  DEFAULT_FILTERS, DISPLAY_OPTION_KEYS,
   GALLERY_MODE_KEY, DRAWER_STATE_KEY, PANEL_SIDE_KEYS, CARD_WIDTH_KEY, GALLERY_SESSION_QUERY_KEY, LAST_SORT_KEY, RELEVANCE_SORT, parseGalleryMode,
   loadDisplayOptionsFromStorage, saveDisplayOptionsToStorage,
   countActiveFilters, reviewStatusPatch, setScopePatch, inAlbum, applyQueryParams, applySavedAlbumFilters, buildSyncParams, buildApiParams,
   buildViewFilterParams, viewFilterParamsEqual, anyHideToggleActive,
-  seededSearchThreshold, buildByPathsFilters, BY_PATHS_MAX, semanticSortPatch, exclusiveHidePatch,
+  seededSearchThreshold, buildByPathsFilters, BY_PATHS_MAX, semanticSortPatch, exclusiveHidePatch, readGallerySessionQuery,
 } from './gallery-filters.util';
 
 // Re-export the filter types/consts so existing importers of gallery.store keep working.
@@ -3192,23 +3192,9 @@ export class GalleryStore {
     } catch { /* storage unavailable: the nav return just falls back to defaults */ }
   }
 
-  /**
-   * The last gallery query the session synced, minus `album_id` and the two
-   * filters that only exist inside an album (Set, Photographer) — an album
-   * scope travels the route param, and re-applying a stale one over a fresh
-   * nav visit would resurrect an album the user navigated away from. Null
-   * when the session has none (first visit, or a reset was the last action).
-   */
+  /** The last gallery query the session synced, as `applySessionQuery` takes it. */
   readGallerySessionQuery(): Record<string, string> | null {
-    try {
-      const raw = sessionStorage.getItem(GALLERY_SESSION_QUERY_KEY);
-      if (!raw) return null;
-      const saved = JSON.parse(raw) as Record<string, string>;
-      for (const key of ['album_id', ...ALBUM_VIEW_KEYS]) delete saved[key];
-      return Object.keys(saved).length ? saved : null;
-    } catch {
-      return null;
-    }
+    return readGallerySessionQuery();
   }
 
   /**

@@ -14,6 +14,7 @@ import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { CaptureDatePipe } from '../../shared/pipes/capture-date.pipe';
 import { LG_BREAKPOINT_PX, useDesktopSignal } from '../../shared/utils/media-query';
 import { GalleryStore } from '../gallery/gallery.store';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { TimelineFeedCache } from './timeline-feed-cache.service';
 import { TimelineFiltersService } from './timeline-filters.service';
 import { timelineDayQuery } from './timeline-day-query.pipe';
@@ -130,6 +131,7 @@ export class TimelineDensityComponent {
   private readonly reads = inject(TimelineReads);
   private readonly auth = inject(AuthService);
   private readonly store = inject(GalleryStore);
+  private readonly openFolder = inject(OpenFolderService);
   private readonly filters = inject(TimelineFiltersService);
   private readonly membership = inject(TimelineFeedCache);
   private readonly router = inject(Router);
@@ -214,17 +216,17 @@ export class TimelineDensityComponent {
       // The confirmed session, not the status object a same-session revalidation replaces or briefly nulls.
       const active = this.active(); const owner = this.auth.session(); const token = this.auth.token;
       const year = this.year(); const month = this.month(); const unit = this.unit(); const visibility = this.store.viewFilterParams();
-      const from = this.filters.dateFrom(); const to = this.filters.dateTo();
+      const from = this.filters.dateFrom(); const to = this.filters.dateTo(); const folder = this.openFolder.params();
       const rows = this.membership.rows(); const revision = this.membership.membershipRevision(); this.retry();
       untracked(() => { this.currentRead = null; this.cancelScrub(); this.buckets.set([]); this.clearDraft(); this.anchorKey = ''; this.failed.set(false); this.loading.set(false); this.total.emit(null); });
       if (!active || !owner) return;
       const path = month || (unit === 'week' && year) ? '/timeline/dates' : year ? '/timeline/months' : '/timeline/years';
-      const params = { ...visibility, ...(year ? { year: +year } : {}), ...(month ? { month: +month } : {}), date_from: from, date_to: to };
+      const params = { ...visibility, ...folder, ...(year ? { year: +year } : {}), ...(month ? { month: +month } : {}), date_from: from, date_to: to };
       this.loading.set(true);
       let valid = true;
       const current = () => valid && token === this.auth.token && owner === this.auth.session() && this.active()
         && year === this.year() && month === this.month() && unit === this.unit() && rows === this.membership.rows() && revision === this.membership.membershipRevision()
-        && visibility === this.store.viewFilterParams() && from === this.filters.dateFrom() && to === this.filters.dateTo();
+        && visibility === this.store.viewFilterParams() && from === this.filters.dateFrom() && to === this.filters.dateTo() && folder === this.openFolder.params();
       this.currentRead = current;
       const request = this.reads.get<DensityResponse>(path, params).subscribe({
         next: response => {
@@ -252,7 +254,7 @@ export class TimelineDensityComponent {
 
   private drill(bucket: DensityBucket): void {
     if (this.year() && this.unit() === 'week') { this.apply(bucket, bucket); return; }
-    if (this.month()) void this.router.navigate(['/'], { queryParams: timelineDayQuery(bucket.key, this.store.viewFilterParams()) });
+    if (this.month()) void this.router.navigate(['/'], { queryParams: timelineDayQuery(bucket.key, this.store.viewFilterParams(), this.openFolder.params()) });
     else void this.router.navigate(this.year() ? ['/timeline', this.year(), String(+bucket.key.slice(5, 7))] : ['/timeline', bucket.key]);
   }
 

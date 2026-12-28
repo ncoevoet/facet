@@ -12,6 +12,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { AgentBridgeService } from '../../core/agent/agent-bridge.service';
 import { AgentWebMcpService } from '../../core/agent/agent-web-mcp.service';
+import { AssistantAccessService } from '../../core/agent/assistant-access.service';
 import { ServerToolRegistry } from '../../core/agent/server-tool-registry.service';
 import { McpTokenItem } from '../../core/api/types';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
@@ -47,6 +48,18 @@ interface LevelOption {
       <p class="sr-only" role="status" aria-live="polite" data-testid="live-region">{{ liveMessage() }}</p>
       @if (error(); as message) {
         <p class="text-sm text-red-700 dark:text-red-400" role="alert">{{ message | translate }}</p>
+      }
+      @if (access.state(); as account) {
+        @if (account.can_turn_off) {
+          <label class="flex items-start gap-2 text-sm" data-testid="account-access">
+            <input type="checkbox" role="switch" class="mt-1" name="account-access" [checked]="account.enabled"
+                   [disabled]="access.busy() || (!account.enabled && !account.can_turn_on)" (change)="setAccess($event)" />
+            <span class="flex flex-col">
+              <span>{{ I18N.assistant_access.label | translate }}</span>
+              <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ (account.enabled ? I18N.assistant_access.account_on : I18N.assistant_access.account_off) | translate }}</span>
+            </span>
+          </label>
+        }
       }
       @if (createdToken()) {
         <section class="flex flex-col gap-2 rounded-lg border border-amber-500/60 p-3" aria-labelledby="connect-prompt-heading" data-testid="reveal">
@@ -159,6 +172,7 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
   private readonly bridge = inject(AgentBridgeService);
   private readonly serverTools = inject(ServerToolRegistry);
   private readonly web = inject(AgentWebMcpService);
+  protected readonly access = inject(AssistantAccessService);
 
   private readonly injector = inject(Injector);
   private readonly zone = inject(NgZone);
@@ -237,6 +251,7 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
 
   constructor() {
     void this.refresh();
+    void this.access.refresh();
     // "Last used" moves when an assistant connects, so pick it up then and lightly while the dialog stays open.
     let wasConnected = this.bridgeConnected();
     effect(() => {
@@ -316,6 +331,7 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
       const created = await firstValueFrom(this.api.createMcpToken({ name, level: this.level }));
       this.createdToken.set({ token: created.token, level: created.level });
       this.name.set('');
+      void this.access.refresh();
       this.announce(this.i18n.t(this.I18N.dialog.connect_assistant.token_created_announce, { name: created.name }));
       afterNextRender(() => this.promptHeading()?.nativeElement.focus(), { injector: this.injector });
       await this.refresh();
@@ -342,6 +358,15 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
     });
   }
 
+  /** The account's switch, for every browser and assistant; the page tools' choice below it is left alone. */
+  protected async setAccess(event: Event): Promise<void> {
+    const box = event.target as HTMLInputElement;
+    this.error.set(null);
+    if (await this.access.setEnabled(box.checked)) return;
+    box.checked = this.access.state()?.enabled === true;
+    this.error.set(this.I18N.assistant_access.failed);
+  }
+
   protected setInpage(event: Event): void {
     this.serverTools.setOptIn((event.target as HTMLInputElement).checked);
   }
@@ -353,6 +378,7 @@ export class ConnectAssistantDialogComponent implements OnDestroy {
     try {
       await firstValueFrom(this.api.revokeMcpToken(id));
       this.tokens.update(rows => rows.filter(row => row.id !== id));
+      void this.access.refresh();
       const message = this.i18n.t(this.I18N.dialog.connect_assistant.revoked, { name });
       this.snackBar.open(message, '', { duration: 2000 });
       this.announce(message);

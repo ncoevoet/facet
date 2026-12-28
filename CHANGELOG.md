@@ -6,6 +6,8 @@ All notable changes to Facet are documented in this file.
 
 ### Added
 
+- **One button in the header lets assistants use Facet, or stops them all** ([AI Agents](docs/AGENTS.md#turn-access-on-and-off)). One press offers the library tools to an assistant inside this browser, with no token and without the **Connect an assistant** window. The next press stops every assistant of your account, those with a token included; tokens are kept and work again once access is on. Signing out now stops them too: if all your browsers share one login password, a script that uses a token then waits until somebody turns access on again. Add-ons are not affected.
+- **Statistics, Timeline and Map follow the folder open in the gallery** ([Folder Filter](docs/VIEWER.md#folder-filter)). They always counted the whole library. A chip on these pages names the folder, and its cross shows the whole library again. Assistants can ask for the statistics of one folder too, and their search by meaning now takes its best 200 matches from the folder; it took them from the whole library and could miss photos of a small folder.
 - **Show a photo full screen on a phone or tablet** ([Viewer](docs/VIEWER.md)). Below 1024 px wide, a button at the top left of the photo on its page fills the screen with it. Pinching, dragging and double-tapping then act on the photo; until now a finger scrolled the page unless the photo was already zoomed in.
 - **Add-ons can ask for four more permissions** ([#505](https://github.com/ncoevoet/facet/issues/505), [Add-ons](docs/AGENTS.md#add-ons), thanks @raysalem). `tags.write` adds and removes manual tags, `annotations.write` stores overlays, `ratings.write` sets stars, favourites and rejects, and `dates.write` corrects capture dates. An add-on reads, replaces and removes only the overlays stored under its own id. Without `photos.read` it names its photos by path and cannot search. Dates and ratings can be undone, tags cannot. A token made before keeps the permissions it had.
 
@@ -14,6 +16,7 @@ All notable changes to Facet are documented in this file.
 - **Every icon on a gallery photo has a tooltip.** Favourite, stars, rejected, AI edit, clipping, "a better shot exists" and the state of a missing file had none. The last four also stay visible under the pointer; the buttons that appear there move aside.
 - **In French, the Review menu of the gallery is called "Revue".** "Tri" also means sorting, which this menu does not do. The review progress uses the same word.
 - **The photo page shows all its buttons from 600 px wide.** Below 768 px, half of them were in the **More** menu; that menu now appears only under 600 px, with three dots in a row like the other **More** buttons.
+- **FastAPI 0.137.2 is the new minimum.** Only an installation whose packages you installed yourself needs the update: `pip install -U "fastapi>=0.137.2"`.
 
 ### Fixed
 

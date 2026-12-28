@@ -3167,7 +3167,7 @@
     "all_years": "Todos los años",
     "no_photos_month": "Sin fotos este mes",
     "photos_count": "fotos",
-    "scope_help": "Los recuentos usan las fechas de captura y tus ajustes de visibilidad en toda la biblioteca. No se aplican filtros de álbum, etiqueta o búsqueda. Las fotos sin fecha de captura se muestran por separado. Abrir un periodo muestra todas las fotos coincidentes, incluidas las rechazadas; las pilas manuales pueden agrupar sus miniaturas.",
+    "scope_help": "Los recuentos usan las fechas de captura y tus ajustes de visibilidad en toda la biblioteca, o en la carpeta abierta en la galería. No se aplican filtros de álbum, etiqueta o búsqueda. Las fotos sin fecha de captura se muestran por separado. Abrir un periodo muestra todas las fotos coincidentes, incluidas las rechazadas; las pilas manuales pueden agrupar sus miniaturas.",
     "open_range": "Abrir intervalo en la galería",
     "empty_range": "Elige una fecha inicial igual o anterior a la final dentro del periodo de calendario seleccionado, o elige Todas las fechas.",
     "all_dates": "Todas las fechas",
@@ -3206,6 +3206,8 @@
     "photos_count": "fotos",
     "find_folder": "Buscar una carpeta…",
     "filter_gallery": "Filtrar la galería por esta carpeta",
+    "scope_label": "Solo esta carpeta:",
+    "scope_clear": "Mostrar toda la biblioteca",
     "load_error": {
       "message": "No se pudieron cargar las carpetas — el servidor no respondió"
     }
@@ -3445,6 +3447,7 @@
     "date_from": "Desde",
     "date_to": "Hasta",
     "no_gps_title": "No hay fotos con ubicación",
+    "no_gps_folder_title": "Ninguna foto de esta carpeta tiene ubicación",
     "no_gps_hint": "Nada en el alcance lleva coordenadas GPS. Abre una foto y usa su panel de ubicación para situarla — las fotos situadas aparecen aquí.",
     "basemap": "Fuente del mapa",
     "basemap_osm": "OpenStreetMap",
@@ -4161,6 +4164,19 @@
       "ui_suggest_culling": "Sugerencias marcadas en el plan de selección",
       "ui_show_comparison": "Comparación mostrada"
     }
+  },
+  "assistant_access": {
+    "label": "Acceso de los asistentes",
+    "on": "Los asistentes pueden usar Facet. Haz clic para detenerlos.",
+    "off": "Los asistentes están detenidos. Haz clic para permitirles usar Facet.",
+    "locked": "Los asistentes están detenidos. Desbloquea la edición para volver a activarlos.",
+    "allow": "Permitir que los asistentes usen Facet",
+    "stop": "Detener los asistentes",
+    "turned_on": "Los asistentes ya pueden usar Facet",
+    "turned_off": "Asistentes detenidos",
+    "failed": "No se pudo cambiar el acceso de los asistentes",
+    "account_on": "Los asistentes pueden usar tu cuenta, en este navegador o con un token.",
+    "account_off": "Ningún asistente puede usar tu cuenta. Los tokens se conservan y vuelven a funcionar cuando actives el acceso."
   },
   "review": {
     "all": "Todas las decisiones",

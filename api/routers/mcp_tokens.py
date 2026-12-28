@@ -1,4 +1,4 @@
-"""Agent (MCP) token management: mint (plaintext shown once), list, revoke.
+"""Agent (MCP) token management: mint (plaintext shown once), list, revoke, and the account's access switch.
 
 Order of checks: the feature flag (404 when off) -> a HUMAN session
 (``require_human_session`` refuses the agent's own internal JWT) -> the level rule.
@@ -19,7 +19,7 @@ from api.auth import (
 )
 from api.config import get_user_config, is_multi_user_enabled, mcp_settings
 from api.models.mcp import (
-    McpTokenCreate, McpTokenCreated, McpTokenList, McpTokenRevoked,
+    McpAccess, McpAccessUpdate, McpTokenCreate, McpTokenCreated, McpTokenList, McpTokenRevoked,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,10 @@ OPEN_INSTALL_LOCAL_OR_EDITION_DETAIL = (
     "set viewer.password to manage them from another machine")
 
 
+def _may_manage_tokens(request: Request, user: CurrentUser) -> bool:
+    return tokens.install_mode() not in ("open", "unreadable") or user.is_edition or request_is_local(request)
+
+
 def _require_local_on_open_install(request: Request, user: CurrentUser = Depends(require_human_session)) -> None:
     """403 on an open or unreadable install unless the caller is local or holds edition.
 
@@ -62,7 +66,7 @@ def _require_local_on_open_install(request: Request, user: CurrentUser = Depends
     routes use, so an agent credential still gets its own refusal first). The opt-in
     ``viewer.trusted_local_editing`` is not consulted: this is a boundary, not the editing opt-in.
     """
-    if tokens.install_mode() not in ("open", "unreadable") or user.is_edition or request_is_local(request):
+    if _may_manage_tokens(request, user):
         return
     raise HTTPException(
         status_code=403,
@@ -74,6 +78,8 @@ def _require_local_on_open_install(request: Request, user: CurrentUser = Depends
 TOKEN_ROUTE_GATES = (Depends(require_mcp_enabled), Depends(_refuse_agent_token), Depends(_require_local_on_open_install))
 
 router = APIRouter(prefix="/api/mcp", tags=["mcp"], dependencies=[*TOKEN_ROUTE_GATES])
+# Every signed-in page reads the switch, so a session that may not manage tokens gets an answer here, not a 403.
+access_router = APIRouter(prefix="/api/mcp", tags=["mcp"], dependencies=[Depends(require_mcp_enabled), Depends(_refuse_agent_token)])
 
 
 def _granted_level(user: CurrentUser, requested: str) -> str:
@@ -121,6 +127,14 @@ def _shared_principal_scope(user: CurrentUser) -> Optional[int]:
     return tokens.level_rank(tokens.session_level(user))
 
 
+def _live_principal(user: CurrentUser) -> str:
+    """The session's principal, or a 401 when its account no longer exists."""
+    principal = tokens.session_principal(user.user_id)
+    if not principal or (tokens.install_mode() == 'multi' and get_user_config(principal) is None):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return principal
+
+
 @router.post(
     "/tokens",
     response_model=McpTokenCreated,
@@ -137,9 +151,7 @@ def create_token(body: McpTokenCreate, user: CurrentUser = Depends(require_human
     With ``addon_id`` the token is that add-on's: it stops at the tools the manifest's permissions name, and
     is `readonly` unless one of them writes.
     """
-    principal = tokens.session_principal(user.user_id)
-    if not principal or (tokens.install_mode() == 'multi' and get_user_config(principal) is None):
-        raise HTTPException(status_code=401, detail="Authentication required")
+    principal = _live_principal(user)
     addon = None if body.addon_id is None else get_addon(body.addon_id)
     if body.addon_id is not None and addon is None:
         raise HTTPException(status_code=404, detail=(
@@ -203,3 +215,51 @@ def revoke_token(token_id: int, user: CurrentUser = Depends(require_human_sessio
         raise HTTPException(status_code=404, detail="Token not found")
     logger.info("MCP token %d revoked", token_id)
     return {'ok': True, 'id': token_id}
+
+
+def _access_state(request: Request, user: CurrentUser) -> McpAccess:
+    principal = _live_principal(user)
+    enabled = tokens.access_enabled(principal)
+    if not _may_manage_tokens(request, user):
+        return McpAccess(enabled=enabled, assistants=0, can_turn_off=False, can_turn_on=False)
+    ranks = [tokens.level_rank(grant.level) for grant in tokens.working_assistants(principal)]
+    ceiling = _shared_principal_scope(user)
+    return McpAccess(enabled=enabled, assistants=len(ranks), can_turn_off=True,
+                     can_turn_on=ceiling is None or max(ranks, default=0) <= ceiling)
+
+
+@access_router.get(
+    "/access",
+    response_model=McpAccess,
+    responses={
+        401: {"description": "Authentication required."},
+        403: {"description": "An agent credential was used."},
+        404: {"description": "The agent endpoint is disabled (viewer.mcp.enabled)."},
+    },
+)
+def get_access(request: Request, user: CurrentUser = Depends(require_human_session)):
+    """Whether assistants may use this account, and whether this session may switch it."""
+    return _access_state(request, user)
+
+
+@router.put(
+    "/access",
+    response_model=McpAccess,
+    responses={
+        401: {"description": "Authentication required."},
+        403: {"description": "An agent credential was used, the session is below an assistant it would let back in, or the install is open and the request is not local."},
+        404: {"description": "The agent endpoint is disabled (viewer.mcp.enabled)."},
+    },
+)
+def set_access(body: McpAccessUpdate, request: Request, user: CurrentUser = Depends(require_human_session)):
+    """Switch assistant access of the account on or off. Tokens are kept, and work again once it is on.
+
+    Any session of the account may switch it off. On a shared password, switching it on needs the level of the
+    strongest assistant it lets back in, as revoking that one does.
+    """
+    state = _access_state(request, user)
+    if body.enabled and not state.can_turn_on:
+        raise _edition_refusal("Edition access required to turn on an assistant that has it")
+    tokens.set_access(_live_principal(user), body.enabled)
+    logger.info("Assistant access switched %s", "on" if body.enabled else "off")
+    return state.model_copy(update={'enabled': body.enabled})

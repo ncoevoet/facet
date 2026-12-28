@@ -58,6 +58,21 @@ class McpTokenList(BaseModel):
     tokens: list[McpTokenItem]
 
 
+class McpAccess(BaseModel):
+    """The account's assistant access and what this session may do with it."""
+
+    enabled: bool
+    assistants: int = Field(..., description="Tokens that work now, add-ons left out; 0 where this session may not manage tokens.")
+    can_turn_off: bool
+    can_turn_on: bool
+
+
+class McpAccessUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+    enabled: bool
+
+
 class McpTokenRevoked(BaseModel):
     ok: bool
     id: int

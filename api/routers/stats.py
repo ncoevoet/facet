@@ -9,7 +9,7 @@ import math
 import sqlite3
 import sys
 from collections import defaultdict
-from typing import Optional, Union
+from typing import NamedTuple, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -23,6 +23,7 @@ from api.config import (
 )
 from api.database import get_async_db, get_db
 from api.db_helpers import (
+    FolderPrefix, folder_filter_clause, folder_scope,
     get_on_disk_visibility_clause, get_visibility_clause, library_lock_held_error, on_disk_vis_where,
     refuse_while_gallery_index_build_runs, to_exif_date, to_iso_date,
 )
@@ -99,41 +100,65 @@ def _vis_where(user: Optional[CurrentUser]):
     return on_disk_vis_where(*get_visibility_clause(user.user_id if user else None))
 
 
-def _stats_filter_where(user: Optional[CurrentUser],
-                        date_from: Optional[str] = None,
-                        date_to: Optional[str] = None,
-                        category: Optional[str] = None):
-    """Build combined WHERE clause for stats endpoints with date range and category filters.
+class _StatsFilters(NamedTuple):
+    """What a statistics route covers: photos the reader may see, by date, category and folder."""
 
-    Returns (AND_clause, params) just like _vis_where but including date/category filters.
-    """
-    vis, vp = _vis_where(user)
-    clause = vis
-    params = list(vp)
-    if date_from:
-        clause += ' AND date_taken >= ?'
-        params.append(to_exif_date(date_from))
-    if date_to:
-        clause += ' AND date_taken <= ?'
-        params.append(to_exif_date(date_to) + ' 23:59:59')
-    if category:
-        clause += ' AND category = ?'
-        params.append(category)
-    return clause, params
+    user: Optional[CurrentUser]
+    date_from: Optional[str]
+    date_to: Optional[str]
+    category: Optional[str]
+    path_prefix: Optional[str]
+
+    def where(self):
+        """Return (AND_clause, params) just like _vis_where but including the other filters."""
+        clause, params = _vis_where(self.user)
+        params = list(params)
+        if self.date_from:
+            clause += ' AND date_taken >= ?'
+            params.append(to_exif_date(self.date_from))
+        if self.date_to:
+            clause += ' AND date_taken <= ?'
+            params.append(to_exif_date(self.date_to) + ' 23:59:59')
+        if self.category:
+            clause += ' AND category = ?'
+            params.append(self.category)
+        folder_sql, folder_params = folder_scope(self.path_prefix)
+        if folder_sql:
+            clause += f' AND {folder_sql}'
+            params.extend(folder_params)
+        return clause, params
+
+    def cache_key(self, name):
+        """The stats cache key of one route for these filters, never shared between accounts."""
+        user_id = self.user.user_id if self.user else None
+        return (name, user_id, *self[1:])
+
+
+def _stats_filters(
+    user: Optional[CurrentUser] = Depends(get_optional_user),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    path_prefix: FolderPrefix = None,
+) -> _StatsFilters:
+    """FastAPI dependency declaring the filters of the statistics routes once."""
+    return _StatsFilters(user, date_from, date_to, category, path_prefix)
 
 
 # --- Endpoints ---
 
 @router.get('/api/stats/overview', response_model=StatsOverviewResponse,
             response_model_exclude_unset=True)
-async def api_stats_overview(
-    user: Optional[CurrentUser] = Depends(get_optional_user),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-):
+async def api_stats_overview(filters: _StatsFilters = Depends(_stats_filters)):
     """Aggregate overview stats for the Angular stats page."""
-    vis, vp = _stats_filter_where(user, date_from, date_to, category)
+    vis, vp = filters.where()
+    # The people and tag totals follow the folder, but neither the dates nor the category.
+    in_folder, folder_params = '', []
+    if filters.path_prefix:
+        folder_vis, folder_vis_params = _vis_where(filters.user)
+        folder_sql, folder_params = folder_filter_clause(filters.path_prefix)
+        in_folder = f' WHERE photo_path IN (SELECT path FROM photos WHERE {folder_sql}{folder_vis})'
+        folder_params = folder_params + folder_vis_params
 
     async def compute():
         async with get_async_db() as conn:
@@ -159,7 +184,10 @@ async def api_stats_overview(
 
             # Total persons
             try:
-                cur = await conn.execute('SELECT COUNT(*) FROM persons')
+                cur = await conn.execute(
+                    'SELECT COUNT(*) FROM persons'
+                    + (f' WHERE id IN (SELECT person_id FROM faces{in_folder})' if in_folder else ''),
+                    folder_params)
                 persons_row = await cur.fetchone()
                 await cur.close()
                 total_persons = persons_row[0] if persons_row else 0
@@ -176,12 +204,13 @@ async def api_stats_overview(
                     lambda: (is_photo_tags_available(), is_manual_tags_available()))
                 tag_sources = []
                 if photo_tags_ready:
-                    tag_sources.append('SELECT tag FROM photo_tags')
+                    tag_sources.append(f'SELECT tag FROM photo_tags{in_folder}')
                 if manual_ready:
-                    tag_sources.append('SELECT tag FROM photo_manual_tags')
+                    tag_sources.append(f'SELECT tag FROM photo_manual_tags{in_folder}')
                 if tag_sources:
                     cur = await conn.execute(
-                        f"SELECT COUNT(DISTINCT tag) FROM ({' UNION ALL '.join(tag_sources)})"
+                        f"SELECT COUNT(DISTINCT tag) FROM ({' UNION ALL '.join(tag_sources)})",
+                        folder_params * len(tag_sources)
                     )
                     tags_row = await cur.fetchone()
                     await cur.close()
@@ -211,21 +240,14 @@ async def api_stats_overview(
             'date_range_end': date_end,
         }
 
-    user_id = user.user_id if user else None
-    cache_key = f'overview:{user_id or ""}:{date_from or ""}:{date_to or ""}:{category or ""}'
-    return await _get_stats_cached_async(cache_key, compute)
+    return await _get_stats_cached_async(filters.cache_key('overview'), compute)
 
 
 @router.get('/api/stats/score_distribution', response_model=list[StatsScoreDistributionBin],
             response_model_exclude_unset=True)
-async def api_stats_score_distribution(
-    user: Optional[CurrentUser] = Depends(get_optional_user),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-):
+async def api_stats_score_distribution(filters: _StatsFilters = Depends(_stats_filters)):
     """Score distribution histogram for the Angular stats page."""
-    vis, vp = _stats_filter_where(user, date_from, date_to, category)
+    vis, vp = filters.where()
 
     async def compute():
         async with get_async_db() as conn:
@@ -250,21 +272,14 @@ async def api_stats_score_distribution(
             })
         return bins
 
-    user_id = user.user_id if user else None
-    cache_key = f'score_dist:{user_id or ""}:{date_from or ""}:{date_to or ""}:{category or ""}'
-    return await _get_stats_cached_async(cache_key, compute)
+    return await _get_stats_cached_async(filters.cache_key('score_dist'), compute)
 
 
 @router.get('/api/stats/top_cameras', response_model=list[StatsTopCamera],
             response_model_exclude_unset=True)
-async def api_stats_top_cameras(
-    user: Optional[CurrentUser] = Depends(get_optional_user),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-):
+async def api_stats_top_cameras(filters: _StatsFilters = Depends(_stats_filters)):
     """Top cameras ranked by average aggregate score."""
-    vis, vp = _stats_filter_where(user, date_from, date_to, category)
+    vis, vp = filters.where()
 
     async def compute():
         async with get_async_db() as conn:
@@ -279,9 +294,7 @@ async def api_stats_top_cameras(
             cameras = [{'name': r[0], 'count': r[1], 'avg_score': r[2], 'avg_aesthetic': r[3]} for r in rows]
         return cameras
 
-    user_id = user.user_id if user else None
-    cache_key = f'top_cameras:{user_id or ""}:{date_from or ""}:{date_to or ""}:{category or ""}'
-    return await _get_stats_cached_async(cache_key, compute)
+    return await _get_stats_cached_async(filters.cache_key('top_cameras'), compute)
 
 
 # Mean f-stop over the finite values only. Older EXIF writers stored +Inf in
@@ -294,7 +307,7 @@ async def api_stats_top_cameras(
 _FINITE_AVG_F_STOP = 'ROUND(AVG(CASE WHEN f_stop BETWEEN -1e308 AND 1e308 THEN f_stop END), 1)'
 
 # The categories averages statement, with a ``{vis}`` placeholder for the
-# ``_stats_filter_where`` clause. A module constant so the plan test reads the real text.
+# ``_StatsFilters.where()`` clause. A module constant so the plan test reads the real text.
 CATEGORY_AVERAGES_SQL = f'''
                 SELECT category, COUNT(*) as cnt,
                        ROUND(AVG(aggregate), 2),
@@ -315,14 +328,9 @@ CATEGORY_AVERAGES_SQL = f'''
 
 @router.get('/api/stats/categories', response_model=list[StatsCategoryStat],
             response_model_exclude_unset=True)
-async def api_stats_categories(
-    user: Optional[CurrentUser] = Depends(get_optional_user),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-):
+async def api_stats_categories(filters: _StatsFilters = Depends(_stats_filters)):
     """Category stats in the format the Angular component expects (CategoryStat[])."""
-    vis, vp = _stats_filter_where(user, date_from, date_to, category)
+    vis, vp = filters.where()
 
     async def compute():
         async with get_async_db() as conn:
@@ -381,9 +389,7 @@ async def api_stats_categories(
             for r in rows
         ]
 
-    user_id = user.user_id if user else None
-    cache_key = f'categories_stats:{user_id or ""}:{date_from or ""}:{date_to or ""}:{category or ""}'
-    return await _get_stats_cached_async(cache_key, compute)
+    return await _get_stats_cached_async(filters.cache_key('categories_stats'), compute)
 
 
 # The twelve averages every gear breakdown reports, aliased so the rows are read
@@ -418,7 +424,7 @@ async def _gear_rows(conn, name_expr, where_sql, params, group_by):
     """The top 20 gear items for one grouping, keyed as the client reads them.
 
     ``name_expr``/``group_by`` are server-origin SQL literals, and ``where_sql``
-    carries ``_stats_filter_where``'s already-bound placeholders -- no user
+    carries ``_StatsFilters.where()``'s already-bound placeholders -- no user
     string is interpolated here.
     """
     cur = await conn.execute(
@@ -434,13 +440,8 @@ async def _gear_rows(conn, name_expr, where_sql, params, group_by):
 
 @router.get('/api/stats/gear', response_model=StatsGearResponse,
             response_model_exclude_unset=True)
-async def api_stats_gear(
-    user: Optional[CurrentUser] = Depends(get_optional_user),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-):
-    vis, vp = _stats_filter_where(user, date_from, date_to, category)
+async def api_stats_gear(filters: _StatsFilters = Depends(_stats_filters)):
+    vis, vp = filters.where()
 
     async def compute():
         async with get_async_db() as conn:
@@ -508,19 +509,12 @@ async def api_stats_gear(
 
         return {'cameras': cameras, 'lenses': lenses, 'combos': combos, 'categories': categories}
 
-    user_id = user.user_id if user else None
-    cache_key = f'gear:{user_id or ""}:{date_from or ""}:{date_to or ""}:{category or ""}'
-    return await _get_stats_cached_async(cache_key, compute)
+    return await _get_stats_cached_async(filters.cache_key('gear'), compute)
 
 
 @router.get('/api/stats/settings')
-async def api_stats_settings(
-    user: Optional[CurrentUser] = Depends(get_optional_user),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-):
-    vis, vp = _stats_filter_where(user, date_from, date_to, category)
+async def api_stats_settings(filters: _StatsFilters = Depends(_stats_filters)):
+    vis, vp = filters.where()
 
     async def compute():
         async with get_async_db() as conn:
@@ -604,19 +598,12 @@ async def api_stats_settings(
 
         return {'iso': iso, 'aperture': aperture, 'focal_length': focal, 'shutter_speed': shutter, 'score_distribution': score_dist}
 
-    user_id = user.user_id if user else None
-    cache_key = f'settings:{user_id or ""}:{date_from or ""}:{date_to or ""}:{category or ""}'
-    return await _get_stats_cached_async(cache_key, compute)
+    return await _get_stats_cached_async(filters.cache_key('settings'), compute)
 
 
 @router.get('/api/stats/timeline')
-async def api_stats_timeline(
-    user: Optional[CurrentUser] = Depends(get_optional_user),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    category: Optional[str] = Query(None),
-):
-    vis, vp = _stats_filter_where(user, date_from, date_to, category)
+async def api_stats_timeline(filters: _StatsFilters = Depends(_stats_filters)):
+    vis, vp = filters.where()
 
     async def compute():
         async with get_async_db() as conn:
@@ -652,9 +639,7 @@ async def api_stats_timeline(
             await cur.close()
         return {'monthly': monthly, 'yearly': yearly, 'heatmap': heatmap, 'top_days': top_days}
 
-    user_id = user.user_id if user else None
-    cache_key = f'timeline:{user_id or ""}:{date_from or ""}:{date_to or ""}:{category or ""}'
-    return await _get_stats_cached_async(cache_key, compute)
+    return await _get_stats_cached_async(filters.cache_key('timeline'), compute)
 
 
 _STATS_INDEX_COLUMNS = frozenset(
@@ -686,6 +671,7 @@ async def api_stats_correlations(
     date_from: str = Query(''),
     date_to: str = Query(''),
     category: str = Query(''),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     # Validate parameters against whitelists
@@ -701,7 +687,7 @@ async def api_stats_correlations(
 
     vis, vp = _vis_where(user)
     user_id = user.user_id if user else None
-    cache_key = f"corr:{x}:{','.join(sorted(y_metrics))}:{group_by}:{min_samples}:{date_from}:{date_to}:{category}:{user_id or ''}"
+    cache_key = ('corr', x, *sorted(y_metrics), group_by, min_samples, date_from, date_to, category, user_id, path_prefix)
 
     async def compute():
         async with get_async_db() as conn:
@@ -733,6 +719,11 @@ async def api_stats_correlations(
             if category:
                 date_clauses.append("category = ?")
                 date_params.append(category)
+            # Not part of ``vp``: a folder leaves the covering scan above as it is.
+            folder_sql, folder_params = folder_scope(path_prefix)
+            if folder_sql:
+                date_clauses.append(folder_sql)
+                date_params.extend(folder_params)
             date_filter = (' AND '.join(date_clauses)) if date_clauses else '1=1'
 
             # Build metric AVG expressions from pre-built constant dict (not from user strings)

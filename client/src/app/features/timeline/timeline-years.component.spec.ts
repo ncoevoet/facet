@@ -9,6 +9,8 @@ import { ApiService } from '../../core/services/api.service';
 import { TimelineFiltersService } from './timeline-filters.service';
 import { GalleryStore } from '../gallery/gallery.store';
 import { TimelineYearsComponent } from './timeline-years.component';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 
 describe('TimelineYearsComponent', () => {
 
@@ -82,6 +84,25 @@ describe('TimelineYearsComponent', () => {
     it('should accept entries with null hero_photo_path', async () => {
       await component.load('', '', { ...noneHidden });
       expect(component.years()[1].hero_photo_path).toBeNull();
+    });
+  });
+
+  describe('open folder', () => {
+    afterEach(() => saveGalleryFolder(''));
+
+    it('limits the years to the folder open in the gallery and loads all of them once it is cleared', () => {
+      const requested = () => mockApi.get.mock.lastCall as [string, Record<string, string>];
+      const folder = TestBed.inject(OpenFolderService);
+      saveGalleryFolder('/photos/2024/');
+      folder.sync();
+      TestBed.flushEffects();
+      expect(requested()[0]).toBe('/timeline/years');
+      expect(requested()[1]).toMatchObject({ path_prefix: '/photos/2024/' });
+      mockApi.get.mockClear();
+      folder.clear();
+      TestBed.flushEffects();
+      expect(requested()[0]).toBe('/timeline/years');
+      expect(requested()[1]).not.toHaveProperty('path_prefix');
     });
   });
 

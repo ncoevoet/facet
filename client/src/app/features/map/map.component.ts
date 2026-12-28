@@ -12,10 +12,12 @@ import { I18nService } from '../../core/services/i18n.service';
 import { PageHelpService } from '../../core/services/page-help.service';
 import { MapFiltersService } from './map-filters.service';
 import { MapSourcePreferences } from '../../core/services/map-source-preferences.service';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { GalleryStore } from '../gallery/gallery.store';
 import { registerPageContext } from '../../core/agent/page-context.service';
 import { DateRangeFilterComponent } from '../../shared/components/date-range-filter/date-range-filter.component';
 import { ControlPopoverComponent } from '../../shared/components/control-popover/control-popover.component';
+import { FolderScopeChipComponent } from '../../shared/components/folder-scope-chip/folder-scope-chip.component';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import * as L from 'leaflet';
 import { createLeafletMap, setMapSource } from '../../shared/leaflet';
@@ -58,11 +60,15 @@ function requestLongitude(lng: number, seam: 180 | -180): number {
 @Component({
   selector: 'app-map',
   standalone: true,
-  imports: [MatIconModule, MatButtonModule, MatProgressSpinnerModule, DateRangeFilterComponent, ControlPopoverComponent, TranslatePipe],
+  imports: [MatIconModule, MatButtonModule, MatProgressSpinnerModule, DateRangeFilterComponent, ControlPopoverComponent, FolderScopeChipComponent, TranslatePipe],
   template: `
     <h1 class="sr-only">{{ I18N.map.title | translate }}</h1>
     <div class="relative h-full">
-      <div class="absolute right-3 top-3 z-[1001] flex items-start gap-1">
+      <!-- 4rem on the left stay free for the zoom buttons, however long the folder name is -->
+      <div class="absolute right-3 top-3 z-[1001] flex max-w-[calc(100%-4rem)] flex-wrap items-start justify-end gap-1">
+        @if (openFolder.folder()) {
+          <div class="flex min-w-0 self-center rounded-full shadow-md"><app-folder-scope-chip /></div>
+        }
         @if (hasCustomTiles()) {
           <div class="rounded bg-[var(--mat-sys-surface-container)] shadow-md" data-map-source>
             <app-control-popover icon="layers" [label]="I18N.map.basemap | translate" [content]="basemapPanel" />
@@ -134,7 +140,7 @@ function requestLongitude(lng: number, seam: 180 | -180): number {
           <div class="max-w-md mx-4 px-6 py-5 rounded-xl shadow-lg text-center
                       bg-[var(--mat-sys-surface-container)] text-[var(--mat-sys-on-surface)]">
             <mat-icon class="!text-4xl !w-10 !h-10 opacity-50 mb-2">location_off</mat-icon>
-            <p class="font-medium">{{ I18N.map.no_gps_title | translate }}</p>
+            <p class="font-medium">{{ (openFolder.folder() ? I18N.map.no_gps_folder_title : I18N.map.no_gps_title) | translate }}</p>
             <p class="text-sm text-[var(--mat-sys-on-surface-variant)] mt-2">{{ I18N.map.no_gps_hint | translate }}</p>
           </div>
         </div>
@@ -170,6 +176,7 @@ export class MapComponent implements OnInit, OnDestroy {
   private readonly router = inject(Router);
   protected readonly mapFilters = inject(MapFiltersService);
   protected readonly mapSource = inject(MapSourcePreferences);
+  protected readonly openFolder = inject(OpenFolderService);
   private readonly store = inject(GalleryStore);
   /** The custom-source switch is offered only when the operator configured one. */
   protected readonly hasCustomTiles = computed(() => this.mapSource.hasCustom(this.store.config()));
@@ -177,7 +184,8 @@ export class MapComponent implements OnInit, OnDestroy {
   private readonly mapContainer = viewChild.required<ElementRef<HTMLDivElement>>('mapContainer');
 
   constructor() {
-    registerPageContext('map', () => ({ date_from: this.mapFilters.dateFrom(), date_to: this.mapFilters.dateTo() }));
+    registerPageContext('map', () => ({ date_from: this.mapFilters.dateFrom(), date_to: this.mapFilters.dateTo(), ...this.openFolder.params() }));
+    this.openFolder.sync();
     // A source switch swaps only the tile layer: zoom, centre and markers stay.
     // this.map is read untracked on purpose — the two signals re-run this.
     effect(() => {
@@ -185,6 +193,14 @@ export class MapComponent implements OnInit, OnDestroy {
       if (this.map) setMapSource(this.map, tiles, () => {
         if (!this.tileErrorDismissed) this.tileError.set(true);
       });
+    });
+    // Count again when the folder changes; the view stays where it is.
+    effect(() => {
+      this.openFolder.folder();
+      if (this.map) {
+        this.noGpsResults.set(false);
+        this.checkForGeotaggedPhotos();
+      }
     });
   }
 
@@ -216,8 +232,8 @@ export class MapComponent implements OnInit, OnDestroy {
   /** Whether the tile server failed and the banner is showing. Dismissal sticks
    *  for the life of the view: every later pan would otherwise raise it again. */
   protected readonly tileError = signal(false);
-  /** True when the library has no geotagged photo at all, read once from the
-   *  library-wide count when the map opens. A viewport that merely holds no
+  /** True when the library, or the open folder, has no geotagged photo at all, read from
+   *  its count when the map opens and again when the folder is cleared. A viewport that merely holds no
    *  marker (an ocean, a narrow date window) never raises it: panning there is
    *  ordinary use. The card is pointer-transparent, so the map under it still
    *  pans and zooms. A failed count leaves it hidden. */
@@ -245,12 +261,14 @@ export class MapComponent implements OnInit, OnDestroy {
   private initTimeout: ReturnType<typeof setTimeout> | null = null;
   private moveEndDebounce: ReturnType<typeof setTimeout> | null = null;
   private loadMarkersRequestId = 0;
+  private countRequestId = 0;
   private initialViewChanged = false;
 
-  // Reload markers when date filters change
+  // Reload markers when the date filters or the folder change
   private dateFilterEffect = effect(() => {
     this.mapFilters.dateFrom();
     this.mapFilters.dateTo();
+    this.openFolder.folder();
     // Only reload if map is already initialized
     if (this.map) {
       this.loadMarkers();
@@ -309,9 +327,11 @@ export class MapComponent implements OnInit, OnDestroy {
 
   private async checkForGeotaggedPhotos(): Promise<void> {
     const map = this.map;
+    const requestId = ++this.countRequestId;
+    const current = () => this.map === map && requestId === this.countRequestId;
     try {
-      const data = await firstValueFrom(this.api.get<{ count: number; bounds?: [number, number, number, number] | null }>('/photos/map/count'));
-      if (!map || this.map !== map) return;
+      const data = await firstValueFrom(this.api.get<{ count: number; bounds?: [number, number, number, number] | null }>('/photos/map/count', this.openFolder.params()));
+      if (!map || !current()) return;
       this.noGpsResults.set(data.count === 0);
       if (!this.initialViewChanged && data.bounds?.length === 4 && data.bounds.every(Number.isFinite)) {
         const [south, west, north, east] = data.bounds;
@@ -323,7 +343,7 @@ export class MapComponent implements OnInit, OnDestroy {
         this.loadMarkers();
       }
     } catch {
-      if (this.map === map) {
+      if (current()) {
         this.noGpsResults.set(false);
         if (this.loadMarkersRequestId === 0 && this.moveEndDebounce === null) this.loadMarkers();
       }
@@ -357,7 +377,7 @@ export class MapComponent implements OnInit, OnDestroy {
     this.loading.set(true);
 
     try {
-      const params: Record<string, string | number> = { bounds: boundsStr, zoom, limit: 500 };
+      const params: Record<string, string | number> = { bounds: boundsStr, zoom, limit: 500, ...this.openFolder.params() };
       const dateFrom = this.mapFilters.dateFrom();
       const dateTo = this.mapFilters.dateTo();
       if (dateFrom) params['date_from'] = dateFrom;
