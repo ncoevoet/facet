@@ -1008,6 +1008,7 @@ def agent_app():
         api_config._FULL_CONFIG.pop("users", None)
     with sqlite3.connect(_TEST_DB_FILE.name) as conn:
         conn.execute("DELETE FROM mcp_tokens")
+        conn.execute("DELETE FROM mcp_access")
 
 
 class FakeTab:

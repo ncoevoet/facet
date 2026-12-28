@@ -4202,6 +4202,19 @@ export interface I18nKeys {
       readonly ui_show_comparison: "assistant_activity.ui.ui_show_comparison";
     };
   };
+  readonly assistant_access: {
+    readonly label: "assistant_access.label";
+    readonly on: "assistant_access.on";
+    readonly off: "assistant_access.off";
+    readonly locked: "assistant_access.locked";
+    readonly allow: "assistant_access.allow";
+    readonly stop: "assistant_access.stop";
+    readonly turned_on: "assistant_access.turned_on";
+    readonly turned_off: "assistant_access.turned_off";
+    readonly failed: "assistant_access.failed";
+    readonly account_on: "assistant_access.account_on";
+    readonly account_off: "assistant_access.account_off";
+  };
   readonly review: {
     readonly all: "review.all";
     readonly kept: "review.kept";
@@ -8348,6 +8361,17 @@ ui_show_culling_group
 ui_show_culling_plan
 ui_suggest_culling
 ui_show_comparison}}
+assistant_access{label
+on
+off
+locked
+allow
+stop
+turned_on
+turned_off
+failed
+account_on
+account_off}
 review{all
 kept
 rejected

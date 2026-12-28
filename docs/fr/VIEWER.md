@@ -433,6 +433,8 @@ Quand un assistant connecté via [Agents IA (MCP)](AGENTS.md) vous montre une li
 
 **Pastille Assistant actif.** Pendant qu'un assistant travaille dans votre onglet, une pastille **Assistant actif** s'affiche dans l'en-tête pendant quelques secondes après chaque écriture ou commande. Cliquez dessus pour ouvrir **Activité de l'assistant** : les 50 dernières actions de cette session (perdues au rechargement), avec l'outil, le nombre de photos et l'heure. Les actions qui désignaient des photos ont **Afficher les photos**. Quand l'assistant le demande, l'onglet lui indique sur quelle photo se trouve votre curseur (`focused`) et ce que vous avez fait depuis son dernier coup d'œil (`user_activity`). Rien n'est envoyé sans sollicitation. Voir [Contrôler votre onglet ouvert](AGENTS.md#piloter-votre-onglet-ouvert).
 
+**Bouton des assistants.** Le bouton robot de l'en-tête (sur un téléphone, une ligne du menu utilisateur) laisse les assistants utiliser votre compte ou les arrête tous d'une seule pression. Se déconnecter les arrête aussi. Voir [Activer et couper l'accès](AGENTS.md#activer-et-couper-laccès).
+
 ### Trier vers un dossier
 
 **Trier vers un dossier…** dans la barre d'actions groupées (mode édition) copie les gardées, ou déplace/met à la corbeille les rejetées, vers un dossier cible. La corbeille est celle du système, jamais une suppression définitive, et exige `viewer.cull.allow_trash`.

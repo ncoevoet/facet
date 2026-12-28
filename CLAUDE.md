@@ -347,7 +347,7 @@ merged or exported), `embedding_cache_revision` (derived singleton revision row 
 `weight_config_snapshots`, `recommendation_history`, `user_preferences`, `scan_runs`,
 `scan_failures`, `iqa_declined`, `stats_cache`, `organization_history` (the viewer's capped per-account undo
 log of organization changes, never exported), `organization_revisions` and `organization_clock`
-(trigger-maintained change counters), plus the virtual tables `photos_fts` (FTS5) and
+(trigger-maintained change counters), `mcp_access` (an account's assistant switch, `db.schema`; no row means on, sign-out writes off, never exported), plus the virtual tables `photos_fts` (FTS5) and
 `photos_vec` (sqlite-vec).
 
 ### Performance Optimizations

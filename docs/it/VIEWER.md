@@ -433,6 +433,8 @@ Quando un assistente collegato tramite [Assistenti IA (MCP)](AGENTS.md) ti mostr
 
 **Chip Assistente attivo.** Mentre un assistente lavora nella tua scheda, un chip **Assistente attivo** compare nell'intestazione per qualche secondo dopo ogni scrittura o comando. Cliccalo per **Attività dell'assistente**: le ultime 50 azioni di questa sessione (perse al ricaricamento), con strumento, numero di foto e ora. Le azioni che nominavano foto hanno **Mostra le foto**. Quando l'assistente lo chiede, la scheda gli dice su quale foto si trova il cursore (`focused`) e che cosa hai fatto dalla sua ultima occhiata (`user_activity`). Nulla viene inviato spontaneamente. Vedi [Controllare la scheda aperta](AGENTS.md#controllare-la-scheda-aperta).
 
+**Pulsante degli assistenti.** Il pulsante con il robot nell'intestazione (sul telefono, una riga del menu utente) consente agli assistenti di usare il tuo account o li ferma tutti con un solo clic. Anche uscire li ferma. Vedi [Attivare e disattivare l'accesso](AGENTS.md#attivare-e-disattivare-laccesso).
+
 ### Scarta in cartella
 
 **Scarta in cartella…** nella barra delle azioni di gruppo (modalità di modifica) copia le foto conservate, o sposta/cestina quelle scartate, in una cartella di destinazione. Cestino significa il cestino del sistema, mai un'eliminazione permanente, e richiede `viewer.cull.allow_trash`.

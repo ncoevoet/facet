@@ -10,6 +10,7 @@ import {
   untracked,
 } from '@angular/core';
 import { AuthService } from '../services/auth.service';
+import { AssistantAccessService } from './assistant-access.service';
 import { AssistantChangesService } from './assistant-changes.service';
 import { WebMcpDescriptor, registerWebMcpTools, toWebMcpDescriptor } from './webmcp-descriptor';
 import { UiToolDefinition, WebMcpToolRegistry, contractReadyWhen } from './webmcp-registry.service';
@@ -35,12 +36,14 @@ export type WebMcpState = 'off' | 'insecure_context' | 'active';
  * it aborts every registration, so logging out (or the feature turning off)
  * unregisters the tools and a later login registers the same names again
  * without the `InvalidStateError` a long-lived root registration would raise.
+ * Switching the account's assistant access off does the same.
  */
 @Injectable({ providedIn: 'root' })
 export class AgentWebMcpService {
   private readonly auth = inject(AuthService);
   private readonly registry = inject(WebMcpToolRegistry);
   private readonly changes = inject(AssistantChangesService);
+  private readonly access = inject(AssistantAccessService);
   private readonly root = inject(EnvironmentInjector);
   private readonly loadPolyfill = inject(WEBMCP_POLYFILL_LOADER);
   private readonly isSecureContext = inject(IS_SECURE_CONTEXT);
@@ -56,11 +59,12 @@ export class AgentWebMcpService {
     effect(() => {
       const status = this.auth.status();
       const enabled = !!status?.authenticated && status.features['mcp'] === true;
+      const allowed = this.access.settled() && this.access.state()?.enabled !== false;
       // The contract is fetched only for a session that has the feature on.
-      const wanted = contractReadyWhen(this.registry, enabled);
+      const wanted = contractReadyWhen(this.registry, enabled && allowed);
       untracked(() => {
         if (wanted) void this.start();
-        else this.stop();
+        else this.stop(enabled);
       });
     });
     inject(DestroyRef).onDestroy(() => this.stop());
@@ -89,11 +93,12 @@ export class AgentWebMcpService {
     await registerWebMcpTools(this.registry.tools.map(tool => this.descriptor(tool)), session);
   }
 
-  private stop(): void {
+  /** `enabled`: the feature itself is on, so a page that could never offer tools still says why. */
+  private stop(enabled = false): void {
     this.generation += 1;
     const session = this.session;
     this.session = null;
-    this.state.set('off');
+    this.state.set(enabled && !this.isSecureContext() ? 'insecure_context' : 'off');
     this.sessionInjector.set(null);
     session?.destroy();
   }

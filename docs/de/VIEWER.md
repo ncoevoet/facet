@@ -434,6 +434,8 @@ Zeigt Ihnen ein über [KI-Agenten (MCP)](AGENTS.md) verbundener Assistent eine e
 
 **Chip „Assistent aktiv“.** Solange ein Assistent in Ihrem Tab arbeitet, zeigt die Kopfzeile nach jedem Schreibvorgang oder Befehl einige Sekunden lang einen Chip **Assistent aktiv**. Ein Klick öffnet **Assistenten-Aktivität**: die letzten 50 Aktionen dieser Sitzung (beim Neuladen verloren) mit Tool, Anzahl der Fotos und Uhrzeit. Aktionen, die Fotos benannten, haben **Fotos anzeigen**. Auf Anfrage teilt der Tab dem Assistenten mit, auf welchem Foto Ihr Cursor steht (`focused`) und was Sie seit seinem letzten Blick getan haben (`user_activity`). Von selbst wird nichts gesendet. Siehe [Den geöffneten Tab steuern](AGENTS.md#den-geöffneten-tab-steuern).
 
+**Assistenten-Schaltfläche.** Die Roboter-Schaltfläche in der Kopfzeile (auf dem Telefon eine Zeile im Benutzermenü) lässt Assistenten Ihr Konto nutzen oder stoppt sie alle mit einem Klick. Abmelden stoppt sie ebenfalls. Siehe [Zugriff ein- und ausschalten](AGENTS.md#zugriff-ein--und-ausschalten).
+
 ### In Ordner aussortieren
 
 **In Ordner aussortieren…** in der Sammelaktionsleiste (Bearbeitungsmodus) kopiert Behaltene oder verschiebt/entsorgt Abgelehnte in einen Zielordner. Papierkorb bedeutet den Systempapierkorb, nie ein endgültiges Löschen, und erfordert `viewer.cull.allow_trash`.

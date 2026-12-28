@@ -4162,6 +4162,19 @@
       "ui_show_comparison": "Comparação mostrada"
     }
   },
+  "assistant_access": {
+    "label": "Acesso dos assistentes",
+    "on": "Os assistentes podem usar o Facet. Clique para os parar.",
+    "off": "Os assistentes estão parados. Clique para lhes permitir usar o Facet.",
+    "locked": "Os assistentes estão parados. Desbloqueie a edição para os voltar a ativar.",
+    "allow": "Permitir que os assistentes usem o Facet",
+    "stop": "Parar os assistentes",
+    "turned_on": "Os assistentes já podem usar o Facet",
+    "turned_off": "Assistentes parados",
+    "failed": "Não foi possível alterar o acesso dos assistentes",
+    "account_on": "Os assistentes podem usar a sua conta, neste navegador ou com um token.",
+    "account_off": "Nenhum assistente pode usar a sua conta. Os tokens são mantidos e voltam a funcionar quando ativar o acesso."
+  },
   "review": {
     "all": "Todas as decisões",
     "kept": "Mantidas",

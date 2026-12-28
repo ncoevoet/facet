@@ -36,7 +36,7 @@ const CLOCK_MS = 15000;
         (menuOpened)="onOpened()"
         (menuClosed)="onClosed()"
       >
-        <mat-icon class="!text-base !w-4 !h-4 !leading-4">smart_toy</mat-icon>
+        <mat-icon class="!text-base !w-4 !h-4 !leading-4">bolt</mat-icon>
         <span class="hidden min-[1700px]:inline">{{ I18N.assistant_activity.chip | translate }}</span>
       </button>
     }

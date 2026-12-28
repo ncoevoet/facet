@@ -477,6 +477,8 @@ export interface paths {
          * Logout
          * @description Clear the HttpOnly auth cookie; the client drops its Bearer token.
          *
+         *     With a valid Bearer it also switches the account's assistant access off (``PUT /api/mcp/access``).
+         *
          *     Logout is a client-side token drop, not a revocation — a JWT already handed
          *     out cannot be invalidated individually without server-side session state.
          *     Rotate ``viewer.password`` to invalidate all sessions, or change a
@@ -2788,6 +2790,33 @@ export interface paths {
          * @description Inspect an explicit rename/merge or removal of currently visible assignments.
          */
         post: operations["api_keyword_change_preview_api_manual_tags_manage_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Access
+         * @description Whether assistants may use this account, and whether this session may switch it.
+         */
+        get: operations["get_access_api_mcp_access_get"];
+        /**
+         * Set Access
+         * @description Switch assistant access of the account on or off. Tokens are kept, and work again once it is on.
+         *
+         *     Any session of the account may switch it off. On a shared password, switching it on needs the level of the
+         *     strongest assistant it lets back in, as revoking that one does.
+         */
+        put: operations["set_access_api_mcp_access_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9118,6 +9147,28 @@ export interface components {
             marked: string[];
             /** Unconfirmed */
             unconfirmed: number;
+        };
+        /**
+         * McpAccess
+         * @description The account's assistant access and what this session may do with it.
+         */
+        McpAccess: {
+            /**
+             * Assistants
+             * @description Tokens that work now, add-ons left out; 0 where this session may not manage tokens.
+             */
+            assistants: number;
+            /** Can Turn Off */
+            can_turn_off: boolean;
+            /** Can Turn On */
+            can_turn_on: boolean;
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** McpAccessUpdate */
+        McpAccessUpdate: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** McpCallRequest */
         McpCallRequest: {
@@ -16975,6 +17026,101 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["KeywordChangePreview"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_access_api_mcp_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAccess"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An agent credential was used. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The agent endpoint is disabled (viewer.mcp.enabled). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    set_access_api_mcp_access_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpAccessUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpAccess"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An agent credential was used, the session is below an assistant it would let back in, or the install is open and the request is not local. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The agent endpoint is disabled (viewer.mcp.enabled). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

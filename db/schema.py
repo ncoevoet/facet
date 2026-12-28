@@ -1074,6 +1074,13 @@ MCP_TOKENS_COLUMNS = [
     ('addon_permissions', 'TEXT'),
 ]
 
+# Whether an account lets its assistants use Facet (the header's switch). No row = on. Add-on tokens do not read it.
+MCP_ACCESS_COLUMNS = [
+    ('user_id', 'TEXT PRIMARY KEY'),
+    ('enabled', 'INTEGER NOT NULL CHECK(enabled IN (0, 1))'),
+    ('changed_at', 'TEXT NOT NULL'),
+]
+
 MCP_TOKENS_INDEXES = [
     ('idx_mcp_tokens_user', 'mcp_tokens', 'user_id'),
 ]
@@ -1366,6 +1373,7 @@ _MIGRATED_TABLES = [
     ('photo_annotations', PHOTO_ANNOTATIONS_COLUMNS),
     ('photo_ai_edits', PHOTO_AI_EDITS_COLUMNS),
     ('mcp_tokens', MCP_TOKENS_COLUMNS),
+    ('mcp_access', MCP_ACCESS_COLUMNS),
     ('rating_provenance', RATING_PROVENANCE_COLUMNS),
     ('photo_metadata_edits', PHOTO_METADATA_EDITS_COLUMNS),
     ('comparisons', COMPARISONS_COLUMNS),
@@ -1675,6 +1683,7 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
 
         # Create mcp_tokens (agent bearer tokens, hash only; side table)
         conn.execute(_build_create_table_sql('mcp_tokens', MCP_TOKENS_COLUMNS))
+        conn.execute(_build_create_table_sql('mcp_access', MCP_ACCESS_COLUMNS))
 
         conn.execute(_build_create_table_sql(
             'photo_metadata_edits', PHOTO_METADATA_EDITS_COLUMNS,

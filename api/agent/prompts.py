@@ -8,6 +8,7 @@ are interpolated, never library text.
 
 import asyncio
 import logging
+import sqlite3
 from dataclasses import dataclass
 from typing import Any, Callable, Optional, cast
 
@@ -15,7 +16,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.prompts import Prompt
 from mcp.server.mcpserver.prompts.base import PromptArgument
 from mcp.shared.exceptions import MCPError
-from mcp.types import INVALID_PARAMS
+from mcp.types import INTERNAL_ERROR, INVALID_PARAMS
 from starlette.requests import Request
 
 from api.agent import limits, tokens
@@ -210,14 +211,34 @@ def record(token_id: Any, name: str, ok: bool) -> None:
     logger.info("MCP prompt token=%s name=%s ok=%s", token_id, name, ok)
 
 
-async def authorize(request: Request, name: str, audit: bool = True) -> tokens.ResolvedGrant:
-    """The same bearer check, rate limit and audit line as a tool call; refuses with an ``MCPError``."""
+async def _require_access(resolved: tokens.ResolvedGrant, token_id: int, name: str) -> None:
+    """Refuse while the account's assistant access is off, and when that cannot be read. Add-ons are exempt."""
+    if resolved.is_addon:
+        return
+    try:
+        if await asyncio.to_thread(tokens.access_enabled, resolved.principal):
+            return
+        refusal = MCPError(INVALID_PARAMS, f"feature_disabled: {tokens.ACCESS_OFF}")
+    except sqlite3.Error:
+        logger.exception("Could not read the assistant access of MCP token %s", token_id)
+        refusal = MCPError(INTERNAL_ERROR, "upstream_error: could not read whether assistant access is on")
+    record(token_id, name, False)
+    raise refusal
+
+
+async def authorize(request: Request, name: str, audit: bool = True, needs_access: bool = True) -> tokens.ResolvedGrant:
+    """The same bearer check, access switch, rate limit and audit line as a tool call; refuses with an ``MCPError``.
+
+    ``needs_access=False`` is for the list calls: they answer while access is off, so the connection survives it.
+    """
     settings = request.scope[SETTINGS_SCOPE_KEY]
     grant = await asyncio.to_thread(tokens.verify_request, bearer_token(request.headers), request)
     resolved = await asyncio.to_thread(grant.resolve) if grant else None
     if grant is None or resolved is None:
         logger.info("MCP prompt token=- name=%s ok=False", name)
         raise MCPError(INVALID_PARAMS, "This token is revoked or no longer valid")
+    if needs_access:
+        await _require_access(resolved, grant.id, name)
     allowed, retry_after = limits.check_rate(grant.id, False, settings["rate_per_min"])
     if audit or not allowed:
         record(grant.id, name, allowed)

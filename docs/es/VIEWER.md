@@ -434,6 +434,8 @@ Cuando un asistente conectado mediante [Agentes de IA (MCP)](AGENTS.md) te muest
 
 **Chip Asistente activo.** Mientras un asistente trabaja en tu pestaña, un chip **Asistente activo** aparece en la cabecera durante unos segundos tras cada escritura o comando. Haz clic para ver **Actividad del asistente**: las últimas 50 acciones de esta sesión (se pierden al recargar), con la herramienta, el número de fotos y la hora. Las acciones que nombraron fotos tienen **Mostrar las fotos**. Cuando el asistente lo pide, la pestaña le indica sobre qué foto está tu cursor (`focused`) y qué hiciste desde su última consulta (`user_activity`). No se envía nada sin que se pida. Ver [Controla tu pestaña abierta](AGENTS.md#controlar-tu-pestaña-abierta).
 
+**Botón de los asistentes.** El botón del robot en la cabecera (en un teléfono, una línea del menú de usuario) permite que los asistentes usen tu cuenta o los detiene a todos con una sola pulsación. Cerrar sesión también los detiene. Ver [Activar y desactivar el acceso](AGENTS.md#activar-y-desactivar-el-acceso).
+
 ### Descartar a carpeta
 
 **Descartar a carpeta…** en la barra de acciones masivas (modo de edición) copia las conservadas, o mueve/envía a la papelera las rechazadas, a una carpeta de destino. Papelera significa la papelera del sistema, nunca un borrado permanente, y requiere `viewer.cull.allow_trash`.

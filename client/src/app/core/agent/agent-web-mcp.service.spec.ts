@@ -1,9 +1,11 @@
 import type { Mock } from 'vitest';
-import { signal } from '@angular/core';
+import { WritableSignal, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { AuthService, AuthStatus } from '../services/auth.service';
 import { AgentWebMcpService, IS_SECURE_CONTEXT, WEBMCP_POLYFILL_LOADER } from './agent-web-mcp.service';
+import { AssistantAccessService } from './assistant-access.service';
 import { AssistantChangesService } from './assistant-changes.service';
+import { McpAccess } from '../api/types';
 import { UiToolDefinition, WebMcpToolRegistry } from './webmcp-registry.service';
 import contractFile from './ui-tools.schema.json';
 import { UiToolContractFile } from './ui-tool.types';
@@ -39,7 +41,9 @@ describe('AgentWebMcpService', () => {
   let secure: boolean;
   let resolveLoad: (() => void) | null;
   let service: AgentWebMcpService;
+  let access: { settled: WritableSignal<boolean>; state: WritableSignal<McpAccess | null> };
   const noteCall = vi.fn();
+  const account = (enabled: boolean): McpAccess => ({ enabled, assistants: 0, can_turn_off: true, can_turn_on: true });
 
   const settle = async (): Promise<void> => {
     TestBed.tick();
@@ -66,11 +70,13 @@ describe('AgentWebMcpService', () => {
     }));
     secure = true;
     authStatus = signal<AuthStatus | null>(status());
+    access = { settled: signal(true), state: signal<McpAccess | null>(account(true)) };
     TestBed.configureTestingModule({
       providers: [
         { provide: AuthService, useValue: { status: authStatus } },
         { provide: WEBMCP_POLYFILL_LOADER, useValue: loader },
         { provide: AssistantChangesService, useValue: { noteCall } },
+        { provide: AssistantAccessService, useValue: access },
         { provide: IS_SECURE_CONTEXT, useValue: () => secure },
         {
           provide: WebMcpToolRegistry,
@@ -105,6 +111,7 @@ describe('AgentWebMcpService', () => {
         { provide: AuthService, useValue: { status: signal(status()) } },
         { provide: WEBMCP_POLYFILL_LOADER, useValue: loader },
         { provide: AssistantChangesService, useValue: { noteCall } },
+        { provide: AssistantAccessService, useValue: access },
         { provide: IS_SECURE_CONTEXT, useValue: () => true },
         {
           provide: WebMcpToolRegistry,
@@ -151,6 +158,7 @@ describe('AgentWebMcpService', () => {
         { provide: AuthService, useValue: { status: signal(status({ features: { mcp: false } })) } },
         { provide: WEBMCP_POLYFILL_LOADER, useValue: loader },
         { provide: AssistantChangesService, useValue: { noteCall } },
+        { provide: AssistantAccessService, useValue: access },
         { provide: IS_SECURE_CONTEXT, useValue: () => true },
         { provide: WebMcpToolRegistry, useValue: { tools: [tool('ui_navigate', false, false)], ready: signal(true), load: () => Promise.resolve() } },
       ],
@@ -170,6 +178,7 @@ describe('AgentWebMcpService', () => {
         { provide: AuthService, useValue: { status: signal(status()) } },
         { provide: WEBMCP_POLYFILL_LOADER, useValue: loader },
         { provide: AssistantChangesService, useValue: { noteCall } },
+        { provide: AssistantAccessService, useValue: access },
         { provide: IS_SECURE_CONTEXT, useValue: () => secure },
         { provide: WebMcpToolRegistry, useValue: { tools: [tool('ui_navigate', false, false)], ready: signal(true), load: () => Promise.resolve() } },
       ],
@@ -203,6 +212,7 @@ describe('AgentWebMcpService', () => {
         { provide: AuthService, useValue: { status: signal<AuthStatus | null>(status()) } },
         { provide: WEBMCP_POLYFILL_LOADER, useValue: failing },
         { provide: AssistantChangesService, useValue: { noteCall } },
+        { provide: AssistantAccessService, useValue: access },
         { provide: IS_SECURE_CONTEXT, useValue: () => true },
         { provide: WebMcpToolRegistry, useValue: { tools: [tool('ui_navigate', false, false)], ready: signal(true), load: () => Promise.resolve() } },
       ],
@@ -237,6 +247,38 @@ describe('AgentWebMcpService', () => {
     expect(live.size).toBe(0);
   });
 
+  it('takes every tool away when the account is switched off, and offers them again when it is on', async () => {
+    await settle();
+    expect(live.size).toBe(2);
+    access.state.set(account(false));
+    await settle();
+    expect(live.size).toBe(0);
+    expect(service.state()).toBe('off');
+    expect(service.sessionInjector()).toBeNull();
+    access.state.set(account(true));
+    await settle();
+    expect(live.size).toBe(2);
+    expect(service.state()).toBe('active');
+  });
+
+  it('offers nothing before the switch is known, and offers the tools when it could not be read', async () => {
+    access.settled.set(false);
+    access.state.set(null);
+    await settle();
+    expect(live.size).toBe(0);
+    access.settled.set(true);
+    await settle();
+    expect(live.size).toBe(2);
+  });
+
+  it('still says the address is not secure while the account is switched off', async () => {
+    secure = false;
+    access.state.set(account(false));
+    await settle();
+    expect(service.state()).toBe('insecure_context');
+    expect(registerTool).not.toHaveBeenCalled();
+  });
+
   it('does not register if the user logs out while the polyfill chunk is loading', async () => {
     TestBed.resetTestingModule();
     registerTool.mockClear();
@@ -250,6 +292,7 @@ describe('AgentWebMcpService', () => {
         { provide: AuthService, useValue: { status: st } },
         { provide: WEBMCP_POLYFILL_LOADER, useValue: slowLoader },
         { provide: AssistantChangesService, useValue: { noteCall } },
+        { provide: AssistantAccessService, useValue: access },
         { provide: IS_SECURE_CONTEXT, useValue: () => true },
         { provide: WebMcpToolRegistry, useValue: { tools: [tool('ui_navigate', false, false)], ready: signal(true), load: () => Promise.resolve() } },
       ],

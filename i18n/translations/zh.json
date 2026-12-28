@@ -4162,6 +4162,19 @@
       "ui_show_comparison": "已显示对比"
     }
   },
+  "assistant_access": {
+    "label": "助手访问",
+    "on": "助手可以使用 Facet。点击即可停止。",
+    "off": "助手已停止。点击即可允许它们使用 Facet。",
+    "locked": "助手已停止。解锁编辑后才能重新开启。",
+    "allow": "允许助手使用 Facet",
+    "stop": "停止助手",
+    "turned_on": "助手现在可以使用 Facet",
+    "turned_off": "助手已停止",
+    "failed": "无法更改助手访问权限",
+    "account_on": "助手可以使用您的账户，无论是在此浏览器中还是通过令牌。",
+    "account_off": "任何助手都无法使用您的账户。令牌会保留，重新开启后即可继续使用。"
+  },
   "review": {
     "all": "所有决定",
     "kept": "已保留",

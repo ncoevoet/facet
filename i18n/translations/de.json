@@ -4162,6 +4162,19 @@
       "ui_show_comparison": "Vergleich angezeigt"
     }
   },
+  "assistant_access": {
+    "label": "Zugriff für Assistenten",
+    "on": "Assistenten können Facet nutzen. Klicken Sie, um sie zu stoppen.",
+    "off": "Assistenten sind gestoppt. Klicken Sie, damit sie Facet nutzen können.",
+    "locked": "Assistenten sind gestoppt. Entsperren Sie die Bearbeitung, um sie wieder einzuschalten.",
+    "allow": "Assistenten Facet nutzen lassen",
+    "stop": "Assistenten stoppen",
+    "turned_on": "Assistenten können Facet jetzt nutzen",
+    "turned_off": "Assistenten gestoppt",
+    "failed": "Der Zugriff für Assistenten konnte nicht geändert werden",
+    "account_on": "Assistenten können Ihr Konto nutzen, in diesem Browser oder mit einem Token.",
+    "account_off": "Kein Assistent kann Ihr Konto nutzen. Token bleiben erhalten und funktionieren wieder, sobald Sie den Zugriff einschalten."
+  },
   "review": {
     "all": "Alle Entscheidungen",
     "kept": "Behalten",

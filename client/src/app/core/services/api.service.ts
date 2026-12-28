@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
 import { Observable, map } from 'rxjs';
-import type { McpTokenCreate, McpTokenCreated, McpTokenList, McpTokenRevoked } from '../api/types';
+import type { McpAccess, McpAccessUpdate, McpTokenCreate, McpTokenCreated, McpTokenList, McpTokenRevoked } from '../api/types';
 import { thumbnailUrl, imageUrl, faceThumbnailUrl, personThumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
 import { SavedFile, attachmentName } from '../../shared/utils/download';
 
@@ -50,6 +50,16 @@ export class ApiService {
 
   revokeMcpToken(id: number): Observable<McpTokenRevoked> {
     return this.delete<McpTokenRevoked>(`/mcp/tokens/${id}`);
+  }
+
+  /** Whether assistants may use this account, and whether this session may switch it. */
+  getMcpAccess(context?: HttpContext): Observable<McpAccess> {
+    return this.get<McpAccess>('/mcp/access', undefined, context);
+  }
+
+  setMcpAccess(enabled: boolean): Observable<McpAccess> {
+    const body: McpAccessUpdate = { enabled };
+    return this.put<McpAccess>('/mcp/access', body);
   }
 
   /** Get raw response (e.g., for binary thumbnails) */

@@ -72,6 +72,16 @@
       @if (auth.isEdition()) {
         <button mat-icon-button (click)="openOrganizationHistory()" [matTooltip]="I18N.organization_history.title | translate" [attr.aria-label]="I18N.organization_history.title | translate"><mat-icon>history</mat-icon></button>
       }
+      @if (assistants.mode(); as mode) {
+        <button mat-icon-button class="!hidden sm:!inline-flex relative" data-testid="assistant-switch" (click)="pressAssistantSwitch()"
+                [class.!text-[var(--mat-sys-primary)]]="mode === 'on'" [disabled]="assistants.disabled()" disabledInteractive
+                [matTooltip]="assistants.tooltipKey() | translate" [attr.aria-label]="I18N.assistant_access.label | translate" [attr.aria-pressed]="mode === 'on'">
+          <mat-icon>smart_toy</mat-icon>
+          @if (mode === 'on') {
+            <span aria-hidden="true" class="absolute right-2 top-2 h-2 w-2 rounded-full bg-[var(--mat-sys-primary)]"></span>
+          }
+        </button>
+      }
       <app-assistant-activity-chip />
       @if (isGalleryRoute()) { @if (myTasteBadge(); as taste) {
         <button type="button" class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full hover:bg-[var(--mat-sys-surface-container-high)]"
@@ -354,6 +364,12 @@
                 {{ I18N.edition.label | translate }}
               </button>
             }
+          }
+          @if (assistants.mode()) {
+            <button mat-menu-item class="sm:!hidden" data-testid="assistant-switch-item" (click)="pressAssistantSwitch()" [disabled]="assistants.disabled()">
+              <mat-icon [class.!text-[var(--mat-sys-primary)]]="assistants.mode() === 'on'">smart_toy</mat-icon>
+              {{ assistants.actionKey() | translate }}
+            </button>
           }
           @if (auth.features()['mcp']) {
             <button mat-menu-item (click)="showConnectAssistantDialog()">

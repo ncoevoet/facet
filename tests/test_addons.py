@@ -302,6 +302,16 @@ class TestToken:
         assert env.call(bob, "search_photos")["data"]["total"] == 0
         assert not env.call(bob, "get_photo", {"path": AGENT_DIR + "a.jpg"})["ok"]
 
+    def test_it_works_while_assistant_access_is_off(self, agent_app, folder):
+        folder()
+        env = agent_app("legacy")
+        token, headers = _token(env), env.login()
+        assistant = env.token(headers)
+        state = env.client.put("/api/mcp/access", json={"enabled": False}, headers=headers).json()
+        assert state["assistants"] == 1
+        assert env.call(assistant, "search_photos")["error"] == "feature_disabled"
+        assert env.call(token, "search_photos")["ok"]
+
     def test_an_assistants_token_is_unchanged(self, agent_app, folder):
         folder()
         env = agent_app("legacy")

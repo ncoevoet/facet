@@ -378,7 +378,7 @@ LOCAL_OR_EDITION = ("Agent tokens on an open install can only be managed from th
                     "set viewer.password to manage them from another machine")
 TOKEN_ROUTES = {("POST", "/api/mcp/tokens"), ("GET", "/api/mcp/tokens"), ("DELETE", "/api/mcp/tokens/{token_id}")}
 # The add-on list tells whose tokens exist for what, so it stands behind the same gates.
-GATED_ROUTES = TOKEN_ROUTES | {("GET", "/api/addons")}
+GATED_ROUTES = TOKEN_ROUTES | {("GET", "/api/addons"), ("PUT", "/api/mcp/access")}
 
 
 def _peer(env, host="http://localhost", peer="127.0.0.1"):

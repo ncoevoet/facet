@@ -718,7 +718,7 @@ def create_app() -> FastAPI:
     from api.routers.immich import router as immich_router
     from api.routers.immich_diagnostics import router as immich_diagnostics_router
     from api.routers.updates import router as updates_router
-    from api.routers.mcp_tokens import router as mcp_tokens_router
+    from api.routers.mcp_tokens import access_router as mcp_access_router, router as mcp_tokens_router
     from api.routers.addons import router as addons_router
     from api.routers.ai_edits import router as ai_edits_router
 
@@ -782,6 +782,7 @@ def create_app() -> FastAPI:
     app.include_router(immich_router)
     app.include_router(immich_diagnostics_router)
     app.include_router(mcp_tokens_router)
+    app.include_router(mcp_access_router)
     app.include_router(addons_router)
 
     # Agent (MCP) endpoint: POST /mcp. Appended here, before the SPA catch-all below.

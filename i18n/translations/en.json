@@ -4187,6 +4187,19 @@
       "ui_show_comparison": "Showed a comparison"
     }
   },
+  "assistant_access": {
+    "label": "Assistant access",
+    "on": "Assistants can use Facet. Click to stop them.",
+    "off": "Assistants are stopped. Click to let them use Facet.",
+    "locked": "Assistants are stopped. Unlock editing to turn them on again.",
+    "allow": "Let assistants use Facet",
+    "stop": "Stop assistants",
+    "turned_on": "Assistants can use Facet now",
+    "turned_off": "Assistants stopped",
+    "failed": "Could not change assistant access",
+    "account_on": "Assistants can use your account, in this browser or with a token.",
+    "account_off": "No assistant can use your account. Tokens are kept and work again once you turn this on."
+  },
   "review": {
     "all": "All decisions",
     "kept": "Kept",

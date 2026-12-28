@@ -74,7 +74,7 @@ FACET_E2E_PYTHON=../venv/bin/python npm run e2e
 | `22-shared-album` | A shared album opens by its link with no login, a wrong token is refused, and unsharing kills the old link |
 | `23-scan-launcher` | The scan launcher (behind `features.show_scan_button`) offers the library folder, already chosen; no scan is started |
 | `24-customize-shortcuts` | Rebinding Toggle favorite to J survives a reload; Reset all restores F |
-| `25-connect-assistant` | A named assistant token is created (its prompt shown once), listed under Manage tokens and revoked |
+| `25-connect-assistant` | A named assistant token is created (its prompt shown once), listed under Manage tokens and revoked. The header button offers the library tools in the page without a token, removes every tool on the next press and refuses a token until access is on; on a phone it is in the user menu |
 | `26-download-selection` | Download saves each selected original; Copy filenames puts their names on the clipboard |
 | `27-display-settings` | The Fast scrolling switch in Display persists across a reload |
 | `28-portfolio-export` | Export portfolio waits for a target folder (allow-listed in the seed config) and writes the album's static site there |

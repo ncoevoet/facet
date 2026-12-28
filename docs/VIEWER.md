@@ -435,6 +435,8 @@ When an assistant connected through [AI Agents (MCP)](AGENTS.md) shows you an ex
 
 **Assistant active chip.** While an assistant works in your tab, an **Assistant active** chip shows in the header for a few seconds after each write or command. Click it for **Assistant activity**: the last 50 actions of this session (lost on reload), with tool, photo count and time. Actions that named photos have **Show photos**. When the assistant asks, the tab tells it which photo your cursor is on (`focused`) and what you did since its last look (`user_activity`). Nothing is sent unprompted. See [Control your open tab](AGENTS.md#control-your-open-tab).
 
+**Assistant button.** The robot button in the header (on a phone, a line of the user menu) lets assistants use your account or stops them all with one press. Signing out stops them too. See [Turn access on and off](AGENTS.md#turn-access-on-and-off).
+
 ### Cull to folder
 
 **Cull to folder…** on the bulk-action bar (edition mode) copies keeps, or moves/trashes rejects, to a target folder. Trash means the OS trash, never a permanent delete, and needs `viewer.cull.allow_trash`.

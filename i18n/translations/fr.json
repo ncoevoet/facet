@@ -4162,6 +4162,19 @@
       "ui_show_comparison": "Comparaison affichée"
     }
   },
+  "assistant_access": {
+    "label": "Accès des assistants",
+    "on": "Les assistants peuvent utiliser Facet. Cliquez pour les arrêter.",
+    "off": "Les assistants sont arrêtés. Cliquez pour les laisser utiliser Facet.",
+    "locked": "Les assistants sont arrêtés. Déverrouillez l'édition pour les réactiver.",
+    "allow": "Laisser les assistants utiliser Facet",
+    "stop": "Arrêter les assistants",
+    "turned_on": "Les assistants peuvent maintenant utiliser Facet",
+    "turned_off": "Assistants arrêtés",
+    "failed": "Impossible de modifier l'accès des assistants",
+    "account_on": "Les assistants peuvent utiliser votre compte, dans ce navigateur ou avec un jeton.",
+    "account_off": "Aucun assistant ne peut utiliser votre compte. Les jetons sont conservés et fonctionnent à nouveau dès que vous réactivez l'accès."
+  },
   "review": {
     "all": "Toutes les décisions",
     "kept": "Conservées",

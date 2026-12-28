@@ -963,6 +963,28 @@ describe('AuthService', () => {
       expect(service.status()).toBeNull();
     });
 
+    it('names who signs out although the stored token is already gone, so the server can switch off their assistants', async () => {
+      const token = makeJwt(3600);
+      trackTokenStorage(token);
+      service.status.set(mockStatus);
+      const logout = service.logout();
+      expect(service.token).toBeNull();
+      const request = httpTesting.expectOne('/api/auth/logout');
+      expect(request.request.headers.get('Authorization')).toBe(`Bearer ${token}`);
+      request.flush({ ok: true });
+      await logout;
+    });
+
+    it('signs out without a header when the stored token has expired', async () => {
+      trackTokenStorage(makeJwt(-3600));
+      service.status.set(mockStatus);
+      const logout = service.logout();
+      const request = httpTesting.expectOne('/api/auth/logout');
+      expect(request.request.headers.has('Authorization')).toBe(false);
+      request.flush({ ok: true });
+      await logout;
+    });
+
     it('aborts a stuck login request before starting queued logout', async () => {
       vi.useFakeTimers();
       try {

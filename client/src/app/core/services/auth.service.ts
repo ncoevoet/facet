@@ -370,14 +370,14 @@ export class AuthService {
     return settled;
   }
 
-  private async postAuth<T>(url: string, body: object): Promise<T> {
+  private async postAuth<T>(url: string, body: object, headers?: Record<string, string>): Promise<T> {
     // RxJS timeout unsubscribes from HttpClient, aborting the actual request
     // before the queue/lock is released; a plain Promise race would not.
     const wasUncertain = this.hasUncertainCookie();
     const signingOut = url === '/api/auth/logout';
     this.markCookieUncertain(true, signingOut);
     try {
-      return await firstValueFrom(this.http.post<T>(url, body).pipe(timeout(AUTH_REQUEST_TIMEOUT_MS)));
+      return await firstValueFrom(this.http.post<T>(url, body, { headers }).pipe(timeout(AUTH_REQUEST_TIMEOUT_MS)));
     } catch (error) {
       // A transport/parse failure can happen after headers applied Set-Cookie.
       // Only an explicit HTTP error response proves this auth route refused
@@ -494,11 +494,13 @@ export class AuthService {
 
   /** Logout and navigate to login */
   logout(): Promise<void> {
+    // The stored token is gone before the request leaves, and the server switches off the assistants of whoever signs out.
+    const token = this.token;
     // Hide the account immediately, then clear the cookie after every earlier
     // cookie response. A pending login must not set its cookie after logout.
     const clearingCookie = this.mutateCookie(async () => {
       try {
-        await this.postAuth('/api/auth/logout', {});
+        await this.postAuth('/api/auth/logout', {}, token ? { Authorization: `Bearer ${token}` } : undefined);
         this.markCookieUncertain(false);
       } finally {
         localSettings.removeItem(this.TOKEN_KEY);

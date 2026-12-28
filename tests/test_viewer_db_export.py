@@ -85,6 +85,16 @@ def test_full_export_omits_scanner_job_history_and_incremental_preserves_viewer_
         assert conn.execute('SELECT id,viewer_job_id FROM scan_runs').fetchall() == [(1, 'a' * 32)]
 
 
+def test_export_leaves_out_the_assistant_access_switch(tmp_path):
+    src, out = str(tmp_path / 'source.db'), str(tmp_path / 'viewer.db')
+    _make_source_db(src)
+    with sqlite3.connect(src) as conn:
+        conn.execute("INSERT INTO mcp_access(user_id,enabled,changed_at) VALUES ('alice',0,'now')")
+    export_viewer_db(src, out, verbose=False)
+    with sqlite3.connect(out) as conn:
+        assert conn.execute("SELECT name FROM sqlite_master WHERE name='mcp_access'").fetchone() is None
+
+
 def _manual_face(conn, path, person_id, key):
     return conn.execute(
         "INSERT INTO faces(photo_path,face_index,embedding,person_id,is_manual,manual_key,"

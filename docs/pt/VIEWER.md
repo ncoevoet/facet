@@ -433,6 +433,8 @@ Quando um assistente ligado através de [Agentes de IA (MCP)](AGENTS.md) lhe mos
 
 **Chip Assistente ativo.** Enquanto um assistente trabalha na sua aba, um chip **Assistente ativo** aparece no cabeçalho durante alguns segundos após cada escrita ou comando. Clique nele para abrir **Atividade do assistente**: as últimas 50 ações desta sessão (se perdem ao recarregar), com ferramenta, número de fotos e hora. As ações que indicavam fotos têm **Mostrar as fotos**. Quando o assistente pergunta, a aba lhe diz em que foto está o seu cursor (`focused`) e o que você fez desde a última consulta (`user_activity`). Nada é enviado sem ser pedido. Veja [Controlar a aba aberta](AGENTS.md#controlar-a-aba-aberta).
 
+**Botão dos assistentes.** O botão do robô no cabeçalho (no telefone, uma linha do menu do usuário) permite que os assistentes usem a sua conta ou os para a todos com um só toque. Terminar a sessão também os para. Veja [Ativar e desativar o acesso](AGENTS.md#ativar-e-desativar-o-acesso).
+
 ### Selecionar para pasta
 
 **Selecionar para pasta…** na barra de ações em lote (modo de edição) copia as mantidas, ou move/descarta as rejeitadas, para uma pasta de destino. Descartar significa a lixeira do sistema, nunca uma exclusão permanente, e exige `viewer.cull.allow_trash`.

@@ -191,7 +191,7 @@ class AgentMCPServer(MCPServer):
 
     async def _handle_list_resources(self, ctx: Any, params: Any) -> ListResourcesResult:
         """``resources/list``: the ``facet://`` lists whose tools this key's live grant is offered."""
-        resolved = await prompts.authorize(ctx.request, "resources/list")
+        resolved = await prompts.authorize(ctx.request, "resources/list", needs_access=False)
         return resources.list_resources(resolved, ctx.request.scope[SETTINGS_SCOPE_KEY])
 
     async def _handle_list_resource_templates(self, ctx: Any, params: Any) -> ListResourceTemplatesResult:
@@ -203,7 +203,7 @@ class AgentMCPServer(MCPServer):
 
     async def _handle_list_prompts(self, ctx: Any, params: Any) -> ListPromptsResult:
         """``prompts/list`` for the calling key: the same gate as a tool call, then the prompts it can use."""
-        resolved = await prompts.authorize(ctx.request, "list")
+        resolved = await prompts.authorize(ctx.request, "list", needs_access=False)
         offered = {spec.name for spec in prompts.visible_prompts(resolved, ctx.request.scope[SETTINGS_SCOPE_KEY])}
         return ListPromptsResult(prompts=[p for p in await self.list_prompts() if p.name in offered])
 

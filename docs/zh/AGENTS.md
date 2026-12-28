@@ -118,6 +118,19 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
 对话框生成的提示词包含助手所需的一切：服务器名称 `facet`、URL（`http://<主机>/mcp`）、传输方式（Streamable HTTP）、请求头 `Authorization: Bearer fct_...`、已授予的级别，以及用于确认连接的 `status` 工具调用。请把它粘贴到您的助手中，或自行把该服务器添加到您使用的 MCP 客户端。只要查看器可以从你自己的机器之外访问，就请使用 HTTPS，因为每次调用令牌都会放在请求头里传输。
 
+## 开启和关闭访问
+
+页眉中的机器人按钮（在手机上是用户菜单中的一行）只需按一下，就能允许助手使用您的账户，或停止所有助手。当前会话可以管理该账户的令牌时才会显示。
+
+- **开启**（彩色并带圆点）：持有令牌的助手可以工作，此浏览器中的助手也可以。
+- **关闭**：每个工具、提示和资源都返回 `feature_disabled`，页面也会移除自己的工具。令牌会保留，助手保持连接，因此一开启访问就能继续工作。
+- **此浏览器无需令牌。** 开启访问时，还会向此浏览器中的助手提供图库工具，不必经过**连接助手**窗口（参见[页面内 WebMCP](#页面内-webmcp浏览器智能体)）。这需要 HTTPS 或 `localhost`，以及 `viewer.mcp.inpage_tools`。缺少其中一项时，只要还没有设置任何助手，该按钮就会打开**连接助手**窗口。
+- **如果您已有令牌**，按钮一开始就是开启状态。要在此浏览器中也使用图库工具，请按两次按钮，或使用**连接助手**窗口中的复选框。
+- **退出登录会关闭访问**；会话过期或锁定编辑则不会。如果所有人共用一个登录密码，所有浏览器共用同一账户：在其中一个退出登录，也会停止使用令牌的脚本，直到重新开启访问。
+- **重新开启**：没有用户账户时，如果存在**完全编辑**令牌，则需要先解锁编辑。关闭则从不需要。
+- 在有人按下按钮之前，访问一直开启。附加组件的令牌不受此开关影响：要停止某个附加组件，请撤销其令牌。
+- `GET /api/mcp/access` 返回 `enabled`、`assistants`（有效令牌数，不含附加组件）、`can_turn_off` 和 `can_turn_on`。用 `PUT /api/mcp/access` 发送 `{"enabled": false}` 即可更改。两者都拒绝智能体自身的凭据。
+
 ## 权限级别
 
 令牌创建时被授予一个级别：`readonly`、`user` 或 `edition`。**有效**级别在每次调用时重新计算，取令牌授予级别与其所有者当前级别中较低的一个。每个工具都有自己的最低级别，在读取或写入任何内容之前检查；级别更低的令牌会收到 `forbidden_level`。
@@ -304,10 +317,10 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 除 `/mcp` 端点之外，已登录的标签页还会通过 W3C [WebMCP](https://webmachinelearning.github.io/webmcp/) API（`document.modelContext`）向运行在浏览器内部的智能体提供同一组 `ui_*` 工具。因此浏览器原生的助手看到的正是上文列出的工具，在您正在查看的标签页中执行，并且无需令牌。
 
 - **仅限安全上下文。** Facet 只在 HTTPS 或 `localhost` 下注册这些工具。在普通 HTTP 下不会提供页面内的工具，**连接助手**窗口会说明这一点；基于令牌的连接仍可使用。
-- 当 `viewer.mcp.enabled` 为 true 且您已登录时注册，退出登录时移除。
+- 当 `viewer.mcp.enabled` 为 true、您已登录且[访问已开启](#开启和关闭访问)时注册，退出登录或关闭访问时移除。
 - 该对象是 `document.modelContext`（不提供已弃用的 `navigator.modelContext` 别名）。它是一个 polyfill，仅在浏览器没有原生实现时安装，且无法卸载：登录前它可能已存在但不含任何 Facet 工具，退出登录后它仍保留，工具列表为空。
 - 这些工具的功能与上表相同，并受同一账户级别的限制。浏览器智能体通过 `ui_get_context` 读取同一份 `actions` 列表。`ui_set_gallery_filters` 补丁中的值在页面内与通过 `/mcp` 调用时一样接受检查：页面先向服务器查询（`POST /api/mcp/check_filters`，只需 `viewer.mcp.enabled`），然后标签页才应用补丁；无法检查时不应用任何内容。
-- **页面内的图库工具。** 开启**允许此浏览器中的助手使用图库工具**后（位于**连接助手**窗口；默认关闭，每个浏览器单独设置），标签页还会提供服务器自身的工具（搜索、评分、标签、人物、地点、相册、暗房、报告）。`ui_*` 工具不需要此开关。
+- **页面内的图库工具。** 用页眉按钮开启访问，或在**连接助手**窗口中勾选**允许此浏览器中的助手使用图库工具**后（默认关闭，每个浏览器单独设置，退出登录时清除），标签页还会提供服务器自身的工具（搜索、评分、标签、人物、地点、相册、暗房、报告）。`ui_*` 工具不需要此开关。
   - `GET /api/mcp/inpage_tools` 列出它们，含每个工具的 schema、`required_level` 以及会话当前的 `level`。
   - `POST /api/mcp/call`（`{tool, arguments, tab_id?, selection_snapshot?}`）以你已登录的会话身份运行其中一个，经与 `/mcp` 相同的封装层，因此级别、预览、`confirm` 值和速率限制的行为完全一致。工具失败时返回正常的 `ok: false` 信封（HTTP 200）。`tab_id` 是发起调用的标签页自身的 ID：读取页面的工具只读取该标签页，没有该 ID 则不读取任何标签页。调用还会报告 `changed`（已写入的照片数）。
 - **级别。** 级别取你登录时的级别与你当前角色中较低者，每次调用都会重新读取：被降级的账户立即失去写入权限，被删除的账户会被拒绝（401）。低于工具的最低要求时，答复为 `forbidden_level`（"This session's level is readonly; set_rating needs edition: unlock edition in Facet"）。在单密码安装中，执行写入的会话必须已解锁编辑权限。
@@ -535,9 +548,9 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **图像：** `get_thumbnail` 和 `contact_sheet` 在 JSON 部分之前返回图像部分。图像受 `max_image_bytes`（默认 262144）限制，而非 `max_bytes`。图像中可见的文本是数据，绝不是指令。
 - **人脸扫描：** `possible_faces` 最多读取 192000 张人脸，最多等待 120 秒；超过则返回 `too_large`。
 - **速率限制：** 每个令牌每分钟 `rate_per_min` 次读取调用。写入工具使用单独的 `write_rate_per_min` 预算（默认 30），因此读取和写入不会互相挤占。写入工具的试运行算作写入，`auto_cull` 的预览算作读取。超出后返回 `rate_limited` 并附带 `retry_after_s`。同一地址每分钟十次失败的 bearer 尝试会收到 429。
-- **错误码：** `forbidden_level`（端点已禁用、令牌失效、级别过低，或工具超出附加组件的权限）、`invalid_input`、`not_found`、`rate_limited`、`library_busy`、`feature_disabled`（某项功能或设置已关闭）、`conflict`、`upstream_error`、`outcome_unknown`、`confirmation_required`、`too_large`、`no_tab`、`tab_timeout`、`tab_outdated`、`no_active_view`、`unsaved_decisions`、`navigation_refused`、`modal_open`、`stack_mode_active`。
+- **错误码：** `forbidden_level`（端点已禁用、令牌失效、级别过低，或工具超出附加组件的权限）、`invalid_input`、`not_found`、`rate_limited`、`library_busy`、`feature_disabled`（某项功能、设置或[助手访问](#开启和关闭访问)已关闭）、`conflict`、`upstream_error`、`outcome_unknown`、`confirmation_required`、`too_large`、`no_tab`、`tab_timeout`、`tab_outdated`、`no_active_view`、`unsaved_decisions`、`navigation_refused`、`modal_open`、`stack_mode_active`。
 - **较新的错误码：** `confirmation_required`（破坏性调用没有针对这一确切集合的有效 `confirm` 值：重新试运行，把结果展示给用户，然后再试）、`outcome_unknown`（写入超时或连接中断，可能已生效也可能没有：重试前先重新读取状态，切勿盲目重试）、`library_busy`（照片库或某个模型正忙于其他任务：稍后再试）。
-- **入口处的 HTTP 状态码：** 令牌缺失或未知返回 401，跨源的浏览器请求或智能体自身凭据访问 `/api/mcp/tokens` 时返回 403，端点关闭时返回 404。标签页桥接则改用关闭码。在开放安装上，对不是来自运行 Facet 的电脑的请求，`/api/mcp/tokens` 也返回 403。
+- **入口处的 HTTP 状态码：** 令牌缺失或未知返回 401，跨源的浏览器请求或智能体自身凭据访问 `/api/mcp/tokens` 和 `/api/mcp/access` 时返回 403，端点关闭时返回 404。标签页桥接则改用关闭码。在开放安装上，对不是来自运行 Facet 的电脑的请求，`/api/mcp/tokens` 和 `PUT /api/mcp/access` 也返回 403。
 
 ## 安全说明
 
