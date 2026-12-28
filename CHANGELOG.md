@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.36.0] "Déclic" — 2026-12-28
+
 ### Added
 
 - **One button in the header lets assistants use Facet, or stops them all** ([AI Agents](docs/AGENTS.md#turn-access-on-and-off)). One press offers the library tools to an assistant inside this browser, with no token and without the **Connect an assistant** window. The next press stops every assistant of your account, those with a token included; tokens are kept and work again once access is on. Signing out now stops them too: if all your browsers share one login password, a script that uses a token then waits until somebody turns access on again. Add-ons are not affected.
