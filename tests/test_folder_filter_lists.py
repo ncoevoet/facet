@@ -109,6 +109,14 @@ def test_a_page_counts_the_photos_of_the_folder_only(edition_client, library, ur
     assert counted(_get(edition_client, url, **params)) >= sum(found.values())
 
 
+def test_two_filters_that_read_alike_do_not_share_a_cached_answer(edition_client, library):
+    folder, _, count = FOLDERS['windows']
+    drive, rest = folder.split(':')
+    totals = [_get(edition_client, '/api/stats/overview', category=category, path_prefix=prefix)['total_photos']
+              for category, prefix in ((f'portrait:{drive}', rest), ('portrait', folder))]
+    assert totals == [0, count]
+
+
 def test_map_points_and_the_timeline_photos_are_those_of_the_folder(edition_client, library):
     folder, prefix, count = FOLDERS['trip']
     expected = {f'{prefix}{i}.jpg' for i in range(count)}

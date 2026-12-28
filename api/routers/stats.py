@@ -131,7 +131,7 @@ class _StatsFilters(NamedTuple):
     def cache_key(self, name):
         """The stats cache key of one route for these filters, never shared between accounts."""
         user_id = self.user.user_id if self.user else None
-        return ':'.join([name, *(value or '' for value in (user_id, *self[1:]))])
+        return (name, user_id, *self[1:])
 
 
 def _stats_filters(
@@ -687,7 +687,7 @@ async def api_stats_correlations(
 
     vis, vp = _vis_where(user)
     user_id = user.user_id if user else None
-    cache_key = f"corr:{x}:{','.join(sorted(y_metrics))}:{group_by}:{min_samples}:{date_from}:{date_to}:{category}:{user_id or ''}:{path_prefix or ''}"
+    cache_key = ('corr', x, *sorted(y_metrics), group_by, min_samples, date_from, date_to, category, user_id, path_prefix)
 
     async def compute():
         async with get_async_db() as conn:
