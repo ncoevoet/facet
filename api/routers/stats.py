@@ -640,7 +640,7 @@ async def api_stats_timeline(
                 CAST(SUBSTR(date_taken, 12, 2) AS INTEGER) as hour,
                 COUNT(*) as cnt
                 FROM photos WHERE date_taken IS NOT NULL AND LENGTH(date_taken) >= 13{vis}
-                GROUP BY dow, hour''', vp)
+                GROUP BY dow, hour HAVING dow IS NOT NULL''', vp)
             heatmap = [{'day': r[0], 'hour': r[1], 'count': r[2]} for r in await cur.fetchall()]
             await cur.close()
 

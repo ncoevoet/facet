@@ -467,6 +467,21 @@ class TestTimeline:
         assert years["2024"] == 2
         assert years["2023"] == 1
 
+    def test_heatmap_leaves_out_dates_without_a_weekday(self, tmp_path):
+        """A camera whose clock was never set writes 0000:00:00."""
+        db_path = str(tmp_path / "test.db")
+        _make_stats_db(db_path, [
+            _photo("/a.jpg", date_taken="2024:01:10 10:00:00"),
+            _photo("/b.jpg", date_taken="0000:00:00 00:00:00"),
+        ])
+        app = _create_app_no_auth()
+        with _stats_mocks(db_path):
+            resp = TestClient(app).get("/api/stats/timeline")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["heatmap"] == [{"day": 3, "hour": 10, "count": 1}]
+        assert sum(m["count"] for m in data["monthly"]) == 2
+
 
 # ---------------------------------------------------------------------------
 # TestCategoriesBreakdown / TestCategoriesOverlap

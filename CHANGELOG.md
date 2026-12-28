@@ -18,6 +18,7 @@ All notable changes to Facet are documented in this file.
 ### Fixed
 
 - **Q-ReAlign, Aesthetic v2.5 and DeQA look like the other scores in the photo details**, with an icon and the same layout.
+- **The Timeline tab of Statistics opens again when a photo has an impossible date.** A camera whose clock was never set writes `0000:00:00`; one such photo made the whole tab fail to load. These photos are left out of the weekday and hour charts.
 
 ## [1.35.0] "Gros plan" — 2026-12-25
 
