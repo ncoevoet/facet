@@ -282,14 +282,6 @@ export class StatsTimelineTabComponent {
     });
   }
 
-  private get filterParams(): Record<string, string> {
-    const params: Record<string, string> = { ...this.openFolder.params() };
-    if (this.statsFilters.dateFrom()) params['date_from'] = this.statsFilters.dateFrom();
-    if (this.statsFilters.dateTo()) params['date_to'] = this.statsFilters.dateTo();
-    if (this.statsFilters.filterCategory()) params['category'] = this.statsFilters.filterCategory();
-    return params;
-  }
-
   retryTimeline(): void {
     if (!this.timelineLoading()) void this.loadTimeline(true);
   }
@@ -297,7 +289,7 @@ export class StatsTimelineTabComponent {
   async loadTimeline(retry = false): Promise<void> {
     const generation = ++this.generation;
     const req = this.latestLoad.begin();
-    const key = JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.filterParams]);
+    const key = JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.statsFilters.params()]);
     const button = retry ? this.timelineRetry()?.nativeElement : undefined;
     const doc = button?.ownerDocument;
     const restoreFocus = !!button && doc?.activeElement === button;
@@ -311,13 +303,13 @@ export class StatsTimelineTabComponent {
       const data = await firstValueFrom(req.bind(this.api.get<{
         monthly: { month: string; count: number; avg_score: number }[];
         heatmap?: { day: number; hour: number; count: number }[];
-      }>('/stats/timeline', this.filterParams, new HttpContext().set(HANDLE_SERVER_ERROR_LOCALLY, true))));
+      }>('/stats/timeline', this.statsFilters.params(), new HttpContext().set(HANDLE_SERVER_ERROR_LOCALLY, true))));
 
-      if (generation !== this.generation || key !== JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.filterParams])) return;
+      if (generation !== this.generation || key !== JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.statsFilters.params()])) return;
       this.loadedKey = key;
       if (restoreFocus && doc?.activeElement === button) {
         afterNextRender(() => {
-          if (generation === this.generation && key === JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.filterParams])
+          if (generation === this.generation && key === JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.statsFilters.params()])
             && (doc.activeElement === doc.body || doc.activeElement === button)) this.timelineHeading()?.nativeElement.focus();
         }, { injector: this.injector });
       }
@@ -354,13 +346,13 @@ export class StatsTimelineTabComponent {
         this.heatmapGrid.set(grid);
         this.heatmapMax.set(maxVal);
       }
-    } catch { if (generation === this.generation && key === JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.filterParams])) this.timelineFailed.set(true); }
+    } catch { if (generation === this.generation && key === JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.statsFilters.params()])) this.timelineFailed.set(true); }
     finally { if (generation === this.generation) { this.timelineLoading.set(false); this.retrying.set(false); } }
   }
 
   /** Export the monthly photo timeline as CSV. */
   exportCsv(): void {
-    if (this.timeline().length === 0 || this.loadedKey !== JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.filterParams])) return;
+    if (this.timeline().length === 0 || this.loadedKey !== JSON.stringify([this.auth.identity(), this.auth.isAuthenticated(), this.auth.token, this.statsFilters.params()])) return;
     downloadCsv('facet-timeline', this.timeline());
   }
 

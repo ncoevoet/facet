@@ -5,7 +5,7 @@ Timeline router — date-grouped photo browsing and calendar heatmap.
 
 import logging
 from datetime import date
-from typing import Optional
+from typing import NamedTuple, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from db.preview_versions import attach_preview_versions_async
@@ -69,6 +69,42 @@ def _capture_range_clause(group_keys, granularity):
     return "(" + " OR ".join(["(date_taken >= ? AND date_taken < ?)"] * (len(params) // 2)) + ")", params
 
 
+class _TimelineFilters(NamedTuple):
+    """What a timeline read is limited to besides the reader's own photos."""
+
+    hide_toggles: dict
+    date_from: Optional[str]
+    date_to: Optional[str]
+    path_prefix: Optional[str]
+
+
+def _timeline_filters(
+    hide_toggles: dict = Depends(hide_toggle_params),
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    path_prefix: FolderPrefix = None,
+) -> _TimelineFilters:
+    """FastAPI dependency declaring the filters of the timeline routes once."""
+    return _TimelineFilters(hide_toggles, date_from, date_to, path_prefix)
+
+
+async def _open_timeline_source_async(conn, user_id, filters):
+    """Start a read snapshot and return ``(from_clause, where_clauses, sql_params, logical)``.
+
+    Counts, rendered membership and preview revisions share that snapshot.
+    """
+    await conn.execute("BEGIN")
+    from_clause, from_params, logical = await read_source_async(conn, user_id)
+    vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
+    date_clauses, date_params = build_date_range_clauses(filters.date_from, filters.date_to)
+    folder_sql, folder_params = folder_scope(filters.path_prefix)
+    where_clauses = [
+        vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}", *hide_clauses_from_toggles(filters.hide_toggles),
+        *date_clauses, *([folder_sql] if folder_sql else []),
+    ]
+    return from_clause, where_clauses, [*from_params, *vis_params, *date_params, *folder_params], logical
+
+
 def _get_photos_per_group():
     """Read timeline.photos_per_group from scoring_config.json."""
     try:
@@ -118,10 +154,7 @@ async def api_timeline(
     cursor: Optional[str] = Query(None),
     limit: int = Query(50, ge=1, le=500),
     direction: str = Query("older"),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    path_prefix: FolderPrefix = None,
-    hide_toggles: dict = Depends(hide_toggle_params),
+    filters: _TimelineFilters = Depends(_timeline_filters),
     photos_per_group: Optional[int] = Query(None, ge=1, le=100),
     sort_by: str = Query('aggregate'),
     granularity: str = Query('day'),
@@ -164,24 +197,8 @@ async def api_timeline(
     user_id = user.user_id if user else None
     try:
         async with get_async_db() as conn:
-            # Counts, rendered membership and preview revisions share a read snapshot.
-            await conn.execute("BEGIN")
-            from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
-
-            where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}", f"{capture_day} IS NOT NULL"]
-            sql_params = list(from_params) + list(vis_params)
-
-            where_clauses.extend(hide_clauses_from_toggles(hide_toggles))
-
-            date_clauses, date_params = build_date_range_clauses(date_from, date_to)
-            where_clauses.extend(date_clauses)
-            sql_params.extend(date_params)
-
-            folder_sql, folder_params = folder_scope(path_prefix)
-            if folder_sql:
-                where_clauses.append(folder_sql)
-                sql_params.extend(folder_params)
+            from_clause, where_clauses, sql_params, logical = await _open_timeline_source_async(conn, user_id, filters)
+            where_clauses.append(f"{capture_day} IS NOT NULL")
 
             if cursor:
                 if direction == "newer":
@@ -316,10 +333,7 @@ async def api_timeline(
 async def api_timeline_dates(
     year: int = Query(..., ge=1900, le=2100),
     month: Optional[int] = Query(None, ge=1, le=12),
-    hide_toggles: dict = Depends(hide_toggle_params),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    path_prefix: FolderPrefix = None,
+    filters: _TimelineFilters = Depends(_timeline_filters),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Return date counts for a calendar heatmap.
@@ -330,23 +344,7 @@ async def api_timeline_dates(
     user_id = user.user_id if user else None
     try:
         async with get_async_db() as conn:
-            await conn.execute("BEGIN")
-            from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
-
-            where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}"]
-            sql_params = list(from_params) + list(vis_params)
-
-            where_clauses.extend(hide_clauses_from_toggles(hide_toggles))
-
-            date_clauses, date_params = build_date_range_clauses(date_from, date_to)
-            where_clauses.extend(date_clauses)
-            sql_params.extend(date_params)
-
-            folder_sql, folder_params = folder_scope(path_prefix)
-            if folder_sql:
-                where_clauses.append(folder_sql)
-                sql_params.extend(folder_params)
+            from_clause, where_clauses, sql_params, _ = await _open_timeline_source_async(conn, user_id, filters)
 
             # Stored capture dates can use either EXIF colons or ISO hyphens.
             year_prefix = str(year)
@@ -379,10 +377,7 @@ async def api_timeline_dates(
 
 @router.get("/api/timeline/years", response_model=TimelineYearsResponse, response_model_exclude_unset=True)
 async def api_timeline_years(
-    hide_toggles: dict = Depends(hide_toggle_params),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    path_prefix: FolderPrefix = None,
+    filters: _TimelineFilters = Depends(_timeline_filters),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Return year summaries with photo counts and hero thumbnails.
@@ -394,23 +389,7 @@ async def api_timeline_years(
     user_id = user.user_id if user else None
     try:
         async with get_async_db() as conn:
-            await conn.execute("BEGIN")
-            from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
-
-            where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}"]
-            sql_params = list(from_params) + list(vis_params)
-
-            where_clauses.extend(hide_clauses_from_toggles(hide_toggles))
-
-            date_clauses, date_params = build_date_range_clauses(date_from, date_to)
-            where_clauses.extend(date_clauses)
-            sql_params.extend(date_params)
-
-            folder_sql, folder_params = folder_scope(path_prefix)
-            if folder_sql:
-                where_clauses.append(folder_sql)
-                sql_params.extend(folder_params)
+            from_clause, where_clauses, sql_params, _ = await _open_timeline_source_async(conn, user_id, filters)
 
             year_expr = "SUBSTR(REPLACE(SUBSTR(date_taken,1,10),':','-'),1,4)"
             rows = await _fetch_grouped_summaries_async(
@@ -434,34 +413,16 @@ async def api_timeline_years(
 @router.get("/api/timeline/months", response_model=TimelineMonthsResponse, response_model_exclude_unset=True)
 async def api_timeline_months(
     year: int = Query(..., ge=1900, le=2100),
-    hide_toggles: dict = Depends(hide_toggle_params),
-    date_from: Optional[str] = Query(None),
-    date_to: Optional[str] = Query(None),
-    path_prefix: FolderPrefix = None,
+    filters: _TimelineFilters = Depends(_timeline_filters),
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Return month summaries for a given year with photo counts and hero thumbnails."""
     user_id = user.user_id if user else None
     try:
         async with get_async_db() as conn:
-            await conn.execute("BEGIN")
-            from_clause, from_params, logical = await read_source_async(conn, user_id)
-            vis_sql, vis_params = get_on_disk_visibility_clause(user_id)
-
-            where_clauses = [vis_sql, f"NOT {CAPTURE_DATE_MISSING_SQL}",
-                             "SUBSTR(date_taken,1,4) = ?"]
-            sql_params = list(from_params) + list(vis_params) + [str(year)]
-
-            where_clauses.extend(hide_clauses_from_toggles(hide_toggles))
-
-            date_clauses, date_params = build_date_range_clauses(date_from, date_to)
-            where_clauses.extend(date_clauses)
-            sql_params.extend(date_params)
-
-            folder_sql, folder_params = folder_scope(path_prefix)
-            if folder_sql:
-                where_clauses.append(folder_sql)
-                sql_params.extend(folder_params)
+            from_clause, where_clauses, sql_params, _ = await _open_timeline_source_async(conn, user_id, filters)
+            where_clauses.append("SUBSTR(date_taken,1,4) = ?")
+            sql_params.append(str(year))
 
             month_expr = "SUBSTR(REPLACE(SUBSTR(date_taken,1,7),':','-'),1,7)"
             rows = await _fetch_grouped_summaries_async(

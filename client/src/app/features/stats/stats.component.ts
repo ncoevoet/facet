@@ -703,14 +703,6 @@ export class StatsComponent {
     });
   }
 
-  private get filterParams(): Record<string, string> {
-    const params: Record<string, string> = { ...this.openFolder.params() };
-    if (this.dateFrom()) params['date_from'] = this.dateFrom();
-    if (this.dateTo()) params['date_to'] = this.dateTo();
-    if (this.filterCategory()) params['category'] = this.filterCategory();
-    return params;
-  }
-
   private readonly loadSeq: Record<string, number> = {};
   private nextLoadSeq(key: string): number { return (this.loadSeq[key] = (this.loadSeq[key] ?? 0) + 1); }
   private captureLoad(key: string): () => boolean {
@@ -757,7 +749,7 @@ export class StatsComponent {
     this.loading.set(true);
     let overviewLoaded = false;
     try {
-      const overview = await firstValueFrom(this.api.get<StatsOverviewData>('/stats/overview', this.filterParams, this.localErrors()));
+      const overview = await firstValueFrom(this.api.get<StatsOverviewData>('/stats/overview', this.statsFilters.params(), this.localErrors()));
       if (current()) { this.statsFilters.overview.set(overview); overviewLoaded = true; }
     } catch { if (current()) this.loadFailed.set(true); }
     finally { if (current()) this.loading.set(false); }
@@ -799,7 +791,7 @@ export class StatsComponent {
     this.gearLoading.set(true);
     this.gearFailed.set(false);
     try {
-      const data = await firstValueFrom(this.api.get<GearApiResponse>('/stats/gear', this.filterParams, this.localErrors()));
+      const data = await firstValueFrom(this.api.get<GearApiResponse>('/stats/gear', this.statsFilters.params(), this.localErrors()));
       if (current()) {
         this.cameras.set((data.cameras ?? []).map(c => this.mapGearItem(c as unknown as Record<string, unknown>)));
         this.lenses.set((data.lenses ?? []).map(l => this.mapGearItem(l as unknown as Record<string, unknown>)));
@@ -814,7 +806,7 @@ export class StatsComponent {
     this.categoriesLoading.set(true);
     this.categoriesFailed.set(false);
     try {
-      const data = await firstValueFrom(this.api.get<CategoryStat[]>('/stats/categories', this.filterParams, this.localErrors()));
+      const data = await firstValueFrom(this.api.get<CategoryStat[]>('/stats/categories', this.statsFilters.params(), this.localErrors()));
       if (current()) this.categoryStats.set(data);
     } catch { if (current()) this.categoriesFailed.set(true); }
     finally { if (current()) this.categoriesLoading.set(false); }
@@ -825,7 +817,7 @@ export class StatsComponent {
     this.scoreLoading.set(true);
     this.scoreFailed.set(false);
     try {
-      const data = await firstValueFrom(this.api.get<ScoreBin[]>('/stats/score_distribution', this.filterParams, this.localErrors()));
+      const data = await firstValueFrom(this.api.get<ScoreBin[]>('/stats/score_distribution', this.statsFilters.params(), this.localErrors()));
       if (current()) this.scoreBins.set(data);
     } catch { if (current()) this.scoreFailed.set(true); }
     finally { if (current()) this.scoreLoading.set(false); }

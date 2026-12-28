@@ -26,7 +26,6 @@ describe('StatsCorrelationsTabComponent', () => {
         { provide: ApiService, useValue: { get: vi.fn(() => of({})) } },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: owner, isAuthenticated: signal(true), token: 'token-a' } },
         { provide: I18nService, useValue: { t: vi.fn((k: string) => k), locale: signal('en'), currentLang: vi.fn(() => 'en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     component = TestBed.inject(StatsCorrelationsTabComponent);
@@ -108,7 +107,6 @@ describe('StatsCorrelationsTabComponent', () => {
         { provide: ApiService, useValue: { get } },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: signal('owner'), isAuthenticated: signal(true), token: 'token' } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: signal({}), locale: signal('en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     const fixture = TestBed.createComponent(StatsCorrelationsTabComponent);
@@ -131,7 +129,6 @@ describe('StatsCorrelationsTabComponent', () => {
         { provide: ApiService, useValue: { get: vi.fn(() => of({})) } },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: signal('owner'), isAuthenticated: signal(true), token: 'token' } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: signal({}), locale: signal('en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     const fixture = TestBed.createComponent(StatsCorrelationsTabComponent);
@@ -385,7 +382,6 @@ describe('Correlation selectors carry the gallery icons', () => {
         { provide: ApiService, useValue: { get: vi.fn(() => of({})) } },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: signal('owner'), isAuthenticated: signal(true), token: 'token' } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: signal({}), locale: signal('en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     const fixture = TestBed.createComponent(StatsCorrelationsTabComponent);
@@ -426,7 +422,6 @@ describe('Correlation error recovery', () => {
         { provide: ApiService, useValue: api },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: signal('owner'), isAuthenticated: signal(true), token: 'token' } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: signal({}), locale: signal('en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     const fixture = TestBed.createComponent(StatsCorrelationsTabComponent);
@@ -452,7 +447,6 @@ describe('Correlation error recovery', () => {
         { provide: ApiService, useValue: api },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: signal('owner'), isAuthenticated: signal(true), token: 'token' } },
         { provide: I18nService, useValue: { t: (key: string) => key, translations: signal({}), locale: signal('en') } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     const fixture = TestBed.createComponent(StatsCorrelationsTabComponent);
@@ -516,7 +510,6 @@ describe('Correlation request ownership', () => {
         { provide: ApiService, useValue: api },
         { provide: AuthService, useValue: { status: signal({ authenticated: true }), identity: signal('owner'), isAuthenticated: signal(true), token: 'token' } },
         { provide: I18nService, useValue: { t: vi.fn((k: string) => k), locale: signal('en'), currentLang: vi.fn(() => 'en'), translations: signal({}) } },
-        { provide: StatsFiltersService, useValue: { filterCategory: signal(''), dateFrom: signal(''), dateTo: signal('') } },
       ],
     });
     component = TestBed.inject(StatsCorrelationsTabComponent);

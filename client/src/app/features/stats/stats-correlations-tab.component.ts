@@ -400,14 +400,6 @@ export class StatsCorrelationsTabComponent {
     });
   }
 
-  private get filterParams(): Record<string, string> {
-    const params: Record<string, string> = { ...this.openFolder.params() };
-    if (this.statsFilters.dateFrom()) params['date_from'] = this.statsFilters.dateFrom();
-    if (this.statsFilters.dateTo()) params['date_to'] = this.statsFilters.dateTo();
-    if (this.statsFilters.filterCategory()) params['category'] = this.statsFilters.filterCategory();
-    return params;
-  }
-
   /** A form edit: the chart waits for Load, as the user may change several fields first. */
   edit<T>(field: WritableSignal<T>, value: T): void {
     this.autoLoad = false;
@@ -480,7 +472,7 @@ export class StatsCorrelationsTabComponent {
         x: this.corrXAxis(),
         y: this.corrYMetrics().join(','),
         min_samples: String(this.corrMinSamples),
-        ...this.filterParams,
+        ...this.statsFilters.params(),
       };
       if (this.corrGroupBy()) params['group_by'] = this.corrGroupBy();
       const data = await firstValueFrom(

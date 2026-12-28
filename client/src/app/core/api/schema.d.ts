@@ -22307,12 +22307,12 @@ export interface operations {
                 cursor?: string | null;
                 limit?: number;
                 direction?: string;
-                date_from?: string | null;
-                date_to?: string | null;
-                path_prefix?: string | null;
                 photos_per_group?: number | null;
                 sort_by?: string;
                 granularity?: string;
+                date_from?: string | null;
+                date_to?: string | null;
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;
