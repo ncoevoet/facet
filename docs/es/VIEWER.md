@@ -816,7 +816,7 @@ Se controla con `viewer.features.show_memories` (por defecto: `true`).
 
 Explora cronológicamente: los años se desglosan en meses y luego en un calendario de días que ocupa el ancho y el alto disponibles bajo la barra de herramientas. Cada mosaico muestra un recuento de fotos y una foto de portada. Haz clic en un día para abrir la galería filtrada por esa fecha; ordena allí.
 
-Se aplican los cinco interruptores de ocultar de la galería (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`), con `viewer.defaults` como valor inicial, de modo que los recuentos de los mosaicos coinciden con lo que muestra la galería. Cuando algo está oculto, aparece en la barra de herramientas un botón `visibility_off` ("Algunas fotos están ocultas por tus filtros"); haz clic para borrar los cinco.
+Se aplican los cinco interruptores de ocultar de la galería (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`), con `viewer.defaults` como valor inicial, de modo que los recuentos de los mosaicos coinciden con lo que muestra la galería. Cuando algo está oculto, aparece en la barra de herramientas un botón `visibility_off` ("Algunas fotos están ocultas por tus filtros"); haz clic para borrar los cinco. Con una [carpeta](#filtro-por-carpeta) abierta en la galería, los recuentos y las fotos son los de esa carpeta.
 
 **Barra de herramientas.** La barra bajo la navegación contiene, de izquierda a derecha: la ruta de navegación y el recuento de fotos del ámbito actual, el conmutador **Fotos** / **Calendario**, **Ir al mes** y el sentido del orden (vista Fotos), **Fechas** para un intervalo de fechas de captura, el conmutador de densidad por fecha y, cuando hay un intervalo, su chip. En pantallas pequeñas la fila superior conserva la ruta, el recuento y la etiqueta del intervalo; los demás controles pasan a una barra en la parte inferior de la pantalla: Ir al mes, la dirección de orden, **Fechas** (marcado con un punto mientras haya un intervalo), la densidad de fechas y el selector **Fotos** / **Calendario**. La elección entre **Fotos** y **Calendario** se recuerda en cada navegador.
 
@@ -828,7 +828,7 @@ Abre `/timeline`. Se controla con `viewer.features.show_timeline` (por defecto: 
 
 ## Vista de mapa
 
-Mira las fotos en un mapa interactivo de Leaflet, agrupadas por nivel de zoom, a partir de sus coordenadas GPS del EXIF.
+Mira las fotos en un mapa interactivo de Leaflet, agrupadas por nivel de zoom, a partir de sus coordenadas GPS del EXIF. Con una [carpeta](#filtro-por-carpeta) abierta en la galería, el mapa solo muestra sus fotos.
 
 ### Configuración inicial
 
@@ -943,7 +943,7 @@ Explora por directorio en `/folders`.
 
 La sección **Carpeta** de la barra lateral de filtros tiene **Elegir carpeta…**, un selector que recorre el árbol. Al aplicarlo, la galería se restringe a esa carpeta **y sus subcarpetas**. Se muestra como chip, se combina con otros filtros, sobrevive a una recarga (parámetro de URL `path_prefix`) y se guarda en los álbumes inteligentes.
 
-Acota la cuadrícula de fotos, los recuentos por tipo y las listas de cámaras, objetivos, etiquetas, personas, patrones de composición y colores de la barra lateral, que muestran entonces lo que contiene la carpeta. Los números de las listas cuentan todas las fotos de la carpeta, antes de las opciones de ocultar, igual que los de la biblioteca; los recuentos por tipo siguen las opciones de ocultar. Una persona se ofrece cuando puede ver suficientes fotos suyas en toda la biblioteca (`min_photos_for_person`) y al menos una está en la carpeta. Las estadísticas, la línea de tiempo, el mapa, la búsqueda y los controles deslizantes siguen abarcando toda la biblioteca.
+Acota la cuadrícula de fotos, los recuentos por tipo y las listas de cámaras, objetivos, etiquetas, personas, patrones de composición y colores de la barra lateral, que muestran entonces lo que contiene la carpeta. Los números de las listas cuentan todas las fotos de la carpeta, antes de las opciones de ocultar, igual que los de la biblioteca; los recuentos por tipo siguen las opciones de ocultar. Una persona se ofrece cuando puede ver suficientes fotos suyas en toda la biblioteca (`min_photos_for_person`) y al menos una está en la carpeta. Las páginas **Estadísticas**, **Línea de tiempo** y **Mapa** también siguen la carpeta: una etiqueta la nombra y su cruz vuelve a mostrar toda la biblioteca. La carpeta vuelve tras recargar la página o en la siguiente visita a la galería; para dejarla del todo, quítala allí. Los controles deslizantes de la barra lateral siguen abarcando toda la biblioteca.
 
 ## Diálogo de filtro GPS
 
@@ -1250,7 +1250,7 @@ El visor ampliado de fotos tiene las mismas acciones en **Definir categoría de 
 
 ## Estadísticas EXIF
 
-La página Estadísticas (`/stats`) tiene 5 pestañas. El resumen muestra los recuentos de fotos, personas y rostros y la puntuación media; los filtros también están disponibles en móviles. Los selectores de **categoría** e **intervalo de fechas** filtran todos los gráficos. En modo multiusuario cada usuario ve las estadísticas de sus propias fotos visibles.
+La página Estadísticas (`/stats`) tiene 5 pestañas. El resumen muestra los recuentos de fotos, personas y rostros y la puntuación media; los filtros también están disponibles en móviles. Los selectores de **categoría** e **intervalo de fechas** filtran todos los gráficos. Con una [carpeta](#filtro-por-carpeta) abierta en la galería, cada gráfico abarca solo esa carpeta. En modo multiusuario cada usuario ve las estadísticas de sus propias fotos visibles.
 
 ### Pestañas
 

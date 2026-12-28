@@ -3192,7 +3192,7 @@
     "all_years": "All Years",
     "no_photos_month": "No photos this month",
     "photos_count": "photos",
-    "scope_help": "Counts use capture dates and your visibility settings across the library. Album, tag and search filters are not applied. Photos without a capture date are listed separately. Opening a period shows all matching photos, including rejected photos; manual stacks can group their tiles.",
+    "scope_help": "Counts use capture dates and your visibility settings across the library, or in the folder open in the gallery. Album, tag and search filters are not applied. Photos without a capture date are listed separately. Opening a period shows all matching photos, including rejected photos; manual stacks can group their tiles.",
     "open_range": "Open range in gallery",
     "empty_range": "Choose a start date on or before the end date within the selected calendar period, or choose All dates.",
     "all_dates": "All dates",
@@ -3231,6 +3231,8 @@
     "photos_count": "photos",
     "find_folder": "Find a folder…",
     "filter_gallery": "Filter gallery by this folder",
+    "scope_label": "Only this folder:",
+    "scope_clear": "Show the whole library",
     "load_error": {
       "message": "Couldn't load folders — the server didn't respond"
     }
@@ -3470,6 +3472,7 @@
     "date_from": "From",
     "date_to": "To",
     "no_gps_title": "No photos with a location",
+    "no_gps_folder_title": "No photo of this folder has a location",
     "no_gps_hint": "Nothing in scope carries GPS coordinates. Open a photo and use its Location panel to place it — placed photos appear here.",
     "basemap": "Map source",
     "basemap_osm": "OpenStreetMap",

@@ -8,6 +8,8 @@ import { AuthService } from '../../core/services/auth.service';
 import { ThemeService } from '../../core/services/theme.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { StatsFiltersService } from './stats-filters.service';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 import { allocateSeriesSlots, CORRELATION_PRESETS, correlationSeries, StatsCorrelationsTabComponent } from './stats-correlations-tab.component';
 import { buildCorrelationCsvRecords } from './stats-correlations-csv';
 import { chartSeriesColors } from './chart-theme';
@@ -60,6 +62,26 @@ describe('StatsCorrelationsTabComponent', () => {
     expect(lastParams()).toEqual({ x: 'category', y: 'aggregate,aesthetic', min_samples: '3' });
     expect(component.corrChartType()).toBe('horizontalBar');
     expect(vi.mocked(TestBed.inject(ApiService).get)).toHaveBeenCalledTimes(3);
+  });
+
+  it('limits its requests to the open folder and loads again when it is cleared', async () => {
+    const get = vi.mocked(TestBed.inject(ApiService).get);
+    const lastRequest = () => get.mock.lastCall?.[1] as Record<string, string>;
+    saveGalleryFolder('/photos/2019/');
+    TestBed.inject(OpenFolderService).sync();
+    TestBed.tick();
+    expect(lastRequest()).toMatchObject({ path_prefix: '/photos/2019/' });
+    const pending = new Subject<any>();
+    get.mockReturnValueOnce(pending);
+    const request = component.loadCorrelation();
+    TestBed.inject(OpenFolderService).clear();
+    pending.next({ labels: ['2019'], metrics: { aggregate: [5] }, x_axis: 'date_year', group_by: '' });
+    pending.complete();
+    await request;
+    expect(component.currentData()).toBeNull();
+    TestBed.tick();
+    expect(lastRequest()).not.toHaveProperty('path_prefix');
+    saveGalleryFolder('');
   });
 
   it('waits for Load after a form edit, and a preset resumes loading', async () => {

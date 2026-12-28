@@ -14,7 +14,7 @@ from api.auth import CurrentUser, get_optional_user
 from api.config import VIEWER_CONFIG
 from api.database import get_async_db
 from api.db_helpers import (
-    CAPTURE_DATE_MISSING_SQL,
+    CAPTURE_DATE_MISSING_SQL, FolderPrefix, folder_scope,
     build_date_range_clauses,
     build_photo_select_columns, sanitize_float_values,
     split_photo_tags, attach_person_data_async,
@@ -120,6 +120,7 @@ async def api_timeline(
     direction: str = Query("older"),
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
+    path_prefix: FolderPrefix = None,
     hide_toggles: dict = Depends(hide_toggle_params),
     photos_per_group: Optional[int] = Query(None, ge=1, le=100),
     sort_by: str = Query('aggregate'),
@@ -176,6 +177,11 @@ async def api_timeline(
             date_clauses, date_params = build_date_range_clauses(date_from, date_to)
             where_clauses.extend(date_clauses)
             sql_params.extend(date_params)
+
+            folder_sql, folder_params = folder_scope(path_prefix)
+            if folder_sql:
+                where_clauses.append(folder_sql)
+                sql_params.extend(folder_params)
 
             if cursor:
                 if direction == "newer":
@@ -313,6 +319,7 @@ async def api_timeline_dates(
     hide_toggles: dict = Depends(hide_toggle_params),
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Return date counts for a calendar heatmap.
@@ -335,6 +342,11 @@ async def api_timeline_dates(
             date_clauses, date_params = build_date_range_clauses(date_from, date_to)
             where_clauses.extend(date_clauses)
             sql_params.extend(date_params)
+
+            folder_sql, folder_params = folder_scope(path_prefix)
+            if folder_sql:
+                where_clauses.append(folder_sql)
+                sql_params.extend(folder_params)
 
             # Stored capture dates can use either EXIF colons or ISO hyphens.
             year_prefix = str(year)
@@ -370,6 +382,7 @@ async def api_timeline_years(
     hide_toggles: dict = Depends(hide_toggle_params),
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Return year summaries with photo counts and hero thumbnails.
@@ -393,6 +406,11 @@ async def api_timeline_years(
             date_clauses, date_params = build_date_range_clauses(date_from, date_to)
             where_clauses.extend(date_clauses)
             sql_params.extend(date_params)
+
+            folder_sql, folder_params = folder_scope(path_prefix)
+            if folder_sql:
+                where_clauses.append(folder_sql)
+                sql_params.extend(folder_params)
 
             year_expr = "SUBSTR(REPLACE(SUBSTR(date_taken,1,10),':','-'),1,4)"
             rows = await _fetch_grouped_summaries_async(
@@ -419,6 +437,7 @@ async def api_timeline_months(
     hide_toggles: dict = Depends(hide_toggle_params),
     date_from: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Return month summaries for a given year with photo counts and hero thumbnails."""
@@ -438,6 +457,11 @@ async def api_timeline_months(
             date_clauses, date_params = build_date_range_clauses(date_from, date_to)
             where_clauses.extend(date_clauses)
             sql_params.extend(date_params)
+
+            folder_sql, folder_params = folder_scope(path_prefix)
+            if folder_sql:
+                where_clauses.append(folder_sql)
+                sql_params.extend(folder_params)
 
             month_expr = "SUBSTR(REPLACE(SUBSTR(date_taken,1,7),':','-'),1,7)"
             rows = await _fetch_grouped_summaries_async(

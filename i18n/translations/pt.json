@@ -3167,7 +3167,7 @@
     "all_years": "Todos os Anos",
     "no_photos_month": "Nenhuma foto neste mês",
     "photos_count": "fotos",
-    "scope_help": "As contagens usam datas de captura e as suas definições de visibilidade em toda a biblioteca. Os filtros de álbum, etiqueta e pesquisa não se aplicam. Fotos sem data de captura são listadas separadamente. Abrir um período mostra todas as fotos correspondentes, incluindo rejeitadas; as pilhas manuais podem agrupar os mosaicos.",
+    "scope_help": "As contagens usam datas de captura e as suas definições de visibilidade em toda a biblioteca, ou na pasta aberta na galeria. Os filtros de álbum, etiqueta e pesquisa não se aplicam. Fotos sem data de captura são listadas separadamente. Abrir um período mostra todas as fotos correspondentes, incluindo rejeitadas; as pilhas manuais podem agrupar os mosaicos.",
     "open_range": "Abrir intervalo na galeria",
     "empty_range": "Escolha uma data inicial anterior ou igual à final dentro do período de calendário selecionado, ou escolha Todas as datas.",
     "all_dates": "Todas as datas",
@@ -3206,6 +3206,8 @@
     "photos_count": "fotos",
     "find_folder": "Procurar uma pasta…",
     "filter_gallery": "Filtrar a galeria por esta pasta",
+    "scope_label": "Apenas esta pasta:",
+    "scope_clear": "Mostrar toda a biblioteca",
     "load_error": {
       "message": "Não foi possível carregar as pastas — o servidor não respondeu"
     }
@@ -3445,6 +3447,7 @@
     "date_from": "De",
     "date_to": "Até",
     "no_gps_title": "Nenhuma foto com localização",
+    "no_gps_folder_title": "Nenhuma foto desta pasta tem localização",
     "no_gps_hint": "Nada no escopo carrega coordenadas GPS. Abra uma foto e use o painel de localização dela para situá-la — fotos situadas aparecem aqui.",
     "basemap": "Fonte do mapa",
     "basemap_osm": "OpenStreetMap",

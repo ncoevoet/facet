@@ -15,6 +15,8 @@ import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { makePhoto } from '../../../testing/photo.fixture';
 import { GalleryStore } from '../gallery/gallery.store';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 
 @Component({ template: '' }) class OtherPage {}
 const years = { years: [{ year: '2020', count: 100 }, { year: '2019', count: 1 }, { year: '2021', count: 0 }] };
@@ -189,6 +191,28 @@ describe('Timeline date density', () => {
     v.bars()[28].click(); await v.settle();
     expect(v.navigate).toHaveBeenLastCalledWith(['/'], { queryParams: timelineDayQuery('2024-02-29', { hide_bursts: '1' } as never) });
     expect(v.filters.dateFrom()).toBe('');
+    v.fixture.destroy();
+  });
+
+  it('counts and opens the folder open in the gallery, and ignores its late answer once it is cleared', async () => {
+    const v = await render({ year: '2024', month: '2' });
+    const folder = TestBed.inject(OpenFolderService);
+    v.api.get.mockReturnValue(of({ dates: [{ date: '2024-02-29', count: 2 }] }));
+    saveGalleryFolder('/photos/2024/');
+    folder.sync(); await v.settle();
+    expect(v.api.get.mock.lastCall![1]).toMatchObject({ path_prefix: '/photos/2024/', hide_bursts: '1' });
+    v.root.querySelector<HTMLButtonElement>('[data-density-key="2024-02-29"]')!.click();
+    expect(v.navigate.mock.lastCall![1]!.queryParams).toMatchObject({ path_prefix: '/photos/2024/', date_from: '2024-02-29' });
+    const late = new Subject<unknown>();
+    v.api.get.mockReturnValueOnce(late);
+    v.timelineMembershipRevision.update(value => value + 1); await v.settle();
+    folder.clear();
+    v.api.get.mockReturnValueOnce(of({ dates: [{ date: '2024-02-29', count: 7 }] }));
+    await v.settle();
+    late.next({ dates: [{ date: '2024-02-29', count: 1 }] }); late.complete(); await v.settle();
+    expect(v.api.get.mock.lastCall![1]).not.toHaveProperty('path_prefix');
+    expect(v.root.querySelector('[data-density-key="2024-02-29"]')!.getAttribute('aria-label')).toContain('"count":7');
+    saveGalleryFolder('');
     v.fixture.destroy();
   });
 

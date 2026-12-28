@@ -4572,7 +4572,7 @@ export interface paths {
         };
         /**
          * Api Photos Map Count
-         * @description Return the authorized geotagged count and full extent, independent of viewport.
+         * @description Return the authorized geotagged count and full extent of the library or folder, independent of viewport.
          */
         get: operations["api_photos_map_count_api_photos_map_count_get"];
         put?: never;
@@ -5368,6 +5368,9 @@ export interface paths {
          *     ``scope='text'`` restricts results to FTS5 matches in the OCR/caption text
          *     columns and skips the embedding search entirely, so the query behaves as a
          *     literal "find words in the image / its caption" lookup.
+         *
+         *     ``path_prefix`` keeps the photos of one folder. It applies before the ``limit`` cut, but not
+         *     to the semantic candidates, which are cached for the next folder too.
          *
          *     ``threshold`` is optional: omitted, it resolves to the active encoder's
          *     `models.*.search_threshold_percent` (via `search_threshold_default()`) —
@@ -19974,6 +19977,7 @@ export interface operations {
                 date_from?: string;
                 /** @description Filter photos to this date (YYYY-MM-DD) */
                 date_to?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -20003,7 +20007,9 @@ export interface operations {
     };
     api_photos_map_count_api_photos_map_count_get: {
         parameters: {
-            query?: never;
+            query?: {
+                path_prefix?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -20017,6 +20023,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoMapCountResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -21105,6 +21120,7 @@ export interface operations {
                 threshold?: number | null;
                 /** @description 'text' restricts to OCR/caption text only */
                 scope?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -21837,6 +21853,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22020,6 +22037,7 @@ export interface operations {
                 date_from?: string;
                 date_to?: string;
                 category?: string;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22053,6 +22071,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22118,6 +22137,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22151,6 +22171,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22184,6 +22205,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22217,6 +22239,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22250,6 +22273,7 @@ export interface operations {
                 date_from?: string | null;
                 date_to?: string | null;
                 category?: string | null;
+                path_prefix?: string | null;
             };
             header?: never;
             path?: never;
@@ -22285,6 +22309,7 @@ export interface operations {
                 direction?: string;
                 date_from?: string | null;
                 date_to?: string | null;
+                path_prefix?: string | null;
                 photos_per_group?: number | null;
                 sort_by?: string;
                 granularity?: string;
@@ -22327,6 +22352,7 @@ export interface operations {
                 month?: number | null;
                 date_from?: string | null;
                 date_to?: string | null;
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;
@@ -22365,6 +22391,7 @@ export interface operations {
                 year: number;
                 date_from?: string | null;
                 date_to?: string | null;
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;
@@ -22402,6 +22429,7 @@ export interface operations {
             query?: {
                 date_from?: string | null;
                 date_to?: string | null;
+                path_prefix?: string | null;
                 hide_blinks?: string | null;
                 hide_bursts?: string | null;
                 hide_duplicates?: string | null;

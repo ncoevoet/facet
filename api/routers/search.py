@@ -29,7 +29,7 @@ from api.change_token import db_change_token
 from api.config import VIEWER_CONFIG, server_scoring_config
 from api.database import get_async_db
 from api.db_helpers import (
-    get_visibility_clause, get_photos_from_clause, on_disk_where, is_file_state_available,
+    FolderPrefix, folder_filter_clause, get_visibility_clause, get_photos_from_clause, on_disk_where, is_file_state_available,
     build_photo_select_columns, is_manual_tags_available,
     split_photo_tags, attach_person_data_async, format_date, sanitize_float_values, SEARCH_MODEL_BUSY,
 )
@@ -1021,6 +1021,7 @@ async def api_search(
     limit: int = Query(50, ge=1, le=200),
     threshold: Optional[float] = Query(None, ge=0.0, le=1.0),
     scope: str = Query('', description="'text' restricts to OCR/caption text only"),
+    path_prefix: FolderPrefix = None,
     user: Optional[CurrentUser] = Depends(get_optional_user),
 ):
     """Semantic text-to-image search using CLIP/SigLIP cosine similarity (async).
@@ -1032,6 +1033,9 @@ async def api_search(
     ``scope='text'`` restricts results to FTS5 matches in the OCR/caption text
     columns and skips the embedding search entirely, so the query behaves as a
     literal "find words in the image / its caption" lookup.
+
+    ``path_prefix`` keeps the photos of one folder. It applies before the ``limit`` cut, but not
+    to the semantic candidates, which are cached for the next folder too.
 
     ``threshold`` is optional: omitted, it resolves to the active encoder's
     `models.*.search_threshold_percent` (via `search_threshold_default()`) —
@@ -1048,6 +1052,9 @@ async def api_search(
         async with get_async_db() as conn:
             user_id = user.user_id if user else None
             vis_sql, vis_params = get_visibility_clause(user_id)
+            folder_sql, folder_params = folder_filter_clause(path_prefix)
+            if folder_sql:
+                vis_sql, vis_params = f'({vis_sql}) AND {folder_sql}', [*vis_params, *folder_params]
             from_clause, from_params = get_photos_from_clause(user_id)
             # build_photo_select_columns(conn=None) reads the lifespan-warmed
             # cache, safe to call from this aiosqlite context.

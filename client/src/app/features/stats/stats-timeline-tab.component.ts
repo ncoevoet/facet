@@ -11,6 +11,7 @@ import { ApiService } from '../../core/services/api.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { ThemeService } from '../../core/services/theme.service';
 import { AuthService } from '../../core/services/auth.service';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { StatsFiltersService } from './stats-filters.service';
 import { statsAuthScope } from './stats-auth-scope';
@@ -203,6 +204,7 @@ export class StatsTimelineTabComponent {
   private destroyRef = inject(DestroyRef);
   private injector = inject(Injector);
   private statsFilters = inject(StatsFiltersService);
+  private readonly openFolder = inject(OpenFolderService);
   private themeService = inject(ThemeService);
   private auth = inject(AuthService);
   private readonly authScope = statsAuthScope(this.auth);
@@ -242,6 +244,7 @@ export class StatsTimelineTabComponent {
       this.statsFilters.filterCategory();
       this.statsFilters.dateFrom();
       this.statsFilters.dateTo();
+      this.openFolder.folder();
       this.authScope();
       this.i18n.locale();
       void this.loadTimeline();
@@ -280,7 +283,7 @@ export class StatsTimelineTabComponent {
   }
 
   private get filterParams(): Record<string, string> {
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = { ...this.openFolder.params() };
     if (this.statsFilters.dateFrom()) params['date_from'] = this.statsFilters.dateFrom();
     if (this.statsFilters.dateTo()) params['date_to'] = this.statsFilters.dateTo();
     if (this.statsFilters.filterCategory()) params['category'] = this.statsFilters.filterCategory();

@@ -815,7 +815,7 @@ Contrôlé par `viewer.features.show_memories` (par défaut : `true`).
 
 Parcourez chronologiquement : les années descendent vers les mois, puis vers un calendrier des jours qui occupe la largeur et la hauteur restant sous la barre d’outils. Chaque tuile montre un nombre de photos et une photo de couverture. Cliquez sur un jour pour ouvrir la galerie filtrée sur cette date ; triez-y.
 
-Les cinq bascules de masquage de la galerie (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) s'appliquent, avec `viewer.defaults` pour valeurs par défaut, de sorte que les compteurs des tuiles correspondent à ce que montre la galerie. Quand quelque chose est masqué, un bouton `visibility_off` apparaît dans la barre d'outils (« Certaines photos sont masquées par vos filtres ») ; cliquez dessus pour effacer les cinq.
+Les cinq bascules de masquage de la galerie (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) s'appliquent, avec `viewer.defaults` pour valeurs par défaut, de sorte que les compteurs des tuiles correspondent à ce que montre la galerie. Quand quelque chose est masqué, un bouton `visibility_off` apparaît dans la barre d'outils (« Certaines photos sont masquées par vos filtres ») ; cliquez dessus pour effacer les cinq. Avec un [dossier](#filtre-par-dossier) ouvert dans la galerie, les compteurs et les photos sont ceux de ce dossier.
 
 **Barre d’outils.** La barre sous la navigation contient, de gauche à droite : le fil d’Ariane et le nombre de photos du périmètre courant, la bascule **Photos** / **Calendrier**, **Aller au mois** et le sens du tri (vue Photos), **Dates** pour une plage de dates de prise de vue, la bascule de densité par date et, quand une plage est définie, sa pastille. Sur petit écran, la ligne du haut garde le fil d’Ariane, le nombre de photos et la pastille de période, et les autres commandes passent dans une barre en bas de l’écran : Aller au mois, le sens du tri, **Dates** (marqué d’un point tant qu’une période est définie), l’affichage de la densité et la bascule **Photos** / **Calendrier**. Le choix entre **Photos** et **Calendrier** est mémorisé par navigateur.
 
@@ -827,7 +827,7 @@ Ouvrez `/timeline`. Contrôlé par `viewer.features.show_timeline` (par défaut�
 
 ## Vue Carte
 
-Voyez les photos sur une carte Leaflet interactive, regroupées selon le niveau de zoom, à partir de leurs coordonnées GPS EXIF.
+Voyez les photos sur une carte Leaflet interactive, regroupées selon le niveau de zoom, à partir de leurs coordonnées GPS EXIF. Avec un [dossier](#filtre-par-dossier) ouvert dans la galerie, la carte ne montre que ses photos.
 
 ### Configuration
 
@@ -942,7 +942,7 @@ Parcourez par répertoire sur `/folders`.
 
 La section **Dossier** de la barre latérale de filtres a **Choisir un dossier…**, un sélecteur qui parcourt l'arborescence. L'appliquer restreint la galerie à ce dossier **et à ses sous-dossiers**. Il s'affiche comme une puce, se combine avec les autres filtres, survit à un rechargement (paramètre d'URL `path_prefix`) et s'enregistre dans les albums intelligents.
 
-Il réduit la grille de photos, les compteurs de types et les listes d'appareils, d'objectifs, d'étiquettes, de personnes, de motifs de composition et de couleurs de la barre latérale, qui montrent alors le contenu du dossier. Les nombres des listes comptent toutes les photos du dossier, avant les options de masquage, comme ceux de la bibliothèque ; les compteurs de types suivent les options de masquage. Une personne est proposée quand vous pouvez voir assez de ses photos dans toute la bibliothèque (`min_photos_for_person`) et qu'au moins une est dans le dossier. Les statistiques, la chronologie, la carte, la recherche et les curseurs restent sur toute la bibliothèque.
+Il réduit la grille de photos, les compteurs de types et les listes d'appareils, d'objectifs, d'étiquettes, de personnes, de motifs de composition et de couleurs de la barre latérale, qui montrent alors le contenu du dossier. Les nombres des listes comptent toutes les photos du dossier, avant les options de masquage, comme ceux de la bibliothèque ; les compteurs de types suivent les options de masquage. Une personne est proposée quand vous pouvez voir assez de ses photos dans toute la bibliothèque (`min_photos_for_person`) et qu'au moins une est dans le dossier. Les pages **Statistiques**, **Chronologie** et **Carte** suivent aussi le dossier : une puce le nomme, et sa croix affiche de nouveau toute la bibliothèque. Le dossier revient après un rechargement ou à la prochaine visite de la galerie ; pour le quitter vraiment, retirez-le à cet endroit. Les curseurs de la barre latérale restent sur toute la bibliothèque.
 
 ## Boîte de dialogue Filtre GPS
 
@@ -1249,7 +1249,7 @@ La visionneuse de la photo a les mêmes actions sous **Définir la catégorie de
 
 ## Statistiques EXIF
 
-La page Stats (`/stats`) a 5 onglets. Le résumé affiche le nombre de photos, de personnes et de visages ainsi que le score moyen ; les filtres sont aussi disponibles sur mobile. Les sélecteurs de **catégorie** et de **plage de dates** filtrent chaque graphique. En mode multi-utilisateurs, chaque utilisateur voit les statistiques de ses propres photos visibles.
+La page Stats (`/stats`) a 5 onglets. Le résumé affiche le nombre de photos, de personnes et de visages ainsi que le score moyen ; les filtres sont aussi disponibles sur mobile. Les sélecteurs de **catégorie** et de **plage de dates** filtrent chaque graphique. Avec un [dossier](#filtre-par-dossier) ouvert dans la galerie, chaque graphique ne porte que sur ce dossier. En mode multi-utilisateurs, chaque utilisateur voit les statistiques de ses propres photos visibles.
 
 ### Onglets
 

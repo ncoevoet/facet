@@ -14,6 +14,7 @@ import { HttpContext } from '@angular/common/http';
 import { ApiService } from '../../core/services/api.service';
 import { ThemeService } from '../../core/services/theme.service';
 import { AuthService } from '../../core/services/auth.service';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { SortOptionIconPipe } from '../../shared/pipes/sort-option-icon.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
@@ -256,6 +257,7 @@ export class StatsCorrelationsTabComponent {
   private destroyRef = inject(DestroyRef);
   private readonly latestLoad = new LatestRequest(this.destroyRef);
   private statsFilters = inject(StatsFiltersService);
+  private readonly openFolder = inject(OpenFolderService);
   private themeService = inject(ThemeService);
   private auth = inject(AuthService);
   private readonly authScope = statsAuthScope(this.auth);
@@ -367,7 +369,7 @@ export class StatsCorrelationsTabComponent {
   constructor() {
     effect(() => {
       this.corrXAxis(); this.corrYMetrics(); this.corrGroupBy();
-      this.statsFilters.filterCategory(); this.statsFilters.dateFrom(); this.statsFilters.dateTo();
+      this.statsFilters.filterCategory(); this.statsFilters.dateFrom(); this.statsFilters.dateTo(); this.openFolder.folder();
       this.authScope();
       this.generation++;
       this.latestLoad.cancel();
@@ -399,7 +401,7 @@ export class StatsCorrelationsTabComponent {
   }
 
   private get filterParams(): Record<string, string> {
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = { ...this.openFolder.params() };
     if (this.statsFilters.dateFrom()) params['date_from'] = this.statsFilters.dateFrom();
     if (this.statsFilters.dateTo()) params['date_to'] = this.statsFilters.dateTo();
     if (this.statsFilters.filterCategory()) params['category'] = this.statsFilters.filterCategory();
@@ -509,7 +511,7 @@ export class StatsCorrelationsTabComponent {
     // The scope tracks identity and token changes, so a status refresh that changes neither does not
     // invalidate cached data; the live token still rejects a response that returns after a rotation.
     return JSON.stringify([this.authScope(), this.auth.token, this.corrXAxis(), this.corrYMetrics(), this.corrGroupBy(),
-      this.statsFilters.filterCategory(), this.statsFilters.dateFrom(), this.statsFilters.dateTo()]);
+      this.statsFilters.filterCategory(), this.statsFilters.dateFrom(), this.statsFilters.dateTo(), this.openFolder.folder()]);
   }
 
   private destroyChart(): void {

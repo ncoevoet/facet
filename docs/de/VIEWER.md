@@ -816,7 +816,7 @@ Gesteuert über `viewer.features.show_memories` (Standard: `true`).
 
 Durchsuchen Sie chronologisch: Jahre führen zu Monaten, dann zu einem Kalender der Tage, der die Breite und die Höhe unter der Symbolleiste ausfüllt. Jede Kachel zeigt eine Fotozahl und ein Titelfoto. Ein Klick auf einen Tag öffnet die auf dieses Datum gefilterte Galerie; sortieren Sie dort.
 
-Die fünf Ausblend-Schalter der Galerie (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) gelten und stehen standardmäßig auf `viewer.defaults`, sodass die Kachelzahlen mit der Galerie übereinstimmen. Ist etwas ausgeblendet, erscheint in der Symbolleiste eine `visibility_off`-Schaltfläche („Einige Fotos sind durch Ihre Filter ausgeblendet“); ein Klick setzt alle fünf zurück.
+Die fünf Ausblend-Schalter der Galerie (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) gelten und stehen standardmäßig auf `viewer.defaults`, sodass die Kachelzahlen mit der Galerie übereinstimmen. Ist etwas ausgeblendet, erscheint in der Symbolleiste eine `visibility_off`-Schaltfläche („Einige Fotos sind durch Ihre Filter ausgeblendet“); ein Klick setzt alle fünf zurück. Ist in der Galerie ein [Ordner](#ordnerfilter) geöffnet, gelten Zahlen und Fotos für diesen Ordner.
 
 **Symbolleiste.** Die Leiste unter der Navigation enthält von links nach rechts: den Brotkrümelpfad und die Fotozahl des aktuellen Bereichs, den Umschalter **Fotos** / **Kalender**, **Zum Monat springen** und die Sortierrichtung (Fotoansicht), **Daten** für einen Aufnahmedatumsbereich, den Umschalter für die Datumsdichte und, wenn ein Bereich gesetzt ist, dessen Chip. Auf kleinen Bildschirmen behält die obere Zeile den Pfad, die Anzahl und den Zeitraum-Chip; die übrigen Bedienelemente wandern in eine Leiste am unteren Bildschirmrand: Zum Monat springen, die Sortierrichtung, **Daten** (mit einem Punkt markiert, solange ein Zeitraum gesetzt ist), die Datumsdichte und der Umschalter **Fotos** / **Kalender**. Die Wahl zwischen **Fotos** und **Kalender** wird pro Browser gespeichert.
 
@@ -828,7 +828,7 @@ Die fünf Ausblend-Schalter der Galerie (`hide_blinks`, `hide_bursts`, `hide_dup
 
 ## Kartenansicht
 
-Sehen Sie Fotos auf einer interaktiven Leaflet-Karte, nach Zoomstufe gruppiert, anhand ihrer EXIF-GPS-Koordinaten.
+Sehen Sie Fotos auf einer interaktiven Leaflet-Karte, nach Zoomstufe gruppiert, anhand ihrer EXIF-GPS-Koordinaten. Ist in der Galerie ein [Ordner](#ordnerfilter) geöffnet, zeigt die Karte nur dessen Fotos.
 
 ### Einrichtung
 
@@ -943,7 +943,7 @@ Durchsuchen Sie nach Verzeichnis unter `/folders`.
 
 Der Abschnitt **Ordner** der Filter-Seitenleiste hat **Ordner wählen…**, eine Auswahl, die den Baum durchläuft. Das Anwenden beschränkt die Galerie auf diesen Ordner **und seine Unterordner**. Er erscheint als Chip, lässt sich mit anderen Filtern kombinieren, übersteht ein Neuladen (URL-Parameter `path_prefix`) und wird in intelligenten Alben gespeichert.
 
-Er grenzt das Fotoraster, die Typzähler und die Listen für Kameras, Objektive, Tags, Personen, Kompositionsmuster und Farben in der Seitenleiste ein, die dann den Inhalt des Ordners zeigen. Die Zahlen in den Listen zählen alle Fotos des Ordners, vor den Ausblendoptionen, wie die Bibliothekszahlen; die Typzähler folgen den Ausblendoptionen. Eine Person wird angeboten, wenn Sie in der gesamten Bibliothek genug ihrer Fotos sehen können (`min_photos_for_person`) und mindestens eines im Ordner liegt. Statistiken, Zeitleiste, Karte, Suche und Schieberegler bleiben bibliotheksweit.
+Er grenzt das Fotoraster, die Typzähler und die Listen für Kameras, Objektive, Tags, Personen, Kompositionsmuster und Farben in der Seitenleiste ein, die dann den Inhalt des Ordners zeigen. Die Zahlen in den Listen zählen alle Fotos des Ordners, vor den Ausblendoptionen, wie die Bibliothekszahlen; die Typzähler folgen den Ausblendoptionen. Eine Person wird angeboten, wenn Sie in der gesamten Bibliothek genug ihrer Fotos sehen können (`min_photos_for_person`) und mindestens eines im Ordner liegt. Auch die Seiten **Statistiken**, **Zeitleiste** und **Karte** folgen dem Ordner: Ein Chip nennt ihn, und sein Kreuz zeigt wieder die ganze Bibliothek. Nach einem Neuladen oder dem nächsten Besuch der Galerie ist der Ordner wieder da; um ihn dauerhaft zu verlassen, entfernen Sie ihn dort. Die Schieberegler der Seitenleiste bleiben bibliotheksweit.
 
 ## GPS-Filterdialog
 
@@ -1250,7 +1250,7 @@ Die Foto-Lightbox hat dieselben Aktionen unter **Bewertungskategorie festlegen�
 
 ## EXIF-Statistiken
 
-Die Statistikseite (`/stats`) hat 5 Tabs. Die Übersicht zeigt die Anzahl der Fotos, Personen und Gesichter sowie die durchschnittliche Bewertung; die Filter sind auch auf Mobilgeräten verfügbar. Die Auswahl für **Kategorie** und **Datumsbereich** filtert jedes Diagramm. Im Mehrbenutzermodus sieht jeder Benutzer Statistiken für seine eigenen sichtbaren Fotos.
+Die Statistikseite (`/stats`) hat 5 Tabs. Die Übersicht zeigt die Anzahl der Fotos, Personen und Gesichter sowie die durchschnittliche Bewertung; die Filter sind auch auf Mobilgeräten verfügbar. Die Auswahl für **Kategorie** und **Datumsbereich** filtert jedes Diagramm. Ist in der Galerie ein [Ordner](#ordnerfilter) geöffnet, umfasst jedes Diagramm nur diesen Ordner. Im Mehrbenutzermodus sieht jeder Benutzer Statistiken für seine eigenen sichtbaren Fotos.
 
 ### Tabs
 

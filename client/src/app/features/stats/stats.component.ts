@@ -38,6 +38,8 @@ import { statsAuthScope } from './stats-auth-scope';
 import { downloadCsv } from '../../shared/utils/csv';
 import { I18N, i18nKeys } from '../../core/i18n/keys';
 import { SelectTriggerLabelComponent } from '../../shared/components/select-trigger-label/select-trigger-label.component';
+import { FolderScopeChipComponent } from '../../shared/components/folder-scope-chip/folder-scope-chip.component';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 
 Chart.register(...registerables);
 
@@ -81,6 +83,7 @@ interface ScoreBin {
   selector: 'app-stats',
   imports: [
     SelectTriggerLabelComponent,
+    FolderScopeChipComponent,
     NgTemplateOutlet,
     TabLabelComponent,
     StatsNumberPipe,
@@ -117,7 +120,7 @@ interface ScoreBin {
             <mat-option [value]="category">{{ unknownCategoryLabel() }}</mat-option>
           }
           @for (t of store.types(); track t.id) {
-            <mat-option [value]="t.id">{{ (t.id === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + t.id) | translate }} ({{ t.count }})</mat-option>
+            <mat-option [value]="t.id">{{ (t.id === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + t.id) | translate }}{{ openFolder.folder() ? '' : ' (' + t.count + ')' }}</mat-option>
           }
         </mat-select>
       </mat-form-field>
@@ -126,6 +129,7 @@ interface ScoreBin {
         fromLabel="stats.filter.date_from" toLabel="stats.filter.date_to"
         fromClass="w-44 shrink-0" toClass="w-44 shrink-0"
         (fromChange)="statsFilters.dateFrom.set($event)" (toChange)="statsFilters.dateTo.set($event)" />
+      <app-folder-scope-chip />
       @if (statsFilters.overview(); as overview) {
         <dl class="m-0 ml-auto hidden xl:flex shrink-0 items-baseline gap-x-5 whitespace-nowrap text-sm tabular-nums" data-stats-overview-bar>
           <div class="flex items-baseline gap-1.5">
@@ -168,6 +172,9 @@ interface ScoreBin {
           </div>
         </dl>
       }
+      @if (openFolder.folder()) {
+        <div class="mt-2 lg:hidden"><app-folder-scope-chip /></div>
+      }
       <details class="group lg:hidden">
         <summary class="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 py-1 text-sm font-medium text-[var(--mat-sys-primary)]">
           <mat-icon aria-hidden="true">filter_list</mat-icon>{{ I18N.ui.buttons.filters | translate }}
@@ -189,7 +196,7 @@ interface ScoreBin {
             <mat-option [value]="category">{{ unknownCategoryLabel() }}</mat-option>
           }
           @for (t of store.types(); track t.id) {
-            <mat-option [value]="t.id">{{ (t.id === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + t.id) | translate }} ({{ t.count }})</mat-option>
+            <mat-option [value]="t.id">{{ (t.id === 'top_picks' ? 'photo_types.top_picks' : 'category_names.' + t.id) | translate }}{{ openFolder.folder() ? '' : ' (' + t.count + ')' }}</mat-option>
           }
         </mat-select>
       </mat-form-field>
@@ -478,6 +485,7 @@ export class StatsComponent {
   private router = inject(Router);
   readonly statsFilters = inject(StatsFiltersService);
   readonly store = inject(GalleryStore);
+  protected readonly openFolder = inject(OpenFolderService);
   protected readonly unknownCategory = computed(() => {
     const category = this.statsFilters.filterCategory();
     return category && !this.store.types().some(t => t.id === category) ? category : null;
@@ -621,7 +629,9 @@ export class StatsComponent {
       category: this.statsFilters.filterCategory(),
       date_from: this.statsFilters.dateFrom(),
       date_to: this.statsFilters.dateTo(),
+      ...this.openFolder.params(),
     }));
+    this.openFolder.sync();
     this.pageHelp.setDescription(I18N.stats.help);
     if (this.store.types().length === 0) void this.store.loadTypeCounts();
 
@@ -646,6 +656,7 @@ export class StatsComponent {
       this.statsFilters.filterCategory();
       this.statsFilters.dateFrom();
       this.statsFilters.dateTo();
+      this.openFolder.folder();
       // Reload when the identity or token changes, not on every status refresh.
       this.authScope();
       const authenticated = this.auth.isAuthenticated();
@@ -693,7 +704,7 @@ export class StatsComponent {
   }
 
   private get filterParams(): Record<string, string> {
-    const params: Record<string, string> = {};
+    const params: Record<string, string> = { ...this.openFolder.params() };
     if (this.dateFrom()) params['date_from'] = this.dateFrom();
     if (this.dateTo()) params['date_to'] = this.dateTo();
     if (this.filterCategory()) params['category'] = this.filterCategory();

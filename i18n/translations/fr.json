@@ -3167,7 +3167,7 @@
     "all_years": "Toutes les années",
     "no_photos_month": "Aucune photo ce mois-ci",
     "photos_count": "photos",
-    "scope_help": "Les nombres utilisent les dates de prise de vue et vos réglages de visibilité dans toute la bibliothèque. Les filtres d’album, d’étiquette et de recherche ne s’appliquent pas. Les photos sans date sont listées séparément. Ouvrir une période affiche toutes les photos correspondantes, y compris les rejetées ; les piles manuelles peuvent regrouper leurs vignettes.",
+    "scope_help": "Les nombres utilisent les dates de prise de vue et vos réglages de visibilité dans toute la bibliothèque, ou dans le dossier ouvert dans la galerie. Les filtres d’album, d’étiquette et de recherche ne s’appliquent pas. Les photos sans date sont listées séparément. Ouvrir une période affiche toutes les photos correspondantes, y compris les rejetées ; les piles manuelles peuvent regrouper leurs vignettes.",
     "open_range": "Ouvrir la plage dans la galerie",
     "empty_range": "Choisissez une date de début antérieure ou égale à la date de fin dans la période calendaire sélectionnée, ou choisissez Toutes les dates.",
     "all_dates": "Toutes les dates",
@@ -3206,6 +3206,8 @@
     "photos_count": "photos",
     "find_folder": "Rechercher un dossier…",
     "filter_gallery": "Filtrer la galerie sur ce dossier",
+    "scope_label": "Uniquement ce dossier :",
+    "scope_clear": "Afficher toute la bibliothèque",
     "load_error": {
       "message": "Impossible de charger les dossiers : le serveur n'a pas répondu"
     }
@@ -3445,6 +3447,7 @@
     "date_from": "Du",
     "date_to": "Au",
     "no_gps_title": "Aucune photo avec un lieu",
+    "no_gps_folder_title": "Aucune photo de ce dossier n’a de lieu",
     "no_gps_hint": "Rien dans le périmètre ne porte de coordonnées GPS. Ouvrez une photo et utilisez son panneau Lieu pour la placer — les photos placées apparaissent ici.",
     "basemap": "Source de la carte",
     "basemap_osm": "OpenStreetMap",

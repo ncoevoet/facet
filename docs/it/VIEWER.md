@@ -815,7 +815,7 @@ Controllato da `viewer.features.show_memories` (predefinito: `true`).
 
 Sfoglia in ordine cronologico: gli anni scendono ai mesi, poi a un calendario dei giorni che occupa la larghezza e l’altezza disponibili sotto la barra degli strumenti. Ogni tessera mostra il numero di foto e una foto di copertina. Clicca un giorno per aprire la galleria filtrata su quella data; ordina lì.
 
-I cinque interruttori di nascondimento della galleria (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) si applicano, con `viewer.defaults` come valori iniziali, quindi i conteggi delle tessere corrispondono a ciò che mostra la galleria. Quando qualcosa è nascosto, nella barra degli strumenti compare un pulsante `visibility_off` ("Some photos are hidden by your filters"); cliccalo per cancellarli tutti e cinque.
+I cinque interruttori di nascondimento della galleria (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) si applicano, con `viewer.defaults` come valori iniziali, quindi i conteggi delle tessere corrispondono a ciò che mostra la galleria. Quando qualcosa è nascosto, nella barra degli strumenti compare un pulsante `visibility_off` ("Some photos are hidden by your filters"); cliccalo per cancellarli tutti e cinque. Con una [cartella](#filtro-per-cartella) aperta nella galleria, conteggi e foto sono quelli di quella cartella.
 
 **Barra degli strumenti.** La barra sotto la navigazione contiene, da sinistra: il percorso di navigazione e il conteggio delle foto dell’ambito corrente, l’interruttore **Foto** / **Calendario**, **Vai al mese** e il verso dell’ordinamento (vista Foto), **Date** per un intervallo di date di scatto, l’interruttore della densità per data e, quando è impostato un intervallo, il suo chip. Sugli schermi piccoli la riga in alto mantiene il percorso, il conteggio e il chip dell’intervallo; gli altri controlli passano in una barra in fondo allo schermo: Vai al mese, la direzione di ordinamento, **Date** (segnato da un punto finché è impostato un intervallo), la densità delle date e il selettore **Foto** / **Calendario**. La scelta tra **Foto** e **Calendario** viene ricordata per browser.
 
@@ -827,7 +827,7 @@ Apri `/timeline`. Controllato da `viewer.features.show_timeline` (predefinito: `
 
 ## Vista mappa
 
-Guarda le foto su una mappa Leaflet interattiva, raggruppate per livello di zoom, dalle loro coordinate GPS EXIF.
+Guarda le foto su una mappa Leaflet interattiva, raggruppate per livello di zoom, dalle loro coordinate GPS EXIF. Con una [cartella](#filtro-per-cartella) aperta nella galleria, la mappa mostra solo le sue foto.
 
 ### Configurazione
 
@@ -942,7 +942,7 @@ Sfoglia per directory su `/folders`.
 
 La sezione **Cartella** della barra laterale dei filtri ha **Scegli cartella…**, un selettore che percorre l'albero. Applicarlo limita la galleria a quella cartella **e alle sue sottocartelle**. Compare come chip, si combina con altri filtri, sopravvive a un ricaricamento (parametro URL `path_prefix`) e si salva negli album intelligenti.
 
-Restringe la griglia delle foto, i conteggi per tipo e gli elenchi di fotocamere, obiettivi, tag, persone, schemi di composizione e colori della barra laterale, che mostrano quindi il contenuto della cartella. I numeri degli elenchi contano tutte le foto della cartella, prima delle opzioni per nascondere, come quelli della libreria; i conteggi per tipo seguono le opzioni per nascondere. Una persona viene proposta quando puoi vedere abbastanza sue foto in tutta la libreria (`min_photos_for_person`) e almeno una è nella cartella. Le statistiche, la cronologia, la mappa, la ricerca e i cursori restano su tutta la libreria.
+Restringe la griglia delle foto, i conteggi per tipo e gli elenchi di fotocamere, obiettivi, tag, persone, schemi di composizione e colori della barra laterale, che mostrano quindi il contenuto della cartella. I numeri degli elenchi contano tutte le foto della cartella, prima delle opzioni per nascondere, come quelli della libreria; i conteggi per tipo seguono le opzioni per nascondere. Una persona viene proposta quando puoi vedere abbastanza sue foto in tutta la libreria (`min_photos_for_person`) e almeno una è nella cartella. Anche le pagine **Statistiche**, **Cronologia** e **Mappa** seguono la cartella: un chip la nomina e la sua croce mostra di nuovo tutta la libreria. La cartella torna dopo un ricaricamento o alla visita successiva della galleria; per lasciarla davvero, rimuovila lì. I cursori della barra laterale restano su tutta la libreria.
 
 ## Finestra filtro GPS
 
@@ -1249,7 +1249,7 @@ Il lightbox della foto ha le stesse azioni sotto **Imposta categoria di punteggi
 
 ## Statistiche EXIF
 
-La pagina Statistiche (`/stats`) ha 5 schede. Il riepilogo mostra i conteggi di foto, persone e volti e il punteggio medio; i filtri sono disponibili anche su dispositivi mobili. I selettori di **categoria** e **intervallo di date** filtrano ogni grafico. In modalità multiutente ogni utente vede le statistiche delle proprie foto visibili.
+La pagina Statistiche (`/stats`) ha 5 schede. Il riepilogo mostra i conteggi di foto, persone e volti e il punteggio medio; i filtri sono disponibili anche su dispositivi mobili. I selettori di **categoria** e **intervallo di date** filtrano ogni grafico. Con una [cartella](#filtro-per-cartella) aperta nella galleria, ogni grafico riguarda solo quella cartella. In modalità multiutente ogni utente vede le statistiche delle proprie foto visibili.
 
 ### Schede
 

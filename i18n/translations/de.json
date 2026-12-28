@@ -3167,7 +3167,7 @@
     "all_years": "Alle Jahre",
     "no_photos_month": "Keine Fotos in diesem Monat",
     "photos_count": "Fotos",
-    "scope_help": "Anzahlen verwenden Aufnahmedaten und Ihre Sichtbarkeitseinstellungen in der gesamten Bibliothek. Album-, Schlagwort- und Suchfilter gelten nicht. Fotos ohne Aufnahmedatum werden separat aufgeführt. Öffnen eines Zeitraums zeigt alle passenden Fotos einschließlich abgelehnter; manuelle Stapel können ihre Kacheln gruppieren.",
+    "scope_help": "Anzahlen verwenden Aufnahmedaten und Ihre Sichtbarkeitseinstellungen in der gesamten Bibliothek oder im Ordner, der in der Galerie geöffnet ist. Album-, Schlagwort- und Suchfilter gelten nicht. Fotos ohne Aufnahmedatum werden separat aufgeführt. Öffnen eines Zeitraums zeigt alle passenden Fotos einschließlich abgelehnter; manuelle Stapel können ihre Kacheln gruppieren.",
     "open_range": "Zeitraum in Galerie öffnen",
     "empty_range": "Wählen Sie innerhalb des ausgewählten Kalenderzeitraums ein Startdatum vor oder gleich dem Enddatum oder wählen Sie Alle Daten.",
     "all_dates": "Alle Daten",
@@ -3206,6 +3206,8 @@
     "photos_count": "Fotos",
     "find_folder": "Ordner suchen…",
     "filter_gallery": "Galerie nach diesem Ordner filtern",
+    "scope_label": "Nur dieser Ordner:",
+    "scope_clear": "Gesamte Bibliothek anzeigen",
     "load_error": {
       "message": "Ordner konnten nicht geladen werden — der Server hat nicht geantwortet"
     }
@@ -3445,6 +3447,7 @@
     "date_from": "Von",
     "date_to": "Bis",
     "no_gps_title": "Keine Fotos mit Standort",
+    "no_gps_folder_title": "Kein Foto in diesem Ordner hat einen Standort",
     "no_gps_hint": "Nichts im Umfang trägt GPS-Koordinaten. Öffne ein Foto und lege es über dessen Standort-Panel fest — platzierte Fotos erscheinen hier.",
     "basemap": "Kartenquelle",
     "basemap_osm": "OpenStreetMap",

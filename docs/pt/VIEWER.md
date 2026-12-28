@@ -813,7 +813,7 @@ Controlado por `viewer.features.show_memories` (padrão: `true`).
 
 Navegue cronologicamente: os anos descem para meses e depois para um calendário de dias que ocupa a largura e a altura disponíveis sob a barra de ferramentas. Cada bloco mostra a contagem de fotos e uma foto de capa. Clique em um dia para abrir a galeria filtrada por essa data; ordene ali.
 
-Os cinco alternadores de ocultação da galeria (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) se aplicam, com `viewer.defaults` como padrão, de modo que as contagens dos blocos coincidem com o que a galeria mostra. Quando algo está oculto, um botão `visibility_off` aparece na barra de ferramentas ("Algumas fotos estão ocultas pelos seus filtros"); clique nele para limpar os cinco.
+Os cinco alternadores de ocultação da galeria (`hide_blinks`, `hide_bursts`, `hide_duplicates`, `hide_brackets`, `hide_panoramas`) se aplicam, com `viewer.defaults` como padrão, de modo que as contagens dos blocos coincidem com o que a galeria mostra. Quando algo está oculto, um botão `visibility_off` aparece na barra de ferramentas ("Algumas fotos estão ocultas pelos seus filtros"); clique nele para limpar os cinco. Com uma [pasta](#filtro-de-pasta) aberta na galeria, as contagens e as fotos são as dessa pasta.
 
 **Barra de ferramentas.** A barra abaixo da navegação contém, da esquerda para a direita: o caminho de navegação e a contagem de fotos do escopo atual, o alternador **Fotos** / **Calendário**, **Ir para o mês** e o sentido da ordenação (vista Fotos), **Datas** para um intervalo de datas de captura, o alternador de densidade por data e, quando há um intervalo, seu chip. Em telas pequenas, a linha superior mantém o caminho, a contagem e a etiqueta do intervalo, e os outros controles passam para uma barra na parte inferior da tela: Ir para o mês, a direção de ordenação, **Datas** (marcado com um ponto enquanto houver um intervalo), a densidade de datas e o seletor **Fotos** / **Calendário**. A escolha entre **Fotos** e **Calendário** é lembrada por navegador.
 
@@ -825,7 +825,7 @@ Abra `/timeline`. Controlado por `viewer.features.show_timeline` (padrão: `true
 
 ## Visão de Mapa
 
-Veja as fotos em um mapa Leaflet interativo, agrupadas por nível de zoom, a partir das coordenadas GPS do EXIF.
+Veja as fotos em um mapa Leaflet interativo, agrupadas por nível de zoom, a partir das coordenadas GPS do EXIF. Com uma [pasta](#filtro-de-pasta) aberta na galeria, o mapa mostra só as fotos dela.
 
 ### Preparação
 
@@ -940,7 +940,7 @@ Navegue por diretório em `/folders`.
 
 A seção **Pasta** da barra lateral de filtros tem **Escolher pasta…**, um seletor que percorre a árvore. Aplicá-lo restringe a galeria a essa pasta **e às suas subpastas**. Aparece como chip, combina com outros filtros, sobrevive a um recarregamento (parâmetro de URL `path_prefix`) e é salvo em álbuns inteligentes.
 
-Ele restringe a grade de fotos, as contagens por tipo e as listas de câmeras, lentes, tags, pessoas, padrões de composição e cores da barra lateral, que passam a mostrar o que a pasta contém. Os números das listas contam todas as fotos da pasta, antes das opções de ocultar, como os da biblioteca; as contagens por tipo seguem as opções de ocultar. Uma pessoa é oferecida quando você pode ver fotos suficientes dela em toda a biblioteca (`min_photos_for_person`) e pelo menos uma está na pasta. As estatísticas, a linha do tempo, o mapa, a busca e os controles deslizantes continuam em toda a biblioteca.
+Ele restringe a grade de fotos, as contagens por tipo e as listas de câmeras, lentes, tags, pessoas, padrões de composição e cores da barra lateral, que passam a mostrar o que a pasta contém. Os números das listas contam todas as fotos da pasta, antes das opções de ocultar, como os da biblioteca; as contagens por tipo seguem as opções de ocultar. Uma pessoa é oferecida quando você pode ver fotos suficientes dela em toda a biblioteca (`min_photos_for_person`) e pelo menos uma está na pasta. As páginas **Estatísticas**, **Linha do tempo** e **Mapa** também seguem a pasta: uma etiqueta mostra o nome dela, e o X da etiqueta volta a mostrar toda a biblioteca. A pasta volta depois de recarregar a página ou na próxima visita à galeria; para sair dela de vez, remova-a lá. Os controles deslizantes da barra lateral continuam em toda a biblioteca.
 
 ## Diálogo de Filtro por GPS
 
@@ -1247,7 +1247,7 @@ O lightbox da foto tem as mesmas ações em **Definir categoria de pontuação�
 
 ## Estatísticas EXIF
 
-A página Estatísticas (`/stats`) tem 5 abas. O resumo mostra as contagens de fotos, pessoas e rostos e a pontuação média; os filtros também estão disponíveis em dispositivos móveis. Os seletores de **categoria** e de **intervalo de datas** filtram todos os gráficos. No modo multiusuário, cada usuário vê as estatísticas das suas próprias fotos visíveis.
+A página Estatísticas (`/stats`) tem 5 abas. O resumo mostra as contagens de fotos, pessoas e rostos e a pontuação média; os filtros também estão disponíveis em dispositivos móveis. Os seletores de **categoria** e de **intervalo de datas** filtram todos os gráficos. Com uma [pasta](#filtro-de-pasta) aberta na galeria, cada gráfico abrange só essa pasta. No modo multiusuário, cada usuário vê as estatísticas das suas próprias fotos visíveis.
 
 ### Abas
 

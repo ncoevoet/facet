@@ -613,10 +613,11 @@ only what reading those two will NOT tell you.
 - **`not_junk` and `other` are stored sentinels, not absences.** They mark a photo as *evaluated
   and clean*, which is what lets `--detect-junk` / `--detect-moments` scope to genuinely
   unevaluated rows instead of re-reading the whole library each run.
-- **Known limitation — `path_prefix` does not scope everything.** It narrows the photo list,
-  `/api/type_counts` and the camera, lens, tag, person, pattern and colour lists of
-  `/api/filter_options/*`. `/api/stats/*`, `/api/timeline`, `/api/search`, the map and the sidebar
-  sliders (apertures, focal lengths, metric ranges) stay library-wide.
+- **Known limitation — `path_prefix` does not scope everything.** The sidebar sliders (apertures,
+  focal lengths, metric ranges), `/api/stats/metric_distribution` and `/api/stats/categories/*`
+  (breakdown, weights, correlations, overlap) stay library-wide. A new read that answers from an
+  index without the path takes `path_prefix` through `folder_scope` (`api/db_helpers.py`), the
+  others through `folder_filter_clause`.
 - **Known limitation — `api/types.py` builds the gallery type dropdown at import time**, so a
   category-priority reorder only restyles its ordering after a server restart. Filtering itself
   is unaffected.

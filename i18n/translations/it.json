@@ -3167,7 +3167,7 @@
     "all_years": "Tutti gli anni",
     "no_photos_month": "Nessuna foto questo mese",
     "photos_count": "foto",
-    "scope_help": "I conteggi usano le date di scatto e le impostazioni di visibilità nell’intera raccolta. Non vengono applicati filtri di album, tag o ricerca. Le foto senza data di scatto sono elencate separatamente. Aprire un periodo mostra tutte le foto corrispondenti, incluse quelle scartate; le pile manuali possono raggrupparne le miniature.",
+    "scope_help": "I conteggi usano le date di scatto e le impostazioni di visibilità nell’intera raccolta, o nella cartella aperta nella galleria. Non vengono applicati filtri di album, tag o ricerca. Le foto senza data di scatto sono elencate separatamente. Aprire un periodo mostra tutte le foto corrispondenti, incluse quelle scartate; le pile manuali possono raggrupparne le miniature.",
     "open_range": "Apri intervallo nella galleria",
     "empty_range": "Scegli una data iniziale precedente o uguale a quella finale nel periodo di calendario selezionato, oppure scegli Tutte le date.",
     "all_dates": "Tutte le date",
@@ -3206,6 +3206,8 @@
     "photos_count": "foto",
     "find_folder": "Cerca una cartella…",
     "filter_gallery": "Filtra la galleria per questa cartella",
+    "scope_label": "Solo questa cartella:",
+    "scope_clear": "Mostra l’intera raccolta",
     "load_error": {
       "message": "Impossibile caricare le cartelle — il server non ha risposto"
     }
@@ -3445,6 +3447,7 @@
     "date_from": "Da",
     "date_to": "A",
     "no_gps_title": "Nessuna foto con posizione",
+    "no_gps_folder_title": "Nessuna foto di questa cartella ha una posizione",
     "no_gps_hint": "Nulla nell'ambito porta coordinate GPS. Apri una foto e usa il suo pannello Posizione per posizionarla — le foto posizionate appaiono qui.",
     "basemap": "Sorgente della mappa",
     "basemap_osm": "OpenStreetMap",

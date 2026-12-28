@@ -50,6 +50,26 @@ export const CARD_WIDTH_KEY = 'facet_card_width';
 /** The gallery's last synced query, for the nav-icon return from another page:
  *  sessionStorage, so it survives tab-wide navigation but not a new session. */
 export const GALLERY_SESSION_QUERY_KEY = 'facet_gallery_session_query';
+
+/**
+ * The last gallery query the session synced, minus `album_id` and the two
+ * filters that only exist inside an album (Set, Photographer) — an album
+ * scope travels the route param, and re-applying a stale one over a fresh
+ * nav visit would resurrect an album the user navigated away from. Null
+ * when the session has none (first visit, or a reset was the last action).
+ */
+export function readGallerySessionQuery(): Record<string, string> | null {
+  try {
+    const raw = sessionStorage.getItem(GALLERY_SESSION_QUERY_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as Record<string, string>;
+    for (const key of ['album_id', ...ALBUM_VIEW_KEYS]) delete saved[key];
+    return Object.keys(saved).length ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The last sort the user picked, remembered across visits (localStorage):
  *  a fresh landing sorts by what you used last, not the viewer default. The
  *  URL always wins — a shared or bookmarked link means what it says. */

@@ -398,6 +398,25 @@ class TestReadTools:
         assert result["ok"] is True, result
         assert [r["filename"] for r in result["data"]["rows"]] == ["a.jpg"]
 
+    def test_semantic_search_in_a_folder_takes_the_best_200_of_that_folder(
+            self, agent_app, photos, seed_photos_prefix, monkeypatch):
+        from api.routers import search
+        others, folder = AGENT_DIR + "meaning2/", AGENT_DIR + "meaning/"
+        better = [f"{others}{i:03d}.jpg" for i in range(205)]
+        seed_photos_prefix(others, [{"path": path, "filename": path[-7:]} for path in better])
+        seed_photos_prefix(folder, [{"path": folder + "last.jpg", "filename": "last.jpg"}])
+        scores = {path: 0.9 - i / 1000 for i, path in enumerate([*better, folder + "last.jpg"])}
+
+        async def candidates(*args):
+            return search.Candidates(embedding=scores, blended=scores, paths_json="[]")
+
+        monkeypatch.setattr(search, "semantic_candidates", candidates)
+        env = agent_app("open")
+        result = env.call(env.token(env.login()), "semantic_search", {
+            "query": "a boat", "show": False, "filters": {"path_prefix": folder}})
+        assert [r["filename"] for r in result["data"]["rows"]] == ["last.jpg"]
+        assert result["data"]["candidates"] == 1 and result["data"]["filtered_out"] == 0
+
     def test_filter_options_and_library_stats_and_lists(self, agent_app, photos):
         env = agent_app("open")
         token = env.token(env.login())
@@ -616,13 +635,34 @@ class TestLibraryStatsKinds:
         data = env.call(env.token(env.login()), "library_stats", {
             "date_from": "2020-01-01", "category": "portrait"})["data"]
         assert set(data) == {"type_counts", "overview"}
-        assert seen["library_stats.overview"] == {"date_from": "2020-01-01", "date_to": None, "category": "portrait"}
-        assert seen["library_stats.type_counts"] is None
+        assert seen["library_stats.overview"] == {
+            "date_from": "2020-01-01", "date_to": None, "category": "portrait", "path_prefix": None}
+        assert seen["library_stats.type_counts"] == {"path_prefix": None}
+
+    def test_overview_of_a_folder_counts_that_folder_in_both_parts(self, agent_app, photos, seed_photos_prefix):
+        folder = AGENT_DIR + "scope/"
+        seed_photos_prefix(folder, [
+            {"path": f"{folder}{i}.jpg", "filename": f"{i}.jpg", "aggregate": 6.0} for i in range(2)])
+        env = agent_app("open")
+        data = env.call(env.token(env.login()), "library_stats", {"path_prefix": folder})["data"]
+        assert data["overview"]["total_photos"] == 2
+        assert {t["id"]: t["count"] for t in data["type_counts"]["types"]}[""] == 2
+
+    @pytest.mark.parametrize("kind", [kind for kind in STATS_KINDS_ARGS if not kind.startswith("category_")])
+    def test_every_scoped_kind_forwards_the_folder(self, agent_app, kind, monkeypatch):
+        seen = {}
+        intercept_internal_call(monkeypatch, lambda tool, kwargs: seen.update({tool: kwargs.get("query")}))
+        env = agent_app("open")
+        result = env.call(env.token(env.login()), "library_stats", {
+            "kind": kind, "path_prefix": AGENT_DIR, **STATS_KINDS_ARGS[kind]})
+        assert result["ok"] is True, result
+        assert seen[f"library_stats.{kind}"]["path_prefix"] == AGENT_DIR
 
     @pytest.mark.parametrize("kind,param,refused", [
         ("overview", {"year": 2024}, ["year"]), ("top_cameras", {"year": 2024}, ["year"]),
         ("timeline_years", {"category": "x"}, ["category"]),
         ("category_weights", {"date_from": "2020-01-01"}, ["date_from"]),
+        ("category_breakdown", {"path_prefix": "/x"}, ["path_prefix"]),
         ("timeline_months", {"year": 2024, "month": 3}, ["month"]), ("gear", {"x": "iso"}, ["x"])])
     def test_a_param_the_kind_does_not_declare_is_refused(self, agent_app, kind, param, refused):
         env = agent_app("open")

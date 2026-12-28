@@ -3246,6 +3246,8 @@ export interface I18nKeys {
     readonly photos_count: "folders.photos_count";
     readonly find_folder: "folders.find_folder";
     readonly filter_gallery: "folders.filter_gallery";
+    readonly scope_label: "folders.scope_label";
+    readonly scope_clear: "folders.scope_clear";
     readonly load_error: {
       readonly message: "folders.load_error.message";
     };
@@ -3485,6 +3487,7 @@ export interface I18nKeys {
     readonly date_from: "map.date_from";
     readonly date_to: "map.date_to";
     readonly no_gps_title: "map.no_gps_title";
+    readonly no_gps_folder_title: "map.no_gps_folder_title";
     readonly no_gps_hint: "map.no_gps_hint";
     readonly basemap: "map.basemap";
     readonly basemap_osm: "map.basemap_osm";
@@ -7512,6 +7515,8 @@ root
 photos_count
 find_folder
 filter_gallery
+scope_label
+scope_clear
 load_error{message}}
 albums_sharing{share
 copy_link
@@ -7739,6 +7744,7 @@ score
 date_from
 date_to
 no_gps_title
+no_gps_folder_title
 no_gps_hint
 basemap
 basemap_osm

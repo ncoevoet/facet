@@ -13,6 +13,8 @@ import { TimelineFeedCache, type TimelinePage } from './timeline-feed-cache.serv
 import type { Photo } from '../../shared/models/photo.model';
 import { HANDLE_SERVER_ERROR_LOCALLY } from '../../core/utils/http-error-context';
 import { InfiniteScrollDirective } from '../../shared/directives/infinite-scroll.directive';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 
 @Component({ template: '' }) class OtherPage {}
 const first = { groups: [{ date: '2026-11-01', count: 12, photos: [
@@ -58,6 +60,25 @@ describe('Timeline photo feed', () => {
     expect(v.root.querySelector<HTMLAnchorElement>('section [data-timeline-photos] a')?.href).toContain('/photo?path=%2Ffirst.jpg');
     expect(v.api.get).toHaveBeenCalledExactlyOnceWith('/timeline', expect.objectContaining({ photos_per_group: 8, limit: 8, sort_by: 'date_taken', hide_bursts: '1' }), expect.anything());
     expect(v.api.get.mock.calls[0][2].get(HANDLE_SERVER_ERROR_LOCALLY)).toBe(true);
+    v.dispose();
+  });
+
+  it('shows and opens the days of the folder open in the gallery, kept apart from those of the library', async () => {
+    const v = await setup();
+    const folder = TestBed.inject(OpenFolderService);
+    const link = () => v.root.querySelector<HTMLAnchorElement>('section header a')!.href;
+    expect(link()).not.toContain('path_prefix');
+    saveGalleryFolder('/photos/2026/');
+    folder.sync();
+    v.api.get.mockReturnValueOnce(of({ ...first, groups: [{ ...first.groups[0], count: 3 }] }));
+    await v.settle();
+    expect(v.api.get.mock.lastCall![1]).toMatchObject({ path_prefix: '/photos/2026/' });
+    expect(v.root.textContent).toContain('"total":3');
+    expect(link()).toContain('path_prefix=%2Fphotos%2F2026%2F');
+    folder.clear(); await v.settle();
+    expect(v.root.textContent).toContain('"total":12');
+    expect(link()).not.toContain('path_prefix');
+    saveGalleryFolder('');
     v.dispose();
   });
 

@@ -183,7 +183,7 @@ STATS_KINDS = ("overview", "score_distribution", "top_cameras", "categories", "g
                "correlations", "category_breakdown", "category_weights", "category_correlations",
                "category_overlap", "stats_settings", "timeline_dates", "timeline_years", "timeline_months")
 StatsKind: Any = operator.getitem(Literal, STATS_KINDS)
-_STATS_FILTERS = ("date_from", "date_to", "category")
+_STATS_FILTERS = ("date_from", "date_to", "category", "path_prefix")
 # The parameters each kind forwards: exactly the ones its route declares.
 STATS_KIND_PARAMS: dict[str, tuple[str, ...]] = {
     "overview": _STATS_FILTERS,
@@ -191,9 +191,9 @@ STATS_KIND_PARAMS: dict[str, tuple[str, ...]] = {
     "gear": _STATS_FILTERS, "stats_settings": _STATS_FILTERS, "timeline": _STATS_FILTERS,
     "correlations": ("x", "y", "group_by", "min_samples", *_STATS_FILTERS),
     "category_breakdown": (), "category_weights": (), "category_correlations": (), "category_overlap": (),
-    "timeline_dates": ("year", "month", "date_from", "date_to"),
-    "timeline_years": ("date_from", "date_to"),
-    "timeline_months": ("year", "date_from", "date_to"),
+    "timeline_dates": ("year", "month", "date_from", "date_to", "path_prefix"),
+    "timeline_years": ("date_from", "date_to", "path_prefix"),
+    "timeline_months": ("year", "date_from", "date_to", "path_prefix"),
 }
 STATS_LIST_LIMIT = 50
 FilterKind = Literal["cameras", "lenses", "tags", "persons", "patterns", "categories",
@@ -388,7 +388,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
             upstream = await client.call(
                 grant, "semantic_search",
                 query={"q": query, "limit": SEMANTIC_CANDIDATES if filters is not None else limit,
-                       "threshold": threshold, "scope": scope}, timeout=timeout)
+                       "threshold": threshold, "scope": scope,
+                       "path_prefix": getattr(filters, "path_prefix", None)}, timeout=timeout)
             if not upstream["ok"]:
                 return upstream
             body = upstream["data"] or {}
@@ -646,12 +647,14 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
         y: Optional[str] = None,
         group_by: Optional[str] = None,
         min_samples: Annotated[Optional[int], Field(ge=1)] = None,
+        path_prefix: Annotated[Optional[str], Field(max_length=4096)] = None,
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
             timeout = settings["call_timeout_s"]
             given = {"date_from": date_from, "date_to": date_to,
                      "category": None if category is None else configured_type(category), "year": year,
-                     "month": month, "x": x, "y": y, "group_by": group_by, "min_samples": min_samples}
+                     "month": month, "x": x, "y": y, "group_by": group_by, "min_samples": min_samples,
+                     "path_prefix": path_prefix}
             refused = [key for key, value in given.items()
                        if value is not None and key not in STATS_KIND_PARAMS[kind]]
             try:
@@ -663,7 +666,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
                            issues=[{"field": key, "message": f"not a parameter of kind={kind}"}
                                    for key in refused])
             if kind == "overview":
-                counts = await client.call(grant, "library_stats.type_counts", timeout=timeout)
+                counts = await client.call(grant, "library_stats.type_counts", timeout=timeout,
+                                           query={"path_prefix": path_prefix})
                 overview = await client.call(
                     grant, "library_stats.overview", timeout=timeout,
                     query={key: given[key] for key in STATS_KIND_PARAMS["overview"]})
@@ -671,9 +675,9 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
                     return counts
                 if not overview["ok"]:
                     return overview
-                basis = {"total_photos": "photos you can see within date_from/date_to and category (every date and category when none is given); hide toggles ignored, rejected photos included",
-                         "type_counts": "hide toggles applied (rejected, bursts ... hidden); date_from/date_to "
-                                        "and category are ignored"}
+                basis = {"total_photos": "photos you can see within date_from/date_to, category and path_prefix (everything when none is given); hide toggles ignored, rejected photos included",
+                         "type_counts": "hide toggles applied (rejected, bursts ... hidden) and path_prefix; "
+                                        "date_from/date_to and category are ignored"}
                 result = ok({"type_counts": counts["data"], "overview": {**overview["data"], "basis": basis}})
                 _name_the_categories(result, given["category"], overview["data"].get("total_photos"))
                 return result
@@ -773,8 +777,8 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
     add(semantic_search, "semantic_search",
         "Find photos by meaning (text-to-image) or, with scope='text', by words in captions/OCR. "
         "Rows carry their `similarity`, a ranking score: the match with the picture plus a bonus for a matching tag, "
-        "caption or file name. It can be above 1; use it to compare rows of one answer only. `filters` (the `search_photos` filters, no hide defaults) narrows "
-        "the best 200 matches and keeps similarity order; the result adds `candidates` and "
+        "caption or file name. It can be above 1; compare it within one answer only. `filters` (the `search_photos` filters, no hide defaults) narrows "
+        "the best 200 matches (of the `path_prefix` folder, if given) and keeps similarity order; the result adds `candidates` and "
         "`filtered_out`, and a `note` when the 200 limit may have hidden more. "
         + SHOW_RULE + over_mcp(
             " The exact rows returned (similarity order, at most `limit`) are shown as an "
@@ -824,10 +828,11 @@ def register_read_tools(server: MCPServer, client: InternalClient, status_extra,
     add(list_albums, "list_albums",
         "Albums the token's owner can see. " + NEXT_PAGE_RULE + _show_page_rule("/albums") + " To open one album, use ui_open_album.")
     add(library_stats, "library_stats",
-        "Library statistics, read-only. kind='overview' (default) is the size, type counts and score "
-        "overview; the other kinds are the Stats page's data: " + ", ".join(STATS_KINDS[1:]) + ". "
+        "Library statistics, read-only. kind='overview' (default): size, type counts and score "
+        "overview; the others are the Stats page's data. "
         "`timeline_dates` and `timeline_months` need `year`; `correlations` takes x, y (comma list), "
-        "group_by and min_samples. Long lists are cut and `truncated` is set.")
+        "group_by and min_samples. `path_prefix` keeps one folder (not for category_*). "
+        "Long lists are cut and `truncated` is set.")
     add(status, "status", "Who this token is, its effective level and the server flags.")
     add(available_actions, "available_actions",
         "The jobs that apply to the user's open tab and this token right now, each with its tools "

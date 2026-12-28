@@ -18,6 +18,8 @@ import { TimelineMonthsComponent } from './timeline-months.component';
 import { TimelineDaysComponent } from './timeline-days.component';
 import { TimelineMonthJumpComponent } from './timeline-month-jump.component';
 import { MOBILE_BAR_ROW } from '../../shared/utils/mobile-bar';
+import { OpenFolderService } from '../../core/services/open-folder.service';
+import { saveGalleryFolder } from '../../../testing/gallery-folder';
 import { DateRangeFilterComponent } from '../../shared/components/date-range-filter/date-range-filter.component';
 
 
@@ -198,6 +200,33 @@ describe('TimelineComponent', () => {
           sort_direction: 'DESC',
         },
       });
+    });
+  });
+
+  describe('open folder', () => {
+    const folder = { path_prefix: '/photos/2024/' };
+    const opened = () => mockRouter.navigate.mock.lastCall?.[1].queryParams;
+    beforeEach(() => {
+      saveGalleryFolder(folder.path_prefix);
+      component = TestBed.runInInjectionContext(() => new TimelineComponent());
+    });
+    afterEach(() => saveGalleryFolder(''));
+
+    it('opens a day, a range and the undated photos in the folder', () => {
+      component.onDaySelected('2024-06-15');
+      expect(opened()).toMatchObject({ ...folder, date_from: '2024-06-15', date_to: '2024-06-15' });
+      mockFilters.dateFrom.set('2024-06-01');
+      component.viewRange();
+      expect(opened()).toMatchObject({ ...folder, date_from: '2024-06-01' });
+      component.viewUnknownDates();
+      expect(opened()).toMatchObject({ ...folder, no_capture_date: '1' });
+      expect(TestBed.inject(PageContextService).snapshot()).toMatchObject({ id: 'timeline', ...folder });
+    });
+
+    it('opens the whole library once the folder is cleared', () => {
+      TestBed.inject(OpenFolderService).clear();
+      component.onDaySelected('2024-06-15');
+      expect(opened()).not.toHaveProperty('path_prefix');
     });
   });
 
@@ -403,6 +432,20 @@ describe('Timeline page-actions bar (rendered)', () => {
     remove.click();
     expect(dateFrom()).toBe('');
     expect(navigate).toHaveBeenCalledWith(['/timeline']);
+  });
+
+  it('names the open folder once at every width: beside the breadcrumb below lg, on its own row from lg', () => {
+    saveGalleryFolder('/photos/2024/Rome/');
+    const fixture = setup();
+    const page = fixture.nativeElement as HTMLElement;
+    const rows = [['[data-timeline-breadcrumb-row]', 'lg:hidden'], ['[data-timeline-folder-row]', 'hidden', 'lg:flex']].map(([selector, ...widths]) => {
+      const row = page.querySelector(selector)!;
+      expect([...row.classList]).toEqual(expect.arrayContaining(widths));
+      return row.querySelector('[data-folder-scope-chip]')?.textContent;
+    });
+    expect(rows).toEqual([expect.stringContaining('Rome'), expect.stringContaining('Rome')]);
+    expect(renderBar().querySelector('[data-folder-scope-chip]')).toBeNull();
+    saveGalleryFolder('');
   });
 
   it('groups the controls on the left: no ml-auto, divider, then the view toggle after the breadcrumb', () => {

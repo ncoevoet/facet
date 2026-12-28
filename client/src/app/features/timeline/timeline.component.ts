@@ -29,6 +29,8 @@ import { PageHelpService } from '../../core/services/page-help.service';
 import { DateRangeFilterComponent } from '../../shared/components/date-range-filter/date-range-filter.component';
 import { GalleryStore, anyHideToggleActive } from '../gallery/gallery.store';
 import { MOBILE_BAR_ROW, XL_LABEL_BUTTON } from '../../shared/utils/mobile-bar';
+import { FolderScopeChipComponent } from '../../shared/components/folder-scope-chip/folder-scope-chip.component';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 
 const DENSITY_HIDDEN_KEY = 'facet_timeline_density_hidden';
 
@@ -57,6 +59,7 @@ function readDensityVisible(): boolean {
     CaptureDatePipe,
     DateRangeFilterComponent,
     ControlPopoverComponent,
+    FolderScopeChipComponent,
   ],
   // A flex column so the month calendar can take the height left under the bars; other views grow past it and scroll.
   host: { class: 'flex h-full flex-col overflow-auto' },
@@ -189,9 +192,14 @@ function readDensityVisible(): boolean {
         <ng-container [ngTemplateOutlet]="hiddenFilters" />
       </div>
     </ng-template>
+    <!-- From lg the folder has its own row: the bar has no room for it and would cut the breadcrumb -->
+    @if (openFolder.folder()) {
+      <div data-timeline-folder-row class="hidden shrink-0 px-4 pt-2 lg:flex"><app-folder-scope-chip /></div>
+    }
     <!-- Below lg: the top row names where you are, the bottom bar holds the actions in thumb reach -->
     <div data-timeline-breadcrumb-row class="lg:hidden sticky top-0 z-20 flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--mat-sys-outline-variant)] bg-[var(--mat-sys-surface-container)] px-4 py-2">
       <ng-container [ngTemplateOutlet]="breadcrumb" />
+      <app-folder-scope-chip />
       <ng-container [ngTemplateOutlet]="rangeChip" />
     </div>
     <!-- Packed like every other bar: the scope controls from the left, the view switch at the right end -->
@@ -245,13 +253,14 @@ export class TimelineComponent {
   protected readonly showOverview = this.filters.showOverview;
   private readonly pageHelp = inject(PageHelpService);
   protected readonly store = inject(GalleryStore);
+  protected readonly openFolder = inject(OpenFolderService);
 
   /** At least one hide toggle is on — the years/months/days views can then show a
    *  count of 0 for a bucket whose photos are entirely hidden, and timeline-days
    *  makes a count-0 cell non-clickable, so this is the only way to reach it. */
   protected readonly anyHiddenByFilters = computed(() => anyHideToggleActive(this.store.viewFilterParams()));
   /** Timeline API flags use 1/0; gallery URLs use true/false. */
-  private readonly galleryVisibility = computed(() => timelineGalleryQuery(this.store.viewFilterParams()));
+  private readonly galleryVisibility = computed(() => timelineGalleryQuery(this.store.viewFilterParams(), this.openFolder.params()));
 
   protected readonly active = timelineRouteActivity();
   /** Scope total reported by the density strip, which keeps reading while hidden. */
@@ -285,7 +294,9 @@ export class TimelineComponent {
       date_from: this.filters.dateFrom(),
       date_to: this.filters.dateTo(),
       sort: this.filters.sortDirection(),
+      ...this.openFolder.params(),
     }));
+    this.openFolder.sync();
     this.pageHelp.setDescription(I18N.timeline.help);
     inject(DestroyRef).onDestroy(() => {
       this.pageHelp.setDescription(null);
@@ -335,7 +346,7 @@ export class TimelineComponent {
 
   protected onDaySelected(date: string): void {
     this.router.navigate(['/'], {
-      queryParams: timelineDayQuery(date, this.store.viewFilterParams()),
+      queryParams: timelineDayQuery(date, this.store.viewFilterParams(), this.openFolder.params()),
     });
   }
 
@@ -350,7 +361,7 @@ export class TimelineComponent {
     if (this.emptyRange()) return;
     const range = this.selectedRange();
     this.router.navigate(['/'], { queryParams:
-      timelineRangeQuery(range.from, range.to, this.store.viewFilterParams(), 'DESC'),
+      timelineRangeQuery(range.from, range.to, this.store.viewFilterParams(), 'DESC', this.openFolder.params()),
     });
   }
 

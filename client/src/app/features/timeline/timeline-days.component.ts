@@ -6,6 +6,7 @@ import { ThumbnailUrlPipe } from '../../shared/pipes/thumbnail-url.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
 import { TimelineFiltersService } from './timeline-filters.service';
 import { GalleryStore, type ViewFilterParams } from '../gallery/gallery.store';
+import { OpenFolderService } from '../../core/services/open-folder.service';
 import { TimelineLoadFailureComponent } from './timeline-load-failure.component';
 import { I18nService } from '../../core/services/i18n.service';
 import { CaptureDatePipe } from '../../shared/pipes/capture-date.pipe';
@@ -93,6 +94,7 @@ export class TimelineDaysComponent extends TimelineCollectionReader {
   protected readonly locale = this.i18n.locale;
   private readonly filters = inject(TimelineFiltersService);
   private readonly store = inject(GalleryStore);
+  private readonly openFolder = inject(OpenFolderService);
 
   readonly year = input.required<string>();
   readonly month = input.required<string>();
@@ -125,7 +127,7 @@ export class TimelineDaysComponent extends TimelineCollectionReader {
   private load(
     year: number, month: number, dateFrom: string, dateTo: string, viewParams: ViewFilterParams,
   ): void {
-    const params: Record<string, string | number> = { year, month, ...viewParams };
+    const params: Record<string, string | number> = { year, month, ...viewParams, ...this.openFolder.params() };
     if (dateFrom) params['date_from'] = dateFrom;
     if (dateTo) params['date_to'] = dateTo;
     this.loadData<{ dates: DateEntry[] }>('/timeline/dates', params, res => {

@@ -214,14 +214,14 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 - **日期。** 选片工具（`auto_cull`、`list_culling_groups`、`suggest_culling_profile`）接受 ISO 日期（`2026-06-01`）、ISO 日期时间（`2026-06-01T08:30:00` 或用空格分隔）或 EXIF 形式（`2026:06:01 08:30:00`）。仅有日期的 `date_to` 覆盖整天。按天粒度的工具（`library_stats`、`possible_faces`、`cull_report` 的计数和暗房集合）只接受日期，带时间会以 `invalid_input` 拒绝。收到晚于 `date_to` 的 `date_from` 的工具会拒绝该调用（`invalid_input`）。
 - **未知类别。** `search_photos`、`semantic_search` 和 `library_stats` 接受未配置的 `category`，因为照片可能保留旧配置中的类别。此类调用没有找到任何结果时，回答会带有列出已配置类别的 `note`。
 - 每行包含相机、镜头、光圈、快门速度、ISO、焦距和 `is_monochrome`。三个搜索工具上的 `fields` 可添加任何其他照片列（图像和嵌入数据除外），例如 `leading_lines_score`，还可添加 `date_taken_camera`（相机自身的拍摄时间）、`time_correction`（手动校正的文本，如 `+3m`）和 `time_correction_seconds`（同一校正，以秒为单位）；当 `date_manually_set` 为 1 时，`date_taken` 本身就是校正后的时间。这些都是本地时间，时区未知。`learned_score` 仅在按其排序时才有值。字节上限截短行数时，结果会增加 `returned`（以及 `next_offset` 或 `suggested_per_page`）。
-- `library_stats` 接受 `kind`（默认 `overview`：规模、各类型数量和评分概览）。概览的 `basis` 说明每个总数的统计口径。`total_photos` 统计在 `date_from`/`date_to` 和类别范围内您可见的照片（未指定时为所有照片），忽略隐藏开关并包含已拒绝的照片。`type_counts` 应用隐藏开关并忽略日期和类别。其他取值均为只读，返回统计页面的数据；过长的列表会在 50 项处截断并带 `truncated: true`：
+- `library_stats` 接受 `kind`（默认 `overview`：规模、各类型数量和评分概览）。概览的 `basis` 说明每个总数的统计口径。`total_photos` 统计在 `date_from`/`date_to`、类别和 `path_prefix` 文件夹范围内您可见的照片（未指定时为所有照片），忽略隐藏开关并包含已拒绝的照片。`type_counts` 应用隐藏开关和 `path_prefix`，并忽略日期和类别。其他取值均为只读，返回统计页面的数据；过长的列表会在 50 项处截断并带 `truncated: true`：
 
 | kind 取值 | 数据 |
 |------|------|
-| `score_distribution`、`top_cameras`、`categories`、`gear`、`stats_settings`、`timeline`、`correlations` | 统计页面的各个面板；接受 `date_from`、`date_to` 和 `category`。`correlations` 还接受 `x`、`y`（逗号分隔列表）、`group_by` 和 `min_samples` |
+| `score_distribution`、`top_cameras`、`categories`、`gear`、`stats_settings`、`timeline`、`correlations` | 统计页面的各个面板；接受 `date_from`、`date_to`、`category` 和 `path_prefix`（一个文件夹及其子文件夹）。`correlations` 还接受 `x`、`y`（逗号分隔列表）、`group_by` 和 `min_samples` |
 | `category_breakdown`、`category_weights`、`category_correlations`、`category_overlap` | 分类统计（无参数） |
-| `timeline_dates`、`timeline_months` | 按日或按月的照片数量；需要 `year`（`timeline_dates` 还接受 `month`） |
-| `timeline_years` | 按年的照片数量 |
+| `timeline_dates`、`timeline_months` | 按日或按月的照片数量；需要 `year`（`timeline_dates` 还接受 `month`），并接受 `path_prefix` |
+| `timeline_years` | 按年的照片数量；接受 `path_prefix` |
 
 ## 控制已打开的标签页
 
