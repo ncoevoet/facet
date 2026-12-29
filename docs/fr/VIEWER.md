@@ -569,6 +569,8 @@ Les vues d'un panorama sont destinées à être assemblées et celles d'un brack
 
 **Les corrections s'appliquent à la prochaine exécution de détection.** Une correction est enregistrée aussitôt et affichée comme en attente : un badge d'horloge sur la vignette de la galerie, une puce *Correction en attente* dans le tri. La page de tri affiche une bannière avec un bouton **Relancer la détection**. Le filtre *Corrections de panorama* de la barre d'outils (édition uniquement, dans Revue) liste les corrections en attente sur toute la bibliothèque. *Abandonner la correction* en retire une plus tard.
 
+Si une vérification d'état échoue, la page de tri la relance. Après trois échecs consécutifs, ou si le serveur ne peut pas confirmer le résultat de cette exécution, le rappel reste visible. La détection est peut-être encore en cours.
+
 **Le régler.** L'onglet Panoramas sous Comparer contient les seuils calibrés : nombre minimal de vues, balayage minimal, plus grand écart et écart d'exposition HDR. Les enregistrer ne change rien tant que vous ne relancez pas la détection (le bouton est à côté d'Enregistrer). Voir [CONFIGURATION.md](CONFIGURATION.md#détection-de-panoramas).
 
 ## Gestion des personnes
@@ -742,6 +744,7 @@ Partagez des albums par liens à jeton. Voir un album partagé ne demande aucune
 
 Laissez un client choisir ses favorites dans une livraison. Avec `viewer.features.show_proofing` activé (`false` par défaut), un lien de partage peut fonctionner en **mode épreuvage** : le client l'ouvre, saisit un code PIN s'il est défini (`viewer.proofing.pin`), puis met des **cœurs** aux photos et laisse des **commentaires**.
 
+- Si le navigateur bloque le stockage local, les clients peuvent quand même choisir des photos et laisser des commentaires. Ils devront peut-être ressaisir leur nom après un rechargement de la page.
 - Les choix du client sont stockés à part (`album_client_picks`) et ne touchent jamais vos favoris ni vos notes, ni n'entraînent le classeur.
 - Lisez les choix depuis une boîte de dialogue `[Edition]` sur la carte de l'album.
 - Les sessions durent `viewer.proofing.session_minutes` (24 h par défaut) et prennent fin quand l'album n'est plus partagé ou que l'épreuvage est désactivé.
@@ -1585,7 +1588,7 @@ python database.py --refresh-stats   # Précalcule les agrégations
 python database.py --optimize        # Défragmente la base de données
 ```
 
-`--migrate-tags` est une mise en place unique. Ensuite, les scans, `--recompute-tags`, `--recompute-tags-vlm` et `tag_existing.py` tiennent la table de tags à jour. Tant que vous ne l'avez pas lancé, les filtres de tags utilisent un repli plus lent.
+`--migrate-tags` est une mise en place unique. Ensuite, les scans, `--recompute-tags`, `--recompute-tags-vlm` et `tag_existing.py` tiennent la table de tags à jour. Tant que vous ne l'avez pas lancé, les filtres de tags utilisent un repli plus lent. Relancer la commande remplace la table en une seule étape : les filtres et les listes de tags utilisent l'ancienne table jusqu'à ce que la nouvelle soit complète, même si l'exécution est interrompue.
 
 Vérifiez le cache de statistiques (durée de vie de 5 minutes) avec :
 

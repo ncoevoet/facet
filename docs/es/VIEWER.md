@@ -570,6 +570,8 @@ Los fotogramas de una panorámica están pensados para coserse y los de un brack
 
 **Las correcciones se aplican en la siguiente ejecución de detección.** Una corrección se guarda al instante y se muestra como pendiente: una insignia de reloj en la miniatura de la galería, un chip *Corrección pendiente* en el descarte. La página de descarte muestra un banner con un botón **Volver a ejecutar la detección**. El filtro *Correcciones de panorama* de la barra lateral (solo edición, en la pestaña Revisión) lista las correcciones pendientes de toda la biblioteca. *Descartar la corrección* quita una más tarde.
 
+Si falla una comprobación de estado, la página de descarte la reintenta. Tras tres comprobaciones fallidas seguidas, o si el servidor no puede confirmar el resultado de esta ejecución, el recordatorio sigue visible. Es posible que la detección siga en curso.
+
 **Ajustarla.** La pestaña Panorámicas bajo Comparar contiene los umbrales calibrados: fotogramas mínimos, barrido mínimo, mayor intervalo y dispersión de exposición HDR. Guardarlos no cambia nada hasta que vuelvas a ejecutar la detección (el botón está junto a Guardar). Ver [CONFIGURATION.md](CONFIGURATION.md#detección-de-panorámicas).
 
 ## Gestión de personas
@@ -743,6 +745,7 @@ Comparte álbumes mediante enlaces con token. Ver un álbum compartido no requie
 
 Deja que un cliente elija favoritas de una entrega. Con `viewer.features.show_proofing` activado (por defecto `false`), un enlace compartido puede funcionar en **modo de revisión**: el cliente lo abre, introduce un PIN si está definido (`viewer.proofing.pin`), y luego marca fotos con un **corazón** y deja **comentarios**.
 
+- Si el navegador bloquea el almacenamiento local, los clientes pueden elegir fotos y dejar comentarios igualmente. Es posible que tengan que volver a introducir su nombre al recargar la página.
 - Las elecciones del cliente se guardan aparte (`album_client_picks`) y nunca tocan tus favoritos ni valoraciones, ni entrenan el clasificador.
 - Lee las elecciones desde un diálogo `[Edition]` en la tarjeta del álbum.
 - Las sesiones duran `viewer.proofing.session_minutes` (por defecto 24 h) y terminan cuando se deja de compartir el álbum o se desactiva la revisión.
@@ -1586,7 +1589,7 @@ python database.py --refresh-stats   # Precalcula las agregaciones
 python database.py --optimize        # Desfragmenta la base de datos
 ```
 
-`--migrate-tags` es una configuración única. Después, los escaneos, `--recompute-tags`, `--recompute-tags-vlm` y `tag_existing.py` mantienen la tabla de etiquetas al día. Hasta que lo ejecutes, los filtros de etiquetas usan un recurso más lento.
+`--migrate-tags` es una configuración única. Después, los escaneos, `--recompute-tags`, `--recompute-tags-vlm` y `tag_existing.py` mantienen la tabla de etiquetas al día. Hasta que lo ejecutes, los filtros de etiquetas usan un recurso más lento. Al ejecutarlo de nuevo, la tabla se sustituye en un solo paso: los filtros y las listas de etiquetas usan la tabla antigua hasta que la nueva está completa, también si la ejecución se interrumpe.
 
 Comprueba la caché de estadísticas (vida de 5 minutos) con:
 
