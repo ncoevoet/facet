@@ -894,6 +894,7 @@ describe('Suggested stacks routed darkroom', () => {
       if (status !== 200) {
         expect(page['detecting']()).toBe(false); expect(redetect.disabled).toBe(false);
         expect(page['detectMessage']()).toBe(status === 409 ? 'culling.panorama.rerun_busy' : 'culling.panorama.rerun_failed');
+        expect(page['detectFailed']()).toBe(true);
         redetect.click(); http.expectOne('/api/scan/detect_panoramas').flush({ started_at: 12 }); await settle();
       }
       expect(page['detecting']()).toBe(true);
@@ -1003,6 +1004,7 @@ describe('Suggested stacks routed darkroom', () => {
         expect(page['detecting']()).toBe(failure < 3);
       }
       expect(page['detectMessage']()).toBe('culling.panorama.rerun_unknown');
+      expect(page['detectFailed']()).toBe(false);
       expect(cull.droppedApplied().has('7_panorama')).toBe(true);
       await vi.advanceTimersByTimeAsync(6000);
       http.expectNone('/api/scan/recompute_status');
@@ -1032,6 +1034,7 @@ describe('Suggested stacks routed darkroom', () => {
       await settle();
       expect(page['detecting']()).toBe(false);
       expect(page['detectMessage']()).toBe('culling.panorama.' + message);
+      expect(page['detectFailed']()).toBe(message === 'rerun_failed');
       expect(cull.droppedApplied().has('7_panorama')).toBe(true);
       expect(cull.rerunNeeded()).toBe(1);
       await vi.advanceTimersByTimeAsync(2000);
