@@ -2104,7 +2104,7 @@ def on_high_score(data: dict) -> None:
     print(f"High score! {data['path']} — {data['aggregate']:.1f}")
 ```
 
-Facet loads `my_hook.py` as `plugins.my_hook`. If that name already refers to the same path, Facet reuses the loaded module. See the [plugin examples](../plugins/examples/README.md).
+Facet loads `my_hook.py` as `plugins.my_hook`. If that name already refers to the same path, Facet reuses the loaded module. Avoid names that Facet uses itself, such as `json.py`: `import plugins.json` would not return your plugin, and the log shows a warning. See the [plugin examples](../plugins/examples/README.md).
 
 ### Webhooks
 

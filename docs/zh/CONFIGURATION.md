@@ -2101,7 +2101,7 @@ def on_high_score(data: dict) -> None:
     print(f"High score! {data['path']} — {data['aggregate']:.1f}")
 ```
 
-完整接口见 `plugins/example_plugin.py.example`。
+Facet 把 `my_hook.py` 加载为 `plugins.my_hook`。如果该名称已指向同一路径，Facet 会复用已加载的模块。请避免使用 Facet 自身用到的名称，例如 `json.py`：`import plugins.json` 不会返回你的插件，日志中会显示警告。参见[插件示例](../../plugins/examples/README.md)。
 
 ### Webhook
 
@@ -2122,6 +2122,8 @@ def on_high_score(data: dict) -> None:
 ```
 
 Webhook 选项：`url`（必填）、`events`（事件名列表）、`min_score`（触发所需的最低聚合分）。
+
+Webhook 和内置动作用 `aggregate` 与 `min_score` 比较，分数为零时也一样。只有当 `aggregate` 缺失或为 `null` 时，才使用 `score`。
 
 ### 内置动作
 
