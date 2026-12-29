@@ -4,6 +4,10 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Gallery tag filters keep working during tag migration.** They also check the tags on photos that have yet to reach the index.
+
 ## [1.36.0] "Déclic" — 2026-12-28
 
 ### Added

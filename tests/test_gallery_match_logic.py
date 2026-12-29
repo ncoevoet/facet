@@ -7,6 +7,7 @@ import pytest
 from api.routers.gallery import _build_gallery_where
 from db.fts import invalidate_fts_cache, rebuild_fts
 from db.schema import init_database
+from db.tags import iter_tag_pairs
 
 
 @pytest.fixture()
@@ -88,6 +89,48 @@ def test_a_shared_photo_with_two_of_the_tags_is_listed_once(library):
         _photo(library, path)
         library.executemany("INSERT INTO photo_tags (photo_path, tag) VALUES (?, ?)", [(path, tag) for tag in tags])
     assert _matching(library, include_manual=False, require_tags="coast,ridge") == ["/both.jpg", "/one.jpg"]
+
+
+@pytest.mark.parametrize("indexed", [0, 1, 2], ids=["empty", "partial", "complete"])
+def test_tag_filters_during_migration(library: sqlite3.Connection, indexed: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("api.routers.gallery.get_art_tags_from_config", lambda: ["painting", "mural"])
+    for i, (path, tags) in enumerate([("/a.jpg", "coast"), ("/b.jpg", "ridge,\u3000coast , ,mural")]):
+        _photo(library, path, tags=tags)
+        if i < indexed:
+            library.executemany("INSERT INTO photo_tags (photo_path, tag) VALUES (?, ?)", iter_tag_pairs(path, tags))
+    _photo(library, "/manual.jpg")
+    library.execute("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES ('/manual.jpg', 'mural', 'user')")
+
+    assert _matching(library, tag="coast") == ["/a.jpg", "/b.jpg"]
+    assert _matching(library, require_tags="ridge,mural") == ["/b.jpg", "/manual.jpg"]
+    assert _matching(library, exclude_tags="forest,mural") == ["/a.jpg"]
+    assert _matching(library, exclude_art="1") == ["/a.jpg", "/manual.jpg"]
+    assert _matching(library, include_manual=False, tag="mural") == ["/b.jpg"]
+    assert _matching(library, include_manual=False, require_tags="ridge,mural") == ["/b.jpg"]
+    assert _matching(library, include_manual=False, exclude_tags="mural") == ["/a.jpg", "/manual.jpg"]
+
+
+def test_partial_tag_index_uses_exact_tokens_only_for_unindexed_photos(library: sqlite3.Connection) -> None:
+    _photo(library, "/indexed.jpg", tags="coast, 50%_")
+    library.execute("INSERT INTO photo_tags (photo_path, tag) VALUES ('/indexed.jpg', 'ridge')")
+    _photo(library, "/legacy.jpg", tags="coast,\u00a050%_\t")
+    _photo(library, "/other.jpg", tags="coastline, 500")
+    assert _matching(library, tag="coast") == ["/legacy.jpg"]
+    assert _matching(library, require_tags="50%_,forest") == ["/legacy.jpg"]
+    assert _matching(library, exclude_tags="coast,50%_") == ["/indexed.jpg", "/other.jpg"]
+    assert _matching(library, tag_groups='{"all":["coast","50%_"]}') == ["/legacy.jpg"]
+    assert _matching(library, tag="ridge") == ["/indexed.jpg"]
+
+
+def test_partial_index_keeps_long_tag_lists_within_sqlite_bind_limit(library: sqlite3.Connection) -> None:
+    _photo(library, "/indexed.jpg")
+    library.execute("INSERT INTO photo_tags (photo_path, tag) VALUES ('/indexed.jpg', 'ridge')")
+    _photo(library, "/legacy.jpg", tags="coast")
+    tags = ",".join([f"tag{i}" for i in range(400)] + ["coast"])
+    for key, expected in [("require_tags", "/legacy.jpg"), ("exclude_tags", "/indexed.jpg")]:
+        where, params = _build_gallery_where({key: tags}, conn=library)
+        assert len(params) <= 999
+        assert library.execute("SELECT path FROM photos WHERE " + " AND ".join(where), params).fetchall() == [(expected,)]
 
 
 def test_text_search_field_alternatives_with_and_without_index(library):
