@@ -6,6 +6,8 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **Python plugins can use dataclasses with postponed annotations** (#722, thanks @ch1y0q). Such a plugin failed to load before. A plugin file with a name that Facet uses itself, such as `json.py`, now logs a warning.
+- **Built-in actions and webhooks respect an aggregate score of zero** when the event carries a second score (#722, thanks @ch1y0q).
 - **Tag filters and tag lists stay complete while `--migrate-tags` runs**, and after an interrupted run. The tag table is now replaced in one step (#721, thanks @ch1y0q).
 - **Guests can pick photos in a shared album even when the browser blocks storage** for their name (#721, thanks @ch1y0q).
 - **Culling retries interrupted panorama detection checks.** If the result is uncertain, the reminder to run detection stays visible. A successful run leaves later corrections pending (#721, thanks @ch1y0q).
