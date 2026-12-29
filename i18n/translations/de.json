@@ -3079,6 +3079,7 @@
       "rerun_running": "Erkennung läuft…",
       "rerun_done": "Erkennung abgeschlossen — neu laden, um die neuen Kennzeichnungen zu sehen",
       "rerun_failed": "Erkennung konnte nicht gestartet werden",
+      "rerun_unknown": "Der Abschluss der Erkennung konnte nicht bestätigt werden. Sie läuft möglicherweise noch.",
       "rerun_busy": "Ein anderer Bibliotheksauftrag läuft; versuchen Sie es danach erneut"
     },
     "group_reason": {

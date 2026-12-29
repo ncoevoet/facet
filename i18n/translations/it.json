@@ -3079,6 +3079,7 @@
       "rerun_running": "Rilevazione in corso…",
       "rerun_done": "Rilevazione terminata: ricarica per vedere le nuove etichette",
       "rerun_failed": "Impossibile avviare la rilevazione",
+      "rerun_unknown": "Impossibile confermare se la rilevazione è terminata. Potrebbe essere ancora in corso.",
       "rerun_busy": "Un’altra operazione sta usando la libreria; riprova al termine"
     },
     "group_reason": {

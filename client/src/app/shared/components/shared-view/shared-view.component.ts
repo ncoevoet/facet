@@ -31,6 +31,7 @@ import { computeRangeFilterUpdate } from '../../utils/range-filter';
 import { useDesktopSignal } from '../../utils/media-query';
 import { SharedAlbumMediaScope, sharedAlbumMediaUrl } from '../../utils/shared-album-media';
 import { copyLines } from '../../utils/clipboard';
+import { localSettings } from '../../utils/local-settings';
 import {
   SECTION_ORDER, FILTERS_BY_SECTION,
   FilterGroup, SECTION_ICONS,
@@ -916,7 +917,7 @@ export class SharedViewComponent implements OnInit {
   private initProofing(): void {
     if (this.proofingInitDone) return;
     this.proofingInitDone = true;
-    const storedName = localStorage.getItem(SharedViewComponent.PROOFING_NAME_KEY) ?? '';
+    const storedName = localSettings.getItem(SharedViewComponent.PROOFING_NAME_KEY) ?? '';
     this.nameInput.set(storedName);
     void this.mintProofingSession(storedName, '');
   }
@@ -930,7 +931,7 @@ export class SharedViewComponent implements OnInit {
       this.proofingToken.set(res.session_token);
       this.pinRequired.set(false);
       this.pinError.set(false);
-      if (!localStorage.getItem(SharedViewComponent.PROOFING_NAME_KEY)) {
+      if (!localSettings.getItem(SharedViewComponent.PROOFING_NAME_KEY)) {
         this.askName.set(true);
       }
       await this.loadPicks();
@@ -953,7 +954,7 @@ export class SharedViewComponent implements OnInit {
     const name = this.nameInput().trim();
     const ok = await this.mintProofingSession(name, this.pinInput().trim());
     if (ok) {
-      if (name) localStorage.setItem(SharedViewComponent.PROOFING_NAME_KEY, name);
+      if (name) localSettings.setItem(SharedViewComponent.PROOFING_NAME_KEY, name);
       this.askName.set(false);
     }
   }

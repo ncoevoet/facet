@@ -25,6 +25,7 @@ import random
 import re
 import shutil
 import sqlite3
+import time
 from unittest import mock
 
 import aiosqlite
@@ -497,6 +498,20 @@ def test_date_added_pages_walk_their_sort_index(gallery, traced, sparse_db, dire
 
     _drop_registry(sparse_db, [index])
     assert _temp_sort(_plan(sparse_db, found["page"]))
+
+
+@pytest.mark.parametrize("tag_filter", ["tag=coast", "require_tags=coast,ridge", "exclude_tags=coast,ridge", "exclude_art=1"])
+def test_tag_filter_counts_are_covering_reads(gallery, traced, sparse_db, monkeypatch, tag_filter):
+    """Naming ``photos.tags`` in a tag clause makes every count read the photo rows and their embeddings."""
+    with sqlite3.connect(sparse_db) as conn:
+        conn.execute("INSERT INTO photo_tags (photo_path, tag) SELECT path, 'coast' FROM photos LIMIT 100")
+    monkeypatch.setattr("api.db_helpers._photo_tags_available", True)
+    monkeypatch.setattr("api.config._photo_tags_checked_at", time.monotonic())
+    found = _capture(gallery(sparse_db), traced, f"{HIDES}&{tag_filter}")
+    assert "photo_tags" in found["count"]
+    plans = _plans(sparse_db, found)
+    for role in ("count", "summary"):
+        assert _gallery_cover_read(plans[role]) and not _bare_scan(plans[role]), plans[role]
 
 
 def test_category_filter_is_a_covering_search_on_the_category_index(gallery, traced, sparse_db):

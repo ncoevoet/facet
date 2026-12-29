@@ -3079,6 +3079,7 @@
       "rerun_running": "正在检测…",
       "rerun_done": "检测完成，请重新加载以查看新标签",
       "rerun_failed": "无法运行检测",
+      "rerun_unknown": "无法确认检测是否完成，任务可能仍在运行。",
       "rerun_busy": "另一个照片库任务正在运行，请等其完成后再试"
     },
     "group_reason": {

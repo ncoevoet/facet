@@ -10,6 +10,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatDialog } from '@angular/material/dialog';
 import { provideNativeDateAdapter } from '@angular/material/core';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
+import type { components } from '../../core/api/schema';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
@@ -163,14 +164,15 @@ describe('BurstCullingComponent', () => {
     });
 
     it('refuses a deferred detection result after edition is lost before effects run', async () => {
-      const response = new Subject<{ message?: string }>();
+      const response = new Subject<components['schemas']['LibraryJobStartResponse']>();
       const redetect = vi.spyOn(component['panoramaSettings'], 'redetect').mockReturnValue(response);
       const work = component['rerunDetection']();
       expect(redetect).toHaveBeenCalledOnce();
       (TestBed.inject(AuthService) as unknown as { isEdition: () => boolean }).isEdition = () => false;
       vi.useFakeTimers();
       try {
-        response.next({}); response.complete(); await work;
+        response.next({ success: true, message: 'Started', pid: 12, started_at: 10 });
+        response.complete(); await work;
         expect(component['detectMessage']()).not.toBe('culling.panorama.rerun_running');
         await vi.advanceTimersByTimeAsync(6000);
         expect(mockApi.get).not.toHaveBeenCalledWith('/scan/recompute_status');

@@ -570,6 +570,8 @@ Die Aufnahmen eines Panoramas sollen zusammengefügt und die einer Belichtungsre
 
 **Korrekturen gelten beim nächsten Erkennungslauf.** Eine Korrektur wird sofort gespeichert und als ausstehend angezeigt: ein Uhr-Abzeichen auf der Galeriekachel, ein Chip *Korrektur ausstehend* im Aussortieren. Die Auswahlseite zeigt ein Banner mit der Schaltfläche **Erkennung erneut ausführen**. Der Filter *Panorama-Korrekturen* der Seitenleiste (nur Edition, im Tab Prüfen) listet ausstehende Korrekturen bibliotheksweit auf. *Korrektur verwerfen* entfernt eine später wieder.
 
+Schlägt eine Statusabfrage fehl, wiederholt die Auswahlseite sie. Nach drei fehlgeschlagenen Abfragen in Folge, oder wenn der Server das Ergebnis dieses Laufs nicht bestätigen kann, bleibt die Erinnerung sichtbar. Die Erkennung läuft dann möglicherweise noch.
+
 **Einstellen.** Der Tab Panoramen unter Vergleichen enthält die kalibrierten Schwellenwerte: Mindestanzahl Aufnahmen, minimaler Schwenk, längste Lücke und HDR-Belichtungsspanne. Das Speichern ändert nichts, bis Sie die Erkennung erneut ausführen (die Schaltfläche steht neben Speichern). Siehe [CONFIGURATION.md](CONFIGURATION.md#panorama-erkennung).
 
 ## Personenverwaltung
@@ -743,6 +745,7 @@ Geben Sie Alben über tokenisierte Links frei. Das Ansehen eines freigegebenen A
 
 Lassen Sie einen Kunden Favoriten aus einer Lieferung wählen. Ist `viewer.features.show_proofing` an (Standard `false`), kann ein Freigabelink im **Proofing-Modus** laufen: Der Kunde öffnet ihn, gibt eine PIN ein, falls gesetzt (`viewer.proofing.pin`), und vergibt dann **Herzen** und hinterlässt **Kommentare**.
 
+- Blockiert der Browser den lokalen Speicher, können Kunden trotzdem Fotos auswählen und Kommentare hinterlassen. Nach dem Neuladen müssen sie ihren Namen eventuell erneut eingeben.
 - Kundenauswahlen werden getrennt gespeichert (`album_client_picks`) und berühren nie Ihre Favoriten oder Bewertungen und trainieren den Ranker nicht.
 - Lesen Sie die Auswahlen in einem `[Edition]`-Dialog auf der Albumkarte.
 - Sitzungen dauern `viewer.proofing.session_minutes` (Standard 24 h) und enden, wenn die Freigabe des Albums aufgehoben oder das Proofing ausgeschaltet wird.
@@ -1586,7 +1589,7 @@ python database.py --refresh-stats   # Aggregationen vorberechnen
 python database.py --optimize        # Datenbank defragmentieren
 ```
 
-`--migrate-tags` ist nur einmal nötig. Danach halten Scans, `--recompute-tags`, `--recompute-tags-vlm` und `tag_existing.py` die Tag-Tabelle aktuell. Bis Sie es ausführen, nutzen Tag-Filter einen langsameren Ersatzweg.
+`--migrate-tags` ist nur einmal nötig. Danach halten Scans, `--recompute-tags`, `--recompute-tags-vlm` und `tag_existing.py` die Tag-Tabelle aktuell. Bis Sie es ausführen, nutzen Tag-Filter einen langsameren Ersatzweg. Ein erneuter Lauf ersetzt die Tabelle in einem Schritt: Tag-Filter und Tag-Listen nutzen die alte Tabelle, bis die neue vollständig ist, auch wenn der Lauf abgebrochen wird.
 
 Prüfen Sie den Statistik-Cache (5 Minuten Lebensdauer) mit:
 

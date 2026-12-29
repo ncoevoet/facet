@@ -3104,6 +3104,7 @@
       "rerun_running": "Detection running…",
       "rerun_done": "Detection finished — reload to see the new labels",
       "rerun_failed": "Could not run detection",
+      "rerun_unknown": "Couldn't confirm whether detection finished. It may still be running.",
       "rerun_busy": "Another library job is running; try again when it finishes"
     },
     "group_reason": {

@@ -94,6 +94,20 @@ def _populate(lib, tags_a='a, b'):
     assert _rows(lib.db) == set(db_tags.iter_tag_pairs(lib.a, tags_a))
 
 
+def test_an_interrupted_migration_keeps_the_previous_lookup(lib):
+    """Readers take a non-empty lookup as complete, so a rebuild must land whole or not at all."""
+    _populate(lib)
+    before = _rows(lib.db)
+    with get_connection(lib.db) as conn:
+        conn.execute("UPDATE photos SET tags = 'c, stop'")
+        conn.commit()
+        conn.execute("CREATE TRIGGER stop BEFORE INSERT ON photo_tags WHEN NEW.tag = 'stop' "
+                     "BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+    with pytest.raises(sqlite3.IntegrityError, match="stopped"):
+        migrate_tags_to_lookup(lib.db)
+    assert _rows(lib.db) == before
+
+
 def test_batch_save_syncs_photo_tags(lib):
     _populate(lib)
     lib.facet.save_photos_batch([

@@ -571,6 +571,8 @@ A panorama's frames are meant to be stitched and a bracket's to be merged; they 
 
 **Corrections apply on the next detection run.** A correction is saved at once and shown as pending: a clock badge on the gallery tile, a *Correction pending* chip in culling. The culling page shows a banner with a **Re-run detection** button. The toolbar's *Panorama corrections* filter (edition only, in Review) lists pending corrections library-wide. *Drop the correction* removes one later.
 
+If a status check fails, Culling retries it. After three consecutive failed checks, or if the server cannot confirm the result of this run, the reminder stays visible. Detection may still be running.
+
 **Tuning it.** The Panoramas tab under Compare holds the calibrated thresholds: minimum frames, minimum sweep, longest gap and HDR exposure spread. Saving them changes nothing until you re-run detection (the button is beside Save). See [CONFIGURATION.md](CONFIGURATION.md#panorama-detection).
 
 ## Person Management
@@ -744,6 +746,7 @@ Share albums through tokenized links. Viewing a shared album needs no login. If 
 
 Let a client pick favorites from a delivery. With `viewer.features.show_proofing` on (default `false`), a share link can run in **proofing mode**: the client opens it, enters a PIN if set (`viewer.proofing.pin`), then **hearts** photos and leaves **comments**.
 
+- If the browser blocks local storage, clients can still pick photos and leave comments. They may need to enter their name again after reloading.
 - Client picks are stored apart (`album_client_picks`) and never touch your favorites or ratings, or train the ranker.
 - Read the picks from an `[Edition]` dialog on the album card.
 - Sessions last `viewer.proofing.session_minutes` (default 24h) and end when the album is unshared or proofing is turned off.
@@ -1587,7 +1590,7 @@ python database.py --refresh-stats   # Precompute aggregations
 python database.py --optimize        # Defragment database
 ```
 
-`--migrate-tags` is a one-time setup. Afterwards, scans, `--recompute-tags`, `--recompute-tags-vlm` and `tag_existing.py` keep the tag table current. Until you run it, tag filters use a slower fallback.
+`--migrate-tags` is a one-time setup. Afterwards, scans, `--recompute-tags`, `--recompute-tags-vlm` and `tag_existing.py` keep the tag table current. Until you run it, tag filters use a slower fallback. Running it again replaces the table in one step: tag filters and tag lists use the old table until the new one is complete, also if the run is interrupted.
 
 Check the statistics cache (5-minute lifetime) with:
 

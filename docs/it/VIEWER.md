@@ -569,6 +569,8 @@ I fotogrammi di un panorama sono pensati per essere uniti in un'unica immagine e
 
 **Le correzioni si applicano alla successiva esecuzione del rilevamento.** Una correzione viene salvata subito e mostrata come in sospeso: un badge a orologio sulla tessera della galleria, un chip *Correzione in sospeso* in Selezione. La pagina di selezione mostra un banner con un pulsante **Rilancia il rilevamento**. Il filtro *Correzioni dei panorami* della barra laterale (solo modifica, nella scheda Revisione) elenca le correzioni in sospeso in tutta la libreria. *Rimuovi la correzione* ne rimuove una in seguito.
 
+Se un controllo di stato non riesce, la pagina di selezione lo ripete. Dopo tre controlli non riusciti di seguito, o se il server non può confermare il risultato di questa esecuzione, il promemoria resta visibile. Il rilevamento potrebbe essere ancora in corso.
+
 **Regolare il rilevamento.** La scheda Panorami sotto Confronta contiene le soglie calibrate: fotogrammi minimi, ampiezza minima della panoramica, intervallo più lungo e dispersione di esposizione HDR. Salvarle non cambia nulla finché non rilanci il rilevamento (il pulsante è accanto a Salva). Vedi [CONFIGURATION.md](CONFIGURATION.md#rilevamento-dei-panorami).
 
 ## Gestione delle persone
@@ -742,6 +744,7 @@ Condividi gli album tramite link con token. Visualizzare un album condiviso non 
 
 Lascia che un cliente scelga i preferiti da una consegna. Con `viewer.features.show_proofing` attivo (predefinito `false`), un link di condivisione può funzionare in **modalità revisione**: il cliente lo apre, inserisce un PIN se impostato (`viewer.proofing.pin`), poi mette un **cuore** alle foto e lascia **commenti**.
 
+- Se il browser blocca l'archiviazione locale, i clienti possono comunque scegliere le foto e lasciare commenti. Dopo aver ricaricato la pagina potrebbero dover inserire di nuovo il proprio nome.
 - Le scelte del cliente sono memorizzate a parte (`album_client_picks`) e non toccano mai i tuoi preferiti o le valutazioni, né addestrano il ranker.
 - Leggi le scelte da una finestra `[Edition]` sulla scheda dell'album.
 - Le sessioni durano `viewer.proofing.session_minutes` (predefinito 24h) e terminano quando l'album non è più condiviso o la revisione viene disattivata.
@@ -1585,7 +1588,7 @@ python database.py --refresh-stats   # Precalcola le aggregazioni
 python database.py --optimize        # Deframmenta il database
 ```
 
-`--migrate-tags` è una configurazione una tantum. Poi scansioni, `--recompute-tags`, `--recompute-tags-vlm` e `tag_existing.py` mantengono aggiornata la tabella dei tag. Finché non lo esegui, i filtri sui tag usano un ripiego più lento.
+`--migrate-tags` è una configurazione una tantum. Poi scansioni, `--recompute-tags`, `--recompute-tags-vlm` e `tag_existing.py` mantengono aggiornata la tabella dei tag. Finché non lo esegui, i filtri sui tag usano un ripiego più lento. Rieseguendolo, la tabella viene sostituita in un solo passaggio: i filtri e gli elenchi di tag usano la vecchia tabella finché la nuova non è completa, anche se l'esecuzione viene interrotta.
 
 Controlla la cache delle statistiche (durata di 5 minuti) con:
 

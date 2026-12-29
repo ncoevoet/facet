@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, map } from 'rxjs';
+import type { components } from '../../core/api/schema';
 
 /**
  * The detector's full threshold block.
@@ -45,7 +46,7 @@ export class PanoramaSettingsService {
   }
 
   /** Detection is a batch pass, so a saved threshold reaches the gallery only after this. */
-  redetect(): Observable<{ message?: string }> {
-    return this.http.post<{ message?: string }>('/api/scan/detect_panoramas', { confirm: true });
+  redetect(): Observable<components['schemas']['LibraryJobStartResponse']> {
+    return this.http.post<components['schemas']['LibraryJobStartResponse']>('/api/scan/detect_panoramas', { confirm: true });
   }
 }

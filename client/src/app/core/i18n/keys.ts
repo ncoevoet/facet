@@ -3119,6 +3119,7 @@ export interface I18nKeys {
       readonly rerun_running: "culling.panorama.rerun_running";
       readonly rerun_done: "culling.panorama.rerun_done";
       readonly rerun_failed: "culling.panorama.rerun_failed";
+      readonly rerun_unknown: "culling.panorama.rerun_unknown";
       readonly rerun_busy: "culling.panorama.rerun_busy";
     };
     readonly group_reason: {
@@ -7411,6 +7412,7 @@ rerun_banner
 rerun_running
 rerun_done
 rerun_failed
+rerun_unknown
 rerun_busy}
 group_reason{burst
 burst_seconds

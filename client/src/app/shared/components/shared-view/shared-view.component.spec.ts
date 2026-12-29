@@ -15,6 +15,7 @@ import { AuthService } from '../../../core/services/auth.service';
 import { I18nService } from '../../../core/services/i18n.service';
 import { SharedViewComponent } from './shared-view.component';
 import type { SavedFile } from '../../utils/download';
+import { localSettings } from '../../utils/local-settings';
 
 const asset1 = '1.' + 'a'.repeat(64);
 const asset2 = '2.' + 'b'.repeat(64);
@@ -123,6 +124,49 @@ describe('SharedViewComponent', () => {
     expect(shared.slideshowActive()).toBe(false);
     expect(fixture.debugElement.query(By.directive(SlideshowComponent))).toBeNull();
     fixture.destroy();
+  });
+
+  it.each(['getItem', 'setItem'] as const)('lets guests proof photos when storage %s throws', async method => {
+    mockApi.get.mockReturnValue(of({ ...sharedAlbumResponse, proofing_enabled: true }));
+    createComponent('1', 'fixture-token');
+    const http = TestBed.inject(HttpTestingController);
+    const blocked = vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+      throw new DOMException('Storage is blocked', 'SecurityError');
+    });
+    try {
+      await component.ngOnInit();
+      expect(component.error()).toBe('');
+      expect(component.photos()).toHaveLength(2);
+      const first = http.expectOne('/api/shared/album/1/session');
+      expect(first.request.body.client_name).toBe('');
+      first.flush({ session_token: 'guest' });
+      await Promise.resolve();
+      http.expectOne('/api/shared/album/1/picks').flush({ picks: [] });
+      expect(component.askName()).toBe(true);
+
+      component.nameInput.set('Alex');
+      const setup = component.submitProofingSetup();
+      const named = http.expectOne('/api/shared/album/1/session');
+      expect(named.request.body.client_name).toBe('Alex');
+      named.flush({ session_token: 'named' });
+      await Promise.resolve();
+      http.expectOne('/api/shared/album/1/picks').flush({ picks: [] });
+      await setup;
+      expect(component.askName()).toBe(false);
+      expect(blocked).toHaveBeenCalled();
+
+      const saving = component.togglePick(component.photos()[0], new Event('click'));
+      const write = http.expectOne({ method: 'PUT', url: '/api/shared/album/1/picks' });
+      expect(write.request.headers.get('Authorization')).toBe('Bearer named');
+      expect(write.request.body).toEqual({ asset_id: asset1, picked: true });
+      write.flush({ ok: true });
+      await saving;
+      expect(component.pickedPaths().has(asset1)).toBe(true);
+      http.verify();
+    } finally {
+      blocked.mockRestore();
+      localSettings.removeItem('facet_proofing_name');
+    }
   });
 
   it('rehydrates and saves proofing picks using only asset identities', async () => {

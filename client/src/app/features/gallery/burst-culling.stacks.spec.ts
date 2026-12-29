@@ -890,15 +890,16 @@ describe('Suggested stacks routed darkroom', () => {
     expect(await TestBed.inject(Router).navigateByUrl('/blocked')).toBe(false);
     vi.useFakeTimers();
     try {
-      request.flush({}, status === 200 ? {} : { status, statusText: 'failed' }); await settle();
+      request.flush({ started_at: 12 }, status === 200 ? {} : { status, statusText: 'failed' }); await settle();
       if (status !== 200) {
         expect(page['detecting']()).toBe(false); expect(redetect.disabled).toBe(false);
         expect(page['detectMessage']()).toBe(status === 409 ? 'culling.panorama.rerun_busy' : 'culling.panorama.rerun_failed');
-        redetect.click(); http.expectOne('/api/scan/detect_panoramas').flush({}); await settle();
+        expect(page['detectFailed']()).toBe(true);
+        redetect.click(); http.expectOne('/api/scan/detect_panoramas').flush({ started_at: 12 }); await settle();
       }
       expect(page['detecting']()).toBe(true);
       await vi.advanceTimersByTimeAsync(2000);
-      http.expectOne('/api/scan/recompute_status').flush({ running: false, kind: 'detect_panoramas', exit_code: 0 });
+      http.expectOne('/api/scan/recompute_status').flush({ running: false, kind: 'panoramas', started_at: 12, exit_code: 0 });
       await settle(); expect(page['detecting']()).toBe(false);
       expect(page['detectMessage']()).toBe('culling.panorama.rerun_done');
       expect(cull.droppedApplied().size).toBe(0);
@@ -906,16 +907,20 @@ describe('Suggested stacks routed darkroom', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('waits for the first culling poll tick, keeps one read in flight, and stops at the first failed read', async () => {
+  async function startRedetection(): Promise<void> {
     page = await harness.navigateByUrl('/culling', BurstCullingComponent);
     cull = harness.routeDebugElement!.injector.get(CullingStore);
     flushCullFeed(); await settle();
     cull.droppedApplied.set(new Set(['7_panorama']));
+    const start = page['rerunDetection']();
+    http.expectOne('/api/scan/detect_panoramas').flush({ started_at: 12 });
+    await start;
+  }
+
+  it('waits for the first culling tick, keeps one read in flight and recovers from a failed read', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
-      const start = page['rerunDetection']();
-      http.expectOne('/api/scan/detect_panoramas').flush({});
-      await start;
+      await startRedetection();
       http.expectNone('/api/scan/recompute_status');
 
       await vi.advanceTimersByTimeAsync(2000);
@@ -923,28 +928,124 @@ describe('Suggested stacks routed darkroom', () => {
       await vi.advanceTimersByTimeAsync(4000);
       http.expectNone('/api/scan/recompute_status');
 
-      pending.flush({ running: true, kind: 'detect_panoramas', exit_code: null });
+      pending.flush({ running: true, kind: 'panoramas', exit_code: null });
       await vi.advanceTimersByTimeAsync(2000);
       http.expectOne('/api/scan/recompute_status').flush({}, { status: 500, statusText: 'failed' });
       await settle();
+      expect(page['detecting']()).toBe(true);
+      expect(page['detectFailed']()).toBe(false);
+      expect(page['detectMessage']()).toBe('culling.panorama.rerun_running');
+      expect(cull.droppedApplied().has('7_panorama')).toBe(true);
+
+      // A correction dropped while the read is retried still needs its own run.
+      cull.droppedApplied.update(keys => new Set(keys).add('8_panorama'));
+      await vi.advanceTimersByTimeAsync(2000);
+      http.expectOne('/api/scan/recompute_status').flush({ running: false, kind: 'panoramas', started_at: 12, exit_code: 0 });
+      await settle();
       expect(page['detecting']()).toBe(false);
-      expect(page['detectFailed']()).toBe(true);
-      expect(page['detectMessage']()).toBe('culling.panorama.rerun_failed');
+      expect(cull.droppedApplied()).toEqual(new Set(['8_panorama']));
+      expect(cull.rerunNeeded()).toBe(1);
+      expect(page['detectMessage']()).toBe('');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['before the start reply', 'during polling', 'after completion'])('keeps a drop that reuses a group key %s', async when => {
+    async function beginDrop(paths: string[]) {
+      const photos = group(1, paths).photos.map(p => ({ ...p, sequence_override: 'panorama', sequence_override_pending: 0 }));
+      flushCullFeed({ '/api/culling-groups': {
+        ...EMPTY_FEED, total_groups: 1,
+        groups: [{ group_id: 1, type: 'panorama', sequence_kind: 'panorama', photos, best_path: paths[0], count: paths.length }],
+      } });
+      await settle();
+      const clear = page['clearCorrection'](cull.groups()[0]);
+      const request = http.expectOne('/api/culling-groups/clear_sequence_override');
+      expect(request.request.body.paths).toEqual(paths);
+      return () => {
+        request.flush({ success: true, cleared: paths.length });
+        return clear;
+      };
+    }
+
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await enter('/culling?group_by=panorama');
+      const finishFirst = await beginDrop(['/a.jpg', '/b.jpg']);
+      await finishFirst();
+      expect(cull.rerunNeeded()).toBe(1);
+      const start = page['rerunDetection']();
+      const request = http.expectOne('/api/scan/detect_panoramas');
+      if (when !== 'before the start reply') request.flush({ started_at: 12 });
+
+      // The detector has committed new labels. Sorting loads a different set as 1_panorama.
+      page['onSortChange']('recent');
+      const finishSecond = await beginDrop(['/c.jpg', '/d.jpg']);
+      if (when !== 'after completion') await finishSecond();
+      if (when === 'before the start reply') request.flush({ started_at: 12 });
+      await start;
+      await vi.advanceTimersByTimeAsync(2000);
+      http.expectOne('/api/scan/recompute_status').flush({ running: false, kind: 'panoramas', started_at: 12, exit_code: 0 });
+      await settle();
+      expect(page['detecting']()).toBe(false);
+      if (when === 'after completion') { await finishSecond(); await settle(); }
+      expect(cull.rerunNeeded()).toBe(1);
+      expect(dom().textContent).toContain('culling.panorama.rerun_banner');
+      expect(page['detectMessage']()).toBe('');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('reports an unknown result after three consecutive failed reads and leaves redetection available', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await startRedetection();
+      for (let failure = 1; failure <= 3; failure++) {
+        await vi.advanceTimersByTimeAsync(2000);
+        http.expectOne('/api/scan/recompute_status').flush({}, { status: 500, statusText: 'failed' });
+        await settle();
+        expect(page['detecting']()).toBe(failure < 3);
+      }
+      expect(page['detectMessage']()).toBe('culling.panorama.rerun_unknown');
+      expect(page['detectFailed']()).toBe(false);
       expect(cull.droppedApplied().has('7_panorama')).toBe(true);
       await vi.advanceTimersByTimeAsync(6000);
+      http.expectNone('/api/scan/recompute_status');
+      const retry = page['rerunDetection']();
+      http.expectOne('/api/scan/detect_panoramas').flush({ started_at: 18 });
+      await retry;
+      expect(page['detecting']()).toBe(true);
+      await vi.advanceTimersByTimeAsync(2000);
+      http.expectOne('/api/scan/recompute_status').flush({ running: false, kind: 'panoramas', started_at: 18, exit_code: 0 });
+      await settle();
+      expect(cull.rerunNeeded()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([
+    { kind: 'panoramas', started_at: 12, exit_code: null, message: 'rerun_unknown' },
+    { kind: null, started_at: null, exit_code: null, message: 'rerun_unknown' },
+    { kind: 'recompute', started_at: 12, exit_code: 0, message: 'rerun_unknown' },
+    { kind: 'panoramas', started_at: 10, exit_code: 0, message: 'rerun_unknown' },
+    { kind: 'panoramas', started_at: 12, exit_code: 1, message: 'rerun_failed' },
+  ])('keeps corrections for $kind started at $started_at with exit code $exit_code', async ({ message, ...status }) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await startRedetection();
+      await vi.advanceTimersByTimeAsync(2000);
+      http.expectOne('/api/scan/recompute_status').flush({ running: false, ...status });
+      await settle();
+      expect(page['detecting']()).toBe(false);
+      expect(page['detectMessage']()).toBe('culling.panorama.' + message);
+      expect(page['detectFailed']()).toBe(message === 'rerun_failed');
+      expect(cull.droppedApplied().has('7_panorama')).toBe(true);
+      expect(cull.rerunNeeded()).toBe(1);
+      await vi.advanceTimersByTimeAsync(2000);
       http.expectNone('/api/scan/recompute_status');
     } finally { vi.useRealTimers(); }
   });
 
   it('cancels an in-flight redetection status read when the same route enters stacks', async () => {
-    page = await harness.navigateByUrl('/culling', BurstCullingComponent);
-    cull = harness.routeDebugElement!.injector.get(CullingStore);
-    flushCullFeed(); await settle();
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
-      const start = page['rerunDetection']();
-      http.expectOne('/api/scan/detect_panoramas').flush({});
-      await start;
+      await startRedetection();
       await vi.advanceTimersByTimeAsync(2000);
       const pending = http.expectOne('/api/scan/recompute_status');
 
@@ -953,6 +1054,11 @@ describe('Suggested stacks routed darkroom', () => {
       expect(harness.routeDebugElement!.componentInstance).toBe(page);
       expect(pending.cancelled).toBe(true);
       expect(page['detecting']()).toBe(false);
+      await TestBed.inject(Router).navigateByUrl('/culling');
+      await settle();
+      flushCullFeed(); await settle();
+      expect(cull.rerunNeeded()).toBe(1);
+      expect(page['detectMessage']()).not.toBe('culling.panorama.rerun_running');
       await vi.advanceTimersByTimeAsync(6000);
       http.expectNone('/api/scan/recompute_status');
     } finally { vi.useRealTimers(); }

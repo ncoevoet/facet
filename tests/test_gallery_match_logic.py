@@ -7,6 +7,7 @@ import pytest
 from api.routers.gallery import _build_gallery_where
 from db.fts import invalidate_fts_cache, rebuild_fts
 from db.schema import init_database
+from db.tags import iter_tag_pairs
 
 
 @pytest.fixture()
@@ -88,6 +89,25 @@ def test_a_shared_photo_with_two_of_the_tags_is_listed_once(library):
         _photo(library, path)
         library.executemany("INSERT INTO photo_tags (photo_path, tag) VALUES (?, ?)", [(path, tag) for tag in tags])
     assert _matching(library, include_manual=False, require_tags="coast,ridge") == ["/both.jpg", "/one.jpg"]
+
+
+@pytest.mark.parametrize("indexed", [False, True], ids=["not migrated", "migrated"])
+def test_tag_filters_before_and_after_migration(library: sqlite3.Connection, indexed: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("api.routers.gallery.get_art_tags_from_config", lambda: ["painting", "mural"])
+    for path, tags in [("/a.jpg", "coast"), ("/b.jpg", "ridge,\u3000coast , ,mural")]:
+        _photo(library, path, tags=tags)
+        if indexed:
+            library.executemany("INSERT INTO photo_tags (photo_path, tag) VALUES (?, ?)", iter_tag_pairs(path, tags))
+    _photo(library, "/manual.jpg")
+    library.execute("INSERT INTO photo_manual_tags (photo_path, tag, source) VALUES ('/manual.jpg', 'mural', 'user')")
+
+    assert _matching(library, tag="coast") == ["/a.jpg", "/b.jpg"]
+    assert _matching(library, require_tags="ridge,mural") == ["/b.jpg", "/manual.jpg"]
+    assert _matching(library, exclude_tags="forest,mural") == ["/a.jpg"]
+    assert _matching(library, exclude_art="1") == ["/a.jpg", "/manual.jpg"]
+    assert _matching(library, include_manual=False, tag="mural") == ["/b.jpg"]
+    assert _matching(library, include_manual=False, require_tags="ridge,mural") == ["/b.jpg"]
+    assert _matching(library, include_manual=False, exclude_tags="mural") == ["/a.jpg", "/manual.jpg"]
 
 
 def test_text_search_field_alternatives_with_and_without_index(library):

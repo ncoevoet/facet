@@ -569,6 +569,8 @@ Os quadros de uma panorâmica se destinam a ser unidos e os de um bracketing a s
 
 **As correções se aplicam na próxima execução de detecção.** Uma correção é salva na hora e mostrada como pendente: um emblema de relógio no cartão da galeria, um chip *Correção pendente* na triagem. A página de triagem mostra um banner com o botão **Executar a detecção de novo**. O filtro *Correções de panorâmica* da barra lateral (só edição, na aba Revisão) lista as correções pendentes em toda a biblioteca. *Descartar a correção* remove uma depois.
 
+Se uma verificação de status falhar, a página de triagem tenta de novo. Após três verificações com falha seguidas, ou se o servidor não puder confirmar o resultado desta execução, o lembrete continua visível. A detecção talvez ainda esteja em andamento.
+
 **Ajuste.** A aba Panorâmicas em Comparar salva os limiares calibrados: mínimo de quadros, varredura mínima, maior intervalo e dispersão de exposição HDR. Salvá-los não muda nada até você executar a detecção de novo (o botão fica ao lado de Salvar). Veja [CONFIGURATION.md](CONFIGURATION.md#detecção-de-panorâmicas).
 
 ## Gerenciamento de Pessoas
@@ -740,6 +742,7 @@ Compartilhe álbuns por links com token. Ver um álbum compartilhado não exige 
 
 Deixe um cliente escolher favoritas de uma entrega. Com `viewer.features.show_proofing` ligado (padrão `false`), um link de compartilhamento pode funcionar em **modo de aprovação**: o cliente o abre, informa um PIN se houver (`viewer.proofing.pin`), então **curte** fotos com um coração e deixa **comentários**.
 
+- Se o navegador bloquear o armazenamento local, os clientes ainda podem escolher fotos e deixar comentários. Talvez precisem informar o nome de novo ao recarregar a página.
 - As escolhas do cliente são armazenadas à parte (`album_client_picks`) e nunca tocam seus favoritos nem avaliações, nem treinam o ranqueador.
 - Leia as escolhas em um diálogo `[Edition]` no cartão do álbum.
 - As sessões duram `viewer.proofing.session_minutes` (padrão 24h) e terminam quando o álbum deixa de ser compartilhado ou a aprovação é desligada.
@@ -1583,7 +1586,7 @@ python database.py --refresh-stats   # Pré-calcula agregações
 python database.py --optimize        # Desfragmenta o banco de dados
 ```
 
-`--migrate-tags` é uma configuração feita uma única vez. Depois, as varreduras, `--recompute-tags`, `--recompute-tags-vlm` e `tag_existing.py` mantêm a tabela de tags atualizada. Até você executá-lo, os filtros de tags usam uma alternativa mais lenta.
+`--migrate-tags` é uma configuração feita uma única vez. Depois, as varreduras, `--recompute-tags`, `--recompute-tags-vlm` e `tag_existing.py` mantêm a tabela de tags atualizada. Até você executá-lo, os filtros de tags usam uma alternativa mais lenta. Executá-lo de novo substitui a tabela em uma única etapa: os filtros e as listas de tags usam a tabela antiga até a nova estar completa, mesmo que a execução seja interrompida.
 
 Verifique o cache de estatísticas (vida útil de 5 minutos) com:
 
