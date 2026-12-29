@@ -1791,7 +1791,7 @@ export class BurstCullingComponent implements OnDestroy {
   protected readonly detecting = signal(false);
   protected readonly detectMessage = signal('');
   protected readonly detectFailed = signal(false);
-  private detectionRun: { startedAt: number; dropped: ReadonlySet<string> } | null = null;
+  private detectionRun: { startedAt: number | null; coveredDrops: Set<string> } | null = null;
   private readonly detectionPoller = new RecomputePoller<components['schemas']['RecomputeStatusResponse']>(this.api, this.destroyRef, {
     intervalMs: 2000,
     maxFailures: 3,
@@ -1805,7 +1805,7 @@ export class BurstCullingComponent implements OnDestroy {
       const run = this.detectionRun;
       this.stopDetectionPolling();
       // A different worker may report an earlier run or have no exit code for ours.
-      if (!run || status.kind !== 'panoramas' || status.started_at !== run.startedAt || status.exit_code == null) {
+      if (run?.startedAt == null || status.kind !== 'panoramas' || status.started_at !== run.startedAt || status.exit_code == null) {
         this.detectMessage.set(I18N.culling.panorama.rerun_unknown);
         return;
       }
@@ -1815,7 +1815,7 @@ export class BurstCullingComponent implements OnDestroy {
         return;
       }
       // A reload would lose the reminder for corrections dropped after this run started.
-      this.cull.droppedApplied.update(keys => new Set([...keys].filter(key => !run.dropped.has(key))));
+      this.cull.droppedApplied.update(keys => new Set([...keys].filter(key => !run.coveredDrops.has(key))));
       if (!this.cull.droppedApplied().size) this.detectMessage.set(I18N.culling.panorama.rerun_done);
     },
     onGiveUp: () => {
@@ -3603,6 +3603,9 @@ export class BurstCullingComponent implements OnDestroy {
     this.cull.patchOverrides(paths, null);
     if (hadApplied) {
       const key = this.cull.groupKey(group);
+      // Detection renumbers groups. A later drop can reuse a key this run would clear.
+      this.detectionRun?.coveredDrops.delete(key);
+      if (this.detectMessage() === I18N.culling.panorama.rerun_done) this.detectMessage.set('');
       this.cull.droppedApplied.update(keys => new Set(keys).add(key));
     }
   }
@@ -3624,14 +3627,14 @@ export class BurstCullingComponent implements OnDestroy {
     this.detecting.set(true);
     this.detectFailed.set(false);
     this.detectMessage.set('');
-    const dropped = this.cull.droppedApplied();
+    this.detectionRun = { startedAt: null, coveredDrops: new Set(this.cull.droppedApplied()) };
     try {
       const job = await firstValueFrom(this.panoramaSettings.redetect());
       if (!current()) return;
-      this.detectionRun = job.started_at == null ? null : { startedAt: job.started_at, dropped };
+      this.detectionRun.startedAt = job.started_at ?? null;
     } catch (error: unknown) {
       if (!current()) return;
-      this.detecting.set(false);
+      this.stopDetectionPolling();
       this.detectFailed.set(true);
       const busy = error instanceof HttpErrorResponse && error.status === 409;
       this.detectMessage.set(busy ? I18N.culling.panorama.rerun_busy : I18N.culling.panorama.rerun_failed);

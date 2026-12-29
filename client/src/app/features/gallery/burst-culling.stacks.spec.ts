@@ -948,6 +948,50 @@ describe('Suggested stacks routed darkroom', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it.each(['before the start reply', 'during polling', 'after completion'])('keeps a drop that reuses a group key %s', async when => {
+    async function beginDrop(paths: string[]) {
+      const photos = group(1, paths).photos.map(p => ({ ...p, sequence_override: 'panorama', sequence_override_pending: 0 }));
+      flushCullFeed({ '/api/culling-groups': {
+        ...EMPTY_FEED, total_groups: 1,
+        groups: [{ group_id: 1, type: 'panorama', sequence_kind: 'panorama', photos, best_path: paths[0], count: paths.length }],
+      } });
+      await settle();
+      const clear = page['clearCorrection'](cull.groups()[0]);
+      const request = http.expectOne('/api/culling-groups/clear_sequence_override');
+      expect(request.request.body.paths).toEqual(paths);
+      return () => {
+        request.flush({ success: true, cleared: paths.length });
+        return clear;
+      };
+    }
+
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await enter('/culling?group_by=panorama');
+      const finishFirst = await beginDrop(['/a.jpg', '/b.jpg']);
+      await finishFirst();
+      expect(cull.rerunNeeded()).toBe(1);
+      const start = page['rerunDetection']();
+      const request = http.expectOne('/api/scan/detect_panoramas');
+      if (when !== 'before the start reply') request.flush({ started_at: 12 });
+
+      // The detector has committed new labels. Sorting loads a different set as 1_panorama.
+      page['onSortChange']('recent');
+      const finishSecond = await beginDrop(['/c.jpg', '/d.jpg']);
+      if (when !== 'after completion') await finishSecond();
+      if (when === 'before the start reply') request.flush({ started_at: 12 });
+      await start;
+      await vi.advanceTimersByTimeAsync(2000);
+      http.expectOne('/api/scan/recompute_status').flush({ running: false, kind: 'panoramas', started_at: 12, exit_code: 0 });
+      await settle();
+      expect(page['detecting']()).toBe(false);
+      if (when === 'after completion') { await finishSecond(); await settle(); }
+      expect(cull.rerunNeeded()).toBe(1);
+      expect(dom().textContent).toContain('culling.panorama.rerun_banner');
+      expect(page['detectMessage']()).toBe('');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('reports an unknown result after three consecutive failed reads and leaves redetection available', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     try {
