@@ -744,6 +744,7 @@ Share albums through tokenized links. Viewing a shared album needs no login. If 
 
 Let a client pick favorites from a delivery. With `viewer.features.show_proofing` on (default `false`), a share link can run in **proofing mode**: the client opens it, enters a PIN if set (`viewer.proofing.pin`), then **hearts** photos and leaves **comments**.
 
+- If the browser blocks local storage, clients can still pick photos and leave comments. They may need to enter their name again after reloading.
 - Client picks are stored apart (`album_client_picks`) and never touch your favorites or ratings, or train the ranker.
 - Read the picks from an `[Edition]` dialog on the album card.
 - Sessions last `viewer.proofing.session_minutes` (default 24h) and end when the album is unshared or proofing is turned off.
