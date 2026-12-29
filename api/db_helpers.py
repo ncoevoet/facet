@@ -6,7 +6,6 @@ Database helper functions for the FastAPI API server.
 import asyncio
 import functools
 import hashlib
-import json
 import logging
 import math
 import ntpath
@@ -1016,32 +1015,6 @@ _TAG_QUERY_WHITESPACE = ''.join(chr(code) for code in (
 ))
 
 
-def _exact_ai_tag_match(names: list[str], *, use_lookup: bool) -> tuple[str, list[str]]:
-    """Match any name, reading legacy tokens only for photos with no lookup rows."""
-    # Bind a list once per branch so repeating it does not exhaust SQLite's variable limit.
-    if len(names) == 1:
-        condition, value = "= ?", names[0]
-    else:
-        condition, value = "IN (SELECT value FROM json_each(?))", json.dumps(names)
-    legacy = f"""EXISTS (
-        WITH RECURSIVE tag_parts(tag, rest) AS (
-            SELECT '', COALESCE(photos.tags, '') || ','
-            UNION ALL
-            SELECT TRIM(SUBSTR(rest, 1, INSTR(rest, ',') - 1), ?),
-                   SUBSTR(rest, INSTR(rest, ',') + 1)
-            FROM tag_parts WHERE rest != ''
-        ) SELECT 1 FROM tag_parts WHERE tag != '' AND tag {condition}
-    )"""
-    if not use_lookup:
-        return legacy, [_TAG_QUERY_WHITESPACE, value]
-    # --migrate-tags commits in batches. Once a photo has rows, those are authoritative.
-    # LIMIT 1: SQLite 3.51.0 otherwise lists a photo once per matching tag.
-    match = (f"(EXISTS (SELECT 1 FROM photo_tags t WHERE t.photo_path=photos.path AND t.tag {condition} LIMIT 1)"
-             " OR (NOT EXISTS (SELECT 1 FROM photo_tags t WHERE t.photo_path=photos.path)"
-             f" AND COALESCE(photos.tags, '') != '' AND {legacy}))")
-    return match, [value, _TAG_QUERY_WHITESPACE, value]
-
-
 def _add_tag_groups(where_clauses, sql_params, value, conn=None, include_manual=True):
     """Literal groups; index rows or exact legacy tokens, never LIKE substrings."""
     if value == '':
@@ -1057,10 +1030,24 @@ def _add_tag_groups(where_clauses, sql_params, value, conn=None, include_manual=
         return
     use_lookup = is_photo_tags_available(conn)
     use_manual = include_manual and is_manual_tags_available(conn)
+    legacy = """EXISTS (
+        WITH RECURSIVE tag_parts(tag, rest) AS (
+            SELECT '', COALESCE(photos.tags, '') || ','
+            UNION ALL
+            SELECT TRIM(SUBSTR(rest, 1, INSTR(rest, ',') - 1), ?),
+                   SUBSTR(rest, INSTR(rest, ',') + 1)
+            FROM tag_parts WHERE rest != ''
+        ) SELECT 1 FROM tag_parts WHERE tag != '' AND tag = ?
+    )"""
     for group, names in groups.items():
         alternatives = []
         for name in names:
-            match, values = _exact_ai_tag_match([name], use_lookup=use_lookup)
+            if use_lookup:
+                match = ("(EXISTS (SELECT 1 FROM photo_tags t WHERE t.photo_path=photos.path AND t.tag=?)"
+                         " OR (NOT EXISTS (SELECT 1 FROM photo_tags t WHERE t.photo_path=photos.path) AND " + legacy + "))")
+                values = [name, _TAG_QUERY_WHITESPACE, name]
+            else:
+                match, values = legacy, [_TAG_QUERY_WHITESPACE, name]
             if use_manual:
                 match = "(" + match + " OR EXISTS (SELECT 1 FROM photo_manual_tags m WHERE m.photo_path=photos.path AND m.tag=?))"
                 values.append(_manual_tag_match_key(name))
@@ -1092,7 +1079,8 @@ def _add_tag_filter(where_clauses, sql_params, tag=None, require_tags=None, excl
     if tag:
         manual_clause = manual_exists.format(cond="= ?")
         if use_photo_tags:
-            ai_clause, ai_params = _exact_ai_tag_match([tag], use_lookup=True)
+            ai_clause = "EXISTS (SELECT 1 FROM photo_tags WHERE photo_path = photos.path AND tag = ?)"
+            ai_params = [tag]
         else:
             ai_clause = "tags LIKE ?"
             ai_params = [f"%{tag}%"]
@@ -1106,7 +1094,10 @@ def _add_tag_filter(where_clauses, sql_params, tag=None, require_tags=None, excl
     if require_tags:
         tag_list = [t.strip() for t in require_tags.split(',')]
         if use_photo_tags:
-            ai_clause, ai_params = _exact_ai_tag_match(tag_list, use_lookup=True)
+            placeholders = ','.join(['?' for _ in tag_list])
+            # LIMIT 1: SQLite 3.51.0 otherwise lists a photo once per matching tag.
+            ai_clause = f"EXISTS (SELECT 1 FROM photo_tags WHERE photo_path = photos.path AND tag IN ({placeholders}) LIMIT 1)"
+            ai_params = list(tag_list)
         else:
             tag_conditions = ' OR '.join(['tags LIKE ?' for _ in tag_list])
             ai_clause = f"({tag_conditions})"
@@ -1121,24 +1112,22 @@ def _add_tag_filter(where_clauses, sql_params, tag=None, require_tags=None, excl
 
     if exclude_tags:
         tag_list = [t.strip() for t in exclude_tags.split(',')]
-        if use_photo_tags:
-            ai_clause, ai_params = _exact_ai_tag_match(tag_list, use_lookup=True)
-            where_clauses.append("NOT " + ai_clause)
-            sql_params.extend(ai_params)
-        else:
-            for tag_name in tag_list:
+        for tag_name in tag_list:
+            if use_photo_tags:
+                where_clauses.append("NOT EXISTS (SELECT 1 FROM photo_tags WHERE photo_path = photos.path AND tag = ?)")
+                sql_params.append(tag_name)
+            else:
                 where_clauses.append("(tags IS NULL OR tags NOT LIKE ?)")
                 sql_params.append(f"%{tag_name}%")
-        if use_manual:
-            placeholders = ','.join(['?' for _ in tag_list])
-            where_clauses.append("NOT " + manual_exists.format(cond=f"IN ({placeholders})"))
-            sql_params.extend(_manual_tag_match_key(t) for t in tag_list)
+            if use_manual:
+                where_clauses.append("NOT " + manual_exists.format(cond="= ?"))
+                sql_params.append(_manual_tag_match_key(tag_name))
 
     if exclude_art_tags:
         if use_photo_tags:
-            ai_clause, ai_params = _exact_ai_tag_match(exclude_art_tags, use_lookup=True)
-            where_clauses.append("NOT " + ai_clause)
-            sql_params.extend(ai_params)
+            placeholders = ','.join(['?' for _ in exclude_art_tags])
+            where_clauses.append(f"NOT EXISTS (SELECT 1 FROM photo_tags WHERE photo_path = photos.path AND tag IN ({placeholders}))")
+            sql_params.extend(exclude_art_tags)
         else:
             art_exclusions = ' AND '.join(['(tags IS NULL OR tags NOT LIKE ?)' for _ in exclude_art_tags])
             where_clauses.append(f"({art_exclusions})")

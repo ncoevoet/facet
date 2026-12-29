@@ -1590,7 +1590,7 @@ python database.py --refresh-stats   # Precompute aggregations
 python database.py --optimize        # Defragment database
 ```
 
-`--migrate-tags` is a one-time setup. Afterwards, scans, `--recompute-tags`, `--recompute-tags-vlm` and `tag_existing.py` keep the tag table current. Until you run it, tag filters use a slower fallback. During migration, gallery filters also check each photo's original tags if it has no entries in the tag table.
+`--migrate-tags` is a one-time setup. Afterwards, scans, `--recompute-tags`, `--recompute-tags-vlm` and `tag_existing.py` keep the tag table current. Until you run it, tag filters use a slower fallback. Running it again replaces the table in one step: tag filters and tag lists use the old table until the new one is complete, also if the run is interrupted.
 
 Check the statistics cache (5-minute lifetime) with:
 

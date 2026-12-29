@@ -107,16 +107,15 @@ def sort_by_stored_vectors(conn, tags_by_path, sorter):
     return {path: sorter.sort(tags, vectors.get(path)) for path, tags in tags_by_path.items()}
 
 
-def migrate_tags_to_lookup(db_path='photo_scores_pro.db', batch_size=10000):
+def migrate_tags_to_lookup(db_path='photo_scores_pro.db'):
     """
     (Re)build the photo_tags lookup table from the current tags column.
 
     This enables fast exact-match tag queries instead of slow LIKE '%tag%' scans.
-    It is a full resync: the table is cleared first and repopulated from the live
-    photos.tags values, so re-running it after tags change (rescan, XMP import,
-    re-tag) drops tags no longer present and adds new ones. Appending only, as an
-    earlier version did, left readers preferring a stale table with removed tags
-    still in it.
+    It is a full resync with the live photos.tags values, so re-running it
+    after tags change (rescan, XMP import, re-tag) drops tags no longer present
+    and adds new ones. Appending only, as an earlier version did, left readers
+    preferring a stale table with removed tags still in it.
 
     No DB backup is taken: photo_tags is a derived index fully reconstructible
     from photos.tags, and this runs under the library lock (database.py holds it
@@ -126,7 +125,6 @@ def migrate_tags_to_lookup(db_path='photo_scores_pro.db', batch_size=10000):
 
     Args:
         db_path: Path to the SQLite database file
-        batch_size: Number of photos to process per batch
 
     Returns:
         Tuple of (total_tags_inserted, total_photos_processed)
@@ -143,51 +141,25 @@ def migrate_tags_to_lookup(db_path='photo_scores_pro.db', batch_size=10000):
         for idx_name, table, column_expr in PHOTO_TAGS_INDEXES:
             conn.execute(f'CREATE INDEX IF NOT EXISTS {idx_name} ON {table}({column_expr})')
 
-        # Full resync: clear the derived table so removed tags don't linger.
-        conn.execute("DELETE FROM photo_tags")
+        # Before the transaction: reading a large library can take minutes.
+        rows = conn.execute(
+            "SELECT path, tags FROM photos WHERE tags IS NOT NULL AND tags != ''"
+        ).fetchall()
+        logger.info("Processing %d photos with tags...", len(rows))
+        wanted = {pair for path, tags in rows for pair in iter_tag_pairs(path, tags)}
+
+        # One transaction: readers take a non-empty table as complete, so they must see
+        # the old rows or all the new ones, also after an interruption. Only the changed
+        # rows are written, so that a re-run does not lock out the viewer's own writes.
+        conn.execute("BEGIN IMMEDIATE")
+        stored = set(conn.execute("SELECT photo_path, tag FROM photo_tags"))
+        conn.executemany("DELETE FROM photo_tags WHERE photo_path = ? AND tag = ?", stored - wanted)
+        conn.executemany(
+            "INSERT OR IGNORE INTO photo_tags (photo_path, tag) VALUES (?, ?)", wanted - stored)
         conn.commit()
 
-        # Get total count
-        total = conn.execute(
-            "SELECT COUNT(*) FROM photos WHERE tags IS NOT NULL AND tags != ''"
-        ).fetchone()[0]
-        logger.info("Processing %d photos with tags...", total)
-
-        total_tags = 0
-        processed = 0
-
-        # Process in batches to avoid memory issues
-        cursor = conn.execute(
-            "SELECT path, tags FROM photos WHERE tags IS NOT NULL AND tags != ''"
-        )
-
-        batch = []
-        for path, tags in cursor:
-            batch.extend(iter_tag_pairs(path, tags))
-            processed += 1
-
-            # Insert batch
-            if len(batch) >= batch_size:
-                conn.executemany(
-                    "INSERT OR IGNORE INTO photo_tags (photo_path, tag) VALUES (?, ?)",
-                    batch
-                )
-                conn.commit()
-                total_tags += len(batch)
-                batch = []
-                logger.info("  Processed %d/%d photos (%d tags)...", processed, total, total_tags)
-
-        # Final batch
-        if batch:
-            conn.executemany(
-                "INSERT OR IGNORE INTO photo_tags (photo_path, tag) VALUES (?, ?)",
-                batch
-            )
-            conn.commit()
-            total_tags += len(batch)
-
-    logger.info("Migration complete: %d tags from %d photos", total_tags, processed)
-    return total_tags, processed
+    logger.info("Migration complete: %d tags from %d photos", len(wanted), len(rows))
+    return len(wanted), len(rows)
 
 
 def get_photo_tags_count(db_path='photo_scores_pro.db'):
