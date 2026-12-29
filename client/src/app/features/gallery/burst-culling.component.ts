@@ -21,6 +21,7 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatSliderModule } from '@angular/material/slider';
 import { MatDialog } from '@angular/material/dialog';
+import type { components } from '../../core/api/schema';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { bindScopeAlbums, Album } from '../../core/services/album.service';
@@ -1790,11 +1791,10 @@ export class BurstCullingComponent implements OnDestroy {
   protected readonly detecting = signal(false);
   protected readonly detectMessage = signal('');
   protected readonly detectFailed = signal(false);
-  private readonly detectionPoller = new RecomputePoller<{
-    running: boolean; kind: string | null; exit_code: number | null;
-  }>(this.api, this.destroyRef, {
+  private detectionRun: { startedAt: number; dropped: ReadonlySet<string> } | null = null;
+  private readonly detectionPoller = new RecomputePoller<components['schemas']['RecomputeStatusResponse']>(this.api, this.destroyRef, {
     intervalMs: 2000,
-    maxFailures: 1,
+    maxFailures: 3,
     immediate: false,
     captureCurrent: () => {
       const current = this.pageSession();
@@ -1802,17 +1802,25 @@ export class BurstCullingComponent implements OnDestroy {
     },
     onStatus: status => {
       if (status.running) return;
+      const run = this.detectionRun;
       this.stopDetectionPolling();
-      const failed = status.exit_code !== 0 && status.exit_code !== null;
-      this.detectFailed.set(failed);
-      this.detectMessage.set(failed ? I18N.culling.panorama.rerun_failed : I18N.culling.panorama.rerun_done);
-      // A completed run re-applied or dropped the corrections held by the feed.
-      if (!failed) this.cull.droppedApplied.set(new Set());
+      // A different worker may report an earlier run or have no exit code for ours.
+      if (!run || status.kind !== 'panoramas' || status.started_at !== run.startedAt || status.exit_code == null) {
+        this.detectMessage.set(I18N.culling.panorama.rerun_unknown);
+        return;
+      }
+      if (status.exit_code !== 0) {
+        this.detectFailed.set(true);
+        this.detectMessage.set(I18N.culling.panorama.rerun_failed);
+        return;
+      }
+      // A reload would lose the reminder for corrections dropped after this run started.
+      this.cull.droppedApplied.update(keys => new Set([...keys].filter(key => !run.dropped.has(key))));
+      if (!this.cull.droppedApplied().size) this.detectMessage.set(I18N.culling.panorama.rerun_done);
     },
     onGiveUp: () => {
       this.stopDetectionPolling();
-      this.detectFailed.set(true);
-      this.detectMessage.set(I18N.culling.panorama.rerun_failed);
+      this.detectMessage.set(I18N.culling.panorama.rerun_unknown);
     },
   });
 
@@ -3616,8 +3624,11 @@ export class BurstCullingComponent implements OnDestroy {
     this.detecting.set(true);
     this.detectFailed.set(false);
     this.detectMessage.set('');
+    const dropped = this.cull.droppedApplied();
     try {
-      await firstValueFrom(this.panoramaSettings.redetect());
+      const job = await firstValueFrom(this.panoramaSettings.redetect());
+      if (!current()) return;
+      this.detectionRun = job.started_at == null ? null : { startedAt: job.started_at, dropped };
     } catch (error: unknown) {
       if (!current()) return;
       this.detecting.set(false);
@@ -3626,14 +3637,15 @@ export class BurstCullingComponent implements OnDestroy {
       this.detectMessage.set(busy ? I18N.culling.panorama.rerun_busy : I18N.culling.panorama.rerun_failed);
       return;
     }
-    if (!current()) return;
     this.detectMessage.set(I18N.culling.panorama.rerun_running);
     this.detectionPoller.start();
   }
 
   private stopDetectionPolling(): void {
     this.detectionGeneration++;
+    this.detectionRun = null;
     this.detecting.set(false);
+    this.detectMessage.set('');
     this.detectionPoller.stop();
   }
 

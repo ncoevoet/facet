@@ -3079,6 +3079,7 @@
       "rerun_running": "Détection en cours…",
       "rerun_done": "Détection terminée — rechargez pour voir les nouvelles étiquettes",
       "rerun_failed": "Impossible de lancer la détection",
+      "rerun_unknown": "Impossible de confirmer la fin de la détection. Elle est peut-être encore en cours.",
       "rerun_busy": "Une autre tâche occupe la bibliothèque ; réessayez à la fin"
     },
     "group_reason": {

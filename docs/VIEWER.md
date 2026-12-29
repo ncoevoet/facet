@@ -571,6 +571,8 @@ A panorama's frames are meant to be stitched and a bracket's to be merged; they 
 
 **Corrections apply on the next detection run.** A correction is saved at once and shown as pending: a clock badge on the gallery tile, a *Correction pending* chip in culling. The culling page shows a banner with a **Re-run detection** button. The toolbar's *Panorama corrections* filter (edition only, in Review) lists pending corrections library-wide. *Drop the correction* removes one later.
 
+If a status check fails, Culling retries it. After three consecutive failed checks, or if the server cannot confirm the result of this run, the reminder stays visible. Detection may still be running.
+
 **Tuning it.** The Panoramas tab under Compare holds the calibrated thresholds: minimum frames, minimum sweep, longest gap and HDR exposure spread. Saving them changes nothing until you re-run detection (the button is beside Save). See [CONFIGURATION.md](CONFIGURATION.md#panorama-detection).
 
 ## Person Management

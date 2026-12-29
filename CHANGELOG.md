@@ -8,6 +8,7 @@ All notable changes to Facet are documented in this file.
 
 - **Gallery tag filters keep working during tag migration.** They also check the tags on photos that have yet to reach the index.
 - **Guests can pick photos in a shared album even when the browser blocks storage** for their name.
+- **Culling retries interrupted panorama detection checks.** If the result is uncertain, the reminder to run detection stays visible. A successful run leaves later corrections pending.
 
 ## [1.36.0] "Déclic" — 2026-12-28
 
