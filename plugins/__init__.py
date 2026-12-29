@@ -156,6 +156,13 @@ def _load_plugin(name: str, path: str) -> ModuleType | None:
                 return previous
         elif spec.name in sys.modules:
             return None  # A None entry explicitly blocks imports of this name.
+        if name in globals():
+            # The manager's own name wins over __getattr__ above.
+            logger.warning(
+                "Plugin file %s.py has a name that Facet uses itself: 'import plugins.%s' "
+                "does not return it. Rename the file if another module imports it.",
+                name, name,
+            )
 
         module = importlib.util.module_from_spec(spec)
         # Dataclasses with postponed annotations look up their module during import.

@@ -323,6 +323,18 @@ class TestPluginManagerDiscovery:
         assert replacement.myself is replacement
         assert plugins_module.first is replacement
 
+    @mock.patch.dict(sys.modules)
+    def test_warns_about_a_plugin_named_like_a_name_of_the_manager(self, tmp_path, caplog):
+        for name in ("json", "list", "my_hook"):
+            (tmp_path / f"{name}.py").write_text("def on_score_complete(data):\n    pass\n", encoding="utf-8")
+        with caplog.at_level(logging.WARNING, logger="plugins"):
+            mgr = PluginManager({"plugins": {"enabled": True}}, str(tmp_path))
+        mgr.shutdown()
+        # json still loads, but importing plugins.json returns the standard module.
+        assert set(mgr._plugins) == {"json", "list", "my_hook"}
+        assert plugins_module.json is not mgr._plugins["json"]
+        assert [record.args for record in caplog.records] == [("json", "json")]
+
     def test_discovers_plugin_with_event_handler(self, tmp_path):
         """A .py file with a supported event function is registered."""
         plugin_file = tmp_path / "sample_plugin.py"
