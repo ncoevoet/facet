@@ -34,15 +34,16 @@ Expected ``scoring_config.json`` section::
 
 from __future__ import annotations
 
-import importlib
 import importlib.util
 import ipaddress
 import json
 import logging
 import os
 import shutil
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import ModuleType
 from typing import Any
 from urllib import request as urllib_request
 from urllib.error import HTTPError, URLError
@@ -128,6 +129,46 @@ def _first_public_address(addr_infos) -> str | None:
 
 # A read-only install (the macOS app bundle) keeps user plugins outside its own folder.
 PLUGINS_DIR_ENV = "FACET_PLUGINS_DIR"
+_plugin_import_lock = threading.RLock()
+
+
+def __getattr__(name: str) -> ModuleType:
+    # Make plugins loaded by path available as plugins.<name> without letting
+    # a filename like list.py shadow a built-in used by the manager.
+    module = sys.modules.get(f"{__name__}.{name}")
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return module
+
+
+def _load_plugin(name: str, path: str) -> ModuleType | None:
+    spec = importlib.util.spec_from_file_location(f"{__name__}.{name}", path)
+    if spec is None or spec.loader is None:
+        return None
+    with _plugin_import_lock:
+        previous = sys.modules.get(spec.name)
+        if previous is not None:
+            # A sibling's ordinary import may have bound the old module on the
+            # package. Let __getattr__ follow the active module instead.
+            if globals().get(name) is previous:
+                del globals()[name]
+            if getattr(previous, "__file__", None) == spec.origin:
+                return previous
+        elif spec.name in sys.modules:
+            return None  # A None entry explicitly blocks imports of this name.
+
+        module = importlib.util.module_from_spec(spec)
+        # Dataclasses with postponed annotations look up their module during import.
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            if previous is None:
+                sys.modules.pop(spec.name, None)
+            else:
+                sys.modules[spec.name] = previous
+            raise
+        return module
 
 
 class PluginManager:
@@ -193,13 +234,9 @@ class PluginManager:
             module_name = filename[:-3]
             module_path = os.path.join(self._plugins_dir, filename)
             try:
-                spec = importlib.util.spec_from_file_location(
-                    f"plugins.{module_name}", module_path
-                )
-                if spec is None or spec.loader is None:
+                module = _load_plugin(module_name, module_path)
+                if module is None:
                     continue
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
                 self._plugins[module_name] = module
 
                 registered = []

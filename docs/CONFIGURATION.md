@@ -2104,7 +2104,7 @@ def on_high_score(data: dict) -> None:
     print(f"High score! {data['path']} — {data['aggregate']:.1f}")
 ```
 
-See `plugins/example_plugin.py.example` for the full interface.
+Facet loads `my_hook.py` as `plugins.my_hook`. If that name already refers to the same path, Facet reuses the loaded module. See the [plugin examples](../plugins/examples/README.md).
 
 ### Webhooks
 

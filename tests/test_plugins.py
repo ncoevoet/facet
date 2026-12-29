@@ -1,5 +1,7 @@
 """Tests for the plugin management endpoints (api/routers/plugins.py) and PluginManager."""
 
+import importlib
+import sys
 from unittest import mock
 from unittest.mock import MagicMock
 
@@ -266,6 +268,60 @@ class TestPluginManagerTestWebhook:
 
 
 class TestPluginManagerDiscovery:
+    @mock.patch.dict(sys.modules)
+    def test_plugin_with_postponed_annotations_is_imported_once(self, tmp_path):
+        # The plugin name must not shadow the list() call in emit.
+        (tmp_path / "list.py").write_text(
+            "from __future__ import annotations\n"
+            "from dataclasses import dataclass\n"
+            "@dataclass\n"
+            "class Result:\n"
+            "    score: float\n"
+            "results = []\n"
+            "def on_score_complete(data):\n"
+            "    results.append(Result(data['aggregate']))\n",
+            encoding="utf-8",
+        )
+        config = {"plugins": {"enabled": True}}
+        first = PluginManager(config, str(tmp_path))
+        with first._pool:
+            first.emit("on_score_complete", {"aggregate": 7.5})
+        hook = importlib.import_module("plugins.list")
+        assert plugins_module.list is hook
+        assert hook.results == [hook.Result(7.5)]
+
+        second = PluginManager(config, str(tmp_path))
+        second.shutdown()
+        assert second._plugins["list"] is hook
+
+    @mock.patch.dict(sys.modules)
+    def test_same_name_in_another_directory_can_retry_after_a_failed_import(self, tmp_path, monkeypatch):
+        config = {"plugins": {"enabled": True}}
+        # A sibling plugin can import this one before the manager reaches it.
+        (tmp_path / "first.py").write_text("value = 1\n", encoding="utf-8")
+        monkeypatch.setattr(plugins_module, "__path__", [str(tmp_path)])
+        original = importlib.import_module("plugins.first")
+
+        other = tmp_path / "other"
+        other.mkdir()
+        for name in ("first.py", "second.py"):
+            (other / name).write_text("raise RuntimeError('broken plugin')\n", encoding="utf-8")
+        second = PluginManager(config, str(other))
+        second.shutdown()
+        assert second.list_plugins() == []
+        assert sys.modules["plugins.first"] is original
+        assert plugins_module.first is original
+        assert "plugins.second" not in sys.modules
+        assert not hasattr(plugins_module, "second")
+
+        (other / "first.py").write_text("value = 2\nfrom plugins import first as myself\n", encoding="utf-8")
+        retry = PluginManager(config, str(other))
+        retry.shutdown()
+        replacement = retry._plugins["first"]
+        assert replacement is not original
+        assert replacement.myself is replacement
+        assert plugins_module.first is replacement
+
     def test_discovers_plugin_with_event_handler(self, tmp_path):
         """A .py file with a supported event function is registered."""
         plugin_file = tmp_path / "sample_plugin.py"
