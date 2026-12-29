@@ -1,6 +1,7 @@
 """Tests for the plugin management endpoints (api/routers/plugins.py) and PluginManager."""
 
 import importlib
+import logging
 import sys
 from unittest import mock
 from unittest.mock import MagicMock
@@ -357,6 +358,37 @@ class TestPluginManagerDiscovery:
 
 
 class TestPluginManagerActions:
+    @pytest.mark.parametrize("scores, triggered", [
+        ({"aggregate": 0.0, "score": 9.0}, False),
+        ({"aggregate": 8.0, "score": 0.0}, True),
+        ({"score": 9.0}, True),
+        ({"aggregate": None, "score": 9.0}, True),
+    ])
+    def test_actions_and_webhooks_use_the_same_score(self, tmp_path, caplog, scores, triggered):
+        photo = tmp_path / "photo.jpg"
+        photo.write_bytes(b"photo")
+        folder = tmp_path / "out"
+        event = "on_score_complete"
+        config = {"plugins": {
+            "enabled": True,
+            "actions": {
+                "copy": {"event": event, "action": "copy_to_folder", "folder": str(folder), "min_score": 8.0},
+                "notify": {"event": event, "action": "send_notification", "min_score": 8.0},
+            },
+            "webhooks": [{"events": [event], "url": "https://example.org/hook", "min_score": 8.0}],
+        }}
+        mgr = PluginManager(config, str(tmp_path))
+        payload = {"path": str(photo), **scores}
+        with mock.patch.object(mgr, "_send_webhook") as send, caplog.at_level(logging.INFO, logger="plugins"), mgr._pool:
+            mgr.emit(event, payload)
+        assert ("NOTIFICATION(notify)" in caplog.text) is triggered
+        if triggered:
+            assert (folder / photo.name).read_bytes() == photo.read_bytes()
+            send.assert_called_once_with("https://example.org/hook", event, payload)
+        else:
+            assert not folder.exists()
+            send.assert_not_called()
+
     def test_copy_handler_skips_below_min_score(self, tmp_path):
         handler = PluginManager._make_copy_handler("test", {
             "folder": str(tmp_path / "out"),

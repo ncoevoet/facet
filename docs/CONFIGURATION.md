@@ -2126,6 +2126,8 @@ Each webhook receives a JSON POST. Private and loopback addresses are blocked:
 
 Webhook options: `url` (required), `events` (list of event names), `min_score` (minimum aggregate to trigger).
 
+Webhooks and built-in actions compare `min_score` with `aggregate`, including a score of zero. They use `score` only when `aggregate` is missing or null.
+
 ### Built-in Actions
 
 | Action | Description | Options |

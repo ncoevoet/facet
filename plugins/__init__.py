@@ -171,6 +171,11 @@ def _load_plugin(name: str, path: str) -> ModuleType | None:
         return module
 
 
+def _event_score(data: dict) -> float:
+    aggregate = data.get("aggregate")
+    return aggregate if aggregate is not None else data.get("score", 0.0)
+
+
 class PluginManager:
     """Discovers plugin modules, manages event hooks, and dispatches events.
 
@@ -301,7 +306,7 @@ class PluginManager:
         min_score = cfg.get("min_score", 0.0)
 
         def _handler(data: dict) -> None:
-            score = data.get("aggregate") or data.get("score", 0.0)
+            score = _event_score(data)
             if score < min_score:
                 return
             src = data.get("path")
@@ -323,7 +328,7 @@ class PluginManager:
         min_score = cfg.get("min_score", 0.0)
 
         def _handler(data: dict) -> None:
-            score = data.get("aggregate") or data.get("score", 0.0)
+            score = _event_score(data)
             if score < min_score:
                 return
             path = data.get("path", "<unknown>")
@@ -373,7 +378,7 @@ class PluginManager:
         for webhook in self._webhooks:
             if event_name in webhook.get("events", []):
                 min_score = webhook.get("min_score", 0.0)
-                score = data.get("aggregate") or data.get("score", 0.0)
+                score = _event_score(data)
                 if score >= min_score:
                     self._pool.submit(
                         self._send_webhook, webhook["url"], event_name, data
