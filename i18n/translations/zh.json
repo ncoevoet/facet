@@ -3517,6 +3517,12 @@
       "badge": "AI 编辑",
       "badge_short": "AI"
     },
+    "made_from": {
+      "sources": "由 {count} 张照片合成",
+      "sources_plural": "由 {count} 张照片合成",
+      "used_in": "用于制作 {count} 张照片",
+      "used_in_plural": "用于制作 {count} 张照片"
+    },
     "delete": {
       "button_label": "删除",
       "confirm_title": "删除这张照片？",
@@ -4139,6 +4145,7 @@
       "update_photo_stack": "已更新照片堆叠",
       "unstack_photos": "已取消照片堆叠",
       "import_ai_edit": "导入了 AI 编辑版本",
+      "link_made_from": "将照片关联到其来源照片",
       "update_person": "已更新人物",
       "create_person": "已创建人物",
       "unassign_faces": "已取消指定人脸",

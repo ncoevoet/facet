@@ -3436,6 +3436,7 @@ def process_bursts(db_path, config_path=None, scan_goes_on=False):
 
     from db.connection import accounts_in_use
     from db.file_state import reassign_gone_leads
+    from db.made_from import leave_all_groups, stands_alone_paths
     from utils.date_utils import parse_date
     from utils.selection import pick_burst_lead, pick_burst_leads
 
@@ -3472,6 +3473,10 @@ def process_bursts(db_path, config_path=None, scan_goes_on=False):
         attached = {e['rid'] for edits in edits_of.values() for e in edits}
         if attached:
             photos = [p for p in photos if p['rid'] not in attached]
+        # A photo made from others stands alone, with its own edits, however much it looks like its sources.
+        alone_paths = stands_alone_paths(conn)
+        alone = [p for p in photos if p['path'] in alone_paths]
+        photos = [p for p in photos if p['path'] not in alone_paths]
 
         # Build person_id lookup only if faces exist
         photo_persons = {}
@@ -3623,7 +3628,7 @@ def process_bursts(db_path, config_path=None, scan_goes_on=False):
             recent.append(home)
             while not any(open_bursts[0] is burst for burst in recent):
                 group_id += finalize_burst(open_bursts.popleft(), group_id)
-        for burst in open_bursts:
+        for burst in [*open_bursts, *([p] for p in alone)]:
             group_id += finalize_burst(burst, group_id)
 
         # Write only what differs from the stored pair. A row that left a group is written
@@ -3648,6 +3653,7 @@ def process_bursts(db_path, config_path=None, scan_goes_on=False):
                 "UPDATE photos SET is_burst_lead = ?, burst_group_id = ? WHERE rowid = ?",
                 ((*wanted[r['rid']], r['rid']) for r in changed),
             )
+        leave_all_groups(conn)
         conn.commit()
         logger.info("Burst state: %d rows changed", len(changed))
         logger.info("Assigned %d burst groups", group_id)

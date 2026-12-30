@@ -19,6 +19,7 @@ copiar e colar.
 | [API](../API.md) | Referência da API HTTP do visualizador |
 | [Interoperabilidade](INTEROP.md) | Trocar classificações/tags com Lightroom, Capture One, digiKam, darktable |
 | [Immich](IMMICH.md) | Sincronizar avaliações e favoritos com o Immich, além do webhook de entrada |
+| [Complementos](ADDONS.md) | Programas que trabalham com a sua biblioteca: quais existem, como instalar um, como escrever o seu |
 | [Implantação](DEPLOYMENT.md) | NAS, servidores remotos, HTTPS, backups, multiusuário |
 | [Religar](RELINK.md) | Religar fotos movidas |
 

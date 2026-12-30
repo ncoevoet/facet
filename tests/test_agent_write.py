@@ -98,6 +98,7 @@ class TestGrantMatrix:
         "update_album": {"album_id": 999999, "name": "x"}, "delete_album": {"album_id": 999999},
         "import_ai_edit": {"original_path": P[0], "source_file": "out.jpg",
                            "tool": "antigravity-gemini"},
+        "link_made_from": {"sources": [AGENT_DIR + "nope1.jpg"], "name": "made.jpg"},
         "set_rating": {"paths": [P[0]], "rating": 2}, "set_favorite": {"paths": [P[0]], "value": True},
         "set_rejected": {"paths": [P[0]], "value": True},
         "batch_set_rating": {"paths": [P[0]], "rating": 2}, "batch_set_favorite": {"paths": [P[0]]},

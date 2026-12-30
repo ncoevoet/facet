@@ -425,6 +425,14 @@ An AI tool can bring an edited copy of a photo into the library through the assi
 - An edit always joins its original's burst: the import puts it there and every later scan keeps it there, whatever its capture time. The gallery's Best of Burst shows whichever scores higher, the edit or the original, unless duplicate detection hides that one, you kept or rejected one of the two, or you already culled the burst.
 - On the photo page the burst strip lists the frames the gallery keeps first, then the AI edits, labelled ✨ **AI**, then the blinks it drops, labelled **BLINK**.
 
+### Photos made from others
+
+An add-on that merges photos, such as [facet-merge](ADDONS.md#facet-merge), tells Facet which photos it used. The page of the new photo then shows **Made from N photos**, and the page of each of those **Used to make N photos**. Click a picture to open it.
+
+- Such a photo stands alone: Facet does not hide it as a duplicate of the photos it was made from, nor put it in their burst, bracket or panorama, and **Culling** never offers it as a choice against them. If it was already in one of their groups when the add-on links it, it leaves the group at once, except a bracket or panorama you put it in yourself.
+- Facet scans the new photo at once when you may start scans from the viewer (`viewer.features.show_scan_button`), otherwise with the next scan.
+- Facet itself merges nothing.
+
 ### Assistant-pinned list
 
 When an assistant connected through [AI Agents (MCP)](AGENTS.md) shows you an exact list of photos, the gallery displays it in the assistant's order. A status line says how many photos were chosen; **Show the usual view** restores your filters.

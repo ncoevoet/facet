@@ -2159,7 +2159,7 @@ Webhooks und integrierte Aktionen vergleichen `min_score` mit `aggregate`, auch 
 
 ## Add-ons
 
-Eigenständige Programme, die über `/mcp` mit der Bibliothek arbeiten, jedes mit einem Token, das auf die Berechtigungen in seinem Manifest begrenzt ist. Siehe [Add-ons](AGENTS.md#add-ons).
+Eigenständige Programme, die über `/mcp` mit der Bibliothek arbeiten, jedes mit einem Token, das auf die Berechtigungen in seinem Manifest begrenzt ist. Siehe [Add-ons](ADDONS.md).
 
 ```json
 {

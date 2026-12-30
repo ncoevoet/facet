@@ -19,6 +19,7 @@ Copy-and-paste-Blöcken ab.
 | [API](../API.md) | Referenz der HTTP-API des Viewers |
 | [Interop](INTEROP.md) | Bewertungen/Tags mit Lightroom, Capture One, digiKam, darktable austauschen |
 | [Immich](IMMICH.md) | Bewertungen und Favoriten mit Immich synchronisieren, plus der eingehende Webhook |
+| [Add-ons](ADDONS.md) | Programme, die mit Ihrer Bibliothek arbeiten: welche es gibt, wie Sie eines installieren, wie Sie ein eigenes schreiben |
 | [Bereitstellung](DEPLOYMENT.md) | NAS, entfernte Server, HTTPS, Backups, Mehrbenutzerbetrieb |
 | [Neu verknüpfen](RELINK.md) | Verschobene Fotos neu verknüpfen |
 

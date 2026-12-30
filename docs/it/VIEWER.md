@@ -423,6 +423,14 @@ Uno strumento di IA può portare nella libreria una copia modificata di una foto
 - Una modifica entra sempre nella raffica del suo originale: l'importazione ve la mette e ogni scansione successiva ve la tiene, qualunque sia l'orario di scatto. «Migliore della raffica» mostra quella con punteggio più alto, la modifica o l'originale, a meno che il rilevamento dei duplicati non la nasconda, che tu non abbia conservato o rifiutato una delle due o che tu non abbia già selezionato la raffica.
 - Nella pagina della foto la striscia della raffica mostra prima i fotogrammi che la galleria tiene, poi le modifiche IA, segnate ✨ **IA**, e infine gli occhi chiusi che nasconde, segnati **OCCHI CHIUSI**.
 
+### Foto create da altre
+
+Un componente che unisce foto, come [facet-merge](ADDONS.md#facet-merge), indica a Facet quali foto ha usato. La pagina della nuova foto mostra allora **Creata da N foto**, e la pagina di ciascuna di queste **Usata per creare N foto**. Fai clic su un'immagine per aprirla.
+
+- Una foto così resta da sola: Facet non la nasconde come duplicato delle foto da cui è stata creata e non la mette nella loro raffica, nel loro bracket o nel loro panorama, e la **Selezione** non la propone mai in alternativa a esse. Se era già in uno dei loro gruppi quando il componente la collega, ne esce subito, tranne che da un bracket o da un panorama in cui l'hai messa tu.
+- Facet analizza subito la nuova foto se puoi avviare scansioni dal visualizzatore (`viewer.features.show_scan_button`), altrimenti con la scansione successiva.
+- Facet stesso non unisce nulla.
+
 ### Elenco fissato dall'assistente
 
 Quando un assistente collegato tramite [Assistenti IA (MCP)](AGENTS.md) ti mostra un elenco esatto di foto, la galleria lo visualizza nell'ordine dell'assistente. Una riga di stato dice quante foto sono state scelte; **Torna alla vista abituale** ripristina i tuoi filtri.

@@ -317,6 +317,59 @@ class TestViewerDbAiEditsMerge:
         assert os.path.exists(out)
 
 
+class TestViewerDbMadeFromMerge:
+    """photo_made_from follows the same additive contract, one row per source."""
+
+    _INS = "INSERT INTO photo_made_from (photo_path, source_path) VALUES (?, ?)"
+
+    def _pair(self, tmp_path):
+        """A viewer database exported before the source library linked ``pano.jpg`` to its two frames."""
+        src = _db(tmp_path, 'scan.db', photos=[(name, 'x') for name in ('a.jpg', 'b.jpg', 'pano.jpg')])
+        out = str(tmp_path / 'viewer.db')
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        a, b, pano = (str(tmp_path / name) for name in ('a.jpg', 'b.jpg', 'pano.jpg'))
+        with sqlite3.connect(src) as s:
+            s.executemany(self._INS, [(pano, a), (pano, b)])
+        s.close()
+        return src, out, a, b, pano
+
+    @staticmethod
+    def _rows(out):
+        v = sqlite3.connect(out)
+        rows = sorted(v.execute("SELECT photo_path, source_path FROM photo_made_from").fetchall())
+        v.close()
+        return rows
+
+    def test_links_reach_the_viewer_db_once_and_leave_its_own_rows(self, tmp_path):
+        src, out, a, b, pano = self._pair(tmp_path)
+        with sqlite3.connect(out) as v:
+            v.execute(self._INS, (b, a))
+        v.close()
+        for _ in range(2):
+            export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        assert self._rows(out) == sorted([(pano, a), (pano, b), (b, a)])
+
+    def test_a_link_whose_source_is_not_exported_is_skipped(self, tmp_path):
+        src, out, a, b, pano = self._pair(tmp_path)
+        s = sqlite3.connect(src)
+        s.execute("PRAGMA foreign_keys = OFF")
+        s.execute(self._INS, (pano, '/gone.jpg'))
+        s.commit()
+        s.close()
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        assert self._rows(out) == [(pano, a), (pano, b)]
+
+    @pytest.mark.parametrize("drop", ["src", "dest"])
+    def test_missing_table_on_either_side_does_not_abort(self, tmp_path, drop):
+        src, out, *_ = self._pair(tmp_path)
+        c = sqlite3.connect(src if drop == "src" else out)
+        c.execute("DROP TABLE photo_made_from")
+        c.commit()
+        c.close()
+        export_viewer_db(src, out, thumbnail_size=64, verbose=False)
+        assert os.path.exists(out)
+
+
 class TestViewerDbFileStateMerge:
     """photo_file_state follows the same additive contract as photo_manual_tags."""
 

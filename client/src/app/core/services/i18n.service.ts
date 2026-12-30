@@ -11,6 +11,7 @@ export interface LanguageInfo {
 export class I18nService {
   private http = inject(HttpClient);
 
+  /** Pages of add-ons read this cookie too (docs/ADDONS.md): they show the language chosen here. */
   private readonly COOKIE_KEY = 'facet_lang';
   private readonly _translations = signal<Record<string, unknown>>({});
   private readonly _languages = signal<LanguageInfo[]>([]);

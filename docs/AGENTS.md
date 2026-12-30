@@ -2,7 +2,7 @@
 
 > 🌐 **English** · [Français](fr/AGENTS.md) · [Deutsch](de/AGENTS.md) · [Italiano](it/AGENTS.md) · [Español](es/AGENTS.md) · [Português](pt/AGENTS.md) · [简体中文](zh/AGENTS.md)
 
-Facet can act as a [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server, so an MCP-capable AI assistant can search and inspect your library with the gallery's filters. It exposes fourteen read tools that change nothing and fifteen `ui_*` tools that drive the browser tab you have open (page, filters, selection) without writing library data. Tokens with a high enough level can also [change things](#changing-things) (ratings, flags, tags, people, places, dates, albums, culling and deletion) and work the [darkroom](#darkroom-culling-groups).
+Facet can act as a [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server, so an MCP-capable AI assistant can search and inspect your library with the gallery's filters. It exposes sixteen read tools that change nothing and fifteen `ui_*` tools that drive the browser tab you have open (page, filters, selection) without writing library data. Tokens with a high enough level can also [change things](#changing-things) (ratings, flags, tags, people, places, dates, albums, culling and deletion) and work the [darkroom](#darkroom-culling-groups).
 
 ## Enable it
 
@@ -62,57 +62,7 @@ Run the recipe above on the Facet host (over SSH on a NAS; in Docker, `docker co
 
 ## Add-ons
 
-An add-on is a program of its own that works with your library, such as a tool that finds where photos were taken. Its token reaches only the tools it asked for, while an assistant's token reaches every tool of its level. Facet does not start, install or contact an add-on: the add-on runs by itself and calls `/mcp`.
-
-1. Set `addons.enabled` and `viewer.mcp.enabled` to `true` in `scoring_config.json` and restart the viewer.
-2. Create `addons/<id>/addon.json` in the folder that holds the database. An add-on's installer may do this for you:
-
-   ```json
-   {
-     "id": "my-addon",
-     "name": "My add-on",
-     "version": "1.0.0",
-     "facet_api": 1,
-     "permissions": ["photos.read", "gps.write"]
-   }
-   ```
-
-3. Check that Facet accepts it. The answer lists the usable add-ons, and the refused ones with the reason (`$TOKEN` as [above](#mint-a-token)):
-
-   ```bash
-   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
-   ```
-
-4. Read what it asks for, then mint its token and give it to the add-on. An `edition` token needs a session with edition rights, which the `$TOKEN` of [Mint a token](#mint-a-token) does not have on a single-user install. There, log in with `viewer.edition_password` as below. Set `viewer.edition_password` first if it is empty. On a multi-user install, log in as an admin or superadmin. For an add-on that asks for `photos.read` only, any session will do:
-
-   ```bash
-   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
-   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
-   ```
-
-| Permission | Tools | Token level |
-|---|---|---|
-| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | always `readonly` when it is the only permission |
-| `gps.write` | `status`, `set_location` | the level you ask for, as for an assistant; `set_location` needs `edition` |
-| `dates.write` | `status`, `set_capture_dates` | as above; the tools need `edition` |
-| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | as above; the tools need `edition` |
-| `tags.write` | `status`, `add_tags`, `remove_tags` | as above; the tools need `edition` |
-| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | as above; `get_annotations` works with `readonly` too, the others need `edition` |
-
-- **Without `photos.read`, a permission to write reaches named photos only.** The tools take exact `paths` (one `path` for overlays), no `filters` and no `target`, and the previews of `set_location` and `set_capture_dates` show counts but no `samples` (paths, old locations and dates).
-- **An add-on's overlays are its own.** With `annotations.write` it reads, stores and removes only the overlays whose `source` is its own id, whatever its other permissions. It can leave `source` out.
-- **What you can take back.** Locations, dates and ratings are in the history (`undo_change`). It keeps the latest 50 changes of your account, an add-on's included, so many calls push older ones out. Tags have no undo, and `tags.write` can remove any manual tag, yours included; it never removes an AI tag. `ratings.write` can change or remove the stars you gave; marking a photo as favourite clears a reject, and rejecting it clears its stars and favourite.
-- **Saved places stay private.** No add-on can use `place` in `set_location`, whatever its permissions: it sends `latitude` and `longitude`.
-- **What a permission to write alone tells an add-on** about a path it already knows: whether that photo can be changed; with `gps.write`, whether it already has a location, or exactly the one sent; with `dates.write`, whether it has a date, and one already corrected, and the date itself if it shifts it thousands of times; with `tags.write`, whether it already has the tag sent; with `ratings.write`, whether two files are one photo, such as a RAW and its JPEG. Such files share one rating, so rating one of them rates the other. A photo the token's owner cannot see gets the same answer as one that does not exist.
-- **`photos.read` shows everything about a photo that these tools return**, including people's names, file paths and GPS positions, for the photos the token's owner can see.
-- **Everything else is refused**: the other tools, the prompts, the resources, your open tab, and `/api`, the images and the token routes.
-- **Without `viewer.password` the limit covers `/mcp` only.** Anyone who can reach such an install can read the library through `/api` without any token, and so can an add-on. If `viewer.trusted_local_editing` is on too, any program on the same computer can also edit through `/api`.
-- **The manifest is read on every call.** The add-on may do what both its token and its manifest allow. Removing a permission from the manifest takes effect at once; adding one needs a new token.
-- **You can see what a token holds.** The answer that mints it, and `GET /api/mcp/tokens`, name its permissions in `addon_permissions`. A request with an unknown field, such as a misspelled `addon_id`, is refused and mints nothing.
-- **To stop an add-on, revoke its token.** Deleting its folder, or setting `addons.enabled` to `false` (which needs a restart), only suspends the token: it works again if the manifest comes back.
-- `id` must equal the folder's name, in lower case too: 1 to 64 characters from `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit. The file may be up to 64 KB. Unknown keys have no effect and are listed in `ignored_keys`; an unknown permission refuses the manifest.
-
-> **Warning:** The permissions limit the token, not the program. An add-on runs on your computer with your rights and can read files that Facet never gave it. Install only add-ons you trust. Before you go back to an older Facet, revoke the add-on tokens: a version without add-ons treats them as ordinary assistant tokens.
+An add-on is a program of its own that works with your library through `/mcp`, such as a tool that names the stars in a photo. Its token reaches only the tools it asked for. [Add-ons](ADDONS.md) lists the available ones, and explains how to install one, what each permission allows and how to write your own.
 
 ## Connect your assistant
 
@@ -155,7 +105,7 @@ A token stops working when its owner's credentials change: the viewer or edition
 
 ## Tools
 
-The fourteen data tools are read-only:
+The sixteen data tools are read-only:
 
 | Tool | What it does |
 |------|--------------|
@@ -165,6 +115,8 @@ The fourteen data tools are read-only:
 | `get_photo_stack` | Read the local stack for an exact path, or null |
 | `get_thumbnail` | Look at one photo: its thumbnail as an image part (`size` 160 to 640, default 512). A smaller size is used when the JPEG would exceed `viewer.mcp.max_image_bytes`; `too_large` when none fits; or `target: "selection"` (with `tab_id`) for the one selected photo |
 | `contact_sheet` | Look at 1 to 16 photos as one numbered grid image (`columns` 2 to 4, longest edge 1024). The text part lists `legend` (tile number to path, in request order) and `unavailable` (tiles left blank because the photo is missing or not visible); or `target: "selection"` for the selected photos (at most 16) |
+| `list_sets` | List the brackets, panoramas and HDR panoramas Facet detected, one row per set: `kind`, `lead_path` (the bracket's exposure nearest 0 EV, the panorama's middle frame), `frame_count` and `photos_made` (the photos in the library made from most of its frames, as `link_made_from` recorded them). `kind` and `path_prefix` narrow the list; a set with one frame in the folder is listed whole. Continue with `cursor` set to `next_cursor` |
+| `get_set` | List every frame of the set that holds `path`, in capture order: path, date, `ev_offset`, aperture, shutter and ISO. Continue with `offset`. `kind` is `null` for a photo in no set |
 | `possible_faces` | Faces that look like one recognised person: cosine similarity to the person's centroid, best first, same embedding model only. `scope` is `unassigned` (default), `unnamed` (faces in no group or in a group nobody has named), `other_persons` or `all`; `min_similarity` defaults to 0.30; `limit` up to 100. Each row carries an `owner` field (`ungrouped`, `unnamed_group` or `named`). A scan above 192000 faces is refused (`too_large`): narrow it with `scope`, `path_prefix`, `date_from` or `date_to`. The photos are shown in your tab. `candidates` is the count of faces in scope you can see, before the embedding-dimension check; `faces_scanned` is the number of rows actually scored. |
 | `similar_photos` | Photos similar to one photo, by visual embedding or by colour; `min_similarity` (0 to 1) sets the floor; a `note` says when this photo cannot be compared at all |
 | `filter_options` | The vocabulary a filter accepts: cameras, lenses, tags, persons, patterns, categories, narrative moments, junk kinds, metric ranges. Tags come in two lists: `tags`, and `album_tags` for the [album tags](VIEWER.md#album-tags), the most used first. The `tag` filter takes both. `query` narrows results by substring. For cameras, lenses, tags and persons, filtered results set `truncated: true` if the number of visible matches exceeds the dropdown cap; that cap alone does not set the flag for unfiltered lists. The tool still flags results it trims to its own limits. |
@@ -347,6 +299,7 @@ Write tools are in the same `/mcp` list as the read tools. Each goes through the
 | `update_photo_stack` | `edition` | Replace explicit members/order and optional cover; stale revision refuses | 1000 paths |
 | `unstack_photos` | `edition` | Dissolve a stack; originals stay intact |  |
 | `import_ai_edit` | `edition` | Bring an AI edit of a photo into the library beside it, sent as bytes: `image_data` (base64) or `source_file` (a file in `ai_edits.drop_dir`, read and left in place); Facet writes its own copy and never deletes a file; `tool` must be configured; not idempotent, each call adds a revision; `note` (what changed) is appended to the original's caption as the edit's caption, `AI: <note>`; the call waits up to 3 minutes for the edit's scan and answers `ready` with its caption and page | 1 file |
+| `link_made_from` | `edition` | Link a photo that was made from other photos, such as a merged panorama, to them after you saved it. `sources` are the library paths of those photos, `name` is the file name of the new photo, in the folder of the first source. Facet scans that one file when the library does not hold it yet; `scan.busy: true` means another job was running, and the same call later starts the scan. The photo page shows what was made from what, and no detection groups the photo with its sources. The same call again changes nothing; `remove: true` takes the named links away | 500 sources |
 | `create_album` | `edition` | Create an album (not idempotent: twice makes two albums): empty, or from `filters` / `target: "view"` as a smart album that follows those filters, or from `paths` / `target: "selection"` as a fixed album filled in the same call (`added`, `skipped`). Smart albums show the viewer's own hide toggles and have a `null` photo count in `list_albums` (their members are a live filter, never stored). `filters` that hold no effective filter (`{}`, or only display toggles set to off) are refused as `invalid_input`: omit `filters` for an empty album | |
 | `album_add_photos` | `edition` | Add photos to an album (already present ones are ignored) | 1000 paths |
 | `album_remove_photos` | `edition` | Remove photos from an album; the photos are untouched | 1000 paths |

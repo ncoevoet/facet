@@ -33,6 +33,9 @@ export type RelatedFilesResponse = components['schemas']['RelatedFilesResponse']
 /** One album containing a photo, as `GET /api/photo/albums` lists it. */
 export type PhotoAlbum = components['schemas']['PhotoAlbum'];
 
+/** The photos a photo was made from and the photos made from it (`GET /api/photo/made_from`). */
+export type MadeFromResponse = components['schemas']['MadeFromResponse'];
+
 export type LightroomImportResponse = components['schemas']['LightroomImportResponse'];
 
 export type LightroomManifest = components['schemas']['LightroomManifest'];

@@ -18,6 +18,7 @@ photo library, then serves a gallery to browse it. Start with
 | [API](API.md) | Viewer HTTP API reference |
 | [Interop](INTEROP.md) | Round-tripping ratings/tags with Lightroom, Capture One, digiKam, darktable |
 | [Immich](IMMICH.md) | Syncing ratings and favorites with Immich, plus the inbound webhook |
+| [Add-ons](ADDONS.md) | Programs that work with your library: which exist, how to install one, how to write your own |
 | [Deployment](DEPLOYMENT.md) | NAS, remote servers, HTTPS, backups, multi-user |
 | [Relink](RELINK.md) | Relink moved photos |
 

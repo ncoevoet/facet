@@ -245,6 +245,7 @@ First time here? Follow the **[Getting Started](docs/GETTING_STARTED.md)** walkt
 | [Immich](docs/IMMICH.md) | Syncing ratings and favorites with Immich, plus the inbound webhook |
 | [Relink](docs/RELINK.md) | Relink moved photos |
 | [AI Agents](docs/AGENTS.md) | Letting an MCP-capable assistant search the library with a personal token |
+| [Add-ons](docs/ADDONS.md) | Programs that work with your library: which exist, how to install one, how to write your own |
 | [Deployment](docs/DEPLOYMENT.md) | Production deployment (Synology NAS, Linux, Docker) |
 | [Contributing](CONTRIBUTING.md) | Development setup, architecture, code style |
 

@@ -35,7 +35,7 @@ from api.database import get_async_db, get_db
 from api.db_helpers import get_visibility_clause
 from api.models.ai_edits import MAX_EDIT_BYTES, MAX_IMAGE_DATA_CHARS, AiEdit, AiEditImport, AiEditImportResponse, AiEditsResponse
 from api.routers.faces import _require_writable_photo
-from api.routers.scan import start_file_scan
+from api.routers.scan import scan_answer, start_file_scan
 from db.ai_edits import _path_module, edit_file_name, next_revision
 from utils.image_loading import RAW_EXTENSIONS, SCANNABLE_IMAGE_EXTENSIONS
 
@@ -323,8 +323,7 @@ def import_ai_edit(body: AiEditImport, user: CurrentUser = Depends(require_editi
         _remove_quietly(target)
         raise HTTPException(status_code=500, detail='The edit could not be recorded') from None
 
-    refusal = start_file_scan(user, [target])
-    return {'edit_path': target, 'revision': revision, 'scan': {'started': refusal is None, 'detail': refusal}}
+    return {'edit_path': target, 'revision': revision, 'scan': scan_answer(start_file_scan(user, [target]))}
 
 
 def _edit(row) -> AiEdit:

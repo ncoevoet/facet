@@ -19,6 +19,7 @@ copiar y pegar.
 | [API](../API.md) | Referencia de la API HTTP del visor |
 | [Interoperabilidad](INTEROP.md) | Intercambiar valoraciones/tags con Lightroom, Capture One, digiKam, darktable |
 | [Immich](IMMICH.md) | Sincronizar valoraciones y favoritos con Immich, más el webhook entrante |
+| [Complementos](ADDONS.md) | Programas que trabajan con tu biblioteca: cuáles existen, cómo instalar uno, cómo escribir el tuyo |
 | [Despliegue](DEPLOYMENT.md) | NAS, servidores remotos, HTTPS, copias de seguridad, multiusuario |
 | [Volver a vincular](RELINK.md) | Volver a vincular fotos movidas |
 

@@ -54,6 +54,7 @@ from tempfile import SpooledTemporaryFile
 import numpy as np
 
 from db.connection import apply_pragmas, get_connection, read_only_uri
+from db.made_from import leave_all_groups, stands_alone_paths
 from db.sequence_overrides import get_sequence_overrides
 from db.thumbnails import get_thumbnail
 from utils.cpu_limit import usable_cores
@@ -360,9 +361,10 @@ def _load_candidates(conn: sqlite3.Connection, settings: dict) -> Iterator[list[
     library.
     """
     conn.create_function('capture_second', 1, _capture_second)
+    alone = stands_alone_paths(conn)  # a panorama made from a sweep is not a frame of it
     current: list[dict] = []
     for row in conn.execute(_LOAD_CANDIDATES_SQL):
-        if row['captured_at'] is None:
+        if row['captured_at'] is None or row['path'] in alone:
             continue
         photo = dict(row)
         photo['ev'] = exposure_value(row['f_stop'], row['shutter_speed'], row['iso'])
@@ -809,6 +811,7 @@ def detect_panoramas(db_path, config_path=None, incremental=False):
         found = _canonical_order(resolve_segments(found, suppressed, forced))
 
         _apply_labels(conn, found)
+        leave_all_groups(conn)
         conn.commit()
 
         # Separate from the label transaction: an unreferenced row is unreachable,

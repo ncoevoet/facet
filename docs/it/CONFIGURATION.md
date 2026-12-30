@@ -2150,7 +2150,7 @@ I webhook e le azioni integrate confrontano `min_score` con `aggregate`, anche q
 
 ## Componenti aggiuntivi
 
-Programmi autonomi che lavorano con la libreria tramite `/mcp`, ciascuno con un token limitato alle autorizzazioni del suo manifesto. Vedi [Componenti aggiuntivi](AGENTS.md#componenti-aggiuntivi).
+Programmi autonomi che lavorano con la libreria tramite `/mcp`, ciascuno con un token limitato alle autorizzazioni del suo manifesto. Vedi [Componenti aggiuntivi](ADDONS.md).
 
 ```json
 {

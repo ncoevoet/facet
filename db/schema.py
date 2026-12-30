@@ -710,6 +710,16 @@ PHOTO_AI_EDITS_COLUMNS = [
     ('created_at', "TEXT DEFAULT (datetime('now'))"),
 ]
 
+# Photos made from other photos (a merged panorama, a fused bracket), one row per source, linked
+# through POST /api/photo/made_from. Like an AI edit, the made photo may not be scanned yet,
+# so only its sources carry a foreign key. Side table, so a rescan never loses the link.
+PHOTO_MADE_FROM_COLUMNS = [
+    ('photo_path', 'TEXT NOT NULL'),
+    ('source_path', 'TEXT NOT NULL REFERENCES photos(path) ON DELETE CASCADE ON UPDATE CASCADE'),
+    ('created_by', 'TEXT'),
+    ('created_at', "TEXT DEFAULT (datetime('now'))"),
+]
+
 # Plugin-written overlay annotations (e.g. a plate solve's star and planet labels): one
 # JSON payload per (photo, source), with all a viewer needs to draw and filter it. A
 # plugin computes its result once and stores it here, so nothing calls the plugin
@@ -729,6 +739,10 @@ PHOTO_OBJECTS_INDEXES = [
 
 PHOTO_AI_EDITS_INDEXES = [
     ('idx_photo_ai_edits_source', 'photo_ai_edits', 'source_path'),
+]
+
+PHOTO_MADE_FROM_INDEXES = [
+    ('idx_photo_made_from_source', 'photo_made_from', 'source_path'),
 ]
 
 # Pairwise comparison results for weight optimization
@@ -1127,6 +1141,7 @@ ALL_INDEX_GROUPS = [
     PHOTO_MANUAL_TAGS_INDEXES,
     PHOTO_OBJECTS_INDEXES,
     PHOTO_AI_EDITS_INDEXES,
+    PHOTO_MADE_FROM_INDEXES,
     COMPARISONS_INDEXES,
     LEARNED_SCORES_INDEXES,
     WEIGHT_OPTIMIZATION_RUNS_INDEXES,
@@ -1372,6 +1387,7 @@ _MIGRATED_TABLES = [
     ('photo_objects', PHOTO_OBJECTS_COLUMNS),
     ('photo_annotations', PHOTO_ANNOTATIONS_COLUMNS),
     ('photo_ai_edits', PHOTO_AI_EDITS_COLUMNS),
+    ('photo_made_from', PHOTO_MADE_FROM_COLUMNS),
     ('mcp_tokens', MCP_TOKENS_COLUMNS),
     ('mcp_access', MCP_ACCESS_COLUMNS),
     ('rating_provenance', RATING_PROVENANCE_COLUMNS),
@@ -1679,6 +1695,18 @@ def init_database(db_path='photo_scores_pro.db', build_photo_indexes=True):
         conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_ai_edits_edit_move
             AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
             UPDATE photo_ai_edits SET edit_path=NEW.path WHERE edit_path=OLD.path;
+            END""")
+        # Create photo_made_from (photos made from others; side table, survives rescans). photo_path has no
+        # foreign key for the same reason as edit_path above, so it follows its photo row the same way.
+        conn.execute(_build_create_table_sql('photo_made_from', PHOTO_MADE_FROM_COLUMNS,
+                                             constraints=['PRIMARY KEY (photo_path, source_path)']))
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_made_from_photo_delete
+            AFTER DELETE ON photos BEGIN
+            DELETE FROM photo_made_from WHERE photo_path=OLD.path;
+            END""")
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS photo_made_from_photo_move
+            AFTER UPDATE OF path ON photos WHEN OLD.path IS NOT NEW.path BEGIN
+            UPDATE photo_made_from SET photo_path=NEW.path WHERE photo_path=OLD.path;
             END""")
 
         # Create mcp_tokens (agent bearer tokens, hash only; side table)

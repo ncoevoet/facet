@@ -47,6 +47,7 @@ from datetime import datetime
 from itertools import chain, groupby
 
 from db.connection import accounts_in_use, apply_pragmas
+from db.made_from import leave_all_groups, stands_alone_paths
 from db.sequence_overrides import get_sequence_overrides
 from utils.date_utils import parse_date
 from utils.selection import lead_columns_sql, pick_burst_lead
@@ -296,14 +297,19 @@ def _load_photos(conn: sqlite3.Connection, *, forced_only: bool = False) -> Iter
     """Photos with usable EV and time. Only the detector needs capture order."""
     # Corrections are read after detection. Revisit only those paths by key,
     # including forced sets the chronological detector missed entirely.
+    alone = set()
     if forced_only:
         rows = conn.execute(
             _PHOTO_COLUMNS_SQL + " WHERE path IN "
             "(SELECT photo_path FROM photo_sequence_overrides WHERE sequence_kind = ?)",
             (BRACKET,))
     else:
+        # A photo made from a bracket would be a step of it. One the user put in a set by hand stays there.
+        alone = stands_alone_paths(conn)
         rows = conn.execute(_LOAD_PHOTOS_SQL)
     for row in rows:
+        if row['path'] in alone:
+            continue
         ev = exposure_value(row['f_stop'], row['shutter_speed'], row['iso'])
         if ev is None:
             continue
@@ -562,6 +568,7 @@ def detect_sequences(db_path, config_path=None):
                 "WHERE photo_path = ? AND applied_at IS NULL",
                 [(now, path) for path in applied_paths],
             )
+        leave_all_groups(conn)
         conn.commit()
 
     from db.file_state import reassign_gone_leads

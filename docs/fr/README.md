@@ -19,6 +19,7 @@ copier-coller.
 | [API](../API.md) | Référence de l'API HTTP du visualiseur |
 | [Interopérabilité](INTEROP.md) | Faire circuler notes/tags avec Lightroom, Capture One, digiKam, darktable |
 | [Immich](IMMICH.md) | Synchroniser notes et favoris avec Immich, plus le webhook entrant |
+| [Modules complémentaires](ADDONS.md) | Programmes qui travaillent avec votre bibliothèque : lesquels existent, comment en installer un, comment écrire le vôtre |
 | [Déploiement](DEPLOYMENT.md) | NAS, serveurs distants, HTTPS, sauvegardes, multi-utilisateur |
 | [Relier](RELINK.md) | Relier une photo déplacée |
 

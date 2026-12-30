@@ -698,6 +698,7 @@ def create_app() -> FastAPI:
     from api.routers.album_tags import router as album_tags_router
     from api.routers.photo_objects import router as photo_objects_router
     from api.routers.annotations import router as annotations_router
+    from api.routers.sets import router as sets_router
     from api.routers.timeline import router as timeline_router
     from api.routers.places import router as places_router
     from api.routers.map import router as map_router
@@ -721,6 +722,7 @@ def create_app() -> FastAPI:
     from api.routers.mcp_tokens import access_router as mcp_access_router, router as mcp_tokens_router
     from api.routers.addons import router as addons_router
     from api.routers.ai_edits import router as ai_edits_router
+    from api.routers.made_from import router as made_from_router
 
     from api.routers.photo_refresh import router as photo_refresh_router
     from api.routers.logical_assets import router as logical_assets_router
@@ -730,6 +732,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(gallery_router)
     app.include_router(ai_edits_router)
+    app.include_router(made_from_router)
     app.include_router(thumbnails_router)
     app.include_router(filter_options_router)
     app.include_router(faces_router)
@@ -761,6 +764,7 @@ def create_app() -> FastAPI:
     app.include_router(album_tags_router)
     app.include_router(photo_objects_router)
     app.include_router(annotations_router)
+    app.include_router(sets_router)
     app.include_router(timeline_router)
     app.include_router(map_router)
     app.include_router(manual_faces_router)

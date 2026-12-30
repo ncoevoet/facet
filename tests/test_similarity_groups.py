@@ -58,8 +58,9 @@ class TestComputeSimilarityGroups:
 
     @pytest.fixture(autouse=True)
     def _physical_catalog(self):
-        # A MagicMock connection answers every probe, so it would look logical.
-        with mock.patch("api.logical_culling.has_groups", return_value=False):
+        # A MagicMock connection answers every probe, so it would look logical and up to date.
+        with (mock.patch("api.logical_culling.has_groups", return_value=False),
+              mock.patch("db.made_from.object_exists", return_value=False)):
             yield
 
     def _make_embedding_blob(self, values):

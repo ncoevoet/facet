@@ -173,9 +173,9 @@ def test_the_import_join_writes_the_originals_tags_through_photo_tags(tmp_path):
     assert rows == ['cake', 'party']
 
 
-def test_an_ai_edit_scan_places_the_resolved_edit_and_skips_the_library_passes(tmp_path, monkeypatch, quiet_plugins):
-    """``facet.py IMG_1_agy_1.JPG --ai-edit`` run from the photo's folder, scoring stubbed: the join gets
-    the stored (resolved) path, and the bursts / sequences passes never run."""
+def _scan_one_new_file(tmp_path, monkeypatch, made=False):
+    """``facet.py IMG_1_agy_1.JPG --ai-edit`` run from the photo's folder, scoring stubbed, any library-wide pass
+    refused. The file is linked as an AI edit of IMG_1.JPG, or as a photo made from it."""
     import cli_args
     import facet
     import models.model_manager
@@ -187,7 +187,10 @@ def test_an_ai_edit_scan_places_the_resolved_edit_and_skips_the_library_passes(t
     for name in ('IMG_1.JPG', 'IMG_1_agy_1.JPG'):
         Image.new('RGB', (8, 8), (90, 90, 90)).save(folder / name)
     original, edit = (os.path.realpath(folder / n) for n in ('IMG_1.JPG', 'IMG_1_agy_1.JPG'))
-    db_path = _library(tmp_path, [(original, '2026:02:01 10:00:00', BURST, 6.0)], [(edit, original)])
+    db_path = _library(tmp_path, [(original, '2026:02:01 10:00:00', BURST, 6.0)], [] if made else [(edit, original)])
+    if made:
+        with sqlite3.connect(db_path) as conn:
+            conn.execute("INSERT INTO photo_made_from (photo_path, source_path) VALUES (?, ?)", (edit, original))
     config_path = tmp_path / 'scoring_config.json'
     config_path.write_text('{}', encoding='utf-8')
 
@@ -219,6 +222,19 @@ def test_an_ai_edit_scan_places_the_resolved_edit_and_skips_the_library_passes(t
     args.single_pass_name = 'stub'  # the 'pass' route: one stubbed scoring call
 
     assert facet._run_scan(args, None) is True
-    state = _state(db_path)
+    return _state(db_path), original, edit
+
+
+def test_an_ai_edit_scan_places_the_resolved_edit_and_skips_the_library_passes(tmp_path, monkeypatch, quiet_plugins):
+    """The join gets the stored (resolved) path, and the bursts / sequences passes never run."""
+    state, original, edit = _scan_one_new_file(tmp_path, monkeypatch)
     assert state[original][1] is not None and state[edit][1] == state[original][1]
     assert (state[original][0], state[edit][0]) == (0, 1)  # the edit scores best, so it leads
+
+
+def test_the_scan_of_a_photo_made_from_others_leaves_it_on_its_own(tmp_path, monkeypatch, quiet_plugins, caplog):
+    with caplog.at_level('INFO'):
+        state, original, made = _scan_one_new_file(tmp_path, monkeypatch, made=True)
+    assert state[made][1] is None and state[original][1] is None
+    assert '1 photo(s) made from others' in caplog.text
+    assert not [record for record in caplog.records if record.levelname == 'WARNING' and 'edit' in record.getMessage()]

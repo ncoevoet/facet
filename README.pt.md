@@ -246,6 +246,7 @@ Primeira vez? Siga o roteiro **[Primeiros passos](docs/pt/GETTING_STARTED.md)**:
 | [Immich](docs/pt/IMMICH.md) | Sincronizar avaliações e favoritos com o Immich, além do webhook de entrada |
 | [Religar](docs/pt/RELINK.md) | Religar fotos movidas |
 | [Agentes de IA](docs/pt/AGENTS.md) | Deixar um assistente compatível com MCP pesquisar a biblioteca com um token pessoal |
+| [Complementos](docs/pt/ADDONS.md) | Programas que trabalham com a sua biblioteca: quais existem, como instalar um, como escrever o seu |
 | [Implantação](docs/pt/DEPLOYMENT.md) | Implantação em produção (Synology NAS, Linux, Docker) |
 | [Contribuindo](CONTRIBUTING.md) | Configuração de desenvolvimento, arquitetura, estilo de código |
 

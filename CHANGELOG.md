@@ -4,6 +4,12 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Add-ons and assistants can list the detected sets.** `list_sets` names every bracket, panorama and HDR panorama, and `get_set` lists all its frames with their exposure. Both need only the `photos.read` permission.
+- **A photo an add-on made from others shows them, and they show it** ([Photos made from others](docs/VIEWER.md#photos-made-from-others)). The page of a merged panorama or bracket lists its frames, and the page of each frame lists the photos made from it. Facet does not hide such a photo as a copy of its frames or offer it against them in Culling, and scans it at once where scans may start from the viewer. Add-ons need the new permission `made_from.write` for it.
+- **Add-ons have their own guide** ([Add-ons](docs/ADDONS.md)): which ones exist, how to install one, what each permission allows, how to write one and how to get it listed. New in the list: [facet-merge](https://github.com/ncoevoet/facet-merge), which merges the brackets and panoramas Facet detected.
+
 ### Fixed
 
 - **Python plugins can use dataclasses with postponed annotations** (#722, thanks @ch1y0q). Such a plugin failed to load before. A plugin file with a name that Facet uses itself, such as `json.py`, now logs a warning.

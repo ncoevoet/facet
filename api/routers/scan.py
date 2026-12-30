@@ -441,6 +441,15 @@ def cancel_face_update(body: ScanCancelRequest, job_id: str = ApiPath(pattern=r'
     return _face_update_record(job_id, user)
 
 
+class ScanBusy(str):
+    """Why no scan started, when another job is the reason: the same call later may start it."""
+
+
+def scan_answer(refusal: Optional[str]) -> dict:
+    """What an endpoint tells about ``start_file_scan`` (``AiEditScan``)."""
+    return {'started': refusal is None, 'detail': refusal, 'busy': isinstance(refusal, ScanBusy)}
+
+
 def start_file_scan(user, paths: list[str]) -> Optional[str]:
     """Scan just ``paths``; None once started, else why not.
 
@@ -456,12 +465,12 @@ def start_file_scan(user, paths: list[str]) -> Optional[str]:
             _is_open_install(EDITION_PASSWORD_KEY), user.trusted_local_editing)) is not None:
         return access[1]
     if not _scan_lock.acquire(blocking=False):
-        return "A scan is already running"
+        return ScanBusy("A scan is already running")
     try:
         if _scan_state['running']:
-            return "A scan is already running"
+            return ScanBusy("A scan is already running")
         if (conflict := _library_job_conflict_detail()):
-            return conflict
+            return ScanBusy(conflict)
         try:
             # Only the new files: no library-wide passes for an imported edit.
             _spawn_scan([sys.executable, FACET_SCRIPT, '--ai-edit', '--', *paths], paths)

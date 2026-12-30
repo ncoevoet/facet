@@ -246,6 +246,7 @@ Ejecuta `python facet.py --doctor` para diagnosticar problemas con la GPU.
 | [Immich](docs/es/IMMICH.md) | Sincronizar valoraciones y favoritos con Immich, más el webhook entrante |
 | [Volver a vincular](docs/es/RELINK.md) | Volver a vincular fotos movidas |
 | [Agentes de IA](docs/es/AGENTS.md) | Dejar que un asistente compatible con MCP busque en la biblioteca con un token personal |
+| [Complementos](docs/es/ADDONS.md) | Programas que trabajan con tu biblioteca: cuáles existen, cómo instalar uno, cómo escribir el tuyo |
 | [Despliegue](docs/es/DEPLOYMENT.md) | Despliegue en producción (NAS Synology, Linux, Docker) |
 | [Contribuir](CONTRIBUTING.md) | Configuración de desarrollo, arquitectura, estilo de código |
 

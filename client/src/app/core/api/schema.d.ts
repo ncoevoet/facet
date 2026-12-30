@@ -3932,6 +3932,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photo/made_from": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Photo Made From
+         * @description The photos ``path`` was made from and the photos made from it, those on disk and visible to the caller.
+         */
+        get: operations["photo_made_from_api_photo_made_from_get"];
+        put?: never;
+        /**
+         * Link Made From
+         * @description Link a photo to the photos it was made from, and scan it when the library does not hold it yet.
+         *
+         *     Links add up, so a photo made from more sources than one call takes is linked in several, each with the
+         *     same first source. The same call again changes nothing, and tries the scan again if it could not start.
+         *     ``remove`` takes the named links away and starts no scan.
+         */
+        post: operations["link_made_from_api_photo_made_from_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photo/manual-face-frame": {
         parameters: {
             query?: never;
@@ -5388,6 +5416,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Sets
+         * @description The sets of the library, one row each. ``path_prefix`` keeps the sets with a frame in that folder, whole.
+         *
+         *     A page ends at a set's smallest path (``next_cursor``), which stays the same when detection runs again.
+         */
+        get: operations["list_sets_api_sets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sets/frames": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Set Frames
+         * @description The frames of the set that holds ``path``, in capture order; none for a photo in no set.
+         */
+        get: operations["get_set_frames_api_sets_frames_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/shared/album/{album_id}": {
         parameters: {
             query?: never;
@@ -6366,7 +6436,7 @@ export interface components {
             /** Name */
             name: string;
             /** Permissions */
-            permissions: ("photos.read" | "gps.write" | "dates.write" | "ratings.write" | "tags.write" | "annotations.write")[];
+            permissions: ("photos.read" | "gps.write" | "dates.write" | "ratings.write" | "tags.write" | "annotations.write" | "made_from.write")[];
             /** Version */
             version: string;
         };
@@ -6425,6 +6495,11 @@ export interface components {
         };
         /** AiEditScan */
         AiEditScan: {
+            /**
+             * Busy
+             * @default false
+             */
+            busy?: boolean;
             /** Detail */
             detail?: string | null;
             /** Started */
@@ -8960,6 +9035,49 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /**
+         * MadeFromLink
+         * @description Link the file ``name``, which lies in the folder of the first source, to the photos it was made from.
+         */
+        MadeFromLink: {
+            /** Name */
+            name: string;
+            /**
+             * Remove
+             * @default false
+             */
+            remove?: boolean;
+            /** Sources */
+            sources: string[];
+        };
+        /**
+         * MadeFromLinkResponse
+         * @description ``in_library``: the photo was scanned before, so no scan is needed. Otherwise ``scan`` tells whether one started.
+         */
+        MadeFromLinkResponse: {
+            /** In Library */
+            in_library: boolean;
+            /** Path */
+            path: string;
+            scan: components["schemas"]["AiEditScan"];
+        };
+        /** MadeFromPhoto */
+        MadeFromPhoto: {
+            /** Path */
+            path: string;
+            /** Preview Revision */
+            preview_revision?: string | null;
+        };
+        /**
+         * MadeFromResponse
+         * @description For one photo: the photos it was made from, in capture order, and the photos made from it.
+         */
+        MadeFromResponse: {
+            /** Made From */
+            made_from: components["schemas"]["MadeFromPhoto"][];
+            /** Used In */
+            used_in: components["schemas"]["MadeFromPhoto"][];
+        };
         /** ManualFaceCreate */
         ManualFaceCreate: {
             /** Bbox */
@@ -11484,12 +11602,69 @@ export interface components {
             /** Paths */
             paths: string[];
         };
+        /**
+         * SetFrame
+         * @description One frame. ``ev_offset`` is signed as the camera labels it (-2 dark, +2 bright), and None in a panorama.
+         */
+        SetFrame: {
+            /** Date Taken */
+            date_taken?: string | null;
+            /** Ev Offset */
+            ev_offset?: number | null;
+            /** F Stop */
+            f_stop?: number | null;
+            /** Iso */
+            iso?: number | null;
+            /** Path */
+            path: string;
+            /** Shutter Speed */
+            shutter_speed?: string | null;
+        };
+        /**
+         * SetFramesResponse
+         * @description A page of the frames of the set that holds a photo; ``kind`` is None for a photo in no set.
+         */
+        SetFramesResponse: {
+            /** Frames */
+            frames: components["schemas"]["SetFrame"][];
+            /** Kind */
+            kind?: ("panorama" | "hdr_panorama" | "bracket") | null;
+            /** Total */
+            total: number;
+        };
         /** SetRatingRequest */
         SetRatingRequest: {
             /** Photo Path */
             photo_path: string;
             /** Rating */
             rating: number;
+        };
+        /**
+         * SetSummary
+         * @description One set, without its frames. ``lead_path`` is the frame that stands for it: the exposure nearest 0 EV of a
+         *     bracket, the middle frame of a panorama. ``photos_made`` are the photos made from most of its frames.
+         */
+        SetSummary: {
+            /** Frame Count */
+            frame_count: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "bracket" | "panorama" | "hdr_panorama";
+            /** Lead Path */
+            lead_path: string;
+            /** Photos Made */
+            photos_made: string[];
+        };
+        /** SetsResponse */
+        SetsResponse: {
+            /** Next Cursor */
+            next_cursor?: string | null;
+            /** Sets */
+            sets: components["schemas"]["SetSummary"][];
+            /** Total */
+            total: number;
         };
         /** ShareSessionRequest */
         ShareSessionRequest: {
@@ -18946,6 +19121,70 @@ export interface operations {
             };
         };
     };
+    photo_made_from_api_photo_made_from_get: {
+        parameters: {
+            query: {
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MadeFromResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_made_from_api_photo_made_from_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MadeFromLink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MadeFromLinkResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     manual_face_frame_api_photo_manual_face_frame_get: {
         parameters: {
             query: {
@@ -21135,6 +21374,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhotoSearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_sets_api_sets_get: {
+        parameters: {
+            query?: {
+                kind?: ("panorama" | "hdr_panorama" | "bracket") | null;
+                path_prefix?: string | null;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_set_frames_api_sets_frames_get: {
+        parameters: {
+            query: {
+                path: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetFramesResponse"];
                 };
             };
             /** @description Validation Error */

@@ -186,6 +186,9 @@ class TestToken:
         token = _token(env)
         assert env.tool_names(token) == READ_TOOLS
         assert env.call(token, "search_photos", {"filters": {"path_prefix": AGENT_DIR}})["data"]["total"] == 1
+        # What an add-on that merges sets needs, by name: READ_TOOLS follows the table.
+        assert env.call(token, "list_sets", {"path_prefix": AGENT_DIR})["ok"]
+        assert env.call(token, "get_set", {"path": AGENT_DIR + "a.jpg"})["ok"]
 
     def test_every_other_tool_is_refused_before_anything_runs(self, agent_app, folder, monkeypatch):
         """Even at the highest level, with destructive tools on, and whatever arguments are sent."""
@@ -627,6 +630,50 @@ class TestAnnotations:
         assert [row["source"] for row in env.call(token, "get_annotations", {"path": self.PATH})["data"]["summary"]] == ["birds"]
         assert "Pass source" in env.call(token, "clear_annotations", {"path": self.PATH})["message"]
         assert env.call(token, "clear_annotations", {"path": self.PATH, "source": "birds"})["data"]["removed"] is True
+
+
+class TestMadeFrom:
+    """``made_from.write`` links a photo to photos its owner may see, and starts no scan here."""
+
+    FRAMES = [AGENT_DIR + "sky-1.jpg", AGENT_DIR + "sky-2.jpg"]
+    MADE = AGENT_DIR + "sky-stack.jpg"
+
+    @pytest.fixture()
+    def library(self, seed_photos_prefix):
+        seed_photos_prefix(AGENT_DIR, [{"path": path, "filename": os.path.basename(path), "aggregate": 8.0}
+                                       for path in self.FRAMES])
+        yield
+        agent_db("DELETE FROM photo_made_from WHERE photo_path LIKE ?", AGENT_DIR + "%")
+
+    @staticmethod
+    def _links():
+        return agent_db("SELECT photo_path, source_path FROM photo_made_from ORDER BY source_path")
+
+    def test_it_links_and_unlinks(self, agent_app, folder, library):
+        folder(permissions=["made_from.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        request = {"sources": self.FRAMES, "name": "sky-stack.jpg"}
+        answer = env.call(token, "link_made_from", request)
+        assert (answer["data"]["path"], answer["data"]["in_library"], answer["data"]["scan"]["started"]) == (self.MADE, False, False)
+        assert [tuple(row) for row in self._links()] == [(self.MADE, path) for path in self.FRAMES]
+        assert env.call(token, "link_made_from", {**request, "remove": True})["ok"]
+        assert not self._links()
+
+    def test_without_the_permission_it_is_refused(self, agent_app, folder, library):
+        folder(permissions=["photos.read", "annotations.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        assert "link_made_from" not in env.tool_names(token)
+
+    def test_a_photo_the_owner_cannot_see_answers_like_a_missing_one(self, agent_app, folder, library):
+        folder(permissions=["made_from.write"])
+        env = agent_app("multi")
+        api_config._FULL_CONFIG["users"]["bob"]["role"] = "admin"
+        token = _token(env, "edition", user="bob")
+        hidden, missing = (env.call(token, "link_made_from", {"sources": [path], "name": "sky-stack.jpg"})
+                           for path in (self.FRAMES[0], AGENT_DIR + "none.jpg"))
+        assert hidden["ok"] is False and hidden == missing and not self._links()
 
 
 def _names(env):

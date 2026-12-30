@@ -3517,6 +3517,12 @@
       "badge": "Modifica IA",
       "badge_short": "IA"
     },
+    "made_from": {
+      "sources": "Creata da {count} foto",
+      "sources_plural": "Creata da {count} foto",
+      "used_in": "Usata per creare {count} foto",
+      "used_in_plural": "Usata per creare {count} foto"
+    },
     "delete": {
       "button_label": "Elimina",
       "confirm_title": "Eliminare questa foto?",
@@ -4139,6 +4145,7 @@
       "update_photo_stack": "Pila di foto aggiornata",
       "unstack_photos": "Pila di foto separata",
       "import_ai_edit": "Ha importato una modifica IA",
+      "link_made_from": "Ha collegato una foto alle sue sorgenti",
       "update_person": "Persona modificata",
       "create_person": "Persona creata",
       "unassign_faces": "Volti scollegati",

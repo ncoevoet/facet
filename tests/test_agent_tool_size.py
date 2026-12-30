@@ -12,7 +12,7 @@ from api.agent.tools_read import SearchFilters
 from api.agent.ui_tools import UiFilterPatch
 
 # Bytes of compact JSON. The largest tools are the ones that take the whole filter object.
-LIST_MAX = 230_000
+LIST_MAX = 234_000
 TOOL_MAX = 12_000
 
 

@@ -9,6 +9,7 @@ import { LogicalReviewService, LogicalReviewAction, LogicalReviewWriteError } fr
 import { PhotoProvenanceComponent } from './photo-provenance.component';
 import { PhotoRelatedFilesComponent } from './photo-related-files.component';
 import { PhotoAlbumsComponent } from './photo-albums.component';
+import { PhotoMadeFromComponent } from './photo-made-from.component';
 import { TimelineFeedCache } from '../timeline/timeline-feed-cache.service';
 import { ContextHelpComponent } from '../../shared/components/context-help/context-help.component';
 import { CdkTrapFocus } from '@angular/cdk/a11y';
@@ -122,7 +123,7 @@ function inDetectedSet(photo: Photo): boolean {
 
 @Component({
   selector: 'app-photo-detail',
-  imports: [ControlPopoverComponent, PhotoCollectionSidebarComponent, ContextHelpComponent, PhotoProvenanceComponent, PhotoRelatedFilesComponent, PhotoAlbumsComponent, IsLensNamePipe,
+  imports: [ControlPopoverComponent, PhotoCollectionSidebarComponent, ContextHelpComponent, PhotoProvenanceComponent, PhotoRelatedFilesComponent, PhotoAlbumsComponent, PhotoMadeFromComponent, IsLensNamePipe,
     StackNavigatorComponent,
     CdkTrapFocus,
     ZoomPanDirective,
@@ -789,6 +790,8 @@ function inDetectedSet(photo: Photo): boolean {
               </div>
             }
           }
+
+          <app-photo-made-from [photo]="p" (opened)="openSetMember($event)" />
 
           <!-- File details: metadata sources and related files, one open at a time -->
           <mat-accordion data-file-details displayMode="flat" class="block">

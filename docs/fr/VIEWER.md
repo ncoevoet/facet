@@ -423,6 +423,14 @@ Un outil d'IA peut ajouter à la bibliothèque une copie retouchée d'une photo 
 - Une retouche rejoint toujours la rafale de son original : l'import l'y place et chaque scan suivant l'y garde, quelle que soit son heure de prise de vue. « Meilleure de la rafale » montre la mieux notée, la retouche ou l'original, sauf si la détection des doublons la masque, si vous avez gardé ou rejeté l'une des deux ou si vous avez déjà trié la rafale.
 - Sur la page de la photo, la bande de la rafale montre d'abord les vues que la galerie garde, puis les retouches IA, marquées ✨ **IA**, et enfin les clignements qu'elle masque, marqués **CLIN**.
 
+### Photos faites à partir d'autres
+
+Un module qui fusionne des photos, comme [facet-merge](ADDONS.md#facet-merge), indique à Facet celles qu'il a utilisées. La page de la nouvelle photo montre alors **Créée à partir de N photos**, et la page de chacune de celles-ci **A servi à créer N photos**. Cliquez sur une image pour l'ouvrir.
+
+- Une telle photo reste seule : Facet ne la masque pas comme doublon des photos dont elle est issue et ne la met pas dans leur rafale, leur bracketing ou leur panorama, et le **Tri** ne la propose jamais comme choix face à elles. Si elle était déjà dans un de leurs groupes quand le module la relie, elle en sort aussitôt, sauf d'un bracketing ou d'un panorama où vous l'avez mise vous-même.
+- Facet analyse la nouvelle photo tout de suite si vous pouvez lancer des analyses depuis la visionneuse (`viewer.features.show_scan_button`), sinon à la prochaine analyse.
+- Facet lui-même ne fusionne rien.
+
 ### Liste épinglée par l'assistant
 
 Quand un assistant connecté via [Agents IA (MCP)](AGENTS.md) vous montre une liste exacte de photos, la galerie l'affiche dans l'ordre de l'assistant. Une ligne d'état indique combien de photos ont été choisies ; **Revenir à la vue habituelle** rétablit vos filtres.

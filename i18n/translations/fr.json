@@ -3517,6 +3517,12 @@
       "badge": "Retouche IA",
       "badge_short": "IA"
     },
+    "made_from": {
+      "sources": "Créée à partir de {count} photo",
+      "sources_plural": "Créée à partir de {count} photos",
+      "used_in": "A servi à créer {count} photo",
+      "used_in_plural": "A servi à créer {count} photos"
+    },
     "delete": {
       "button_label": "Supprimer",
       "confirm_title": "Supprimer cette photo ?",
@@ -4139,6 +4145,7 @@
       "update_photo_stack": "Pile de photos modifiée",
       "unstack_photos": "Pile de photos dissociée",
       "import_ai_edit": "A importé une retouche IA",
+      "link_made_from": "A relié une photo à ses sources",
       "update_person": "Personne modifiée",
       "create_person": "Personne créée",
       "unassign_faces": "Visages détachés",

@@ -43,6 +43,7 @@ from api.similarity_groups import _get_similarity_config, _lone_in_burst_sql, co
 from api.routers.scenes import compute_scenes, apply_scene_cull, SceneConfirmBody
 from processing.burst_score import burst_weights_from_config, compute_burst_score
 from db.connection import select_in_chunks
+from db.made_from import stands_alone_paths
 from db.stats_cache import cache_stats_best_effort
 from utils.date_utils import parse_date
 from db.thumbnails import thumbnail_sql
@@ -1138,12 +1139,14 @@ def _fetch_scene_groups(conn, user_id=None, album_id=None, date_from=None, date_
         vis_sql, vis_params, max_per_group=max_per_group,
         exclude_rejected=exclude_rejected, user_id=user_id,
     )
+    alone = stands_alone_paths(conn)
     groups = []
     for idx, scene in enumerate(scenes):
         # The Scenes page still shows a set's frames; only this culling feed
-        # leaves them out, since a set is culled whole in its own feed.
+        # leaves them out, since a set is culled whole in its own feed. A photo
+        # made from others is no choice against them.
         photos = [p for p in photos_by_idx.get(idx, [])
-                  if p.get('sequence_kind') not in KEEP_WHOLE_SET_KINDS]
+                  if p.get('sequence_kind') not in KEEP_WHOLE_SET_KINDS and p['path'] not in alone]
         # A scene left with one photo (by its set frames or rejected photos) is
         # no choice at all, as in the burst feed.
         if len(photos) < 2:
@@ -1774,10 +1777,12 @@ def _photos_now(conn, paths, user_id, vis_sql, vis_params, album_id):
     return {row['path']: row for row in rows}
 
 
-def _still_in_group(row, kind, lone, exclude_rejected):
+def _still_in_group(row, kind, lone, alone, exclude_rejected):
     if row['is_rejected'] and (exclude_rejected or kind == 'lookalike'):
         return False
     if kind not in KEEP_WHOLE_SET_KINDS and row['sequence_kind'] in KEEP_WHOLE_SET_KINDS:
+        return False
+    if kind in ('similar', 'lookalike') and row['path'] in alone:
         return False
     return kind != 'similar' or (
         not row['similarity_reviewed'] and bool(row['heads_burst'] or row['path'] in lone))
@@ -1831,6 +1836,7 @@ def _recheck_groups(conn, batch, user_id, vis_sql, vis_params, *, album_id, date
         lone_sql, lone_params = _lone_in_burst_sql(conn, None, user_id, album_id, date_from, date_to, exclude_rejected)
         lone = {row['path'] for row in select_in_chunks(
             conn, f"SELECT path FROM photos WHERE path IN ({{placeholders}}) AND {lone_sql}", behind_lead, after=lone_params)}
+    alone = stands_alone_paths(conn)
     current = []
     for position, group in batch:
         kind = group['type']
@@ -1840,7 +1846,7 @@ def _recheck_groups(conn, batch, user_id, vis_sql, vis_params, *, album_id, date
         if kind in KEEP_WHOLE_SET_KINDS and any(
                 (row['sequence_kind'], row['sequence_group_id']) != (kind, group['group_id']) for row in rows):
             return None
-        rows = [row for row in rows if _still_in_group(row, kind, lone, exclude_rejected)]
+        rows = [row for row in rows if _still_in_group(row, kind, lone, alone, exclude_rejected)]
         if len(rows) < 2 or _is_settled(rows, kind, exclude_rejected):
             continue
         current.append((position, group if len(rows) == len(group['photos']) else _without_departed(group, rows)))

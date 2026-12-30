@@ -2146,7 +2146,7 @@ Les webhooks et les actions intégrées comparent `min_score` à `aggregate`, y 
 
 ## Modules complémentaires
 
-Des programmes autonomes qui travaillent avec la bibliothèque via `/mcp`, chacun avec un jeton limité aux permissions de son manifeste. Voir [Modules complémentaires](AGENTS.md#modules-complémentaires).
+Des programmes autonomes qui travaillent avec la bibliothèque via `/mcp`, chacun avec un jeton limité aux permissions de son manifeste. Voir [Modules complémentaires](ADDONS.md).
 
 ```json
 {

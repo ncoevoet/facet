@@ -2,7 +2,7 @@
 
 > 🌐 [English](../AGENTS.md) · **Français** · [Deutsch](../de/AGENTS.md) · [Italiano](../it/AGENTS.md) · [Español](../es/AGENTS.md) · [Português](../pt/AGENTS.md) · [简体中文](../zh/AGENTS.md)
 
-Facet peut jouer le rôle de serveur [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) : un assistant IA compatible MCP peut ainsi rechercher et inspecter votre bibliothèque avec les filtres de la galerie. Il expose quatorze outils de lecture qui ne modifient rien et quinze outils `ui_*` qui pilotent l'onglet du navigateur que vous avez ouvert (page, filtres, sélection) sans écrire de données de la bibliothèque. Les jetons d'un niveau suffisant peuvent aussi [modifier des éléments](#modifier-la-bibliothèque) (notes, indicateurs, étiquettes, personnes, lieux, dates, albums, tri et suppression) et piloter la [chambre noire](#chambre-noire-groupes-de-tri).
+Facet peut jouer le rôle de serveur [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) : un assistant IA compatible MCP peut ainsi rechercher et inspecter votre bibliothèque avec les filtres de la galerie. Il expose seize outils de lecture qui ne modifient rien et quinze outils `ui_*` qui pilotent l'onglet du navigateur que vous avez ouvert (page, filtres, sélection) sans écrire de données de la bibliothèque. Les jetons d'un niveau suffisant peuvent aussi [modifier des éléments](#modifier-la-bibliothèque) (notes, indicateurs, étiquettes, personnes, lieux, dates, albums, tri et suppression) et piloter la [chambre noire](#chambre-noire-groupes-de-tri).
 
 ## L'activer
 
@@ -62,57 +62,7 @@ Exécutez la recette ci-dessus sur l'hôte Facet (en SSH sur un NAS ; sous Dock
 
 ## Modules complémentaires
 
-Un module complémentaire est un programme à part qui travaille avec votre bibliothèque, par exemple un outil qui retrouve où les photos ont été prises. Son jeton n'atteint que les outils qu'il a demandés, alors que celui d'un assistant atteint tous les outils de son niveau. Facet ne démarre, n'installe et ne contacte aucun module : celui-ci s'exécute de lui-même et appelle `/mcp`.
-
-1. Mettez `addons.enabled` et `viewer.mcp.enabled` à `true` dans `scoring_config.json`, puis redémarrez la visionneuse.
-2. Créez `addons/<id>/addon.json` dans le dossier qui contient la base de données. L'installateur du module peut le faire pour vous :
-
-   ```json
-   {
-     "id": "my-addon",
-     "name": "My add-on",
-     "version": "1.0.0",
-     "facet_api": 1,
-     "permissions": ["photos.read", "gps.write"]
-   }
-   ```
-
-3. Vérifiez que Facet l'accepte. La réponse liste les modules utilisables, et les refusés avec la raison (`$TOKEN` comme [ci-dessus](#créer-un-jeton)) :
-
-   ```bash
-   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
-   ```
-
-4. Lisez ce qu'il demande, puis créez son jeton et donnez-le au module. Un jeton `edition` exige une session avec les droits d'édition, que le `$TOKEN` de [Créer un jeton](#créer-un-jeton) n'a pas sur une installation à mot de passe unique. Dans ce cas, connectez-vous avec `viewer.edition_password` comme ci-dessous. Définissez d'abord `viewer.edition_password` s'il est vide. Sur une installation multi-utilisateurs, connectez-vous en tant qu'admin ou superadmin. Pour un module qui ne demande que `photos.read`, n'importe quelle session convient :
-
-   ```bash
-   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
-   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
-   ```
-
-| Autorisation | Outils | Niveau du jeton |
-|---|---|---|
-| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | toujours `readonly` quand c'est la seule autorisation |
-| `gps.write` | `status`, `set_location` | le niveau que vous demandez, comme pour un assistant ; `set_location` exige `edition` |
-| `dates.write` | `status`, `set_capture_dates` | comme ci-dessus ; les outils exigent `edition` |
-| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | comme ci-dessus ; les outils exigent `edition` |
-| `tags.write` | `status`, `add_tags`, `remove_tags` | comme ci-dessus ; les outils exigent `edition` |
-| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | comme ci-dessus ; `get_annotations` fonctionne aussi avec `readonly`, les autres exigent `edition` |
-
-- **Sans `photos.read`, une autorisation d'écriture n'atteint que des photos nommées.** Les outils n'acceptent que les `paths` exacts (un seul `path` pour les surcouches), pas de `filters` ni de `target`, et les aperçus de `set_location` et `set_capture_dates` montrent des nombres mais pas de `samples` (chemins, anciennes positions et dates).
-- **Les surcouches d'un module sont les siennes.** Avec `annotations.write`, il lit, stocke et retire uniquement les surcouches dont `source` est son propre identifiant, quelles que soient ses autres autorisations. Il peut omettre `source`.
-- **Ce que vous pouvez annuler.** Les positions, les dates et les notes sont dans l'historique (`undo_change`). Il garde les 50 derniers changements de votre compte, ceux d'un module compris : beaucoup d'appels en font sortir les plus anciens. Les tags ne s'annulent pas, et `tags.write` peut retirer n'importe quel tag manuel, y compris les vôtres ; il ne retire jamais un tag de l'IA. `ratings.write` peut changer ou retirer les étoiles que vous avez données ; marquer une photo comme favorite annule son rejet, et la rejeter efface ses étoiles et sa marque de favorite.
-- **Les lieux enregistrés restent privés.** Aucun module ne peut utiliser `place` dans `set_location`, quelles que soient ses autorisations : il envoie `latitude` et `longitude`.
-- **Ce qu'une autorisation d'écriture seule apprend à un module** sur un chemin qu'il connaît déjà : si la photo peut être modifiée ; avec `gps.write`, si elle a déjà une position, ou exactement celle envoyée ; avec `dates.write`, si elle a une date et si celle-ci a déjà été corrigée, et la date elle-même s'il la décale des milliers de fois ; avec `tags.write`, si elle a déjà le tag envoyé ; avec `ratings.write`, si deux fichiers sont une même photo, comme un RAW et son JPEG. Ces fichiers partagent une seule note : noter l'un note aussi l'autre. Une photo que le propriétaire du jeton ne peut pas voir reçoit la même réponse qu'une photo qui n'existe pas.
-- **`photos.read` montre tout ce que ces outils renvoient sur une photo**, y compris les noms des personnes, les chemins des fichiers et les positions GPS, pour les photos que le propriétaire du jeton peut voir.
-- **Tout le reste est refusé** : les autres outils, les invites, les ressources, votre onglet ouvert, ainsi que `/api`, les images et les routes des jetons.
-- **Sans `viewer.password`, la limite ne couvre que `/mcp`.** Quiconque atteint une telle installation peut lire la bibliothèque par `/api` sans jeton, et un module aussi. Si `viewer.trusted_local_editing` est également actif, tout programme du même ordinateur peut aussi modifier par `/api`.
-- **Le manifeste est lu à chaque appel.** Le module peut faire ce que permettent à la fois son jeton et son manifeste. Retirer une autorisation du manifeste prend effet aussitôt ; en ajouter une demande un nouveau jeton.
-- **Vous voyez ce que détient un jeton.** La réponse qui le crée, et `GET /api/mcp/tokens`, nomment ses permissions dans `addon_permissions`. Une requête avec un champ inconnu, par exemple un `addon_id` mal orthographié, est refusée et ne crée rien.
-- **Pour arrêter un module, révoquez son jeton.** Supprimer son dossier, ou mettre `addons.enabled` à `false` (ce qui demande un redémarrage), ne fait que suspendre le jeton : il fonctionne de nouveau si le manifeste revient.
-- `id` doit être égal au nom du dossier, en minuscules lui aussi : 1 à 64 caractères parmi `a-z`, `0-9`, `.`, `_` et `-`, en commençant par une lettre ou un chiffre. Le fichier peut faire jusqu'à 64 Ko. Les clés inconnues sont sans effet et listées dans `ignored_keys` ; une autorisation inconnue fait refuser le manifeste.
-
-> **Avertissement :** Les autorisations limitent le jeton, pas le programme. Un module s'exécute sur votre ordinateur avec vos droits et peut lire des fichiers que Facet ne lui a jamais donnés. N'installez que des modules de confiance. Avant de revenir à un Facet plus ancien, révoquez les jetons des modules : une version sans modules les traite comme des jetons d'assistant ordinaires.
+Un module complémentaire est un programme à part qui travaille avec votre bibliothèque via `/mcp`, par exemple un outil qui nomme les étoiles d'une photo. Son jeton n'atteint que les outils qu'il a demandés. [Modules complémentaires](ADDONS.md) liste les modules disponibles et explique comment en installer un, ce que permet chaque autorisation et comment écrire le vôtre.
 
 ## Connecter votre assistant
 
@@ -155,7 +105,7 @@ Un jeton cesse de fonctionner dès que les identifiants de son propriétaire cha
 
 ## Outils
 
-Les quatorze outils de données sont en lecture seule :
+Les seize outils de données sont en lecture seule :
 
 | Outil | Rôle |
 |------|--------------|
@@ -165,6 +115,8 @@ Les quatorze outils de données sont en lecture seule :
 | `get_photo_stack` | Lire la pile locale par chemin exact, ou null |
 | `get_thumbnail` | Voir une photo : sa miniature comme partie image (`size` de 160 à 640, 512 par défaut). Une taille plus petite est utilisée si le JPEG dépasserait `viewer.mcp.max_image_bytes` ; `too_large` si aucune ne tient; ou `target: "selection"` (avec `tab_id`) pour l'unique photo sélectionnée |
 | `contact_sheet` | Voir 1 à 16 photos en une grille numérotée (`columns` de 2 à 4, plus grand côté 1024). La partie texte liste `legend` (numéro de case vers chemin, dans l'ordre demandé) et `unavailable` (cases laissées vides car la photo est absente ou non visible); ou `target: "selection"` pour les photos sélectionnées (16 au plus) |
+| `list_sets` | Lister les bracketings, panoramas et panoramas HDR détectés par Facet, une ligne par série : `kind`, `lead_path` (l'exposition du bracketing la plus proche de 0 IL, la vue centrale du panorama), `frame_count` et `photos_made` (les photos de la bibliothèque faites à partir de la plupart de ses vues, telles que `link_made_from` les a enregistrées). `kind` et `path_prefix` réduisent la liste ; une série dont une vue est dans le dossier est listée en entier. Continuez avec `cursor` égal à `next_cursor` |
+| `get_set` | Lister toutes les vues de la série qui contient `path`, dans l'ordre de prise de vue : chemin, date, `ev_offset`, ouverture, vitesse et ISO. Continuez avec `offset`. `kind` vaut `null` pour une photo hors série |
 | `possible_faces` | Visages qui ressemblent à une personne reconnue : similarité cosinus au centroïde de la personne, meilleurs d'abord, même modèle d'embedding uniquement. `scope` vaut `unassigned` (défaut), `unnamed` (visages sans groupe ou dans un groupe que personne n'a nommé), `other_persons` ou `all` ; `min_similarity` vaut 0,30 par défaut ; `limit` jusqu'à 100. Une analyse de plus de 192000 visages est refusée (`too_large`) : restreignez avec `scope`, `path_prefix`, `date_from` ou `date_to`. Les photos s'affichent dans votre onglet. Chaque ligne porte le champ `owner` (`ungrouped`, `unnamed_group` ou `named`). `candidates` est le nombre de visages du périmètre que vous pouvez voir, avant la vérification de la dimension d'embedding ; `faces_scanned` est le nombre de lignes réellement évaluées. |
 | `similar_photos` | Photos similaires à une photo, par plongement visuel ou par couleur ; `min_similarity` (0 à 1) fixe le seuil; une `note` indique quand cette photo ne peut pas du tout être comparée |
 | `filter_options` | Le vocabulaire accepté par un filtre : appareils, objectifs, étiquettes, personnes, motifs, catégories, moments narratifs, types d'indésirables, plages de métriques. Les étiquettes forment deux listes : `tags`, et `album_tags` pour les [tags d'album](VIEWER.md#tags-dalbum), les plus utilisés en premier. Le filtre `tag` accepte les deux. `query` filtre les résultats par sous-chaîne. Pour les appareils, objectifs, étiquettes et personnes, les résultats filtrés portent `truncated: true` si le nombre de correspondances visibles dépasse la limite du menu déroulant. Cette limite seule ne déclenche pas l’indicateur pour les listes non filtrées. L’outil continue de signaler les résultats qu’il tronque selon ses propres limites. |
@@ -347,6 +299,7 @@ Les outils d'écriture figurent dans la même liste `/mcp` que les outils de lec
 | `update_photo_stack` | `edition` | Remplacer membres/ordre et couverture facultative ; refuse une révision périmée | 1000 chemins |
 | `unstack_photos` | `edition` | Dissoudre une pile sans changer les originaux |  |
 | `import_ai_edit` | `edition` | Ajouter à la bibliothèque une retouche IA d'une photo, à côté d'elle (envoyée en octets : `image_data` (base64) ou `source_file` (un fichier de `ai_edits.drop_dir`, lu et laissé en place) ; Facet écrit sa propre copie et ne supprime jamais de fichier ; `tool` doit être configuré) ; non idempotent, chaque appel ajoute une révision ; `note` (ce qui a changé) est ajouté à la légende de l'original sous la forme `AI: <note>` et devient la légende de la retouche ; l'appel attend jusqu'à 3 minutes l'analyse de la retouche et répond `ready` avec sa légende et sa page | 1 file |
+| `link_made_from` | `edition` | Relier une photo faite à partir d'autres photos, comme un panorama fusionné, à celles-ci, après l'avoir enregistrée. `sources` : leurs chemins dans la bibliothèque ; `name` : le nom de fichier de la nouvelle photo, dans le dossier de la première source. Facet analyse ce seul fichier quand la bibliothèque ne l'a pas encore ; `scan.busy: true` signifie qu'une autre tâche était en cours, et le même appel plus tard lance l'analyse. La page de la photo montre ce qui a été fait à partir de quoi, et aucune détection ne regroupe la photo avec ses sources. Refaire le même appel ne change rien ; `remove: true` retire les liens nommés | 500 sources |
 | `create_album` | `edition` | Crée un album (non idempotent : deux appels, deux albums) : vide, ou depuis `filters` / `target: "view"` comme album intelligent qui suit ces filtres, ou depuis `paths` / `target: "selection"` comme album fixe rempli dans le même appel (`added`, `skipped`). Un album intelligent applique les bascules de masquage du visualiseur et a un nombre de photos `null` dans `list_albums` (ses membres sont un filtre dynamique, jamais enregistrés). Des `filters` sans aucun filtre effectif (`{}`, ou seulement des bascules d'affichage désactivées) sont refusés en `invalid_input` : omettez `filters` pour un album vide | |
 | `album_add_photos` | `edition` | Ajoute des photos à un album (celles déjà présentes sont ignorées) | 1000 chemins |
 | `album_remove_photos` | `edition` | Retire des photos d'un album ; les photos ne sont pas touchées | 1000 chemins |
