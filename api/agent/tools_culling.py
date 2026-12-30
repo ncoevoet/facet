@@ -292,8 +292,8 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
             since, until, bad = normalise_window(date_from, date_to)
             if bad:
                 return bad
-            size = min(per_page, settings["max_rows"])
-            while True:
+
+            async def fetch(size: int) -> dict:
                 upstream = await client.call(
                     grant, "culling.groups", timeout=settings["call_timeout_s"],
                     query={"group_by": group_by, "cursor": cursor, "per_page": size, "sort": sort,
@@ -304,16 +304,12 @@ def register_culling_tools(server: MCPServer, app: Any, registry: TabRegistry,
                 body = upstream["data"] or {}
                 rows = _fit_groups([_compact_group(g) for g in body.get("groups", [])],
                                    settings["max_bytes"] // 2)
-                answer = ok({"rows": rows,
-                             "total": body.get("total_groups", 0),
-                             "per_page": size,
-                             "next_cursor": body.get("next_cursor"),
-                             "has_more": body.get("next_cursor") is not None})
-                capped = limits.fit_envelope(answer, settings["max_rows"], settings["max_bytes"])
-                # A row cut from the answer would be lost: the cursor points past the page.
-                size = len(capped["data"]["rows"])
-                if size in (0, len(rows)):
-                    return answer
+                return ok({"rows": rows,
+                           "total": body.get("total_groups", 0),
+                           "per_page": size,
+                           "next_cursor": body.get("next_cursor"),
+                           "has_more": body.get("next_cursor") is not None})
+            return await limits.whole_page(fetch, per_page, settings)
         return await run_tool(ctx, "list_culling_groups", handler)
 
     async def culling_profiles(ctx: Context) -> CallToolResult:

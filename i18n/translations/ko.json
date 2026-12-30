@@ -3542,6 +3542,12 @@
       "badge": "AI 편집",
       "badge_short": "AI"
     },
+    "made_from": {
+      "sources": "사진 {count}장으로 만듦",
+      "sources_plural": "사진 {count}장으로 만듦",
+      "used_in": "사진 {count}장을 만드는 데 사용됨",
+      "used_in_plural": "사진 {count}장을 만드는 데 사용됨"
+    },
     "delete": {
       "button_label": "삭제",
       "confirm_title": "이 사진을 삭제하시겠습니까?",
@@ -4164,6 +4170,7 @@
       "update_photo_stack": "사진 스택 업데이트함",
       "unstack_photos": "사진 스택 해제함",
       "import_ai_edit": "AI 편집 가져옴",
+      "link_made_from": "사진을 원본 사진과 연결함",
       "update_person": "인물을 업데이트함",
       "create_person": "인물을 만듦",
       "unassign_faces": "얼굴 지정을 해제함",

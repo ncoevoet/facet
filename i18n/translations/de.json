@@ -3517,6 +3517,12 @@
       "badge": "KI-Bearbeitung",
       "badge_short": "KI"
     },
+    "made_from": {
+      "sources": "Aus {count} Foto erstellt",
+      "sources_plural": "Aus {count} Fotos erstellt",
+      "used_in": "Für {count} Foto verwendet",
+      "used_in_plural": "Für {count} Fotos verwendet"
+    },
     "delete": {
       "button_label": "Löschen",
       "confirm_title": "Dieses Foto löschen?",
@@ -4139,6 +4145,7 @@
       "update_photo_stack": "Fotostapel geändert",
       "unstack_photos": "Fotostapel aufgelöst",
       "import_ai_edit": "KI-Bearbeitung importiert",
+      "link_made_from": "Ein Foto mit seinen Quellen verknüpft",
       "update_person": "Person geändert",
       "create_person": "Person erstellt",
       "unassign_faces": "Gesichter gelöst",

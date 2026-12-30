@@ -37,6 +37,8 @@ _PLAIN_REFS = {
     ('keyword_assignment_deletions', 'photo_path'),
     # An AI edit's own path: no foreign key, since the link is recorded before the edit is scanned.
     ('photo_ai_edits', 'edit_path'),
+    # A photo made from others: the same.
+    ('photo_made_from', 'photo_path'),
 }
 _NON_ASSET_PATHS = {
     # The conditional seed trigger follows only current members, never an old

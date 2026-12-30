@@ -9,7 +9,7 @@ import json
 import threading
 import time
 from collections import defaultdict, deque
-from typing import Callable, Optional
+from typing import Awaitable, Callable, Optional
 
 from api.token_auth import TokenFailureLimiter
 
@@ -118,3 +118,24 @@ def fit_envelope(envelope: dict, max_rows: int, max_bytes: int) -> dict:
         else:
             capped["next_offset"] = resume
     return capped
+
+
+async def whole_page(fetch: Callable[[int], Awaitable[dict]], size: int, settings: dict) -> dict:
+    """A page of a cursor-paged list that ``fit_envelope`` leaves whole.
+
+    ``fetch(size)`` answers one page of at most ``size`` rows. A row cut from it would be lost, because the
+    cursor points past the page: the page is asked again with as many rows as fit. A single row over the cap is
+    an error, not an empty page.
+    """
+    size = min(size, settings["max_rows"])
+    while True:
+        answer = await fetch(size)
+        if not answer["ok"]:
+            return answer
+        rows = len(answer["data"]["rows"])
+        size = len(fit_envelope(answer, settings["max_rows"], settings["max_bytes"])["data"]["rows"])
+        if size == rows:
+            return answer
+        if size == 0:
+            return {"ok": False, "error": "too_large",
+                    "message": "One row exceeds viewer.mcp.max_bytes; raise it to read this page."}

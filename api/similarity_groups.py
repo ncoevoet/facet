@@ -312,6 +312,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
     try:
         from api.logical_collection import album_predicate
         from api.logical_culling import standalone_source
+        from db.made_from import not_alone_sql
         vis_sql, vis_params = get_visibility_clause(user_id)
         window_clauses, window_params = time_window_clauses(date_from, date_to)
         # One row per logical photo: a RAW+JPEG capture is not "similar" to itself.
@@ -331,7 +332,8 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
 
         # Load embeddings — cap for performance (O(n²) computation)
         # Exclude burst non-leads to avoid overlap with burst culling, and every
-        # bracket/panorama frame: a set is culled whole in its own feed. A
+        # bracket/panorama frame: a set is culled whole in its own feed. A photo
+        # made from others is no choice against them, so it is left out too. A
         # non-lead stays a candidate when the burst feed has no group for it:
         # no other frame of its burst would be counted there beside it (see
         # _lone_in_burst_sql). The similarity_reviewed column is guaranteed
@@ -343,6 +345,7 @@ def compute_similarity_groups(conn=None, threshold=None, min_size=None, user_id=
             "clip_embedding IS NOT NULL",
             f"({HIDE_BURSTS_SQL} OR {lone_in_burst})",
             NOT_IN_KEEP_WHOLE_SET_SQL if logical is not None else PHOTO_NOT_IN_KEEP_WHOLE_SET_SQL,
+            not_alone_sql(conn),
             "(similarity_reviewed IS NULL OR similarity_reviewed = 0)",
             vis_sql,
             path_on_disk_clause(conn),

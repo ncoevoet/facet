@@ -3517,6 +3517,12 @@
       "badge": "Edição por IA",
       "badge_short": "IA"
     },
+    "made_from": {
+      "sources": "Criada a partir de {count} foto",
+      "sources_plural": "Criada a partir de {count} fotos",
+      "used_in": "Usada para criar {count} foto",
+      "used_in_plural": "Usada para criar {count} fotos"
+    },
     "delete": {
       "button_label": "Excluir",
       "confirm_title": "Excluir esta foto?",
@@ -4139,6 +4145,7 @@
       "update_photo_stack": "Pilha de fotos atualizada",
       "unstack_photos": "Fotos desempilhadas",
       "import_ai_edit": "Importou uma edição por IA",
+      "link_made_from": "Vinculou uma foto às suas originais",
       "update_person": "Pessoa alterada",
       "create_person": "Pessoa criada",
       "unassign_faces": "Rostos desatribuídos",

@@ -3557,6 +3557,12 @@ export interface I18nKeys {
       readonly badge: "photo_detail.ai_edit.badge";
       readonly badge_short: "photo_detail.ai_edit.badge_short";
     };
+    readonly made_from: {
+      readonly sources: "photo_detail.made_from.sources";
+      readonly sources_plural: "photo_detail.made_from.sources_plural";
+      readonly used_in: "photo_detail.made_from.used_in";
+      readonly used_in_plural: "photo_detail.made_from.used_in_plural";
+    };
     readonly delete: {
       readonly button_label: "photo_detail.delete.button_label";
       readonly confirm_title: "photo_detail.delete.confirm_title";
@@ -4179,6 +4185,7 @@ export interface I18nKeys {
       readonly update_photo_stack: "assistant_activity.tools.update_photo_stack";
       readonly unstack_photos: "assistant_activity.tools.unstack_photos";
       readonly import_ai_edit: "assistant_activity.tools.import_ai_edit";
+      readonly link_made_from: "assistant_activity.tools.link_made_from";
       readonly update_person: "assistant_activity.tools.update_person";
       readonly create_person: "assistant_activity.tools.create_person";
       readonly unassign_faces: "assistant_activity.tools.unassign_faces";
@@ -7813,6 +7820,10 @@ count_help
 member_position}
 ai_edit{badge
 badge_short}
+made_from{sources
+sources_plural
+used_in
+used_in_plural}
 delete{button_label
 confirm_title
 confirm_body
@@ -8346,6 +8357,7 @@ create_photo_stack
 update_photo_stack
 unstack_photos
 import_ai_edit
+link_made_from
 update_person
 create_person
 unassign_faces

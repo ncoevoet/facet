@@ -35,6 +35,8 @@ class AiEditScan(BaseModel):
     started: bool
     # Why no scan started (scanning off, another job running); the edit shows after the next scan.
     detail: Optional[str] = None
+    # Another job is the reason, so the same call later may start the scan.
+    busy: bool = False
 
 
 class AiEditImportResponse(BaseModel):

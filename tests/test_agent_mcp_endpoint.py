@@ -21,6 +21,7 @@ READ_TOOLS = {
     "get_photo_stack",
     "search_photos", "semantic_search", "get_photo", "similar_photos", "filter_options",
     "list_persons", "list_albums", "library_stats", "status", "available_actions", "get_thumbnail", "contact_sheet", "possible_faces",
+    "list_sets", "get_set",
 }
 
 UI_TOOL_NAMES = {tool.name for tool in UI_TOOLS}

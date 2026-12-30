@@ -42,8 +42,10 @@ from api.agent.tools_annotations import register_annotation_tools
 from api.agent.tools_culling import register_culling_tools
 from api.agent.tools_report import register_report_tools
 from api.agent.tools_organize import register_organize_tools
+from api.agent.tools_made_from import register_made_from_tools
 from api.agent.tools_people import register_people_tools
 from api.agent.tools_scoring import register_scoring_tools
+from api.agent.tools_sets import register_set_tools
 from api.agent.tools_read import register_read_tools
 from api.agent.tools_ui import register_ui_tools
 from api.agent.tools_write import register_write_tools
@@ -303,6 +305,8 @@ def register_all_tools(server: MCPServer, app: Any, client: InternalClient, stat
     register_culling_tools(server, app, registry, on_write)
     register_correction_tools(server, client)
     register_annotation_tools(server, client)
+    register_set_tools(server, client)
+    register_made_from_tools(server, client)
     register_report_tools(server, app, client, on_write)
     register_scoring_tools(server, client, registry)
     prompts.register_prompts(server)

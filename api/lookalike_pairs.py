@@ -15,6 +15,7 @@ import time
 import numpy as np
 
 from api.similarity_groups import _candidate_fingerprint
+from db.made_from import stands_alone_paths
 from db.stats_cache import cache_stats_best_effort
 from utils.date_utils import parse_date
 from utils.embedding import bytes_to_normalized_embedding, filter_uniform_embeddings
@@ -173,8 +174,8 @@ def compute_lookalike_pairs(conn, user_id, *, album_id=None, date_from=None, dat
     """Best-first look-alike pairs, each photo in at most one.
 
     Unlike the grouped feeds this reads photos that were already reviewed or sit inside a burst.
-    A frame of a bracket/panorama set is never paired (those sets are kept whole), and a pair is
-    left out when its frames share a burst, and when BOTH
+    A frame of a bracket/panorama set is never paired (those sets are kept whole), nor a photo made
+    from others, which looks like them on purpose. A pair is left out when its frames share a burst, and when BOTH
     photos are already decided (reviewed, or explicitly kept, favourited or rated), because that
     is a comparison the person has already settled. A decided photo that meets an undecided one
     stays: that is the missed case. ``best_path`` prefers a decided photo, so a deliberate keeper
@@ -229,10 +230,11 @@ def compute_lookalike_pairs(conn, user_id, *, album_id=None, date_from=None, dat
         label = labels[row['path']]
         return is_decided(row.get('reviewed'), label.kept, label.favorite, label.star)
 
+    alone = stands_alone_paths(conn)
     candidates = []
     for (i, j), cosine in neighbours.items():
         a, b = full[photos[i]['path']], full[photos[j]['path']]
-        if share_a_burst(a, b):
+        if share_a_burst(a, b) or a['path'] in alone or b['path'] in alone:
             continue
         if a['sequence_kind'] or b['sequence_kind'] or (decided(a) and decided(b)):
             continue

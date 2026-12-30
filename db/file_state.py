@@ -126,7 +126,7 @@ def gone_lead_paths(conn, schema: str = 'main') -> list:
         f"ON p.path = fs.photo_path WHERE {lead_held_sql('p')}")]
 
 
-def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility_params=()):
+def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility_params=(), *, stay_in_set=frozenset()):
     """Promote a surviving frame wherever a gone photo was what the default view shows.
 
     The default gallery shows one frame per set: a burst or duplicate lead, a
@@ -137,6 +137,7 @@ def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility
     ANDs the hides.
     Access-scoped callers supply the same visibility filter for both the removed
     leads and their possible replacements.
+    The photos of ``stay_in_set`` leave only their burst and their duplicate group.
     """
     if not removed_paths:
         return
@@ -145,6 +146,7 @@ def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility
     from utils.sequence import BRACKET
 
     removed = set(removed_paths)
+    out_of_set = removed.difference(stay_in_set)
     paths = list(removed)
     on_disk = on_disk_sql(correlated=True)
     bursts, duplicates, burst_bases, dup_bases = {}, {}, {}, {}
@@ -158,18 +160,18 @@ def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility
             (*batch, *visibility_params),
         ).fetchall()
         for path, kind, sequence, sequence_lead, burst, burst_lead, duplicate, duplicate_lead, ev_offset in leads:
-            if sequence_lead and kind in KINDS:
+            if sequence_lead and kind in KINDS and path in out_of_set:
                 members = conn.execute(
                     "SELECT path FROM photos WHERE sequence_kind = ? AND sequence_group_id = ? "
                     f"AND {visibility_sql} AND {on_disk} ORDER BY date_taken, path",
                     (kind, sequence, *visibility_params),
                 )
-                survivors = [member for (member,) in members if member not in removed]
+                survivors = [member for (member,) in members if member not in out_of_set]
                 if survivors:
                     conn.execute('UPDATE photos SET is_sequence_lead = 0 WHERE path = ?', (path,))
                     conn.execute('UPDATE photos SET is_sequence_lead = 1 WHERE path = ?',
                                  (survivors[len(survivors) // 2],))
-            if kind == BRACKET and ev_offset == 0:
+            if kind == BRACKET and ev_offset == 0 and path in out_of_set:
                 # shortcut: relabels the surviving frame nearest the base as 0 EV so the set stays
                 # visible; the next bracket pass recomputes every offset from the frames it finds.
                 members = conn.execute(
@@ -179,7 +181,7 @@ def reassign_removed_leads(conn, removed_paths, visibility_sql='1=1', visibility
                     "ORDER BY ABS(COALESCE(sequence_ev_offset, 0)), path",
                     (kind, sequence, *visibility_params),
                 )
-                survivors = [row for row in members if row[0] not in removed]
+                survivors = [row for row in members if row[0] not in out_of_set]
                 if survivors:
                     base, base_burst, base_duplicate = survivors[0]
                     conn.execute('UPDATE photos SET sequence_ev_offset = 0 WHERE path = ?', (base,))

@@ -169,6 +169,7 @@ def detect_duplicates(db_path, config_path=None):
     """
     from config import ScoringConfig
     from db.file_state import gone_paths, hand_over_burst_leads, reassign_gone_leads
+    from db.made_from import leave_all_groups, stands_alone_paths
 
     config = ScoringConfig(config_path, validate=False)
     settings = config.get_duplicate_detection_settings()
@@ -193,7 +194,11 @@ def detect_duplicates(db_path, config_path=None):
         conn.execute("BEGIN")
         rows = conn.execute(_DUP_ROWS_SQL).fetchall()
         if rows:
-            null_phash_rows = conn.execute(_DUP_NULL_PHASH_SQL).fetchall()
+            # Neither a photo without a pHash nor one made from other photos (a merged panorama) takes part, nor
+            # an AI edit of such a photo: it leads the photo's burst, so hiding it as a copy would hide both.
+            alone = stands_alone_paths(conn)
+            ungrouped_rows = [*conn.execute(_DUP_NULL_PHASH_SQL), *(r for r in rows if r['path'] in alone)]
+            rows = [r for r in rows if r['path'] not in alone]
             # The read has no ORDER BY (it would defeat the covering index); sort here. SQLite's
             # BINARY collation on UTF-8 orders exactly as Python orders code points, and ``path``
             # is unique, so this is the order HEAD's ``ORDER BY path`` produced.
@@ -201,7 +206,8 @@ def detect_duplicates(db_path, config_path=None):
             paths = [r['path'] for r in rows]
             index_of = {path: idx for idx, path in enumerate(paths)}
             matrix, has_emb = _build_embedding_matrix(len(paths), lambda: (
-                (index_of[r['path']], r['clip_embedding']) for r in conn.execute(_DUP_EMBEDDINGS_SQL)))
+                (index_of[r['path']], r['clip_embedding']) for r in conn.execute(_DUP_EMBEDDINGS_SQL)
+                if r['path'] in index_of))
         conn.rollback()
 
     if not rows:
@@ -284,7 +290,7 @@ def detect_duplicates(db_path, config_path=None):
     # their own (HEAD's blanket reset also cleared those).
     stored = {r['path']: (r['duplicate_group_id'], r['is_duplicate_lead']) for r in rows}
     stored.update((r['path'], (r['duplicate_group_id'], r['is_duplicate_lead']))
-                  for r in null_phash_rows)
+                  for r in ungrouped_rows)
     changed = []
     for path, current in stored.items():
         group, lead = wanted.get(path, (None, 0))
@@ -299,6 +305,7 @@ def detect_duplicates(db_path, config_path=None):
             conn.execute('BEGIN IMMEDIATE')
             conn.executemany(_DUP_WRITE_SQL, changed)
             hand_over_burst_leads(conn, burst_claims)
+            leave_all_groups(conn)
             conn.commit()
 
     reassign_gone_leads(db_path)

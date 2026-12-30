@@ -2270,7 +2270,7 @@ def _run_scan_pipeline(args, resumed_run, lifecycle):
     # Only a scan of whatever is new looks for edited photos too. A single pass would
     # refresh only its own columns of one, and the others name the photos to score.
     finds_edited = not (args.force or args.force_since or args.retry_failed
-                        or args.single_pass_name or args.ai_edit)
+                        or args.single_pass_name)
 
     # 1. Gather files recursively from subfolders (or single files)
     unread, listings = [], {}
@@ -2848,19 +2848,23 @@ def _run_library_steps(args, scorer, todo_list, raw_paired_skipped, ledger, repo
             conn.commit()
 
     # An AI-edit import scans only its new file: put it in its original's burst and stop
-    # here, instead of re-running the library-wide passes below for one photo.
+    # here, instead of re-running the library-wide passes below for one photo. A photo an
+    # add-on made from others is scanned the same way, and stands alone.
     if args.ai_edit:
         # The scanned files, resolved the way the scan stored them: a relative argument or a
         # folder would otherwise match no edit_path and place nothing.
+        from db.made_from import made_photo_paths
         from utils.path_cache import cached_resolve
         scanned = [cached_resolve(f) for f in todo_list]
         with sqlite3.connect(scorer.db_path) as conn:
             placed = join_ai_edits_to_original_sets(conn, scanned)
+            made = len(made_photo_paths(conn).intersection(scanned))
             conn.commit()
-        logger.info("Placed %d AI edit(s) in their original's burst.", placed)
-        if placed < len(scanned):
+        logger.info("Placed %d AI edit(s) in their original's burst and %d photo(s) made from others on their own.",
+                    placed, made)
+        if placed + made < len(scanned):
             logger.warning("%d scanned file(s) were not put in a burst: not a recorded AI edit, or "
-                           "the edit or its original is missing or has no phash.", len(scanned) - placed)
+                           "the edit or its original is missing or has no phash.", len(scanned) - placed - made)
         _log_scan_db_destination(scorer.db_path)
         report_progress('done', force=True, extra=done_extra)
         logger.info("All tasks complete.")

@@ -7,7 +7,8 @@ from pydantic import BaseModel, Field
 from api.addons import ID_RE
 
 AddonId = Annotated[str, Field(pattern=f"^{ID_RE.pattern}$")]
-AddonPermission = Literal['photos.read', 'gps.write', 'dates.write', 'ratings.write', 'tags.write', 'annotations.write']
+AddonPermission = Literal['photos.read', 'gps.write', 'dates.write', 'ratings.write', 'tags.write', 'annotations.write',
+                          'made_from.write']
 
 
 class AddonItem(BaseModel):

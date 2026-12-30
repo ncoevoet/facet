@@ -3542,6 +3542,12 @@
       "badge": "AI編集",
       "badge_short": "AI"
     },
+    "made_from": {
+      "sources": "{count}枚の写真から作成",
+      "sources_plural": "{count}枚の写真から作成",
+      "used_in": "{count}枚の写真の作成に使用",
+      "used_in_plural": "{count}枚の写真の作成に使用"
+    },
     "delete": {
       "button_label": "削除",
       "confirm_title": "この写真を削除しますか？",
@@ -4164,6 +4170,7 @@
       "update_photo_stack": "フォトスタックを更新しました",
       "unstack_photos": "写真のスタックを解除しました",
       "import_ai_edit": "AI編集を読み込みました",
+      "link_made_from": "写真を元の写真に関連付けました",
       "update_person": "人物を更新しました",
       "create_person": "人物を作成しました",
       "unassign_faces": "顔の割り当てを解除しました",

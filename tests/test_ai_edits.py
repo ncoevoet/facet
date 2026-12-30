@@ -75,7 +75,7 @@ def test_a_drop_file_is_copied_beside_the_original_and_scanned(edition_client, l
     assert r.status_code == 200, r.text
     body = r.json()
     target = str(library['folder'] / 'IMG_1_agy_1.JPG')
-    assert body == {'edit_path': target, 'revision': 1, 'scan': {'started': True, 'detail': None}}
+    assert body == {'edit_path': target, 'revision': 1, 'scan': {'started': True, 'detail': None, 'busy': False}}
     # Facet wrote its own copy and left the assistant's file where it was.
     assert os.path.exists(source) and open(target, 'rb').read() == open(source, 'rb').read()
     assert library['scans'] == [[target]]
@@ -565,7 +565,7 @@ def test_import_retains_file_and_link_when_scan_observer_cannot_start(edition_cl
     response = _import(edition_client, library, source)
     assert response.status_code == 200, response.text
     result = response.json()
-    assert result['scan'] == {'started': False, 'detail': 'Scan failed to start'}
+    assert result['scan'] == {'started': False, 'detail': 'Scan failed to start', 'busy': False}
     with open(source, 'rb') as original, open(result['edit_path'], 'rb') as imported:
         assert imported.read() == original.read()
     with sqlite3.connect(_TEST_DB_FILE.name) as conn:

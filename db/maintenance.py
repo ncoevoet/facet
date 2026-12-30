@@ -32,6 +32,7 @@ from db.problems import (
     is_disk_full,
 )
 from db.file_state import FileState, gone_lead_paths, mark_gone, reassign_removed_leads
+from db.made_from import leave_groups
 from db.schema import table_exists
 from db.stats_cache import FACE_CLUSTERING_KEY, PERCENTILES_SNAPSHOT_KEY, invalidate_metric_ranges
 
@@ -1674,6 +1675,22 @@ def _sync_viewer_db(dest_conn, thumbnail_size, verbose, path_mapping):
             if verbose:
                 count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_ai_edits").fetchone()[0]
                 logger.info("  Merged AI edit links (%d rows)", count)
+
+    # --- Merge photo_made_from (photo made from others -> its sources; additive only, as above) ---
+    if 'photo_made_from' in dest_tables and 'photo_made_from' in src_tables:
+        dest_conn.execute(
+            "INSERT OR IGNORE INTO main.photo_made_from (photo_path, source_path, created_by, created_at) "
+            "SELECT photo_path, source_path, created_by, created_at FROM src.photo_made_from "
+            "WHERE source_path IN (SELECT path FROM main.photos)"
+        )
+        # The groups came from the source, where a photo linked on the viewer is still in those of its sources.
+        for (made,) in dest_conn.execute(
+                "SELECT DISTINCT photo_path FROM main.photo_made_from "
+                "WHERE photo_path NOT IN (SELECT photo_path FROM src.photo_made_from)").fetchall():
+            leave_groups(dest_conn, made)
+        if verbose:
+            count = dest_conn.execute("SELECT COUNT(*) FROM main.photo_made_from").fetchone()[0]
+            logger.info("  Merged made-from links (%d rows)", count)
 
     # --- Sync photos_vec (sqlite-vec KNN index; no FK/trigger, hand-synced) ---
     # The viewer DB nulls out photos.clip_embedding, so photos_vec is the ONLY

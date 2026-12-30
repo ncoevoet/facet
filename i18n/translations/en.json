@@ -3542,6 +3542,12 @@
       "badge": "AI edit",
       "badge_short": "AI"
     },
+    "made_from": {
+      "sources": "Made from {count} photo",
+      "sources_plural": "Made from {count} photos",
+      "used_in": "Used to make {count} photo",
+      "used_in_plural": "Used to make {count} photos"
+    },
     "delete": {
       "button_label": "Delete",
       "confirm_title": "Delete this photo?",
@@ -4164,6 +4170,7 @@
       "update_photo_stack": "Updated a photo stack",
       "unstack_photos": "Unstacked photos",
       "import_ai_edit": "Imported an AI edit",
+      "link_made_from": "Linked a photo to its sources",
       "update_person": "Updated a person",
       "create_person": "Created a person",
       "unassign_faces": "Unassigned faces",

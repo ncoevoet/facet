@@ -72,6 +72,23 @@
       ]
     },
     {
+      "id": "read_sets",
+      "summary": "List the brackets and panoramas Facet detected and read the frames of one",
+      "tools": [
+        {
+          "name": "list_sets",
+          "required_level": "readonly"
+        },
+        {
+          "name": "get_set",
+          "required_level": "readonly"
+        }
+      ],
+      "when": [
+        "any"
+      ]
+    },
+    {
       "id": "look_at_photos",
       "summary": "See a photo or a numbered contact sheet of up to 16 photos, or the ones the user selected",
       "tools": [
@@ -355,6 +372,21 @@
       "tools": [
         {
           "name": "import_ai_edit",
+          "required_level": "edition"
+        }
+      ],
+      "when": [
+        "detail",
+        "gallery",
+        "selection"
+      ]
+    },
+    {
+      "id": "link_made_photos",
+      "summary": "Link a photo made from other photos (a merged panorama) to them",
+      "tools": [
+        {
+          "name": "link_made_from",
           "required_level": "edition"
         }
       ],

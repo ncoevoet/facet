@@ -37,14 +37,16 @@ _KEYS = frozenset({"id", "name", "version", "facet_api", "permissions"})
 # where the per-photo tools write one per photo and would push the user's own out of it.
 PERMISSION_TOOLS: Mapping[str, frozenset[str]] = {
     "photos.read": frozenset({"status", "search_photos", "get_photo", "filter_options", "list_albums",
-                              "get_thumbnail", "contact_sheet"}),
+                              "get_thumbnail", "contact_sheet", "list_sets", "get_set"}),
     "gps.write": frozenset({"status", "set_location"}),
     "dates.write": frozenset({"status", "set_capture_dates"}),
     "ratings.write": frozenset({"status", "batch_set_rating", "batch_set_favorite", "batch_set_rejected"}),
     "tags.write": frozenset({"status", "add_tags", "remove_tags"}),
     "annotations.write": frozenset({"status", "get_annotations", "set_annotations", "clear_annotations"}),
+    "made_from.write": frozenset({"status", "link_made_from"}),
 }
-WRITE_PERMISSIONS = frozenset({"gps.write", "dates.write", "ratings.write", "tags.write", "annotations.write"})
+WRITE_PERMISSIONS = frozenset({"gps.write", "dates.write", "ratings.write", "tags.write", "annotations.write",
+                               "made_from.write"})
 
 
 @dataclass(frozen=True)

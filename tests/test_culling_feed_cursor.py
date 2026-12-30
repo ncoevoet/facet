@@ -385,6 +385,7 @@ def mark(columns):
 
 
 GONE = "INSERT INTO photo_file_state (photo_path, state) VALUES (?, 'trashed')"
+MADE_FROM_ANOTHER = 'INSERT INTO photo_made_from (photo_path, source_path) SELECT ?1, MIN(path) FROM photos WHERE path <> ?1'
 
 # (feed, statement run for a photo, how many photos of the group it is run for, how many the group then shows)
 CHANGES = {
@@ -402,9 +403,11 @@ CHANGES = {
     'similar photo reviewed': (SIMILAR, mark('similarity_reviewed = 1'), 1, 2),
     'similar photo joined a bracket': (SIMILAR, mark("sequence_kind = 'bracket', sequence_group_id = 77"), 1, 2),
     'similar photo behind a burst lead': (SIMILAR, mark('burst_group_id = 88, is_burst_lead = 0'), 1, 2),
+    'similar photo made from another': (SIMILAR, MADE_FROM_ANOTHER, 1, 2),
     'similar photo alone in its burst': (SIMILAR, mark('burst_group_id = 99, is_burst_lead = 0'), 1, 3),
     'pair, one rejected': (PAIR, mark('is_rejected = 1'), 1, 0),
     'pair, one rejected, rejected shown': ({**PAIR, **SHOW_REJECTED}, mark('is_rejected = 1'), 1, 0),
+    'pair, one made from another': (PAIR, MADE_FROM_ANOTHER, 1, 0),
     'pair, one decided': (PAIR, mark('is_kept = 1'), 1, 2),
     'pair, both reviewed': (PAIR, mark('similarity_reviewed = 1'), 2, 0),
     'pair, both burst-reviewed': (PAIR, mark('burst_reviewed = 1'), 2, 0),

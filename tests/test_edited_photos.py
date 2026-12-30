@@ -140,6 +140,12 @@ def test_another_picture_is_scored_again(scan, photo, edit):
     assert scan(photo.parent).scored == [str(photo)]
 
 
+def test_a_file_scanned_on_its_own_under_a_name_used_before_is_scored_again(scan, photo):
+    """An add-on merges again and takes the name of a merge that went to the trash."""
+    _write(photo, _picture(2))
+    assert scan(photo, '--ai-edit').scored == [str(photo)]
+
+
 def test_a_small_retouch_is_scored_again(scan, photo):
     picture = _picture(1)
     picture.paste((255, 255, 255), (600, 400, 650, 450))
@@ -760,7 +766,7 @@ def test_a_file_the_watcher_still_waits_for_is_not_checked(scan, photo, tmp_path
 
 
 @pytest.mark.parametrize('flags, scored_again', [
-    ('--pass tags', False), ('--ai-edit', False), ('--retry-failed', False),
+    ('--pass tags', False), ('--retry-failed', False),
     ('--force', True), ('--force-since 2999-01-01', True),
 ])
 def test_other_scans_neither_check_nor_ask_for_a_size(scan, photo, monkeypatch, flags, scored_again):
