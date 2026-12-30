@@ -34,15 +34,16 @@ Expected ``scoring_config.json`` section::
 
 from __future__ import annotations
 
-import importlib
 import importlib.util
 import ipaddress
 import json
 import logging
 import os
 import shutil
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from types import ModuleType
 from typing import Any
 from urllib import request as urllib_request
 from urllib.error import HTTPError, URLError
@@ -128,6 +129,58 @@ def _first_public_address(addr_infos) -> str | None:
 
 # A read-only install (the macOS app bundle) keeps user plugins outside its own folder.
 PLUGINS_DIR_ENV = "FACET_PLUGINS_DIR"
+_plugin_import_lock = threading.RLock()
+
+
+def __getattr__(name: str) -> ModuleType:
+    # Make plugins loaded by path available as plugins.<name> without letting
+    # a filename like list.py shadow a built-in used by the manager.
+    module = sys.modules.get(f"{__name__}.{name}")
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return module
+
+
+def _load_plugin(name: str, path: str) -> ModuleType | None:
+    spec = importlib.util.spec_from_file_location(f"{__name__}.{name}", path)
+    if spec is None or spec.loader is None:
+        return None
+    with _plugin_import_lock:
+        previous = sys.modules.get(spec.name)
+        if previous is not None:
+            # A sibling's ordinary import may have bound the old module on the
+            # package. Let __getattr__ follow the active module instead.
+            if globals().get(name) is previous:
+                del globals()[name]
+            if getattr(previous, "__file__", None) == spec.origin:
+                return previous
+        elif spec.name in sys.modules:
+            return None  # A None entry explicitly blocks imports of this name.
+        if name in globals():
+            # The manager's own name wins over __getattr__ above.
+            logger.warning(
+                "Plugin file %s.py has a name that Facet uses itself: 'import plugins.%s' "
+                "does not return it. Rename the file if another module imports it.",
+                name, name,
+            )
+
+        module = importlib.util.module_from_spec(spec)
+        # Dataclasses with postponed annotations look up their module during import.
+        sys.modules[spec.name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            if previous is None:
+                sys.modules.pop(spec.name, None)
+            else:
+                sys.modules[spec.name] = previous
+            raise
+        return module
+
+
+def _event_score(data: dict) -> float:
+    aggregate = data.get("aggregate")
+    return aggregate if aggregate is not None else data.get("score", 0.0)
 
 
 class PluginManager:
@@ -193,13 +246,9 @@ class PluginManager:
             module_name = filename[:-3]
             module_path = os.path.join(self._plugins_dir, filename)
             try:
-                spec = importlib.util.spec_from_file_location(
-                    f"plugins.{module_name}", module_path
-                )
-                if spec is None or spec.loader is None:
+                module = _load_plugin(module_name, module_path)
+                if module is None:
                     continue
-                module = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(module)
                 self._plugins[module_name] = module
 
                 registered = []
@@ -264,7 +313,7 @@ class PluginManager:
         min_score = cfg.get("min_score", 0.0)
 
         def _handler(data: dict) -> None:
-            score = data.get("aggregate") or data.get("score", 0.0)
+            score = _event_score(data)
             if score < min_score:
                 return
             src = data.get("path")
@@ -286,7 +335,7 @@ class PluginManager:
         min_score = cfg.get("min_score", 0.0)
 
         def _handler(data: dict) -> None:
-            score = data.get("aggregate") or data.get("score", 0.0)
+            score = _event_score(data)
             if score < min_score:
                 return
             path = data.get("path", "<unknown>")
@@ -336,7 +385,7 @@ class PluginManager:
         for webhook in self._webhooks:
             if event_name in webhook.get("events", []):
                 min_score = webhook.get("min_score", 0.0)
-                score = data.get("aggregate") or data.get("score", 0.0)
+                score = _event_score(data)
                 if score >= min_score:
                     self._pool.submit(
                         self._send_webhook, webhook["url"], event_name, data

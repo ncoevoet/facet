@@ -2117,7 +2117,7 @@ def on_high_score(data: dict) -> None:
     print(f"High score! {data['path']} — {data['aggregate']:.1f}")
 ```
 
-Siehe `plugins/example_plugin.py.example` für die vollständige Schnittstelle.
+Facet lädt `my_hook.py` als `plugins.my_hook`. Verweist dieser Name bereits auf denselben Pfad, verwendet Facet das geladene Modul wieder. Vermeiden Sie Namen, die Facet selbst verwendet, etwa `json.py`: `import plugins.json` würde nicht Ihr Plugin liefern, und das Log zeigt eine Warnung. Siehe die [Plugin-Beispiele](../../plugins/examples/README.md).
 
 ### Webhooks
 
@@ -2138,6 +2138,8 @@ Jeder Webhook erhält einen JSON-POST. Private und Loopback-Adressen werden bloc
 ```
 
 Webhook-Optionen: `url` (erforderlich), `events` (Liste von Ereignisnamen), `min_score` (minimale Gesamtbewertung zum Auslösen).
+
+Webhooks und integrierte Aktionen vergleichen `min_score` mit `aggregate`, auch bei einer Bewertung von 0. Sie verwenden `score` nur, wenn `aggregate` fehlt oder `null` ist.
 
 ### Integrierte Aktionen
 

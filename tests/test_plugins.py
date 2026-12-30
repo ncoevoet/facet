@@ -1,5 +1,8 @@
 """Tests for the plugin management endpoints (api/routers/plugins.py) and PluginManager."""
 
+import importlib
+import logging
+import sys
 from unittest import mock
 from unittest.mock import MagicMock
 
@@ -266,6 +269,72 @@ class TestPluginManagerTestWebhook:
 
 
 class TestPluginManagerDiscovery:
+    @mock.patch.dict(sys.modules)
+    def test_plugin_with_postponed_annotations_is_imported_once(self, tmp_path):
+        # The plugin name must not shadow the list() call in emit.
+        (tmp_path / "list.py").write_text(
+            "from __future__ import annotations\n"
+            "from dataclasses import dataclass\n"
+            "@dataclass\n"
+            "class Result:\n"
+            "    score: float\n"
+            "results = []\n"
+            "def on_score_complete(data):\n"
+            "    results.append(Result(data['aggregate']))\n",
+            encoding="utf-8",
+        )
+        config = {"plugins": {"enabled": True}}
+        first = PluginManager(config, str(tmp_path))
+        with first._pool:
+            first.emit("on_score_complete", {"aggregate": 7.5})
+        hook = importlib.import_module("plugins.list")
+        assert plugins_module.list is hook
+        assert hook.results == [hook.Result(7.5)]
+
+        second = PluginManager(config, str(tmp_path))
+        second.shutdown()
+        assert second._plugins["list"] is hook
+
+    @mock.patch.dict(sys.modules)
+    def test_same_name_in_another_directory_can_retry_after_a_failed_import(self, tmp_path, monkeypatch):
+        config = {"plugins": {"enabled": True}}
+        # A sibling plugin can import this one before the manager reaches it.
+        (tmp_path / "first.py").write_text("value = 1\n", encoding="utf-8")
+        monkeypatch.setattr(plugins_module, "__path__", [str(tmp_path)])
+        original = importlib.import_module("plugins.first")
+
+        other = tmp_path / "other"
+        other.mkdir()
+        for name in ("first.py", "second.py"):
+            (other / name).write_text("raise RuntimeError('broken plugin')\n", encoding="utf-8")
+        second = PluginManager(config, str(other))
+        second.shutdown()
+        assert second.list_plugins() == []
+        assert sys.modules["plugins.first"] is original
+        assert plugins_module.first is original
+        assert "plugins.second" not in sys.modules
+        assert not hasattr(plugins_module, "second")
+
+        (other / "first.py").write_text("value = 2\nfrom plugins import first as myself\n", encoding="utf-8")
+        retry = PluginManager(config, str(other))
+        retry.shutdown()
+        replacement = retry._plugins["first"]
+        assert replacement is not original
+        assert replacement.myself is replacement
+        assert plugins_module.first is replacement
+
+    @mock.patch.dict(sys.modules)
+    def test_warns_about_a_plugin_named_like_a_name_of_the_manager(self, tmp_path, caplog):
+        for name in ("json", "list", "my_hook"):
+            (tmp_path / f"{name}.py").write_text("def on_score_complete(data):\n    pass\n", encoding="utf-8")
+        with caplog.at_level(logging.WARNING, logger="plugins"):
+            mgr = PluginManager({"plugins": {"enabled": True}}, str(tmp_path))
+        mgr.shutdown()
+        # json still loads, but importing plugins.json returns the standard module.
+        assert set(mgr._plugins) == {"json", "list", "my_hook"}
+        assert plugins_module.json is not mgr._plugins["json"]
+        assert [record.args for record in caplog.records] == [("json", "json")]
+
     def test_discovers_plugin_with_event_handler(self, tmp_path):
         """A .py file with a supported event function is registered."""
         plugin_file = tmp_path / "sample_plugin.py"
@@ -301,6 +370,37 @@ class TestPluginManagerDiscovery:
 
 
 class TestPluginManagerActions:
+    @pytest.mark.parametrize("scores, triggered", [
+        ({"aggregate": 0.0, "score": 9.0}, False),
+        ({"aggregate": 8.0, "score": 0.0}, True),
+        ({"score": 9.0}, True),
+        ({"aggregate": None, "score": 9.0}, True),
+    ])
+    def test_actions_and_webhooks_use_the_same_score(self, tmp_path, caplog, scores, triggered):
+        photo = tmp_path / "photo.jpg"
+        photo.write_bytes(b"photo")
+        folder = tmp_path / "out"
+        event = "on_score_complete"
+        config = {"plugins": {
+            "enabled": True,
+            "actions": {
+                "copy": {"event": event, "action": "copy_to_folder", "folder": str(folder), "min_score": 8.0},
+                "notify": {"event": event, "action": "send_notification", "min_score": 8.0},
+            },
+            "webhooks": [{"events": [event], "url": "https://example.org/hook", "min_score": 8.0}],
+        }}
+        mgr = PluginManager(config, str(tmp_path))
+        payload = {"path": str(photo), **scores}
+        with mock.patch.object(mgr, "_send_webhook") as send, caplog.at_level(logging.INFO, logger="plugins"), mgr._pool:
+            mgr.emit(event, payload)
+        assert ("NOTIFICATION(notify)" in caplog.text) is triggered
+        if triggered:
+            assert (folder / photo.name).read_bytes() == photo.read_bytes()
+            send.assert_called_once_with("https://example.org/hook", event, payload)
+        else:
+            assert not folder.exists()
+            send.assert_not_called()
+
     def test_copy_handler_skips_below_min_score(self, tmp_path):
         handler = PluginManager._make_copy_handler("test", {
             "folder": str(tmp_path / "out"),
