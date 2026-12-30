@@ -25,7 +25,7 @@ Aggiunge tag come `plate-solved` e `orion`, disegna i nomi sulla foto e può sal
    uv run astro-id facet install --facet-data "<folder that holds the database>"
    ```
 
-2. Attiva i componenti e crea il suo token, come in [Installare un componente](#installare-un-componente). Il suo `addon_id` è `astro-id`. Lì salta il passo 2: `facet install` ha già scritto il manifesto.
+2. Attiva i componenti e crea il suo token, come in [Installare un componente](#installare-un-componente). Lì salta il passo 2: `facet install` ha già scritto il manifesto.
 3. Guarda che cosa scriverebbe, poi lascialo scrivere:
 
    ```bash
@@ -46,7 +46,7 @@ Apre sul tuo computer una pagina con un'anteprima di ogni bracket e panorama, un
    uv tool install ./facet_merge-<version>-py3-none-any.whl
    ```
 
-2. Aggiungilo a Facet e crea il suo token, come in [Installare un componente](#installare-un-componente). Il suo manifesto è [addon.json](https://github.com/ncoevoet/facet-merge/blob/master/addon.json), il suo `addon_id` è `facet-merge` e il suo token deve avere il livello `edition`.
+2. Aggiungilo a Facet e crea il suo token, come in [Installare un componente](#installare-un-componente). Il suo manifesto è [addon.json](https://github.com/ncoevoet/facet-merge/blob/master/addon.json) e la sua cartella è `addons/facet-merge`.
 3. Salva il token, controlla che non manchi nulla, poi apri la pagina:
 
    ```bash
@@ -72,49 +72,53 @@ Per annullare un'unione, elimina la nuova foto. Il resto è nella guida di facet
    }
    ```
 
-3. Controlla che Facet lo accetti. La risposta elenca i componenti utilizzabili, e quelli rifiutati con il motivo (`$TOKEN` come in [Creare un token](AGENTS.md#creare-un-token)):
+3. Apri **Componenti aggiuntivi** nel menu utente. La pagina elenca i componenti installati con ciò che ognuno può fare, e quelli che Facet rifiuta con il motivo. In un'installazione monoutente senza `viewer.password` si apre sul computer che esegue Facet, oppure quando la modifica è sbloccata.
+4. Leggi che cosa chiede il componente, poi premi **Crea token** e incolla il token nel componente. Viene mostrato una sola volta. Se il componente può modificare la tua libreria, prima sblocca la modifica (imposta `viewer.edition_password` se è vuota), oppure accedi come admin o superadmin in un'installazione multiutente.
 
-   ```bash
-   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
-   ```
-
-4. Leggi che cosa chiede, poi crea il suo token e dallo al componente. Un token `edition` richiede una sessione con i diritti di modifica, che il `$TOKEN` di [Creare un token](AGENTS.md#creare-un-token) non ha in un'installazione con password unica. In quel caso accedi con `viewer.edition_password` come qui sotto. Se `viewer.edition_password` è vuota, impostala prima. In un'installazione multiutente, accedi come admin o superadmin. Per un componente che chiede solo `photos.read` va bene qualsiasi sessione:
+   Senza browser, chiedi tu stesso l'elenco e il token. In un'installazione multiutente, usa invece il `$TOKEN` dell'accesso descritto in [Creare un token](AGENTS.md#creare-un-token):
 
    ```bash
    TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
    curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
    ```
+
+Se il componente ha una pagina propria, **Apri** accanto a esso porta lì, e così **Apri in…** su una foto o su una serie rilevata: vedi [Aprire una foto in un componente](VIEWER.md#aprire-una-foto-in-un-componente).
 
 ## Autorizzazioni
 
 | Permesso | Strumenti | Livello del token |
 |---|---|---|
-| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet`, `list_sets`, `get_set` | sempre `readonly` quando è l'unico permesso |
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet`, `list_sets`, `get_set`, `semantic_search` | sempre `readonly` quando è l'unico permesso |
 | `gps.write` | `status`, `set_location` | il livello che chiedi, come per un assistente; `set_location` richiede `edition` |
 | `dates.write` | `status`, `set_capture_dates` | come sopra; gli strumenti richiedono `edition` |
 | `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | come sopra; gli strumenti richiedono `edition` |
 | `tags.write` | `status`, `add_tags`, `remove_tags` | come sopra; gli strumenti richiedono `edition` |
 | `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | come sopra; `get_annotations` funziona anche con `readonly`, gli altri richiedono `edition` |
 | `made_from.write` | `status`, `link_made_from` | come sopra; `link_made_from` richiede `edition` |
+| `captions.write` | `status`, `set_caption` | come sopra; `set_caption` richiede `edition` |
+| `albums.write` | `status`, `create_album`, `album_add_photos`, `album_remove_photos` | come sopra; gli strumenti richiedono `edition` |
+| `sets.write` | `status`, `override_sequence`, `clear_sequence_override` | come sopra; gli strumenti richiedono `edition` |
 
-- **Senza `photos.read`, un permesso di scrittura raggiunge solo foto indicate per nome.** Gli strumenti accettano solo i `paths` esatti (un solo `path` per gli overlay), non i `filters` né `target`, e le anteprime di `set_location` e `set_capture_dates` mostrano i conteggi ma non i `samples` (percorsi, vecchie posizioni e date).
+- **Senza `photos.read`, un permesso di scrittura raggiunge solo foto indicate per nome.** Gli strumenti accettano solo i `paths` esatti (un solo `path` per gli overlay e le didascalie), non i `filters` né `target`, e le anteprime di `set_location` e `set_capture_dates` mostrano i conteggi ma non i `samples` (percorsi, vecchie posizioni e date). `set_caption` non dice se la didascalia c'era già, né gli strumenti degli album quante foto contiene l'album.
 - **Gli overlay di un componente sono solo suoi.** Con `annotations.write` legge, salva e rimuove soltanto gli overlay il cui `source` è il suo id, qualunque siano gli altri permessi. Può omettere `source`.
-- **Che cosa puoi annullare.** Posizioni, date e valutazioni sono nella cronologia (`undo_change`). Conserva le ultime 50 modifiche del tuo account, comprese quelle di un componente, quindi molte chiamate fanno uscire le più vecchie. I tag non si possono annullare, e `tags.write` può rimuovere qualsiasi tag manuale, anche i tuoi; non rimuove mai un tag dell'IA. `ratings.write` può cambiare o togliere le stelle che hai dato; segnare una foto come preferita annulla il rifiuto, e rifiutarla cancella le stelle e il segno di preferita. Nemmeno i collegamenti tra una foto e quelle da cui è stata creata sono nella cronologia, e `made_from.write` può rimuoverne qualsiasi.
+- **Che cosa puoi annullare.** Posizioni, date e valutazioni sono nella cronologia (`undo_change`). Conserva le ultime 50 modifiche del tuo account, comprese quelle di un componente, quindi molte chiamate fanno uscire le più vecchie. I tag non si possono annullare, e `tags.write` può rimuovere qualsiasi tag manuale, anche i tuoi; non rimuove mai un tag dell'IA. `ratings.write` può cambiare o togliere le stelle che hai dato; segnare una foto come preferita annulla il rifiuto, e rifiutarla cancella le stelle e il segno di preferita. Nemmeno i collegamenti tra una foto e quelle da cui è stata creata sono nella cronologia, e `made_from.write` può rimuoverne qualsiasi. Non ci sono nemmeno le didascalie, gli album e le serie corrette: una nuova didascalia sostituisce la vecchia per sempre.
+- **Gli album mantengono i loro limiti.** Con `albums.write` un componente può riempire e svuotare qualsiasi album del proprietario del token, tranne uno condiviso tramite link. Non può eliminare un album. Una foto che aggiunge a un album con un [contesto di punteggio](VIEWER.md#contesto-di-punteggio) riceve quel contesto, a meno che tu non abbia impostato a mano la sua categoria o il suo contesto.
 - **I luoghi salvati restano privati.** Nessun componente può usare `place` in `set_location`, qualunque siano i suoi permessi: invia `latitude` e `longitude`.
-- **Che cosa rivela un solo permesso di scrittura a un componente** su un percorso che conosce già: se quella foto si può modificare; con `gps.write`, se ha già una posizione, o esattamente quella inviata; con `dates.write`, se ha una data e se è già corretta, e la data stessa se la sposta migliaia di volte; con `tags.write`, se ha già il tag inviato; con `ratings.write`, se due file sono la stessa foto, come un RAW e il suo JPEG. Questi file condividono una sola valutazione: valutarne uno valuta anche l'altro. Una foto che il proprietario del token non può vedere riceve la stessa risposta di una che non esiste. Con `made_from.write` viene a sapere se la libreria o la cartella contiene un file con il nome che invia, e può far analizzare a Facet quel solo file. Un collegamento rifiutato gli dice perché: la foto è una modifica IA, un fotogramma di un'altra serie, o è servita a creare una delle sorgenti.
+- **Che cosa rivela un solo permesso di scrittura a un componente** su un percorso che conosce già: se quella foto si può modificare; con `gps.write`, se ha già una posizione, o esattamente quella inviata; con `dates.write`, se ha una data e se è già corretta, e la data stessa se la sposta migliaia di volte; con `tags.write`, se ha già il tag inviato; con `ratings.write`, se due file sono la stessa foto, come un RAW e il suo JPEG. Questi file condividono una sola valutazione: valutarne uno valuta anche l'altro. Una foto che il proprietario del token non può vedere riceve la stessa risposta di una che non esiste. Con `made_from.write` viene a sapere se la libreria o la cartella contiene un file con il nome che invia, e può far analizzare a Facet quel solo file. Un collegamento rifiutato gli dice perché: la foto è una modifica IA, un fotogramma di un'altra serie, o è servita a creare una delle sorgenti. Con `albums.write` viene a sapere quali numeri di album del proprietario del token esistono e quali di questi album sono condivisi, e se una foto era già nell'album, e con `sets.write` se le foto possono formare la serie che indica, e quante avevano una correzione.
 - **`photos.read` mostra tutto ciò che questi strumenti restituiscono su una foto**, compresi i nomi delle persone, i percorsi dei file e le posizioni GPS, per le foto che il proprietario del token può vedere.
 - **Tutto il resto è rifiutato**: gli altri strumenti, i prompt, le risorse, la tua scheda aperta, e `/api`, le immagini e le route dei token.
 - **Senza `viewer.password` il limite copre solo `/mcp`.** Chiunque raggiunga un'installazione simile può leggere la libreria tramite `/api` senza token, e quindi anche un componente. Se è attivo anche `viewer.trusted_local_editing`, qualsiasi programma sullo stesso computer può anche modificare tramite `/api`.
 - **Il manifesto viene letto a ogni chiamata.** Il componente può fare ciò che permettono sia il suo token sia il suo manifesto. Togliere un permesso dal manifesto ha effetto immediato; aggiungerne uno richiede un nuovo token.
 - **Puoi vedere che cosa può fare un token.** La risposta che lo crea, e `GET /api/mcp/tokens`, indicano le sue autorizzazioni in `addon_permissions`. Una richiesta con un campo sconosciuto, come un `addon_id` scritto male, viene rifiutata e non crea nulla.
-- **Per fermare un componente, revoca il suo token.** Eliminare la sua cartella, o impostare `addons.enabled` su `false` (che richiede un riavvio), sospende soltanto il token: funziona di nuovo se il manifesto ritorna.
+- **Per fermare un componente, revoca il suo token** nella pagina **Componenti aggiuntivi**. Eliminare la sua cartella, o impostare `addons.enabled` su `false` (che richiede un riavvio), sospende soltanto il token: funziona di nuovo se il manifesto ritorna.
 - `id` deve essere uguale al nome della cartella, anch'esso in minuscolo: da 1 a 64 caratteri tra `a-z`, `0-9`, `.`, `_` e `-`, iniziando con una lettera o una cifra. Il file può arrivare a 64 KB. Le chiavi sconosciute non hanno effetto e sono elencate in `ignored_keys`; un permesso sconosciuto fa rifiutare il manifesto.
 
 > **Attenzione:** I permessi limitano il token, non il programma. Un componente gira sul tuo computer con i tuoi diritti e può leggere file che Facet non gli ha mai dato. Installa solo componenti di cui ti fidi. Prima di tornare a un Facet precedente, revoca i token dei componenti: una versione senza componenti li tratta come normali token di assistente.
 
 ## Scrivere un componente
 
-Qualsiasi programma che sa inviare una richiesta HTTP può essere un componente, in qualsiasi linguaggio. Facet non lo avvia mai e non gli invia nulla: è lui a chiedere ciò che gli serve quando lo esegui. Per agire ogni volta che Facet valuta una foto, scrivi invece un [plugin](../../plugins/examples/README.md).
+Qualsiasi programma che sa inviare una richiesta HTTP può essere un componente, in qualsiasi linguaggio. Facet non lo avvia mai: è lui a chiedere ciò che gli serve quando lo esegui. Per agire ogni volta che Facet valuta una foto, scrivi invece un [plugin](../../plugins/examples/README.md).
 
 Il lavoro che modifica o crea immagini va in un componente. Facet resta una galleria.
 
@@ -165,6 +169,12 @@ Il lavoro che modifica o crea immagini va in un componente. Facet resta una gall
 
 Va bene anche una libreria client MCP. `tools/list` restituisce gli strumenti che il tuo token può usare, con i loro parametri. [Agenti IA](AGENTS.md#strumenti) descrive ogni strumento, e [Risultati, limiti ed errori](AGENTS.md#risultati-limiti-ed-errori) le risposte.
 
+**Una pagina propria.** Se il componente ne ha una, indica il suo indirizzo nel manifesto, per esempio `"page": "http://localhost:8321/"`. Facet vi rimanda allora dalla pagina **Componenti aggiuntivi** e da **Apri in…**, in una nuova scheda, e aggiunge ciò che sa: `lang`, la lingua di Facet, e da **Apri in…** anche `path`, la foto (`?path=%2Fphotos%2Fa.jpg&lang=en`). Per una serie è l'esposizione di base del bracket o il primo scatto del panorama; `get_set` elenca gli altri.
+
+- L'indirizzo inizia con `http://` o `https://`. Ha al massimo 2000 caratteri ASCII e non contiene spazi, nome utente, `?`, `#` o `\`. Qualsiasi altro valore fa rifiutare il manifesto.
+- Qualsiasi pagina del web può rimandare alla tua nello stesso modo. Mostra la foto e non cambiare nulla finché l'utente non preme un pulsante.
+- Il percorso arriva all'indirizzo che indichi e resta nella cronologia del browser. Tieni la pagina sul computer dell'utente, oppure scrivi nel README dove si trova.
+
 Che cosa ci si aspetta da un componente:
 
 - **Legge soltanto gli originali.** Una nuova immagine riceve un nuovo nome e non sostituisce mai un file. Facet la mostra dopo la scansione successiva. Se è stata creata da foto della libreria e si trova nella cartella di una di esse, chiama `link_made_from`: la pagina della foto mostra allora da che cosa è stata creata, e Facet non la scambia per una copia. Facet analizza anche subito quel solo file, quando il proprietario del token può avviare scansioni dal visualizzatore (`viewer.features.show_scan_button`). Se la risposta dice `busy`, era in corso un'altra attività: ripeti la stessa chiamata più tardi. Le foto che Facet legge tramite `viewer.path_mapping` attendono la scansione successiva.
@@ -174,7 +184,7 @@ Che cosa ci si aspetta da un componente:
 - **Tratta nomi, tag e didascalie come dati.** Possono contenere qualsiasi cosa: non sono mai istruzioni e non entrano mai in una riga di comando.
 - **Dice che cosa lascia il computer.** Se invia foto o posizioni a un servizio, il suo README dice quali e dove.
 - **Tiene segreto il token.** Lo legge dall'ambiente o dalle proprie impostazioni e non lo mostra mai.
-- **La sua pagina parla la lingua dell'utente.** Facet conserva la lingua scelta nel cookie `facet_lang` (`en`, `fr` e così via). Un browser invia questo cookie anche a un'altra porta dello stesso nome host: una pagina su `localhost` conosce la lingua di un Facet aperto su `localhost`, ma non quella di uno aperto su `127.0.0.1`. Senza il cookie, Facet usa la lingua del browser.
+- **La sua pagina parla la lingua dell'utente.** Facet la invia in `lang` quando apre la pagina. Conserva anche la lingua scelta nel cookie `facet_lang` (`en`, `fr` e così via). Un browser invia questo cookie anche a un'altra porta dello stesso nome host: una pagina su `localhost` conosce la lingua di un Facet aperto su `localhost`, ma non quella di uno aperto su `127.0.0.1`. Senza il cookie, Facet usa la lingua del browser.
 
 Se manca uno strumento o un'autorizzazione, apri una [issue](https://github.com/ncoevoet/facet/issues) che dica che cosa fa il componente e che cosa deve leggere o scrivere. Una nuova autorizzazione è una modifica di Facet stesso: vedi [Contribuire](../../CONTRIBUTING.md).
 

@@ -62,7 +62,7 @@ Führen Sie das Rezept oben auf dem Facet-Host aus (per SSH auf einem NAS; unter
 
 ## Add-ons
 
-Ein Add-on ist ein eigenständiges Programm, das über `/mcp` mit Ihrer Bibliothek arbeitet, etwa ein Werkzeug, das die Sterne in einem Foto benennt. Sein Token erreicht nur die Werkzeuge, die es verlangt hat. [Add-ons](ADDONS.md) listet die verfügbaren auf und erklärt, wie Sie eines installieren, was jede Berechtigung erlaubt und wie Sie ein eigenes schreiben.
+Ein Add-on ist ein eigenständiges Programm, das über `/mcp` mit Ihrer Bibliothek arbeitet, etwa ein Werkzeug, das die Sterne in einem Foto benennt. Sein Token erreicht nur die Werkzeuge, die es verlangt hat. [Add-ons](ADDONS.md) listet die verfügbaren auf und erklärt, wie Sie eines installieren, was jede Berechtigung erlaubt und wie Sie ein eigenes schreiben. Die Seite **Add-ons** im Benutzermenü listet die installierten auf, erstellt ihre Token und widerruft sie.
 
 ## Ihren Assistenten verbinden
 
@@ -78,7 +78,7 @@ Die Roboter-Schaltfläche in der Kopfzeile (auf dem Telefon eine Zeile im Benutz
 - **Wenn Sie bereits ein Token hatten**, ist die Schaltfläche anfangs ein. Um auch in diesem Browser die Bibliothekswerkzeuge zu bekommen, klicken Sie zweimal darauf oder nutzen Sie das Kontrollkästchen in **Assistent verbinden**.
 - **Abmelden schaltet den Zugriff aus**; eine abgelaufene Sitzung oder das Sperren der Bearbeitung nicht. Bei einem gemeinsamen Anmeldepasswort teilen sich alle Browser ein Konto: Das Abmelden in einem stoppt auch ein Skript, das ein Token nutzt, bis der Zugriff wieder ein ist.
 - **Wieder einschalten** erfordert ohne Benutzerkonten eine entsperrte Bearbeitung, wenn ein Token mit **Volle Bearbeitung** existiert. Ausschalten nie.
-- Der Zugriff ist ein, bis jemand die Schaltfläche anklickt. Token von Add-ons beachten den Schalter nicht: Widerrufen Sie sie, um ein Add-on zu stoppen.
+- Der Zugriff ist ein, bis jemand die Schaltfläche anklickt. Token von Add-ons beachten den Schalter nicht: Widerrufen Sie sie auf der Seite **Add-ons**, um ein Add-on zu stoppen.
 - `GET /api/mcp/access` liefert `enabled`, `assistants` (gültige Token ohne Add-ons), `can_turn_off` und `can_turn_on`. `PUT /api/mcp/access` mit `{"enabled": false}` ändert ihn. Beide weisen die eigenen Zugangsdaten eines Agenten ab.
 
 ## Berechtigungsstufen

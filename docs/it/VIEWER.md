@@ -373,7 +373,7 @@ Clicca una foto per aprirla. Per selezionare, premi **Seleziona** nella barra de
 **Menu contestuale.** Clic destro su una foto, oppure mettila a fuoco e premi Maiusc+F10 / il tasto Menu.
 
 - Su una foto dentro una selezione di più foto, agisce sull'intera selezione con le azioni della barra (tranne Inverti e Seleziona tutto), inclusa **Modifica tag**.
-- Su qualsiasi altra foto, agisce solo su quella foto e aggiunge Apri foto, Trova simili, Perché questo punteggio?, Scrivi metadati nel file e Assegna volto a persona (quando la foto ha volti non assegnati), secondo le rispettive condizioni.
+- Su qualsiasi altra foto, agisce solo su quella foto e aggiunge Apri foto, Apri in… (quando un [componente](#aprire-una-foto-in-un-componente) ha una pagina), Trova simili, Perché questo punteggio?, Scrivi metadati nel file e Assegna volto a persona (quando la foto ha volti non assegnati), secondo le rispettive condizioni.
 - Selezionare una foto dal menu la rimuove soltanto dalla selezione.
 - Non disponibile sui dispositivi touch-first (`hover: none` e `pointer: coarse`); usa invece il pannello Azioni.
 
@@ -430,6 +430,14 @@ Un componente che unisce foto, come [facet-merge](ADDONS.md#facet-merge), indica
 - Una foto così resta da sola: Facet non la nasconde come duplicato delle foto da cui è stata creata e non la mette nella loro raffica, nel loro bracket o nel loro panorama, e la **Selezione** non la propone mai in alternativa a esse. Se era già in uno dei loro gruppi quando il componente la collega, ne esce subito, tranne che da un bracket o da un panorama in cui l'hai messa tu.
 - Facet analizza subito la nuova foto se puoi avviare scansioni dal visualizzatore (`viewer.features.show_scan_button`), altrimenti con la scansione successiva.
 - Facet stesso non unisce nulla.
+
+### Aprire una foto in un componente
+
+**Apri in…** passa una foto a un [componente](ADDONS.md) che ha una pagina propria, per esempio per unirla. Lo trovi nella pagina della foto, nel menu contestuale di una foto della galleria, e sui bracket e sui panorami della **Selezione**. La pagina si apre in una nuova scheda con il percorso della foto (per una serie, quello di una delle sue foto) e la lingua di Facet.
+
+- Compare quando un componente installato indica una pagina, e solo dove anche la pagina **Componenti aggiuntivi** del menu utente si apre per te.
+- Un componente la cui pagina è su `localhost` si apre solo in un browser del computer che lo esegue.
+- Facet non avvia alcun componente: se la pagina non si carica, avvia prima il componente.
 
 ### Elenco fissato dall'assistente
 

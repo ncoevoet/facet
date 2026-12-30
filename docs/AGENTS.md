@@ -62,7 +62,7 @@ Run the recipe above on the Facet host (over SSH on a NAS; in Docker, `docker co
 
 ## Add-ons
 
-An add-on is a program of its own that works with your library through `/mcp`, such as a tool that names the stars in a photo. Its token reaches only the tools it asked for. [Add-ons](ADDONS.md) lists the available ones, and explains how to install one, what each permission allows and how to write your own.
+An add-on is a program of its own that works with your library through `/mcp`, such as a tool that names the stars in a photo. Its token reaches only the tools it asked for. [Add-ons](ADDONS.md) lists the available ones, and explains how to install one, what each permission allows and how to write your own. The **Add-ons** page in the user menu lists those you installed and creates and revokes their tokens.
 
 ## Connect your assistant
 
@@ -78,7 +78,7 @@ The robot button in the header (on a phone, a line of the user menu) lets assist
 - **If you already had a token**, the button starts on. To get the library tools in this browser too, press it twice, or use the checkbox in **Connect an assistant**.
 - **Signing out turns access off**; an expired session or locking editing does not. With one login password for everybody, all browsers share one account: signing out in one also stops a script that uses a token, until access is on again.
 - **Turning it on again** without user accounts needs editing unlocked if a **Full editing** token exists. Turning it off never does.
-- Access is on until somebody presses the button. Add-on tokens ignore the switch: revoke them to stop an add-on.
+- Access is on until somebody presses the button. Add-on tokens ignore the switch: revoke them on the **Add-ons** page to stop an add-on.
 - `GET /api/mcp/access` returns `enabled`, `assistants` (working tokens, add-ons left out), `can_turn_off` and `can_turn_on`. `PUT /api/mcp/access` with `{"enabled": false}` changes it. Both refuse an agent's own credential.
 
 ## Permission levels

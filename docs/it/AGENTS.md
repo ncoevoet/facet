@@ -62,7 +62,7 @@ Esegui la ricetta qui sopra sull'host di Facet (via SSH su un NAS; in Docker, `d
 
 ## Componenti aggiuntivi
 
-Un componente aggiuntivo è un programma a sé che lavora con la tua libreria tramite `/mcp`, per esempio uno strumento che dà un nome alle stelle di una foto. Il suo token raggiunge solo gli strumenti che ha chiesto. [Componenti aggiuntivi](ADDONS.md) elenca quelli disponibili e spiega come installarne uno, che cosa permette ogni autorizzazione e come scrivere il tuo.
+Un componente aggiuntivo è un programma a sé che lavora con la tua libreria tramite `/mcp`, per esempio uno strumento che dà un nome alle stelle di una foto. Il suo token raggiunge solo gli strumenti che ha chiesto. [Componenti aggiuntivi](ADDONS.md) elenca quelli disponibili e spiega come installarne uno, che cosa permette ogni autorizzazione e come scrivere il tuo. La pagina **Componenti aggiuntivi** del menu utente elenca quelli installati, crea i loro token e li revoca.
 
 ## Collegare il tuo assistente
 
@@ -78,7 +78,7 @@ Il pulsante con il robot nell'intestazione (sul telefono, una riga del menu uten
 - **Se avevi già un token**, il pulsante è attivo dall'inizio. Per avere gli strumenti della libreria anche in questo browser, premilo due volte o usa la casella in **Collega un assistente**.
 - **Uscire disattiva l'accesso**; una sessione scaduta o il blocco della modifica no. Con un'unica password di accesso per tutti, tutti i browser condividono un account: uscire da uno ferma anche uno script che usa un token, finché l'accesso non viene riattivato.
 - **Riattivarlo** senza account utente richiede la modifica sbloccata se esiste un token **Modifica completa**. Disattivarlo non lo richiede mai.
-- L'accesso è attivo finché nessuno preme il pulsante. I token dei componenti aggiuntivi ignorano l'interruttore: revocali per fermare un componente.
+- L'accesso è attivo finché nessuno preme il pulsante. I token dei componenti aggiuntivi ignorano l'interruttore: revocali nella pagina **Componenti aggiuntivi** per fermare un componente.
 - `GET /api/mcp/access` restituisce `enabled`, `assistants` (token validi, componenti esclusi), `can_turn_off` e `can_turn_on`. `PUT /api/mcp/access` con `{"enabled": false}` lo modifica. Entrambi rifiutano le credenziali di un agente.
 
 ## Livelli di autorizzazione

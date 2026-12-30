@@ -62,7 +62,7 @@ Exécutez la recette ci-dessus sur l'hôte Facet (en SSH sur un NAS ; sous Dock
 
 ## Modules complémentaires
 
-Un module complémentaire est un programme à part qui travaille avec votre bibliothèque via `/mcp`, par exemple un outil qui nomme les étoiles d'une photo. Son jeton n'atteint que les outils qu'il a demandés. [Modules complémentaires](ADDONS.md) liste les modules disponibles et explique comment en installer un, ce que permet chaque autorisation et comment écrire le vôtre.
+Un module complémentaire est un programme à part qui travaille avec votre bibliothèque via `/mcp`, par exemple un outil qui nomme les étoiles d'une photo. Son jeton n'atteint que les outils qu'il a demandés. [Modules complémentaires](ADDONS.md) liste les modules disponibles et explique comment en installer un, ce que permet chaque autorisation et comment écrire le vôtre. La page **Modules complémentaires** du menu utilisateur liste ceux que vous avez installés, crée leurs jetons et les révoque.
 
 ## Connecter votre assistant
 
@@ -78,7 +78,7 @@ Le bouton robot de l'en-tête (sur un téléphone, une ligne du menu utilisateur
 - **Si vous aviez déjà un jeton**, le bouton est activé au départ. Pour avoir aussi les outils de la bibliothèque dans ce navigateur, appuyez deux fois, ou utilisez la case de **Connecter un assistant**.
 - **Se déconnecter coupe l'accès** ; une session expirée ou le verrouillage de l'édition ne le coupe pas. Avec un seul mot de passe de connexion pour tous, tous les navigateurs partagent un compte : se déconnecter dans l'un arrête aussi un script qui utilise un jeton, jusqu'à ce que l'accès soit réactivé.
 - **Le réactiver** sans comptes utilisateur demande de déverrouiller l'édition s'il existe un jeton **Édition complète**. Le couper ne le demande jamais.
-- L'accès est activé tant que personne n'a appuyé sur le bouton. Les jetons de modules ignorent ce bouton : révoquez-les pour arrêter un module.
+- L'accès est activé tant que personne n'a appuyé sur le bouton. Les jetons de modules ignorent ce bouton : révoquez-les sur la page **Modules complémentaires** pour arrêter un module.
 - `GET /api/mcp/access` renvoie `enabled`, `assistants` (jetons valides, hors modules), `can_turn_off` et `can_turn_on`. `PUT /api/mcp/access` avec `{"enabled": false}` le modifie. Les deux refusent les identifiants d'un agent.
 
 ## Niveaux d'autorisation

@@ -374,7 +374,7 @@ Klicken Sie auf ein Foto, um es zu öffnen. Zum Auswählen drücken Sie in der W
 **Kontextmenü.** Klicken Sie mit der rechten Maustaste auf ein Foto, oder fokussieren Sie es und drücken Sie Shift+F10 bzw. die Menütaste.
 
 - Bei einem Foto innerhalb einer Auswahl mehrerer Fotos wirkt es auf die gesamte Auswahl mit den Aktionen der Leiste (außer Umkehren und Alle auswählen), einschließlich **Schlagwörter bearbeiten**.
-- Bei jedem anderen Foto wirkt es nur auf dieses und bietet zusätzlich Foto öffnen, Ähnliche finden, Warum diese Bewertung?, Metadaten in Datei schreiben und Gesicht einer Person zuweisen (wenn das Foto nicht zugewiesene Gesichter hat), jeweils unter ihren Bedingungen.
+- Bei jedem anderen Foto wirkt es nur auf dieses und bietet zusätzlich Foto öffnen, Öffnen in… (wenn ein [Add-on](#ein-foto-in-einem-add-on-öffnen) eine Seite hat), Ähnliche finden, Warum diese Bewertung?, Metadaten in Datei schreiben und Gesicht einer Person zuweisen (wenn das Foto nicht zugewiesene Gesichter hat), jeweils unter ihren Bedingungen.
 - Das Aussortieren eines einzelnen Fotos aus dem Menü nimmt nur dieses Foto aus der Auswahl.
 - Auf Geräten mit Touch-Bedienung (`hover: none` und `pointer: coarse`) nicht angeboten; nutzen Sie dort das Aktionsblatt.
 
@@ -431,6 +431,14 @@ Ein Add-on, das Fotos zusammenfügt, etwa [facet-merge](ADDONS.md#facet-merge), 
 - Ein solches Foto steht für sich: Facet blendet es nicht als Duplikat der Fotos aus, aus denen es entstand, und legt es nicht in deren Serie, Belichtungsreihe oder Panorama, und die **Auswahl** stellt es ihnen nie gegenüber. War es beim Verknüpfen durch das Add-on schon in einer ihrer Gruppen, verlässt es diese sofort, außer einer Belichtungsreihe oder einem Panorama, dem Sie es selbst zugeordnet haben.
 - Facet scannt das neue Foto sofort, wenn Sie Scans aus dem Viewer starten dürfen (`viewer.features.show_scan_button`), sonst beim nächsten Scan.
 - Facet selbst fügt nichts zusammen.
+
+### Ein Foto in einem Add-on öffnen
+
+**Öffnen in…** übergibt ein Foto an ein [Add-on](ADDONS.md) mit eigener Seite, zum Beispiel um es zusammenzufügen. Sie finden es auf der Fotoseite, im Kontextmenü eines Fotos in der Galerie und bei den Belichtungsreihen und Panoramen in der **Auswahl**. Die Seite öffnet sich in einem neuen Tab mit dem Pfad des Fotos (bei einer Reihe dem eines ihrer Fotos) und der Sprache von Facet.
+
+- Es erscheint, sobald ein installiertes Add-on eine Seite nennt, und nur dort, wo sich auch die Seite **Add-ons** im Benutzermenü für Sie öffnet.
+- Ein Add-on, dessen Seite auf `localhost` liegt, öffnet sich nur in einem Browser auf dem Computer, auf dem es läuft.
+- Facet startet kein Add-on: Lädt die Seite nicht, starten Sie zuerst das Add-on.
 
 ### Vom Assistenten angeheftete Liste
 
