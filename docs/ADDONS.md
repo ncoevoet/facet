@@ -167,7 +167,7 @@ An MCP client library works as well. `tools/list` returns the tools your token c
 
 What users expect of an add-on:
 
-- **It only reads the originals.** A new picture gets a new name and never replaces a file. Facet shows it after the next scan. If it was made from photos of the library and lies in the folder of one of them, call `link_made_from`: the photo page then shows what it was made from, and Facet does not take it for a copy of them. Facet also scans that one file at once, when the token's owner may start scans from the viewer (`viewer.features.show_scan_button`). If the answer says `busy`, another job was running: make the same call again later.
+- **It only reads the originals.** A new picture gets a new name and never replaces a file. Facet shows it after the next scan. If it was made from photos of the library and lies in the folder of one of them, call `link_made_from`: the photo page then shows what it was made from, and Facet does not take it for a copy of them. Facet also scans that one file at once, when the token's owner may start scans from the viewer (`viewer.features.show_scan_button`). If the answer says `busy`, another job was running: make the same call again later. Photos that Facet reads through `viewer.path_mapping` wait for the next scan.
 - **It shows before it writes.** It offers a preview or a dry run, and a way to take back what it wrote. Tags have no undo in Facet.
 - **It can run twice.** It skips what is done. After `outcome_unknown` it reads the state again before it retries.
 - **It stays within the limits.** By default a token gets 120 reads and 30 writes a minute. After `rate_limited`, it waits `retry_after_s` seconds.
