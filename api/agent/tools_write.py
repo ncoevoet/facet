@@ -140,6 +140,13 @@ async def resolve_scope(
     return None, body
 
 
+def only_paths_refusal(resolved: Any, filters: Any, target: Target) -> Optional[dict]:
+    """An add-on without ``photos.read`` names its photos: whatever else picks them would tell what the library holds."""
+    if (filters is None and target is None) or reads_photos(resolved):
+        return None
+    return err("invalid_input", "This add-on may not read photos: name them by `paths`")
+
+
 async def resolve_target(
     client: InternalClient, registry: TabRegistry, grant: Any, resolved: Any, settings: dict, *,
     paths: Optional[list[str]], filters: Any, target: Target, tab_id: Optional[str],
@@ -154,8 +161,9 @@ async def resolve_target(
     An add-on without ``photos.read`` names its photos by ``paths``: filters and the tab's selection find
     photos, and the count alone would answer any question about the library.
     """
-    if (filters is not None or target is not None) and not reads_photos(resolved):
-        return err("invalid_input", "This add-on may not read photos: name them by `paths`"), {}, None
+    refusal = only_paths_refusal(resolved, filters, target)
+    if refusal is not None:
+        return refusal, {}, None
     given = sum(value is not None for value in (paths, filters, target))
     if given != 1:
         return err("invalid_input", "Give exactly one of `paths`, `filters` or `target`"), {}, None
@@ -449,6 +457,11 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
                                 "the album exists and is empty.")
         return with_target(ok(album), meta)
 
+    async def album_target(grant, resolved, settings, paths: Optional[list[str]], target: Target, tab_id: Optional[str]):
+        """The photos named for an album, as the paths that its routes take."""
+        return await resolve_target(client, registry, grant, resolved, settings, paths=paths, filters=None, target=target,
+                                    tab_id=tab_id, path_cap=BATCH_CAP, need_paths=True)
+
     async def create_album(
         ctx: Context, name: Annotated[str, Field(min_length=1, max_length=200)],
         description: Annotated[str, Field(max_length=2000)] = "",
@@ -457,6 +470,9 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
     ) -> CallToolResult:
         async def handler(grant, resolved, settings):
             timeout = settings["call_timeout_s"]
+            refusal = only_paths_refusal(resolved, filters, target)  # before the filters are counted or the view is read
+            if refusal is not None:
+                return refusal
             base = {"name": name, "description": description}
             if sum(value is not None for value in (filters, paths, target)) > 1:
                 return err("invalid_input", "Give at most one of `filters`, `paths` or `target`")
@@ -481,24 +497,39 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
                 if refusal is not None:
                     return refusal
                 return await create_smart_album(grant, base, filter_json, total, timeout, meta)
-            refusal, body, meta = await resolve_target(
-                client, registry, grant, resolved, settings, paths=paths, filters=None, target=target,
-                tab_id=tab_id, path_cap=BATCH_CAP, need_paths=True)
+            refusal, body, meta = await album_target(grant, resolved, settings, paths, target, tab_id)
             if refusal is not None:
                 return refusal
             return await create_filled_album(grant, base, body, meta, timeout)
         return await run_tool(ctx, "create_album", handler, write=True)
 
+    async def addon_album_refusal(grant, resolved, album_id: int, timeout: float) -> Optional[dict]:
+        """Why an add-on may not change this album. Adding a photo to a shared one would publish the photo, and the
+        album of another account must answer like a missing one."""
+        if not resolved.is_addon:
+            return None
+        found = await client.call(grant, "get_album", path_args={"album_id": album_id}, timeout=timeout)
+        if not found["ok"]:
+            return err("not_found", "Album not found") if found["error"] == "forbidden_level" else found
+        if (found["data"] or {}).get("is_shared"):
+            return err("invalid_input", "This album is shared: an add-on cannot change what it shows")
+        return None
+
     async def album_paths(name: str, route: str, ctx: Context, album_id: int, paths: Optional[list[str]],
                           target: Target, tab_id: Optional[str]) -> CallToolResult:
         async def handler(grant, resolved, settings):
-            refusal, body, meta = await resolve_target(
-                client, registry, grant, resolved, settings, paths=paths, filters=None, target=target,
-                tab_id=tab_id, path_cap=BATCH_CAP, need_paths=True)
+            refusal = (only_paths_refusal(resolved, None, target)
+                       or await addon_album_refusal(grant, resolved, album_id, settings["call_timeout_s"]))
             if refusal is not None:
                 return refusal
-            return with_target(await client.call(grant, route, path_args={"album_id": album_id}, json=body,
-                                                  timeout=settings["call_timeout_s"]), meta)
+            refusal, body, meta = await album_target(grant, resolved, settings, paths, target, tab_id)
+            if refusal is not None:
+                return refusal
+            changed = await client.call(grant, route, path_args={"album_id": album_id}, json=body,
+                                        timeout=settings["call_timeout_s"])
+            if changed["ok"] and not reads_photos(resolved):
+                changed["data"].pop("photo_count", None)
+            return with_target(changed, meta)
         return await run_tool(ctx, name, handler, write=True)
 
     async def album_add_photos(ctx: Context, album_id: RowId,
@@ -566,13 +597,14 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
             got = await client.call(grant, "get_photo", query={"path": path}, timeout=timeout)
             if not got["ok"]:
                 return got
-            if ((got["data"] or {}).get("caption") or "") == caption:
-                return ok({"path": path, "caption": caption or None, "already": True})
-            written = await client.call(grant, "set_caption", json={"path": path, "caption": caption},
-                                        timeout=timeout)
-            if not written["ok"]:
-                return written
-            return ok({"path": path, "caption": caption or None, "already": False})
+            already = ((got["data"] or {}).get("caption") or "") == caption
+            if not already:
+                written = await client.call(grant, "set_caption", json={"path": path, "caption": caption},
+                                            timeout=timeout)
+                if not written["ok"]:
+                    return written
+            # `already` would confirm a guessed caption to an add-on that may not read photos.
+            return ok({"path": path, "caption": caption or None, **({"already": already} if reads_photos(resolved) else {})})
         return await run_tool(ctx, "set_caption", handler, write=True)
 
     add(set_caption, "set_caption",

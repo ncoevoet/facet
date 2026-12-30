@@ -95,6 +95,21 @@ class TestManifest:
         folder(start={"argv": ["calc.exe"]})
         assert addons.get_addon("sky").ignored_keys == ("start",)
 
+    @pytest.mark.parametrize("page", [
+        "http://localhost:5072/", "http://127.0.0.1:5072", "https://nas.local/merge/@home", "http://[::1]:5072/a%20b"])
+    def test_it_may_name_its_page(self, folder, page):
+        folder(page=page)
+        assert addons.get_addon("sky").page == page
+
+    @pytest.mark.parametrize("page", [
+        None, "", 3, "javascript:alert(1)", "//host/", "/merge", "localhost:5072", "ftp://host/", "http://", "http:///merge",
+        "http://user@host/", "http://user:pw@host/", "http://host/?x=1", "http://host/?", "http://host/#x", "http://host/a b",
+        "http://host\\@evil/", "http://höst/", "http://host:port/", "http://host:99999/", "http://[::1/", "http://host/\n",
+        "http://host/" + "x" * 2000])
+    def test_any_other_page_refuses_the_manifest(self, folder, page):
+        folder(page=page)
+        assert "page must" in _refusal(folder)
+
     @pytest.mark.parametrize("addon_id", ["..", ".", "", "../sky", "sky/../sky", "sky\\", "sky/", "/sky", "C:sky", "sky\0", None, 3])
     def test_only_a_plain_folder_name_is_ever_read(self, folder, monkeypatch, addon_id):
         folder()
@@ -470,7 +485,8 @@ class TestOtherWrites:
         scoped = {(permission, name) for permission in addons.WRITE_PERMISSIONS
                   for name in addons.PERMISSION_TOOLS[permission]
                   if "filters" in manager.get_tool(name).parameters["properties"]}
-        assert scoped == {(permission, name) for permission, name, _ in WRITES} | {("gps.write", "set_location")}
+        assert scoped == {(permission, name) for permission, name, _ in WRITES} | {
+            ("gps.write", "set_location"), ("albums.write", "create_album")}
 
     @pytest.mark.parametrize("scope", [
         {"filters": {}, "expected_count": 1}, {"filters": {"path_prefix": AGENT_DIR}}, {"target": "selection"},
@@ -553,6 +569,165 @@ class TestOtherWrites:
                            for path in (self.PATHS[0], AGENT_DIR + "none.jpg"))
         assert hidden["ok"] and hidden == missing
         assert rows() == before
+
+
+class TestAlbumsCaptionsAndSets:
+    """``albums.write``, ``captions.write`` and ``sets.write``: named photos, and no answer that tells what the library holds."""
+
+    PATHS = [AGENT_DIR + "one.jpg", AGENT_DIR + "two.jpg"]
+    MISSING = AGENT_DIR + "none.jpg"
+    CALLS = [
+        ("captions.write", "set_caption", {"path": PATHS[0], "caption": "Orion"}),
+        ("albums.write", "create_album", {"name": "Sky", "paths": PATHS}),
+        ("albums.write", "album_add_photos", {"album_id": 1, "paths": PATHS}),
+        ("albums.write", "album_remove_photos", {"album_id": 1, "paths": PATHS}),
+        ("sets.write", "override_sequence", {"paths": PATHS, "kind": "suppress"}),
+        ("sets.write", "clear_sequence_override", {"paths": PATHS}),
+    ]
+
+    @pytest.fixture()
+    def library(self, seed_photos_prefix):
+        seed_photos_prefix(AGENT_DIR, [
+            {"path": path, "filename": os.path.basename(path), "aggregate": 8.0, "caption": "A dark sky",
+             "f_stop": 4.0, "shutter_speed": "0.01", "iso": 100, "date_taken": "2024:03:01 21:00:00"}
+            for path in self.PATHS])
+        yield
+        agent_db("DELETE FROM photo_sequence_overrides WHERE photo_path LIKE ?", AGENT_DIR + "%")
+        agent_db("DELETE FROM album_photos")
+        agent_db("DELETE FROM albums")
+
+    @staticmethod
+    def _album(user_id="_legacy", **keys):
+        columns = {"user_id": user_id, "name": "Mine", **keys}
+        agent_db(f"INSERT INTO albums ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})", *columns.values())
+        return agent_db("SELECT MAX(id) FROM albums")[0][0]
+
+    def _tables(self):
+        return [agent_db(f"SELECT * FROM {table} ORDER BY 1, 2") for table in ("albums", "album_photos", "photo_sequence_overrides")
+                ] + [agent_db("SELECT path, caption FROM photos WHERE path LIKE ? ORDER BY path", AGENT_DIR + "%")]
+
+    def _bob(self, env):
+        api_config._FULL_CONFIG["users"]["bob"]["role"] = "admin"
+        return _token(env, "edition", user="bob")
+
+    def test_every_write_tool_has_a_case(self):
+        """A write tool added to a permission later must be added to one of these lists too."""
+        own_class = {"set_location", "get_annotations", "set_annotations", "clear_annotations", "link_made_from"}
+        granted = frozenset().union(*(addons.PERMISSION_TOOLS[p] for p in addons.WRITE_PERMISSIONS)) - {"status"}
+        assert granted == {case[1] for case in WRITES} | {case[1] for case in self.CALLS} | own_class
+
+    @pytest.mark.parametrize("permission,tool,call", CALLS, ids=[case[1] for case in CALLS])
+    def test_a_read_only_token_changes_nothing(self, agent_app, folder, monkeypatch, permission, tool, call):
+        folder(permissions=[permission])
+        env = agent_app("legacy")
+        token = _token(env)
+        TestSetLocation._no_upstream(monkeypatch)
+        assert env.call(token, tool, call)["error"] == "forbidden_level"
+
+    @pytest.mark.parametrize("tool,call", [
+        ("create_album", {"name": "Sky", "filters": {"path_prefix": AGENT_DIR}}), ("create_album", {"name": "Sky", "target": "view"}),
+        ("create_album", {"name": "Sky", "target": "selection"}), ("album_add_photos", {"album_id": 1, "target": "selection"}),
+        ("album_remove_photos", {"album_id": 1, "target": "selection"})])
+    def test_without_photos_read_only_paths_are_taken(self, agent_app, folder, monkeypatch, tool, call):
+        folder(permissions=["albums.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        TestSetLocation._no_upstream(monkeypatch)
+        assert env.call(token, tool, call) == ONLY_PATHS
+
+    def test_with_photos_read_an_album_can_follow_filters(self, agent_app, folder, library):
+        folder(permissions=["albums.write", "photos.read"])
+        env = agent_app("legacy")
+        made = env.call(_token(env, "edition"), "create_album", {"name": "Sky", "filters": {"path_prefix": AGENT_DIR}})
+        assert made["data"]["is_smart"] and made["data"]["photo_count"] == 2
+
+    def test_an_album_is_filled_and_emptied_without_telling_its_size(self, agent_app, folder, library):
+        folder(permissions=["albums.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        made = env.call(token, "create_album", {"name": "Sky", "paths": self.PATHS[:1]})["data"]
+        assert (made["added"], made["skipped"]) == (1, [])
+        added = env.call(token, "album_add_photos", {"album_id": made["id"], "paths": self.PATHS})
+        removed = env.call(token, "album_remove_photos", {"album_id": made["id"], "paths": self.PATHS[:1]})
+        assert added["data"] == {"ok": True, "added": 1, "skipped": [], "skipped_count": 0} and removed["data"] == {"ok": True}
+        assert agent_db("SELECT photo_path FROM album_photos WHERE album_id = ?", made["id"]) == [(self.PATHS[1],)]
+
+    @pytest.mark.parametrize("tool", ["album_add_photos", "album_remove_photos"])
+    def test_an_album_of_another_account_answers_like_a_missing_one(self, agent_app, folder, library, tool):
+        folder(permissions=["albums.write"])
+        env = agent_app("multi")
+        token = self._bob(env)
+        album = self._album("alice")
+        before = self._tables()
+        foreign, missing = (env.call(token, tool, {"album_id": number, "paths": self.PATHS}) for number in (album, album + 1))
+        assert foreign == missing and foreign["error"] == "not_found"
+        assert self._tables() == before
+
+    @pytest.mark.parametrize("permissions", [["albums.write"], ["albums.write", "photos.read"]])
+    @pytest.mark.parametrize("tool", ["album_add_photos", "album_remove_photos"])
+    def test_a_shared_album_is_left_alone(self, agent_app, folder, library, tool, permissions):
+        """Adding a photo to it would publish the photo."""
+        folder(permissions=permissions)
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        album = self._album(share_token="open")
+        before = self._tables()
+        assert "shared" in env.call(token, tool, {"album_id": album, "paths": self.PATHS})["message"]
+        assert self._tables() == before
+
+    def test_an_assistant_still_fills_a_shared_album(self, agent_app, folder, library):
+        env = agent_app("legacy")
+        album = self._album(share_token="open")
+        token = env.token(env.login(edition=True), "edition")
+        answer = env.call(token, "album_add_photos", {"album_id": album, "paths": self.PATHS})
+        assert answer["data"]["photo_count"] == answer["data"]["added"] == 2
+
+    def test_a_photo_the_owner_cannot_see_answers_like_a_missing_one(self, agent_app, folder, library):
+        folder(permissions=["albums.write", "captions.write", "sets.write"])
+        env = agent_app("multi")
+        token = self._bob(env)
+        album = self._album("bob")
+        before = self._tables()
+        hidden, missing = ([
+            env.call(token, "album_add_photos", {"album_id": album, "paths": [path]})["data"]["skipped_count"],
+            env.call(token, "album_remove_photos", {"album_id": album, "paths": [path]}),
+            env.call(token, "set_caption", {"path": path, "caption": "A dark sky"}),
+            env.call(token, "override_sequence", {"paths": [path], "kind": "suppress"}),
+            env.call(token, "override_sequence", {"paths": [path, AGENT_DIR + "gone.jpg"], "kind": "bracket"}),
+            env.call(token, "clear_sequence_override", {"paths": [path]}),
+        ] for path in (self.PATHS[0], self.MISSING))
+        assert hidden == missing and hidden[0] == 1
+        # The clock of the album moves with every call; nothing else may.
+        assert [[row[:7] for row in table] for table in self._tables()] == [[row[:7] for row in table] for table in before]
+
+    def test_a_caption_is_written_and_a_guess_is_not_confirmed(self, agent_app, folder, library):
+        folder(permissions=["captions.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        for caption in ("A dark sky", "Orion"):
+            assert env.call(token, "set_caption", {"path": self.PATHS[0], "caption": caption})["data"] == {
+                "path": self.PATHS[0], "caption": caption}
+        assert agent_db("SELECT caption FROM photos WHERE path = ?", self.PATHS[0]) == [("Orion",)]
+
+    def test_a_set_correction_shows_no_state_and_no_reason(self, agent_app, folder, library):
+        folder(permissions=["sets.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        refused = env.call(token, "override_sequence", {"paths": self.PATHS, "kind": "bracket"})
+        assert refused == {"ok": False, "error": "invalid_input", "message": "These photos cannot form a bracket"}
+        done = env.call(token, "override_sequence", {"paths": self.PATHS, "kind": "suppress"})
+        assert done["data"].keys() == {"overridden", "skipped", "kind", "pending", "next"}
+        assert len(agent_db("SELECT 1 FROM photo_sequence_overrides WHERE photo_path LIKE ?", AGENT_DIR + "%")) == 2
+        assert env.call(token, "clear_sequence_override", {"paths": self.PATHS})["data"].keys() == {"cleared", "next"}
+        assert not agent_db("SELECT 1 FROM photo_sequence_overrides WHERE photo_path LIKE ?", AGENT_DIR + "%")
+
+    def test_with_photos_read_the_reason_and_the_state_are_shown(self, agent_app, folder, library):
+        folder(permissions=["photos.read", "sets.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        refused = env.call(token, "override_sequence", {"paths": self.PATHS, "kind": "bracket"})
+        assert refused["error"] == "invalid_input" and "cannot form" not in refused["message"]
+        assert env.call(token, "override_sequence", {"paths": self.PATHS, "kind": "suppress"})["data"]["state"]
 
 
 class TestAnnotations:
@@ -681,6 +856,13 @@ def _names(env):
 
 
 class TestRoutes:
+    @pytest.mark.parametrize("mcp", [True, False])
+    @pytest.mark.parametrize("switch", [True, False])
+    def test_the_status_says_whether_add_ons_are_on(self, agent_app, monkeypatch, switch, mcp):
+        monkeypatch.setitem(api_config._FULL_CONFIG, "addons", {"enabled": switch})
+        env = agent_app("legacy", mcp_enabled=mcp)
+        assert env.client.get("/api/auth/status").json()["features"]["addons"] is (switch and mcp)
+
     def test_list(self, agent_app, folder):
         folder(start={})
         folder("bad", raw=b"{")
@@ -688,7 +870,7 @@ class TestRoutes:
         body = env.client.get("/api/addons", headers=env.login()).json()
         assert body == {
             "addons": [{"id": "sky", "name": "Sky", "version": "1.0", "permissions": ["photos.read"],
-                        "ignored_keys": ["start"]}],
+                        "ignored_keys": ["start"], "page": None}],
             "refused": [{"folder": "bad", "reason": "addon.json is not valid JSON"}]}
         assert str(folder.path) not in json.dumps(body)
 

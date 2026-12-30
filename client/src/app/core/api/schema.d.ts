@@ -207,9 +207,10 @@ export interface paths {
          * Add Photos To Album
          * @description Add photos to an album (batch).
          *
-         *     Only paths that exist in the library are added: ``album_photos`` has no foreign key to ``photos`` and the
-         *     insert is ``OR IGNORE``, so an unknown path used to be stored and counted as added. The rest come back as
-         *     ``skipped`` (capped at ``BY_PATHS_MISSING_CAP``, ``skipped_count`` is the full number).
+         *     Only photos of the library that the user can see are added: ``album_photos`` has no foreign key to ``photos``
+         *     and the insert is ``OR IGNORE``, so any other path would be stored and counted as added. The rest come back as
+         *     ``skipped`` (capped at ``BY_PATHS_MISSING_CAP``, ``skipped_count`` is the full number), whether they are
+         *     missing or belong to another account.
          */
         post: operations["add_photos_to_album_api_albums__album_id__photos_post"];
         /**
@@ -6435,8 +6436,10 @@ export interface components {
             ignored_keys: string[];
             /** Name */
             name: string;
+            /** Page */
+            page: string | null;
             /** Permissions */
-            permissions: ("photos.read" | "gps.write" | "dates.write" | "ratings.write" | "tags.write" | "annotations.write" | "made_from.write")[];
+            permissions: ("photos.read" | "gps.write" | "dates.write" | "ratings.write" | "tags.write" | "annotations.write" | "made_from.write" | "captions.write" | "albums.write" | "sets.write")[];
             /** Version */
             version: string;
         };
