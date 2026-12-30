@@ -2,7 +2,7 @@
 
 > 🌐 [English](../AGENTS.md) · [Français](../fr/AGENTS.md) · [Deutsch](../de/AGENTS.md) · [Italiano](../it/AGENTS.md) · [Español](../es/AGENTS.md) · [Português](../pt/AGENTS.md) · **简体中文**
 
-Facet 可以充当 [Model Context Protocol](https://modelcontextprotocol.io/)（MCP）服务器，让支持 MCP 的 AI 助手使用与图库相同的筛选条件搜索和查看你的照片库。它提供十四个不会改动任何内容的只读工具，以及十五个 `ui_*` 工具：它们操作你已经打开的浏览器标签页（页面、筛选条件、选择），从不写入照片库数据。级别足够高的令牌还可以[修改内容](#修改内容)（评分、标记、标签、人物、地点、日期、相册、选片和删除）并操作[暗房](#暗房选片分组)。
+Facet 可以充当 [Model Context Protocol](https://modelcontextprotocol.io/)（MCP）服务器，让支持 MCP 的 AI 助手使用与图库相同的筛选条件搜索和查看你的照片库。它提供十六个不会改动任何内容的只读工具，以及十五个 `ui_*` 工具：它们操作你已经打开的浏览器标签页（页面、筛选条件、选择），从不写入照片库数据。级别足够高的令牌还可以[修改内容](#修改内容)（评分、标记、标签、人物、地点、日期、相册、选片和删除）并操作[暗房](#暗房选片分组)。
 
 ## 启用
 
@@ -62,57 +62,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
 ## 附加组件
 
-附加组件是与您的图库协同工作的独立程序，例如用来找出照片拍摄地点的工具。它的令牌只能使用它所申请的工具，而助手的令牌可以使用其级别内的所有工具。Facet 不会启动、安装或联系附加组件：附加组件自行运行，并调用 `/mcp`。
-
-1. 在 `scoring_config.json` 中将 `addons.enabled` 和 `viewer.mcp.enabled` 设为 `true`，然后重启查看器。
-2. 在数据库所在的文件夹中创建 `addons/<id>/addon.json`。附加组件的安装程序可能会替您完成：
-
-   ```json
-   {
-     "id": "my-addon",
-     "name": "My add-on",
-     "version": "1.0.0",
-     "facet_api": 1,
-     "permissions": ["photos.read", "gps.write"]
-   }
-   ```
-
-3. 检查 Facet 是否接受它。响应会列出可用的附加组件，以及被拒绝的附加组件和原因（`$TOKEN` 见[上文](#创建令牌)）：
-
-   ```bash
-   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
-   ```
-
-4. 阅读它申请的权限，然后创建它的令牌并交给该附加组件。`edition` 令牌需要具有编辑权限的会话，而在单密码安装上，[创建令牌](#创建令牌)中的 `$TOKEN` 没有该权限。此时请按下面的方式用 `viewer.edition_password` 登录。如果 `viewer.edition_password` 为空，请先设置。在多用户安装上，请以 admin 或 superadmin 身份登录。如果附加组件只申请 `photos.read`，任何会话都可以：
-
-   ```bash
-   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
-   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
-   ```
-
-| 权限 | 工具 | 令牌级别 |
-|---|---|---|
-| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | 如果这是唯一的权限，则始终为 `readonly` |
-| `gps.write` | `status`, `set_location` | 您申请的级别，与助手相同；`set_location` 需要 `edition` |
-| `dates.write` | `status`, `set_capture_dates` | 同上；这些工具需要 `edition` |
-| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | 同上；这些工具需要 `edition` |
-| `tags.write` | `status`, `add_tags`, `remove_tags` | 同上；这些工具需要 `edition` |
-| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | 同上；`get_annotations` 用 `readonly` 也可以，其他工具需要 `edition` |
-
-- **没有 `photos.read` 时，写入权限只能用于指明的照片**。这些工具只接受照片的确切 `paths`（叠加层工具只接受一个 `path`），不接受 `filters` 或 `target`，`set_location` 和 `set_capture_dates` 的预览只显示数量，不显示 `samples`（路径、原位置和原日期）。
-- **附加组件只能使用自己的叠加层**。有了 `annotations.write`，它只能读取、存储和移除 `source` 为其自身 id 的叠加层，无论它还有哪些权限。它可以省略 `source`。
-- **哪些更改可以撤销**。位置、日期和评分会记入历史记录（`undo_change`）。历史记录保留您账户最近的 50 次更改，包括附加组件所做的更改，因此大量调用会挤掉较早的记录。标签无法撤销，而且 `tags.write` 可以移除任何手动标签，包括您自己添加的；它绝不会移除 AI 标签。`ratings.write` 可以更改或移除您给出的星级；把照片标为收藏会取消拒绝，拒绝照片则会清除其星级和收藏。
-- **已保存的地点保持私密**。无论拥有哪些权限，任何附加组件都不能在 `set_location` 中使用 `place`：它须发送 `latitude` 和 `longitude`。
-- **仅有写入权限时，附加组件能得知的信息**仅限于它已知道的路径：该照片能否更改；有 `gps.write` 时，是否已有位置，或位置是否恰好与所发送的相同；有 `dates.write` 时，是否有日期，以及日期是否已更正过，若将日期移动数千次还能推算出日期本身；有 `tags.write` 时，是否已有所发送的标签；有 `ratings.write` 时，两个文件是否为同一张照片，例如 RAW 及其 JPEG。这类文件共用一个评分：给其中一个评分，另一个也会得到相同评分。令牌所有者无法看到的照片与不存在的照片得到相同的答复。
-- **`photos.read` 会显示这些工具返回的有关照片的一切信息**，包括人物姓名、文件路径和 GPS 位置，范围是令牌所有者能看到的照片。
-- **其他一切都会被拒绝**：其余工具、提示词、资源、您打开的标签页，以及 `/api`、图片和令牌路由。
-- **没有 `viewer.password` 时，限制仅适用于 `/mcp`**。能访问这种安装的任何人都可以不用令牌，通过 `/api` 读取图库，附加组件也一样。如果还启用了 `viewer.trusted_local_editing`，同一台计算机上的任何程序还可以通过 `/api` 进行编辑。
-- **每次调用都会读取清单**。附加组件只能做其令牌和清单都允许的事。从清单中删除权限会立即生效；添加权限则需要新的令牌。
-- **您可以查看令牌拥有的权限**。创建令牌时的答复和 `GET /api/mcp/tokens` 会在 `addon_permissions` 中列出它的权限。带有未知字段的请求（例如拼错的 `addon_id`）会被拒绝，不会创建任何令牌。
-- **要停止附加组件，请吊销它的令牌**。删除它的文件夹，或将 `addons.enabled` 设为 `false`（需要重启），只会暂停令牌：清单恢复后，令牌会重新生效。
-- `id` 必须与文件夹名称相同，文件夹名称也须为小写：1 到 64 个字符，取自 `a-z`、`0-9`、`.`、`_` 和 `-`，以字母或数字开头。文件最大 64 KB。未知的键不起作用，并列在 `ignored_keys` 中；未知的权限会使清单被拒绝。
-
-> **警告**：权限限制的是令牌，而不是程序。附加组件以您的权限在您的计算机上运行，可以读取 Facet 从未提供给它的文件。只安装您信任的附加组件。在退回到旧版 Facet 之前，请吊销附加组件的令牌：不支持附加组件的版本会把它们当作普通的助手令牌。
+附加组件是通过 `/mcp` 与您的图库协同工作的独立程序，例如为照片中的星星标出名称的工具。它的令牌只能使用它所申请的工具。[附加组件](ADDONS.md)列出可用的附加组件，并说明如何安装、每项权限允许什么，以及如何自己编写。
 
 ## 连接您的助手
 
@@ -155,7 +105,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 
 ## 工具
 
-十四个数据工具均为只读：
+十六个数据工具均为只读：
 
 | 工具 | 作用 |
 |------|--------------|
@@ -165,6 +115,8 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `get_photo_stack` | 按精确路径读取本地堆叠，或 null |
 | `get_thumbnail` | 查看一张照片:其缩略图作为图像部分(`size` 160 至 640,默认 512)。若 JPEG 会超过 `viewer.mcp.max_image_bytes`,则使用更小的尺寸;都放不下则返回 `too_large`;或用 `target: "selection"`(配合 `tab_id`)指定用户选中的那一张照片 |
 | `contact_sheet` | 将 1 至 16 张照片作为一张带编号的网格图查看(`columns` 2 至 4,最长边 1024)。文本部分列出 `legend`(格子编号对应路径,按请求顺序)和 `unavailable`(因照片缺失或不可见而留空的格子);或用 `target: "selection"` 指定选中的照片(最多 16 张) |
+| `list_sets` | 列出 Facet 检测到的包围曝光、全景和 HDR 全景，每组一行：`kind`、`lead_path`（包围曝光中最接近 0 EV 的一帧，全景的中间帧）、`frame_count` 和 `photos_made`（照片库中由该组大部分照片制作的照片，以 `link_made_from` 的记录为准）。`kind` 和 `path_prefix` 可缩小范围；只要有一帧在该文件夹中，整组都会列出。将 `cursor` 设为 `next_cursor` 继续 |
+| `get_set` | 按拍摄顺序列出包含 `path` 的照片组的所有帧：路径、日期、`ev_offset`、光圈、快门和 ISO。用 `offset` 继续。照片不属于任何组时 `kind` 为 `null` |
 | `possible_faces` | 与某个已识别人物相似的人脸:与该人物质心的余弦相似度,最佳在前,仅限同一嵌入模型。`scope` 为 `unassigned`(默认)、`unnamed`(不在任何分组中、或所在分组无人命名的人脸)、`other_persons` 或 `all`;`min_similarity` 默认 0.30;`limit` 最多 100。超过 192000 张人脸的扫描会被拒绝(`too_large`):用 `scope`、`path_prefix`、`date_from` 或 `date_to` 缩小范围。照片会显示在你的标签页中。每行包含字段 `owner`(`ungrouped`、`unnamed_group` 或 `named`)。`candidates` 是范围内您可见的人脸数量（在嵌入维度检查之前）；`faces_scanned` 是实际评分的行数。 |
 | `similar_photos` | 按视觉嵌入或颜色查找与某张照片相似的照片；`min_similarity`（0 到 1）设定下限；`note` 会说明这张照片何时完全无法比较 |
 | `filter_options` | 筛选条件接受的词汇：相机、镜头、标签、人物、构图模式、类别、叙事瞬间、垃圾类型、指标范围。标签分为两个列表：`tags`，以及存放[相册标签](VIEWER.md#相册标签)的 `album_tags`，使用最多的排在前面。`tag` 筛选条件两者都接受。`query` 按子字符串筛选。对于相机、镜头、标签和人物，筛选后若可见匹配项超出下拉菜单上限，则返回 `truncated: true`；未筛选时，仅达到该上限不会设置此标记。工具按自身上限截断结果时仍会设置此标记。 |
@@ -347,6 +299,7 @@ curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $
 | `update_photo_stack` | `edition` | 替换成员/顺序及可选封面，拒绝旧版本 | 1000 个路径 |
 | `unstack_photos` | `edition` | 解散堆叠，保留原片 |  |
 | `import_ai_edit` | `edition` | 把照片的 AI 编辑版本导入照片库并放在原图旁（以字节发送：`image_data`（base64）或 `source_file`（`ai_edits.drop_dir` 中的文件，只读取、保留原处）；Facet 写入自己的副本，从不删除文件；`tool` 必须已配置）；非幂等，每次调用新增一个版本；`note`（改动内容）会以 `AI: <note>` 的形式接在原图说明之后，作为编辑版本的说明；调用会最多等待 3 分钟直到编辑版本扫描完成，并返回 `ready` 及其说明和页面 | 1 file |
+| `link_made_from` | `edition` | 保存由其他照片制作的照片（例如合并后的全景）之后，把它与这些照片关联。`sources` 是这些照片在照片库中的路径，`name` 是新照片的文件名，位于第一张源照片的文件夹中。如果照片库中还没有该文件，Facet 会只扫描这一个文件；`scan.busy: true` 表示当时有其他任务在运行，稍后重复同一调用即可启动扫描。照片页显示哪张照片由哪些照片制作，任何检测都不会把该照片与其源照片归为一组。重复同一调用不会改变任何内容；`remove: true` 移除所列的关联 | 500 张源照片 |
 | `create_album` | `edition` | 创建相册（不幂等：调用两次会创建两个相册）：可为空，也可由 `filters` / `target: "view"` 创建跟随这些筛选条件的智能相册，或由 `paths` / `target: "selection"` 创建并在同一次调用中填充的固定相册（`added`、`skipped`）。智能相册使用查看器自身的隐藏开关，在 `list_albums` 中照片数为 `null`（其成员是实时筛选条件，从不存储）。不含任何有效筛选条件的 `filters`（`{}`，或仅含已关闭的显示开关）会被拒绝并返回 `invalid_input`：要创建空相册请省略 `filters` | |
 | `album_add_photos` | `edition` | 向相册添加照片（已有的会被忽略） | 1000 个路径 |
 | `album_remove_photos` | `edition` | 从相册移除照片；照片本身不受影响 | 1000 个路径 |

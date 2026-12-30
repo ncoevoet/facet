@@ -2,7 +2,7 @@
 
 > 🌐 [English](../AGENTS.md) · [Français](../fr/AGENTS.md) · **Deutsch** · [Italiano](../it/AGENTS.md) · [Español](../es/AGENTS.md) · [Português](../pt/AGENTS.md) · [简体中文](../zh/AGENTS.md)
 
-Facet kann als [Model Context Protocol](https://modelcontextprotocol.io/)-Server (MCP) auftreten, sodass ein MCP-fähiger KI-Assistent Ihre Bibliothek mit den Filtern der Galerie durchsuchen und prüfen kann. Er stellt vierzehn Lesewerkzeuge bereit, die nichts ändern, und fünfzehn `ui_*`-Werkzeuge, die den geöffneten Browser-Tab steuern (Seite, Filter, Auswahl), ohne Bibliotheksdaten zu schreiben. Tokens mit ausreichender Stufe können außerdem [Änderungen vornehmen](#änderungen-vornehmen) (Bewertungen, Markierungen, Tags, Personen, Orte, Aufnahmedaten, Alben, Aussortieren und Löschen) und die [Dunkelkammer](#dunkelkammer-auswahlgruppen) bedienen.
+Facet kann als [Model Context Protocol](https://modelcontextprotocol.io/)-Server (MCP) auftreten, sodass ein MCP-fähiger KI-Assistent Ihre Bibliothek mit den Filtern der Galerie durchsuchen und prüfen kann. Er stellt sechzehn Lesewerkzeuge bereit, die nichts ändern, und fünfzehn `ui_*`-Werkzeuge, die den geöffneten Browser-Tab steuern (Seite, Filter, Auswahl), ohne Bibliotheksdaten zu schreiben. Tokens mit ausreichender Stufe können außerdem [Änderungen vornehmen](#änderungen-vornehmen) (Bewertungen, Markierungen, Tags, Personen, Orte, Aufnahmedaten, Alben, Aussortieren und Löschen) und die [Dunkelkammer](#dunkelkammer-auswahlgruppen) bedienen.
 
 ## Aktivieren
 
@@ -62,57 +62,7 @@ Führen Sie das Rezept oben auf dem Facet-Host aus (per SSH auf einem NAS; unter
 
 ## Add-ons
 
-Ein Add-on ist ein eigenständiges Programm, das mit Ihrer Bibliothek arbeitet, etwa ein Werkzeug, das herausfindet, wo Fotos aufgenommen wurden. Sein Token erreicht nur die Werkzeuge, um die es gebeten hat, während das Token eines Assistenten jedes Werkzeug seiner Stufe erreicht. Facet startet, installiert und kontaktiert kein Add-on: Es läuft eigenständig und ruft `/mcp` auf.
-
-1. Setzen Sie `addons.enabled` und `viewer.mcp.enabled` in `scoring_config.json` auf `true` und starten Sie den Viewer neu.
-2. Legen Sie `addons/<id>/addon.json` in dem Ordner an, der die Datenbank enthält. Das Installationsprogramm eines Add-ons kann das übernehmen:
-
-   ```json
-   {
-     "id": "my-addon",
-     "name": "My add-on",
-     "version": "1.0.0",
-     "facet_api": 1,
-     "permissions": ["photos.read", "gps.write"]
-   }
-   ```
-
-3. Prüfen Sie, ob Facet es annimmt. Die Antwort listet die nutzbaren Add-ons auf und die abgelehnten mit dem Grund (`$TOKEN` wie [oben](#token-erstellen)):
-
-   ```bash
-   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
-   ```
-
-4. Lesen Sie, was es verlangt, erstellen Sie dann sein Token und geben Sie es dem Add-on. Ein `edition`-Token braucht eine Sitzung mit Bearbeitungsrechten, die das `$TOKEN` aus [Token erstellen](#token-erstellen) bei einer Installation mit einem einzigen Passwort nicht hat. Melden Sie sich dort wie unten mit `viewer.edition_password` an. Legen Sie `viewer.edition_password` zuerst fest, falls es leer ist. Bei einer Mehrbenutzer-Installation melden Sie sich als Admin oder Superadmin an. Für ein Add-on, das nur `photos.read` verlangt, genügt jede Sitzung:
-
-   ```bash
-   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
-   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
-   ```
-
-| Berechtigung | Werkzeuge | Token-Stufe |
-|---|---|---|
-| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | immer `readonly`, wenn es die einzige Berechtigung ist |
-| `gps.write` | `status`, `set_location` | die angeforderte Stufe, wie bei einem Assistenten; `set_location` braucht `edition` |
-| `dates.write` | `status`, `set_capture_dates` | wie oben; die Werkzeuge brauchen `edition` |
-| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | wie oben; die Werkzeuge brauchen `edition` |
-| `tags.write` | `status`, `add_tags`, `remove_tags` | wie oben; die Werkzeuge brauchen `edition` |
-| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | wie oben; `get_annotations` geht auch mit `readonly`, die anderen brauchen `edition` |
-
-- **Ohne `photos.read` erreicht eine Schreibberechtigung nur benannte Fotos.** Die Werkzeuge nehmen genaue `paths` an (für Overlays einen `path`), weder `filters` noch `target`, und die Vorschauen von `set_location` und `set_capture_dates` zeigen Anzahlen, aber keine `samples` (Pfade, alte Standorte und Aufnahmedaten).
-- **Die Overlays eines Add-ons sind seine eigenen.** Mit `annotations.write` liest, speichert und entfernt es nur Overlays, deren `source` seine eigene ID ist, egal welche Berechtigungen es sonst hat. Es kann `source` weglassen.
-- **Was Sie zurücknehmen können.** Standorte, Aufnahmedaten und Bewertungen stehen im Verlauf (`undo_change`). Er behält die letzten 50 Änderungen Ihres Kontos, die eines Add-ons eingeschlossen; viele Aufrufe verdrängen also ältere. Tags lassen sich nicht rückgängig machen, und `tags.write` kann jedes manuelle Tag entfernen, auch Ihre eigenen; ein KI-Tag entfernt es nie. `ratings.write` kann Ihre Sterne ändern oder entfernen; ein Foto als Favorit zu markieren hebt eine Ablehnung auf, und es abzulehnen entfernt Sterne und Favorit.
-- **Gespeicherte Orte bleiben privat.** Kein Add-on kann `place` in `set_location` verwenden, egal welche Berechtigungen es hat: Es sendet `latitude` und `longitude`.
-- **Was eine Schreibberechtigung allein einem Add-on verrät** über einen Pfad, den es schon kennt: ob sich das Foto ändern lässt; mit `gps.write`, ob es bereits einen Standort hat oder genau den gesendeten; mit `dates.write`, ob es ein Aufnahmedatum hat und ob dieses schon korrigiert ist, und das Datum selbst, wenn es dieses tausendfach verschiebt; mit `tags.write`, ob es das gesendete Tag bereits hat; mit `ratings.write`, ob zwei Dateien ein Foto sind, etwa ein RAW und sein JPEG. Solche Dateien teilen sich eine Bewertung: Wer eine bewertet, bewertet auch die andere. Ein Foto, das der Besitzer des Tokens nicht sehen kann, erhält dieselbe Antwort wie eines, das es nicht gibt.
-- **`photos.read` zeigt alles über ein Foto, was diese Werkzeuge zurückgeben**, auch Namen von Personen, Dateipfade und GPS-Positionen, für die Fotos, die der Besitzer des Tokens sehen kann.
-- **Alles andere wird abgelehnt**: die übrigen Werkzeuge, die Prompts, die Ressourcen, Ihr offener Tab sowie `/api`, die Bilder und die Token-Routen.
-- **Ohne `viewer.password` gilt die Grenze nur für `/mcp`.** Wer eine solche Installation erreicht, kann die Bibliothek ohne Token über `/api` lesen, also auch ein Add-on. Ist zusätzlich `viewer.trusted_local_editing` aktiv, kann jedes Programm auf demselben Rechner über `/api` auch bearbeiten.
-- **Das Manifest wird bei jedem Aufruf gelesen.** Das Add-on darf, was sowohl sein Token als auch sein Manifest erlauben. Eine aus dem Manifest entfernte Berechtigung entfällt sofort; eine hinzugefügte braucht ein neues Token.
-- **Sie sehen, was ein Token darf.** Die Antwort beim Erstellen und `GET /api/mcp/tokens` nennen seine Berechtigungen in `addon_permissions`. Eine Anfrage mit einem unbekannten Feld, etwa einem falsch geschriebenen `addon_id`, wird abgelehnt und erstellt nichts.
-- **Um ein Add-on zu stoppen, widerrufen Sie sein Token.** Seinen Ordner zu löschen oder `addons.enabled` auf `false` zu setzen (mit Neustart) setzt das Token nur aus: Es funktioniert wieder, wenn das Manifest zurückkommt.
-- `id` muss dem Namen des Ordners entsprechen, auch in Kleinschreibung: 1 bis 64 Zeichen aus `a-z`, `0-9`, `.`, `_` und `-`, beginnend mit einem Buchstaben oder einer Ziffer. Die Datei darf bis zu 64 KB groß sein. Unbekannte Schlüssel haben keine Wirkung und stehen in `ignored_keys`; eine unbekannte Berechtigung führt zur Ablehnung des Manifests.
-
-> **Warnung:** Die Berechtigungen begrenzen das Token, nicht das Programm. Ein Add-on läuft mit Ihren Rechten auf Ihrem Rechner und kann Dateien lesen, die Facet ihm nie gegeben hat. Installieren Sie nur Add-ons, denen Sie vertrauen. Widerrufen Sie die Add-on-Tokens, bevor Sie zu einem älteren Facet zurückkehren: Eine Version ohne Add-ons behandelt sie wie gewöhnliche Assistenten-Tokens.
+Ein Add-on ist ein eigenständiges Programm, das über `/mcp` mit Ihrer Bibliothek arbeitet, etwa ein Werkzeug, das die Sterne in einem Foto benennt. Sein Token erreicht nur die Werkzeuge, die es verlangt hat. [Add-ons](ADDONS.md) listet die verfügbaren auf und erklärt, wie Sie eines installieren, was jede Berechtigung erlaubt und wie Sie ein eigenes schreiben.
 
 ## Ihren Assistenten verbinden
 
@@ -155,7 +105,7 @@ Ein Token wird ungültig, wenn sich die Zugangsdaten seines Besitzers ändern: d
 
 ## Werkzeuge
 
-Die vierzehn Datenwerkzeuge sind schreibgeschützt:
+Die sechzehn Datenwerkzeuge sind schreibgeschützt:
 
 | Werkzeug | Funktion |
 |------|--------------|
@@ -165,6 +115,8 @@ Die vierzehn Datenwerkzeuge sind schreibgeschützt:
 | `get_photo_stack` | Lokalen Stapel anhand eines exakten Pfads lesen oder null |
 | `get_thumbnail` | Ein Foto ansehen: sein Vorschaubild als Bildteil (`size` 160 bis 640, Standard 512). Eine kleinere Größe wird verwendet, wenn das JPEG `viewer.mcp.max_image_bytes` überschritte; `too_large`, wenn keine passt; oder `target: "selection"` (mit `tab_id`) für das eine ausgewählte Foto |
 | `contact_sheet` | 1 bis 16 Fotos als ein nummeriertes Rasterbild ansehen (`columns` 2 bis 4, längste Kante 1024). Der Textteil listet `legend` (Kachelnummer zu Pfad, in Anfragereihenfolge) und `unavailable` (leer gelassene Kacheln, weil das Foto fehlt oder nicht sichtbar ist); oder `target: "selection"` für die ausgewählten Fotos (höchstens 16) |
+| `list_sets` | Die von Facet erkannten Belichtungsreihen, Panoramen und HDR-Panoramen auflisten, eine Zeile pro Set: `kind`, `lead_path` (die Belichtung der Reihe, die 0 EV am nächsten liegt, das mittlere Bild des Panoramas), `frame_count` und `photos_made` (die Fotos der Bibliothek, die laut `link_made_from` aus den meisten seiner Bilder entstanden). `kind` und `path_prefix` grenzen die Liste ein; ein Set mit einem Bild im Ordner wird vollständig aufgeführt. Weiter mit `cursor` gleich `next_cursor` |
+| `get_set` | Alle Bilder des Sets auflisten, das `path` enthält, in Aufnahmereihenfolge: Pfad, Datum, `ev_offset`, Blende, Belichtungszeit und ISO. Weiter mit `offset`. `kind` ist `null` bei einem Foto ohne Set |
 | `possible_faces` | Gesichter, die einer erkannten Person ähneln: Kosinus-Ähnlichkeit zum Zentroid der Person, beste zuerst, nur dasselbe Embedding-Modell. `scope` ist `unassigned` (Standard), `unnamed` (Gesichter ohne Gruppe oder in einer Gruppe, die niemand benannt hat), `other_persons` oder `all`; `min_similarity` ist standardmäßig 0,30; `limit` bis 100. Ein Scan über 192000 Gesichter wird abgelehnt (`too_large`): mit `scope`, `path_prefix`, `date_from` oder `date_to` eingrenzen. Die Fotos werden in Ihrem Tab gezeigt. Jede Zeile trägt das Feld `owner` (`ungrouped`, `unnamed_group` oder `named`). `candidates` ist die Zahl der Gesichter im Umfang, die Sie sehen können, vor der Prüfung der Embedding-Dimension; `faces_scanned` ist die Zahl der tatsächlich bewerteten Zeilen. |
 | `similar_photos` | Fotos, die einem Foto ähneln, per visuellem Embedding oder nach Farbe; `min_similarity` (0 bis 1) setzt die Untergrenze; eine `note` sagt, wenn sich dieses Foto gar nicht vergleichen lässt |
 | `filter_options` | Das Vokabular, das ein Filter akzeptiert: Kameras, Objektive, Tags, Personen, Muster, Kategorien, narrative Momente, Müll-Arten, Metrikbereiche. Tags kommen in zwei Listen: `tags` und `album_tags` für die [Album-Tags](VIEWER.md#album-tags), die am häufigsten verwendeten zuerst. Der Filter `tag` akzeptiert beide. `query` grenzt die Ergebnisse anhand einer Teilzeichenfolge ein. Bei gefilterten Kameras, Objektiven, Tags und Personen ist `truncated: true`, wenn mehr sichtbare Treffer vorliegen, als das Auswahlmenü zulässt. Bei ungefilterten Listen setzt diese Grenze allein das Flag nicht. Kürzt das Tool Ergebnisse wegen eigener Grenzen, setzt es das Flag weiterhin. |
@@ -347,6 +299,7 @@ Schreibwerkzeuge stehen in derselben `/mcp`-Liste wie die Lesewerkzeuge. Jedes l
 | `update_photo_stack` | `edition` | Mitglieder/Reihenfolge und optionales Titelbild ersetzen; alte Revision verweigert | 1000 Pfade |
 | `unstack_photos` | `edition` | Stapel auflösen, Originale bleiben erhalten |  |
 | `import_ai_edit` | `edition` | Eine KI-Bearbeitung eines Fotos neben ihm in die Bibliothek bringen (als Bytes gesendet: `image_data` (base64) oder `source_file` (eine Datei in `ai_edits.drop_dir`, gelesen und liegen gelassen); Facet schreibt eine eigene Kopie und löscht nie eine Datei; `tool` muss konfiguriert sein); nicht idempotent, jeder Aufruf fügt eine Revision hinzu; `note` (was sich geändert hat) wird als `AI: <note>` an die Bildunterschrift des Originals angehängt und so zur Bildunterschrift der Bearbeitung; der Aufruf wartet bis zu 3 Minuten auf den Scan der Bearbeitung und meldet `ready` mit Bildunterschrift und Seite | 1 file |
+| `link_made_from` | `edition` | Ein Foto, das aus anderen Fotos entstand, etwa ein zusammengefügtes Panorama, nach dem Speichern mit ihnen verknüpfen. `sources` sind deren Pfade in der Bibliothek, `name` ist der Dateiname des neuen Fotos im Ordner der ersten Quelle. Facet scannt diese eine Datei, wenn sie noch nicht in der Bibliothek ist; `scan.busy: true` heißt, dass gerade eine andere Aufgabe lief, und derselbe Aufruf startet den Scan später. Die Fotoseite zeigt, was woraus entstand, und keine Erkennung gruppiert das Foto mit seinen Quellen. Derselbe Aufruf noch einmal ändert nichts; `remove: true` entfernt die genannten Verknüpfungen | 500 Quellen |
 | `create_album` | `edition` | Legt ein Album an (nicht idempotent: zweimal ergibt zwei Alben): leer, oder aus `filters` / `target: "view"` als Smart-Album, das diesen Filtern folgt, oder aus `paths` / `target: "selection"` als festes Album, im selben Aufruf befüllt (`added`, `skipped`). Smart-Alben nutzen die Ausblend-Schalter des Viewers und haben in `list_albums` die Fotoanzahl `null` (ihre Mitglieder sind ein Live-Filter und werden nie gespeichert). `filters` ohne wirksamen Filter (`{}` oder nur ausgeschaltete Anzeige-Schalter) werden als `invalid_input` abgewiesen: lassen Sie `filters` für ein leeres Album weg | |
 | `album_add_photos` | `edition` | Fügt einem Album Fotos hinzu (bereits enthaltene werden ignoriert) | 1000 Pfade |
 | `album_remove_photos` | `edition` | Entfernt Fotos aus einem Album; die Fotos selbst bleiben unberührt | 1000 Pfade |

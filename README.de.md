@@ -246,6 +246,7 @@ Zum ersten Mal hier? Folgen Sie der Anleitung **[Erste Schritte](docs/de/GETTING
 | [Immich](docs/de/IMMICH.md) | Bewertungen und Favoriten mit Immich synchronisieren, plus der eingehende Webhook |
 | [Neu verknüpfen](docs/de/RELINK.md) | Verschobene Fotos neu verknüpfen |
 | [KI-Agenten](docs/de/AGENTS.md) | Einen MCP-fähigen Assistenten die Bibliothek mit einem persönlichen Token durchsuchen lassen |
+| [Add-ons](docs/de/ADDONS.md) | Programme, die mit Ihrer Bibliothek arbeiten: welche es gibt, wie Sie eines installieren, wie Sie ein eigenes schreiben |
 | [Bereitstellung](docs/de/DEPLOYMENT.md) | Produktivbereitstellung (Synology NAS, Linux, Docker) |
 | [Mitwirken](CONTRIBUTING.md) | Entwicklungseinrichtung, Architektur, Code-Stil |
 

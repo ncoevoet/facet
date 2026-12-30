@@ -2146,7 +2146,7 @@ Opciones del webhook: `url` (obligatorio), `events` (lista de nombres de evento)
 
 ## Complementos
 
-Programas independientes que trabajan con la biblioteca a través de `/mcp`, cada uno con un token limitado a los permisos de su manifiesto. Consulta [Complementos](AGENTS.md#complementos).
+Programas independientes que trabajan con la biblioteca a través de `/mcp`, cada uno con un token limitado a los permisos de su manifiesto. Consulta [Complementos](ADDONS.md).
 
 ```json
 {

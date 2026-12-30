@@ -423,6 +423,14 @@ Uma ferramenta de IA pode trazer para a biblioteca uma cópia editada de uma fot
 - Uma edição junta-se sempre à rajada do seu original: a importação coloca-a lá e cada análise seguinte mantém-na, seja qual for a hora de captura. «Melhor da rajada» mostra a de pontuação mais alta, a edição ou o original, salvo se a detecção de duplicatas a ocultar, se você tiver mantido ou rejeitado uma das duas ou se já tiver feito a triagem da rajada.
 - Na página da foto, a faixa da rajada mostra primeiro as fotos que a galeria mantém, depois as edições por IA, marcadas ✨ **IA**, e por fim os piscares que oculta, marcados **PISCOU**.
 
+### Fotos criadas a partir de outras
+
+Um complemento que junta fotos, como o [facet-merge](ADDONS.md#facet-merge), informa ao Facet quais fotos usou. A página da nova foto mostra então **Criada a partir de N fotos**, e a página de cada uma delas **Usada para criar N fotos**. Clique numa imagem para abri-la.
+
+- Uma foto assim fica sozinha: o Facet não a oculta como duplicata das fotos usadas para criá-la, nem a coloca na rajada, no bracketing ou na panorâmica delas, e a **Seleção** nunca a oferece como alternativa a elas. Se ela já estava em um dos grupos delas quando o complemento a vincula, sai dele na hora, exceto de um bracketing ou de uma panorâmica em que você mesmo a colocou.
+- O Facet analisa a nova foto logo em seguida se você puder iniciar análises no visualizador (`viewer.features.show_scan_button`); caso contrário, na próxima análise.
+- O Facet em si não junta nada.
+
 ### Lista fixada pelo assistente
 
 Quando um assistente ligado através de [Agentes de IA (MCP)](AGENTS.md) lhe mostra uma lista exata de fotos, a galeria a apresenta na ordem do assistente. Uma linha de estado indica quantas fotos foram escolhidas; **Voltar à vista habitual** restaura os seus filtros.

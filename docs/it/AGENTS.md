@@ -2,7 +2,7 @@
 
 > 🌐 [English](../AGENTS.md) · [Français](../fr/AGENTS.md) · [Deutsch](../de/AGENTS.md) · **Italiano** · [Español](../es/AGENTS.md) · [Português](../pt/AGENTS.md) · [简体中文](../zh/AGENTS.md)
 
-Facet può fungere da server [Model Context Protocol](https://modelcontextprotocol.io/) (MCP), così un assistente IA compatibile con MCP può cercare e ispezionare la tua libreria con i filtri della galleria. Espone quattordici strumenti di lettura che non modificano nulla e quindici strumenti `ui_*` che pilotano la scheda del browser che hai aperto (pagina, filtri, selezione) senza scrivere dati della libreria. I token con un livello sufficiente possono anche [modificare la libreria](#modificare-la-libreria) (valutazioni, indicatori, tag, persone, luoghi, date, album, selezione ed eliminazione) e usare la [camera oscura](#camera-oscura-gruppi-di-selezione).
+Facet può fungere da server [Model Context Protocol](https://modelcontextprotocol.io/) (MCP), così un assistente IA compatibile con MCP può cercare e ispezionare la tua libreria con i filtri della galleria. Espone sedici strumenti di lettura che non modificano nulla e quindici strumenti `ui_*` che pilotano la scheda del browser che hai aperto (pagina, filtri, selezione) senza scrivere dati della libreria. I token con un livello sufficiente possono anche [modificare la libreria](#modificare-la-libreria) (valutazioni, indicatori, tag, persone, luoghi, date, album, selezione ed eliminazione) e usare la [camera oscura](#camera-oscura-gruppi-di-selezione).
 
 ## Attivarlo
 
@@ -62,57 +62,7 @@ Esegui la ricetta qui sopra sull'host di Facet (via SSH su un NAS; in Docker, `d
 
 ## Componenti aggiuntivi
 
-Un componente aggiuntivo è un programma a sé che lavora con la tua libreria, per esempio uno strumento che scopre dove sono state scattate le foto. Il suo token raggiunge solo gli strumenti che ha chiesto, mentre quello di un assistente raggiunge tutti gli strumenti del suo livello. Facet non avvia, non installa e non contatta alcun componente: questo gira per conto suo e chiama `/mcp`.
-
-1. Imposta `addons.enabled` e `viewer.mcp.enabled` su `true` in `scoring_config.json` e riavvia il visualizzatore.
-2. Crea `addons/<id>/addon.json` nella cartella che contiene il database. Può farlo per te il programma di installazione del componente:
-
-   ```json
-   {
-     "id": "my-addon",
-     "name": "My add-on",
-     "version": "1.0.0",
-     "facet_api": 1,
-     "permissions": ["photos.read", "gps.write"]
-   }
-   ```
-
-3. Controlla che Facet lo accetti. La risposta elenca i componenti utilizzabili, e quelli rifiutati con il motivo (`$TOKEN` come [sopra](#creare-un-token)):
-
-   ```bash
-   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
-   ```
-
-4. Leggi che cosa chiede, poi crea il suo token e dallo al componente. Un token `edition` richiede una sessione con i diritti di modifica, che il `$TOKEN` di [Creare un token](#creare-un-token) non ha in un'installazione con password unica. In quel caso accedi con `viewer.edition_password` come qui sotto. Se `viewer.edition_password` è vuota, impostala prima. In un'installazione multiutente, accedi come admin o superadmin. Per un componente che chiede solo `photos.read` va bene qualsiasi sessione:
-
-   ```bash
-   TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
-   curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
-   ```
-
-| Permesso | Strumenti | Livello del token |
-|---|---|---|
-| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet` | sempre `readonly` quando è l'unico permesso |
-| `gps.write` | `status`, `set_location` | il livello che chiedi, come per un assistente; `set_location` richiede `edition` |
-| `dates.write` | `status`, `set_capture_dates` | come sopra; gli strumenti richiedono `edition` |
-| `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | come sopra; gli strumenti richiedono `edition` |
-| `tags.write` | `status`, `add_tags`, `remove_tags` | come sopra; gli strumenti richiedono `edition` |
-| `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | come sopra; `get_annotations` funziona anche con `readonly`, gli altri richiedono `edition` |
-
-- **Senza `photos.read`, un permesso di scrittura raggiunge solo foto indicate per nome.** Gli strumenti accettano solo i `paths` esatti (un solo `path` per gli overlay), non i `filters` né `target`, e le anteprime di `set_location` e `set_capture_dates` mostrano i conteggi ma non i `samples` (percorsi, vecchie posizioni e date).
-- **Gli overlay di un componente sono solo suoi.** Con `annotations.write` legge, salva e rimuove soltanto gli overlay il cui `source` è il suo id, qualunque siano gli altri permessi. Può omettere `source`.
-- **Che cosa puoi annullare.** Posizioni, date e valutazioni sono nella cronologia (`undo_change`). Conserva le ultime 50 modifiche del tuo account, comprese quelle di un componente, quindi molte chiamate fanno uscire le più vecchie. I tag non si possono annullare, e `tags.write` può rimuovere qualsiasi tag manuale, anche i tuoi; non rimuove mai un tag dell'IA. `ratings.write` può cambiare o togliere le stelle che hai dato; segnare una foto come preferita annulla il rifiuto, e rifiutarla cancella le stelle e il segno di preferita.
-- **I luoghi salvati restano privati.** Nessun componente può usare `place` in `set_location`, qualunque siano i suoi permessi: invia `latitude` e `longitude`.
-- **Che cosa rivela un solo permesso di scrittura a un componente** su un percorso che conosce già: se quella foto si può modificare; con `gps.write`, se ha già una posizione, o esattamente quella inviata; con `dates.write`, se ha una data e se è già corretta, e la data stessa se la sposta migliaia di volte; con `tags.write`, se ha già il tag inviato; con `ratings.write`, se due file sono la stessa foto, come un RAW e il suo JPEG. Questi file condividono una sola valutazione: valutarne uno valuta anche l'altro. Una foto che il proprietario del token non può vedere riceve la stessa risposta di una che non esiste.
-- **`photos.read` mostra tutto ciò che questi strumenti restituiscono su una foto**, compresi i nomi delle persone, i percorsi dei file e le posizioni GPS, per le foto che il proprietario del token può vedere.
-- **Tutto il resto è rifiutato**: gli altri strumenti, i prompt, le risorse, la tua scheda aperta, e `/api`, le immagini e le route dei token.
-- **Senza `viewer.password` il limite copre solo `/mcp`.** Chiunque raggiunga un'installazione simile può leggere la libreria tramite `/api` senza token, e quindi anche un componente. Se è attivo anche `viewer.trusted_local_editing`, qualsiasi programma sullo stesso computer può anche modificare tramite `/api`.
-- **Il manifesto viene letto a ogni chiamata.** Il componente può fare ciò che permettono sia il suo token sia il suo manifesto. Togliere un permesso dal manifesto ha effetto immediato; aggiungerne uno richiede un nuovo token.
-- **Puoi vedere che cosa può fare un token.** La risposta che lo crea, e `GET /api/mcp/tokens`, indicano le sue autorizzazioni in `addon_permissions`. Una richiesta con un campo sconosciuto, come un `addon_id` scritto male, viene rifiutata e non crea nulla.
-- **Per fermare un componente, revoca il suo token.** Eliminare la sua cartella, o impostare `addons.enabled` su `false` (che richiede un riavvio), sospende soltanto il token: funziona di nuovo se il manifesto ritorna.
-- `id` deve essere uguale al nome della cartella, anch'esso in minuscolo: da 1 a 64 caratteri tra `a-z`, `0-9`, `.`, `_` e `-`, iniziando con una lettera o una cifra. Il file può arrivare a 64 KB. Le chiavi sconosciute non hanno effetto e sono elencate in `ignored_keys`; un permesso sconosciuto fa rifiutare il manifesto.
-
-> **Attenzione:** I permessi limitano il token, non il programma. Un componente gira sul tuo computer con i tuoi diritti e può leggere file che Facet non gli ha mai dato. Installa solo componenti di cui ti fidi. Prima di tornare a un Facet precedente, revoca i token dei componenti: una versione senza componenti li tratta come normali token di assistente.
+Un componente aggiuntivo è un programma a sé che lavora con la tua libreria tramite `/mcp`, per esempio uno strumento che dà un nome alle stelle di una foto. Il suo token raggiunge solo gli strumenti che ha chiesto. [Componenti aggiuntivi](ADDONS.md) elenca quelli disponibili e spiega come installarne uno, che cosa permette ogni autorizzazione e come scrivere il tuo.
 
 ## Collegare il tuo assistente
 
@@ -155,7 +105,7 @@ Un token smette di funzionare quando cambiano le credenziali del suo proprietari
 
 ## Strumenti
 
-I quattordici strumenti dati sono di sola lettura:
+I sedici strumenti dati sono di sola lettura:
 
 | Strumento | Cosa fa |
 |------|--------------|
@@ -165,6 +115,8 @@ I quattordici strumenti dati sono di sola lettura:
 | `get_photo_stack` | Legge la pila locale per percorso esatto, o null |
 | `get_thumbnail` | Guardare una foto: la miniatura come parte immagine (`size` da 160 a 640, predefinito 512). Si usa una dimensione minore se il JPEG supererebbe `viewer.mcp.max_image_bytes`; `too_large` se nessuna è sufficiente; oppure `target: "selection"` (con `tab_id`) per l'unica foto selezionata |
 | `contact_sheet` | Guardare da 1 a 16 foto come un'unica griglia numerata (`columns` da 2 a 4, lato più lungo 1024). La parte di testo elenca `legend` (numero della cella e percorso, nell'ordine richiesto) e `unavailable` (celle lasciate vuote perché la foto manca o non è visibile); oppure `target: "selection"` per le foto selezionate (al massimo 16) |
+| `list_sets` | Elencare bracket, panorami e panorami HDR rilevati da Facet, una riga per serie: `kind`, `lead_path` (l'esposizione del bracket più vicina a 0 EV, il fotogramma centrale del panorama), `frame_count` e `photos_made` (le foto della libreria create dalla maggior parte dei suoi fotogrammi, come registrate da `link_made_from`). `kind` e `path_prefix` restringono l'elenco; una serie con un fotogramma nella cartella è elencata per intero. Continua con `cursor` uguale a `next_cursor` |
+| `get_set` | Elencare tutti i fotogrammi della serie che contiene `path`, in ordine di scatto: percorso, data, `ev_offset`, diaframma, tempo e ISO. Continua con `offset`. `kind` è `null` per una foto fuori da ogni serie |
 | `possible_faces` | Volti simili a una persona riconosciuta: similarità coseno con il centroide della persona, i migliori per primi, solo lo stesso modello di embedding. `scope` è `unassigned` (predefinito), `unnamed` (volti senza gruppo o in un gruppo che nessuno ha nominato), `other_persons` o `all`; `min_similarity` è 0,30 per impostazione predefinita; `limit` fino a 100. Una scansione oltre 192000 volti è rifiutata (`too_large`): restringere con `scope`, `path_prefix`, `date_from` o `date_to`. Le foto sono mostrate nella scheda. Ogni riga include il campo `owner` (`ungrouped`, `unnamed_group` o `named`). `candidates` è il numero di volti nell'ambito che puoi vedere, prima del controllo della dimensione dell'embedding; `faces_scanned` è il numero di righe effettivamente valutate. |
 | `similar_photos` | Foto simili a una foto, per embedding visivo o per colore; `min_similarity` (da 0 a 1) imposta la soglia; una `note` indica quando questa foto non può essere confrontata affatto |
 | `filter_options` | Il vocabolario accettato da un filtro: fotocamere, obiettivi, tag, persone, pattern, categorie, momenti narrativi, tipi di scarto, intervalli delle metriche. I tag arrivano in due elenchi: `tags`, e `album_tags` per i [tag album](VIEWER.md#tag-album), i più usati per primi. Il filtro `tag` accetta entrambi. `query` filtra i risultati per sottostringa. Per fotocamere, obiettivi, tag e persone, i risultati filtrati includono `truncated: true` se le corrispondenze visibili superano il limite del menu a discesa. Nelle liste non filtrate, quel limite da solo non attiva l’indicatore. Lo strumento continua a segnalare i risultati che tronca secondo i propri limiti. |
@@ -347,6 +299,7 @@ Gli strumenti di scrittura stanno nella stessa lista `/mcp` di quelli di lettura
 | `update_photo_stack` | `edition` | Sostituisce membri/ordine e copertina facoltativa; rifiuta revisione obsoleta | 1000 percorsi |
 | `unstack_photos` | `edition` | Scioglie una pila; gli originali restano intatti |  |
 | `import_ai_edit` | `edition` | Portare nella libreria una modifica IA di una foto, accanto a essa (inviata come byte: `image_data` (base64) o `source_file` (un file in `ai_edits.drop_dir`, letto e lasciato al suo posto); Facet scrive una propria copia e non cancella mai un file; `tool` deve essere configurato); non idempotente, ogni chiamata aggiunge una revisione; `note` (cosa è cambiato) viene aggiunto alla didascalia dell'originale come `AI: <note>` e diventa la didascalia della modifica; la chiamata attende fino a 3 minuti la scansione della modifica e risponde `ready` con didascalia e pagina | 1 file |
+| `link_made_from` | `edition` | Collegare una foto creata da altre foto, come un panorama unito, a queste, dopo averla salvata. `sources` sono i loro percorsi nella libreria, `name` è il nome del file della nuova foto, nella cartella della prima sorgente. Facet analizza quel solo file se la libreria non lo contiene ancora; `scan.busy: true` significa che era in corso un'altra attività, e la stessa chiamata più tardi avvia la scansione. La pagina della foto mostra che cosa è stato creato da che cosa, e nessun rilevamento raggruppa la foto con le sue sorgenti. Ripetere la stessa chiamata non cambia nulla; `remove: true` toglie i collegamenti indicati | 500 sorgenti |
 | `create_album` | `edition` | Crea un album (non idempotente: due volte crea due album): vuoto, oppure da `filters` / `target: "view"` come album intelligente che segue quei filtri, oppure da `paths` / `target: "selection"` come album fisso riempito nella stessa chiamata (`added`, `skipped`). Un album intelligente usa gli interruttori di nascondimento del visualizzatore e in `list_albums` ha un numero di foto `null` (i suoi membri sono un filtro dinamico, mai salvati). Dei `filters` senza alcun filtro effettivo (`{}`, o solo interruttori di visualizzazione disattivati) vengono rifiutati come `invalid_input`: ometti `filters` per un album vuoto | |
 | `album_add_photos` | `edition` | Aggiunge foto a un album (quelle già presenti sono ignorate) | 1000 percorsi |
 | `album_remove_photos` | `edition` | Toglie foto da un album; le foto non sono toccate | 1000 percorsi |

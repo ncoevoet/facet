@@ -2157,7 +2157,7 @@ Webhook-Optionen: `url` (erforderlich), `events` (Liste von Ereignisnamen), `min
 
 ## Add-ons
 
-Eigenständige Programme, die über `/mcp` mit der Bibliothek arbeiten, jedes mit einem Token, das auf die Berechtigungen in seinem Manifest begrenzt ist. Siehe [Add-ons](AGENTS.md#add-ons).
+Eigenständige Programme, die über `/mcp` mit der Bibliothek arbeiten, jedes mit einem Token, das auf die Berechtigungen in seinem Manifest begrenzt ist. Siehe [Add-ons](ADDONS.md).
 
 ```json
 {

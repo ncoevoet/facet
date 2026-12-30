@@ -18,6 +18,7 @@ una libreria fotografica locale, poi serve una galleria per sfogliarla. Inizia d
 | [API](../API.md) | Riferimento dell'API HTTP del visualizzatore |
 | [Interoperabilità](INTEROP.md) | Scambiare valutazioni/tag con Lightroom, Capture One, digiKam, darktable |
 | [Immich](IMMICH.md) | Sincronizzare valutazioni e preferiti con Immich, più il webhook in entrata |
+| [Componenti aggiuntivi](ADDONS.md) | Programmi che lavorano con la tua libreria: quali esistono, come installarne uno, come scrivere il tuo |
 | [Distribuzione](DEPLOYMENT.md) | NAS, server remoti, HTTPS, backup, multi-utente |
 | [Ricollegare](RELINK.md) | Ricollegare foto spostate |
 

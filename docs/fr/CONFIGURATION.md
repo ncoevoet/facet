@@ -2144,7 +2144,7 @@ Options de webhook : `url` (requis), `events` (liste de noms d'événements), `
 
 ## Modules complémentaires
 
-Des programmes autonomes qui travaillent avec la bibliothèque via `/mcp`, chacun avec un jeton limité aux permissions de son manifeste. Voir [Modules complémentaires](AGENTS.md#modules-complémentaires).
+Des programmes autonomes qui travaillent avec la bibliothèque via `/mcp`, chacun avec un jeton limité aux permissions de son manifeste. Voir [Modules complémentaires](ADDONS.md).
 
 ```json
 {

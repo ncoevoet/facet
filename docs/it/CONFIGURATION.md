@@ -2148,7 +2148,7 @@ Opzioni del webhook: `url` (obbligatorio), `events` (lista di nomi di eventi), `
 
 ## Componenti aggiuntivi
 
-Programmi autonomi che lavorano con la libreria tramite `/mcp`, ciascuno con un token limitato alle autorizzazioni del suo manifesto. Vedi [Componenti aggiuntivi](AGENTS.md#componenti-aggiuntivi).
+Programmi autonomi che lavorano con la libreria tramite `/mcp`, ciascuno con un token limitato alle autorizzazioni del suo manifesto. Vedi [Componenti aggiuntivi](ADDONS.md).
 
 ```json
 {

@@ -424,6 +424,14 @@ Una herramienta de IA puede traer a la biblioteca una copia editada de una foto 
 - Una edición siempre se une a la ráfaga de su original: la importación la coloca ahí y cada escaneo posterior la mantiene, sea cual sea su hora de captura. «Mejor de la ráfaga» muestra la de mayor puntuación, la edición o el original, salvo que la detección de duplicados la oculte, que hayas conservado o rechazado una de las dos, o que ya hayas revisado la ráfaga en el descarte.
 - En la página de la foto, la tira de la ráfaga muestra primero los fotogramas que la galería conserva, luego las ediciones con IA, marcadas ✨ **IA**, y al final los parpadeos que oculta, marcados **PARPADEO**.
 
+### Fotos creadas a partir de otras
+
+Un complemento que une fotos, como [facet-merge](ADDONS.md#facet-merge), indica a Facet qué fotos usó. La página de la foto nueva muestra entonces **Creada a partir de N fotos**, y la página de cada una de ellas **Usada para crear N fotos**. Haz clic en una imagen para abrirla.
+
+- Una foto así queda sola: Facet no la oculta como duplicado de las fotos con las que se creó ni la pone en su ráfaga, bracketing o panorámica, y **Selección** nunca la ofrece como alternativa a ellas. Si ya estaba en uno de sus grupos cuando el complemento la enlaza, sale de él enseguida, salvo de un bracketing o una panorámica donde la hayas puesto tú.
+- Facet escanea la foto nueva enseguida si puedes iniciar escaneos desde el visor (`viewer.features.show_scan_button`); si no, con el siguiente escaneo.
+- Facet en sí no une nada.
+
 ### Lista fijada por el asistente
 
 Cuando un asistente conectado mediante [Agentes de IA (MCP)](AGENTS.md) te muestra una lista exacta de fotos, la galería la muestra en el orden del asistente. Una línea de estado indica cuántas fotos se eligieron; **Volver a la vista habitual** restaura tus filtros.

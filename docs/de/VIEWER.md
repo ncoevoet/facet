@@ -424,6 +424,14 @@ Ein KI-Werkzeug kann über das Assistenten-Werkzeug `import_ai_edit` eine bearbe
 - Eine Bearbeitung landet immer in der Serie ihres Originals: Der Import legt sie dort ab, und jeder spätere Scan behält sie dort, unabhängig vom Aufnahmezeitpunkt. „Bestes der Serie“ zeigt die höher bewertete, Bearbeitung oder Original, sofern die Duplikaterkennung sie nicht ausblendet und Sie weder eine der beiden behalten oder abgelehnt noch die Serie aussortiert haben.
 - Auf der Fotoseite listet der Serienstreifen zuerst die Aufnahmen, die die Galerie behält, dann die KI-Bearbeitungen mit ✨ **KI** und zuletzt die ausgeblendeten Blinzler mit **BLINZ**.
 
+### Aus anderen Fotos erstellte Fotos
+
+Ein Add-on, das Fotos zusammenfügt, etwa [facet-merge](ADDONS.md#facet-merge), teilt Facet mit, welche Fotos es verwendet hat. Die Seite des neuen Fotos zeigt dann **Aus N Fotos erstellt**, und die Seite jedes dieser Fotos **Für N Fotos verwendet**. Klicken Sie auf ein Bild, um es zu öffnen.
+
+- Ein solches Foto steht für sich: Facet blendet es nicht als Duplikat der Fotos aus, aus denen es entstand, und legt es nicht in deren Serie, Belichtungsreihe oder Panorama, und die **Auswahl** stellt es ihnen nie gegenüber. War es beim Verknüpfen durch das Add-on schon in einer ihrer Gruppen, verlässt es diese sofort, außer einer Belichtungsreihe oder einem Panorama, dem Sie es selbst zugeordnet haben.
+- Facet scannt das neue Foto sofort, wenn Sie Scans aus dem Viewer starten dürfen (`viewer.features.show_scan_button`), sonst beim nächsten Scan.
+- Facet selbst fügt nichts zusammen.
+
 ### Vom Assistenten angeheftete Liste
 
 Zeigt Ihnen ein über [KI-Agenten (MCP)](AGENTS.md) verbundener Assistent eine exakte Fotoliste, zeigt die Galerie sie in der Reihenfolge des Assistenten. Eine Statuszeile nennt die Zahl der gewählten Fotos; **Zur üblichen Ansicht zurück** stellt Ihre Filter wieder her.

@@ -245,6 +245,7 @@ Première fois ? Suivez le parcours **[Prise en main](docs/fr/GETTING_STARTED.m
 | [Immich](docs/fr/IMMICH.md) | Synchroniser notes et favoris avec Immich, plus le webhook entrant |
 | [Relier](docs/fr/RELINK.md) | Relier une photo déplacée |
 | [Agents IA](docs/fr/AGENTS.md) | Laisser un assistant compatible MCP interroger la bibliothèque avec un jeton personnel |
+| [Modules complémentaires](docs/fr/ADDONS.md) | Programmes qui travaillent avec votre bibliothèque : lesquels existent, comment en installer un, comment écrire le vôtre |
 | [Déploiement](docs/fr/DEPLOYMENT.md) | Déploiement en production (NAS Synology, Linux, Docker) |
 | [Contribuer](CONTRIBUTING.md) | Configuration de développement, architecture, style de code |
 

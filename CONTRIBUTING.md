@@ -51,6 +51,7 @@ Other entry points: `viewer.py` (FastAPI server), `database.py` (schema migratio
 
 - **New scoring metric** — follow [`.claude/patterns/new-metric-checklist.md`](.claude/patterns/new-metric-checklist.md) (schema, scorer, config, model pass, API filter, client, i18n).
 - **New API endpoint** — add a router in `api/routers/` (e.g. `albums.py`), register it in `api/__init__.py`, define models in `api/types.py` or `api/models/`, then run `cd client && npm run gen:api` and commit the regenerated `schema.d.ts`.
+- **New add-on** — a separate program in its own repository that works through `/mcp`; work that changes or creates pictures belongs there, not in Facet. See [Write an add-on](docs/ADDONS.md#write-an-add-on) and [Get your add-on listed](docs/ADDONS.md#get-your-add-on-listed).
 - **New or renamed UI strings** — update all 9 files in `i18n/translations/`, then `cd client && npm run gen:i18n`. See [`.claude/patterns/i18n-sync.md`](.claude/patterns/i18n-sync.md).
 
 ## Code Style

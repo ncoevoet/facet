@@ -2144,7 +2144,7 @@ Webhook options: `url` (required), `events` (list of event names), `min_score` (
 
 ## Add-ons
 
-Programs of their own that work with the library through `/mcp`, each with a token limited to the permissions in its manifest. See [Add-ons](AGENTS.md#add-ons).
+Programs of their own that work with the library through `/mcp`, each with a token limited to the permissions in its manifest. See [Add-ons](ADDONS.md).
 
 ```json
 {

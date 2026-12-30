@@ -245,6 +245,7 @@ Prima volta? Segui il percorso **[Per iniziare](docs/it/GETTING_STARTED.md)**: s
 | [Immich](docs/it/IMMICH.md) | Sincronizzare valutazioni e preferiti con Immich, più il webhook in entrata |
 | [Ricollegare](docs/it/RELINK.md) | Ricollegare foto spostate |
 | [Agenti IA](docs/it/AGENTS.md) | Far cercare la libreria a un assistente compatibile con MCP con un token personale |
+| [Componenti aggiuntivi](docs/it/ADDONS.md) | Programmi che lavorano con la tua libreria: quali esistono, come installarne uno, come scrivere il tuo |
 | [Distribuzione](docs/it/DEPLOYMENT.md) | Distribuzione in produzione (NAS Synology, Linux, Docker) |
 | [Contribuire](CONTRIBUTING.md) | Configurazione di sviluppo, architettura, stile del codice |
 
