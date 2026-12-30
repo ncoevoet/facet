@@ -72,9 +72,12 @@ describe('errorInterceptor', () => {
       runInterceptor(new HttpRequest('GET', '/api/addons', null, { context })).subscribe({
         error: (received: unknown) => {
           expect(received).toBe(error);
-          expect(authMock.revalidate).not.toHaveBeenCalled();
-          expect(snackBarMock.open).not.toHaveBeenCalled();
-          resolve();
+          // The page must learn when the edition password was changed, or it offers no way to unlock again.
+          expect(authMock.revalidate).toHaveBeenCalledTimes(1);
+          setTimeout(() => {
+            expect(snackBarMock.open).not.toHaveBeenCalled();
+            resolve();
+          });
         },
       });
     }));

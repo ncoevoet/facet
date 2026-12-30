@@ -3,6 +3,7 @@
 The auth tests run on ``agent_app`` (the real auth chain), like every other token test.
 """
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -16,6 +17,7 @@ from api import config as api_config
 from api.agent import prompts, tokens
 from api.agent.tools_common import DESTRUCTIVE_ANNOTATIONS, TOOL_LEVELS
 from api.models.addons import AddonPermission
+from api.routers import albums
 from db.annotations import upsert_annotation
 from tests.conftest import _TEST_DB_FILE, AGENT_DIR, agent_db
 
@@ -96,7 +98,8 @@ class TestManifest:
         assert addons.get_addon("sky").ignored_keys == ("start",)
 
     @pytest.mark.parametrize("page", [
-        "http://localhost:5072/", "http://127.0.0.1:5072", "https://nas.local/merge/@home", "http://[::1]:5072/a%20b"])
+        "http://localhost:5072/", "http://127.0.0.1:5072", "https://nas.local/merge/@home", "http://[::1]:5072/a%20b",
+        "http://facet_merge:80/", "http://NAS-2.local./"])
     def test_it_may_name_its_page(self, folder, page):
         folder(page=page)
         assert addons.get_addon("sky").page == page
@@ -105,7 +108,10 @@ class TestManifest:
         None, "", 3, "javascript:alert(1)", "//host/", "/merge", "localhost:5072", "ftp://host/", "http://", "http:///merge",
         "http://user@host/", "http://user:pw@host/", "http://host/?x=1", "http://host/?", "http://host/#x", "http://host/a b",
         "http://host\\@evil/", "http://höst/", "http://host:port/", "http://host:99999/", "http://[::1/", "http://host/\n",
-        "http://host/" + "x" * 2000])
+        "http://host/" + "x" * 2000,
+        # A browser opens none of these.
+        "http://127.0.0.999:5072/", "http://1.2.3.4.5/", "http://nas.256/", "http://nas.0x1/", "http://ho%st/", "http://ho<st/", "http://a..b/",
+        "http://[::g]/", "http://[fe80::1%25eth0]/"])
     def test_any_other_page_refuses_the_manifest(self, folder, page):
         folder(page=page)
         assert "page must" in _refusal(folder)
@@ -674,6 +680,23 @@ class TestAlbumsCaptionsAndSets:
         before = self._tables()
         assert "shared" in env.call(token, tool, {"album_id": album, "paths": self.PATHS})["message"]
         assert self._tables() == before
+
+    def test_an_album_cannot_be_shared_between_the_check_and_the_change(self, agent_app, folder, library, monkeypatch):
+        folder(permissions=["albums.write"])
+        env = agent_app("legacy")
+        token = _token(env, "edition")
+        album = self._album()
+        append, told = albums.append_album_photos, []
+
+        def share_now(conn, album_id, paths):
+            other = sqlite3.connect(conn.execute("PRAGMA database_list").fetchone()["file"], timeout=0)
+            with contextlib.closing(other), pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("UPDATE albums SET share_token = 'open' WHERE id = ?", (album_id,))
+            told.append(album_id)
+            return append(conn, album_id, paths)
+        monkeypatch.setattr(albums, "append_album_photos", share_now)
+        assert env.call(token, "album_add_photos", {"album_id": album, "paths": self.PATHS})["data"]["added"] == 2
+        assert told == [album]
 
     def test_an_assistant_still_fills_a_shared_album(self, agent_app, folder, library):
         env = agent_app("legacy")

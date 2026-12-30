@@ -2898,7 +2898,8 @@ describe('BurstCullingComponent', () => {
 
     it('opens a set in an add-on that has a page, but no other group', async () => {
       const addons = TestBed.inject(AddonsService);
-      const { fixture, teardown } = await renderList([structuredClone(burstGroup), structuredClone(bracketGroup)]);
+      const byTime = { ...bracketGroup, photos: bracketGroup.photos.map((photo, index) => ({ ...photo, sequence_ev_offset: index === 1 ? 0 : -2 })) };
+      const { fixture, teardown } = await renderList([structuredClone(burstGroup), byTime]);
       const root = fixture.nativeElement as HTMLElement;
       expect(root.querySelector('[data-open-in]')).toBeNull();
       addons.addons.set([{ id: 'merge', name: 'Merge', page: 'http://127.0.0.1:5072/' } as AddonItem]);
@@ -2909,7 +2910,7 @@ describe('BurstCullingComponent', () => {
       expect(triggers[0].getAttribute('aria-label')).toBe('addons.open_in');
       triggers[0].click();
       fixture.detectChanges();
-      expect(document.querySelector('[data-addon-link="merge"]')?.getAttribute('href')).toBe('http://127.0.0.1:5072/?path=%2Fk0.jpg&lang=en');
+      expect(document.querySelector('[data-addon-link="merge"]')?.getAttribute('href')).toBe('http://127.0.0.1:5072/?path=%2Fk1.jpg&lang=en');
       teardown();
     });
 

@@ -40,7 +40,7 @@ describe('AddonsService', () => {
       providers: [
         provideHttpClient(withInterceptors([errorInterceptor])),
         provideHttpClientTesting(),
-        { provide: AuthService, useValue: { status, session, revalidate } },
+        { provide: AuthService, useValue: { status, session, revalidate, isEdition: signal(false) } },
         { provide: MatSnackBar, useValue: { open } },
         { provide: I18nService, useValue: { t: (key: string) => key } },
       ],
@@ -132,12 +132,18 @@ describe('AddonsService', () => {
   });
 
   it.each([[403, 'refused'], [404, 'off'], [500, 'failed']] as const)('says for itself what a %i means', async (code, state) => {
+    // The answer is a new status of the same session: it must not have the list read again.
+    revalidate.mockImplementation(() => {
+      status.update(known => known && { ...known });
+      return Promise.resolve(status());
+    });
     signIn('a');
     http.expectOne(URL).flush({}, { status: code, statusText: 'no' });
     await settle();
     expect(service.state()).toBe(state);
     expect(open).not.toHaveBeenCalled();
-    expect(revalidate).not.toHaveBeenCalled();
+    expect(revalidate).toHaveBeenCalledTimes(code === 403 ? 1 : 0);
+    http.expectNone(URL);
   });
 
   it('can try again after a failure', async () => {

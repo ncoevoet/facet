@@ -329,6 +329,8 @@ export class AddonsComponent implements OnInit {
       await firstValueFrom(this.api.revokeMcpToken(row.item.id));
       this.tokens.update(tokens => tokens?.filter(token => token.id !== row.item.id) ?? null);
       if (this.created()?.id === row.item.id) this.created.set(null);
+      // Also ends a read that started before, which would bring the row back.
+      void this.loadTokens();
       this.snackBar.open(this.i18n.t(this.I18N.dialog.connect_assistant.revoked, { name: row.item.token_prefix }), '', { duration: 2000 });
       // The row and its button are gone.
       this.focusAddon(row.item.addon_id);

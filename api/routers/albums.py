@@ -63,6 +63,8 @@ class UpdateAlbumRequest(BaseModel):
 
 class AlbumPhotosRequest(BaseModel):
     photo_paths: list[str]
+    # Refuse the change when the album is shared by link. Add-ons send it: what they add would be public at once.
+    if_unshared: bool = False
 
 
 class AlbumScoringContextRequest(BaseModel):
@@ -113,6 +115,16 @@ def _check_album_access(conn, album_id, user_id):
         raise HTTPException(status_code=404, detail="Album not found")
     if not _may_open_album(album, user_id):
         raise HTTPException(status_code=403, detail="Access denied")
+    return album
+
+
+def _album_to_change(conn, album_id, user_id, body: AlbumPhotosRequest):
+    """The album row, for a change of its photos. With ``if_unshared`` nobody can share it before that change is stored."""
+    if body.if_unshared:
+        conn.execute('BEGIN IMMEDIATE')
+    album = _check_album_access(conn, album_id, user_id)
+    if body.if_unshared and album['share_token']:
+        raise HTTPException(status_code=412, detail="This album is shared, so its photos were not changed")
     return album
 
 
@@ -1015,7 +1027,7 @@ def add_photos_to_album(
         raise HTTPException(status_code=400, detail="photo_paths must not be empty")
     with get_db() as conn:
         user_id = _get_user_id(user)
-        _check_album_access(conn, album_id, user_id)
+        _album_to_change(conn, album_id, user_id, body)
         requested = list(dict.fromkeys(body.photo_paths))
         from db.connection import select_in_chunks
         visibility, visibility_params = get_visibility_clause(user_id)
@@ -1063,7 +1075,7 @@ def remove_photos_from_album(
         raise HTTPException(status_code=400, detail="photo_paths must not be empty")
     with get_db() as conn:
         user_id = _get_user_id(user)
-        album = _check_album_access(conn, album_id, user_id)
+        album = _album_to_change(conn, album_id, user_id, body)
 
         if album['is_smart']:
             return {'ok': True, 'photo_count': 0}

@@ -4,7 +4,7 @@ import {
   FacesForPathPipe, FacePoorExpressionPipe, FaceRingClassPipe, FaceDimmedPipe,
   WeightRemainingPipe, SortIconPipe, CategoryIconPipe, CullProfileIconPipe,
   cullPreviewUrl, SubjectForPathPipe, SubjectRingClassPipe, EvOffsetPipe,
-  GroupOverridePipe, PeakingOverlayPipe, FrameViewBoxPipe, GridLinesPipe,
+  GroupOverridePipe, SetFramePipe, PeakingOverlayPipe, FrameViewBoxPipe, GridLinesPipe,
   KeySubjectForPathPipe, IsKeyFacePipe, CanMarkBracketPipe, peakingEdgeOverlay,
   peakingGradientField, peakingThreshold, paintPeakingField,
   loadFrameImage, computePeakingOverlay, computePooledPeakingOverlays,
@@ -419,6 +419,21 @@ describe('cullPreviewUrl', () => {
   it('builds the cull_preview endpoint URL with encoded path and style', () => {
     expect(cullPreviewUrl('/a/b c.jpg', 'Velvia look'))
       .toBe('/api/photo/cull_preview?path=%2Fa%2Fb+c.jpg&style=Velvia+look');
+  });
+});
+
+describe('SetFramePipe', () => {
+  const pipe = new SetFramePipe();
+  const frames = (...offsets: (number | null)[]) =>
+    group({ photos: offsets.map((sequence_ev_offset, index) => ({ path: `/${index}.jpg`, sequence_ev_offset })) as CullingGroup['photos'] });
+
+  it('takes the base exposure of a bracket, wherever it stands', () => {
+    expect(pipe.transform(frames(-2, 0, 2))?.path).toBe('/1.jpg');
+  });
+
+  it('takes the first frame of a panorama, and of a bracket without its base exposure', () => {
+    expect(pipe.transform(frames(null, null))?.path).toBe('/0.jpg');
+    expect(pipe.transform(frames(-2, 2))?.path).toBe('/0.jpg');
   });
 });
 

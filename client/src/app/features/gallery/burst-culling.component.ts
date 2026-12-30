@@ -77,7 +77,7 @@ import {
   CullReasonPipe, FacesForPathPipe, FacePoorExpressionPipe, FaceRingClassPipe,
   FaceDimmedPipe, WeightRemainingPipe, CullGroupIconPipe, CullGroupLabelPipe, LookalikeSignalsPipe,
   SortIconPipe, CategoryIconPipe, CullProfileIconPipe,
-  SubjectForPathPipe, SubjectRingClassPipe, EvOffsetPipe, GroupOverridePipe,
+  SubjectForPathPipe, SubjectRingClassPipe, EvOffsetPipe, GroupOverridePipe, SetFramePipe,
   GroupOverridePendingPipe, PeakingOverlayPipe, FrameViewBoxPipe, GridLinesPipe,
   KeySubjectForPathPipe, IsKeyFacePipe, CanMarkBracketPipe, CanStackGroupPipe, canStackGroup,
   GRID_MODES, KEY_SUBJECT_COORDINATE_SPACE,
@@ -220,6 +220,7 @@ interface SceneSummary {
     SubjectRingClassPipe,
     EvOffsetPipe,
     GroupOverridePipe,
+    SetFramePipe,
     GroupOverridePendingPipe,
     PeakingOverlayPipe,
     FrameViewBoxPipe,
@@ -916,7 +917,7 @@ interface SceneSummary {
                         </button>
                       </mat-menu>
                     }
-                    @if (addons.pages().length && group.sequence_kind && group.photos[0]; as frame) {
+                    @if (addons.pages().length && group.sequence_kind && (group | setFrame); as frame) {
                       <button data-open-in class="${TOUCH_ICON_BUTTON}" mat-icon-button [matMenuTriggerFor]="addonMenu.menu()"
                               [matTooltip]="I18N.addons.open_in | translate"
                               [attr.aria-label]="I18N.addons.open_in | translate">

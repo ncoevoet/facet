@@ -53,7 +53,7 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
         // retype. A global toast saying the same thing is the second copy, and
         // it outlives the dialog that explains it.
         snackBar.open(i18n.t(I18N.errors.rate_limited), '', { duration: 5000 });
-      } else if (error.status === 403 && !isAuthUrl(req.url) && !req.context.get(HANDLE_REFUSAL_LOCALLY)) {
+      } else if (error.status === 403 && !isAuthUrl(req.url)) {
         // The server refused rights the cached status still advertises. Either
         // the edition password was rotated — which strips the edition claim
         // from every token minted under the old one — or this session simply
@@ -64,6 +64,7 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
         const hadEdition = auth.isEdition();
         const detail = extractErrorDetail(error);
         void auth.revalidate().then(() => {
+          if (req.context.get(HANDLE_REFUSAL_LOCALLY)) return;
           const lostEdition = hadEdition && !auth.isEdition();
           const base = i18n.t(lostEdition ? I18N.errors.edition_expired : I18N.errors.access_denied);
           // The detail is the server's own (untranslated) prose, so it is

@@ -189,6 +189,7 @@ describe('AddonsComponent', () => {
 
     closed = new Subject();
     inCard('merge', 'revoke')!.click();
+    listMcpTokens.mockReturnValue(of({ tokens: [] }));
     closed.next(true);
     closed.complete();
     await flush();
@@ -196,6 +197,24 @@ describe('AddonsComponent', () => {
     expect(root().textContent).not.toContain(SECRET);
     expect(inCard('merge', 'no-token')).not.toBeNull();
     expect(document.activeElement).toBe(card('merge').querySelector('h2'));
+  });
+
+  it('does not bring a revoked token back from a list that was read before', async () => {
+    await create();
+    const early = new Subject<{ tokens: McpTokenItem[] }>();
+    listMcpTokens.mockReturnValueOnce(early);
+    const loaded = fixture.componentInstance['loadTokens']();
+    listMcpTokens.mockReturnValue(of({ tokens: [] }));
+    inCard('merge', 'revoke')!.click();
+    closed.next(true);
+    closed.complete();
+    await flush();
+    early.next({ tokens: [token({})] });
+    early.complete();
+    await loaded;
+    await flush();
+    expect(inCard('merge', 'token-row')).toBeNull();
+    expect(inCard('merge', 'no-token')).not.toBeNull();
   });
 
   it('keeps a token whose revocation failed, and says so', async () => {
@@ -222,6 +241,7 @@ describe('AddonsComponent', () => {
     expect(gone.querySelector('[role="alert"]')).not.toBeNull();
     closed = new Subject();
     gone.querySelector<HTMLButtonElement>('[data-testid="revoke"]')!.click();
+    listMcpTokens.mockReturnValue(of({ tokens: [] }));
     closed.next(true);
     closed.complete();
     await flush();

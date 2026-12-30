@@ -6573,6 +6573,11 @@ export interface components {
         };
         /** AlbumPhotosRequest */
         AlbumPhotosRequest: {
+            /**
+             * If Unshared
+             * @default false
+             */
+            if_unshared?: boolean;
             /** Photo Paths */
             photo_paths: string[];
         };

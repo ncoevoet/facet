@@ -504,16 +504,13 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
         return await run_tool(ctx, "create_album", handler, write=True)
 
     async def addon_album_refusal(grant, resolved, album_id: int, timeout: float) -> Optional[dict]:
-        """Why an add-on may not change this album. Adding a photo to a shared one would publish the photo, and the
-        album of another account must answer like a missing one."""
+        """The album of another account must answer an add-on like a missing one."""
         if not resolved.is_addon:
             return None
         found = await client.call(grant, "get_album", path_args={"album_id": album_id}, timeout=timeout)
-        if not found["ok"]:
-            return err("not_found", "Album not found") if found["error"] == "forbidden_level" else found
-        if (found["data"] or {}).get("is_shared"):
-            return err("invalid_input", "This album is shared: an add-on cannot change what it shows")
-        return None
+        if found["ok"]:
+            return None
+        return err("not_found", "Album not found") if found["error"] == "forbidden_level" else found
 
     async def album_paths(name: str, route: str, ctx: Context, album_id: int, paths: Optional[list[str]],
                           target: Target, tab_id: Optional[str]) -> CallToolResult:
@@ -525,8 +522,9 @@ def register_write_tools(server: MCPServer, client: InternalClient, registry: Ta
             refusal, body, meta = await album_target(grant, resolved, settings, paths, target, tab_id)
             if refusal is not None:
                 return refusal
-            changed = await client.call(grant, route, path_args={"album_id": album_id}, json=body,
-                                        timeout=settings["call_timeout_s"])
+            # Adding a photo to a shared album would publish the photo.
+            changed = await client.call(grant, route, path_args={"album_id": album_id},
+                                        json={**body, "if_unshared": resolved.is_addon}, timeout=settings["call_timeout_s"])
             if changed["ok"] and not reads_photos(resolved):
                 changed["data"].pop("photo_count", None)
             return with_target(changed, meta)

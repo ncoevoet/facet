@@ -11,6 +11,7 @@ Manifests are read when they are needed and never cached, so there is nothing to
 closed: a manifest that breaks a rule is refused as a whole, with its reason.
 """
 
+import ipaddress
 import json
 import os
 import re
@@ -30,6 +31,9 @@ MAX_VERSION_LENGTH = 32
 MAX_PAGE_LENGTH = 2000
 # Printable ASCII. Facet adds the query itself, and a browser reads a backslash as a slash.
 _PAGE_RE = re.compile(r"https?://[!-~]+")
+_HOST_RE = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?")
+# A browser reads a name whose last part is a number as an IPv4 address.
+_NUMBER_LAST_RE = re.compile(r"(.*\.)?([0-9]+|0x[0-9a-f]*)\.?")
 _KEYS = frozenset({"id", "name", "version", "facet_api", "permissions", "page"})
 
 # What each manifest permission lets an add-on call. The one table: a tool that is not named here is out of
@@ -95,6 +99,18 @@ def _is_text(value: object, limit: int) -> bool:
     return isinstance(value, str) and bool(value.strip()) and len(value) <= limit and value.isprintable()
 
 
+def _is_host(host: str) -> bool:
+    """Whether a browser can open this host, given in lower case and without the brackets of an IPv6 address."""
+    try:
+        if ":" in host:
+            return ipaddress.IPv6Address(host).scope_id is None
+        if _NUMBER_LAST_RE.fullmatch(host):
+            ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return _HOST_RE.fullmatch(host) is not None
+
+
 def _is_page(value: object) -> bool:
     if not isinstance(value, str) or len(value) > MAX_PAGE_LENGTH or not _PAGE_RE.fullmatch(value) \
             or not set(value).isdisjoint("?#\\"):
@@ -102,7 +118,7 @@ def _is_page(value: object) -> bool:
     try:
         address = urlsplit(value)
         # Reading the port raises when it is not a number up to 65535.
-        return bool(address.hostname) and "@" not in address.netloc and address.port != 0
+        return _is_host(address.hostname or "") and "@" not in address.netloc and address.port != 0
     except ValueError:
         return False
 
