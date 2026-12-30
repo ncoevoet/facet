@@ -38,7 +38,7 @@
 
 ### facet-merge
 
-它在您的计算机上打开一个页面，显示每组包围曝光和全景的预览，将您选择的组以完整尺寸合并，并把新照片保存在其源照片旁边。它申请 `photos.read` 和 `made_from.write`。它需要比 1.36.0 更新的 Facet、[uv](https://docs.astral.sh/uv/getting-started/installation/)、[Hugin](https://hugin.sourceforge.io/download/) 和 [ExifTool](https://exiftool.org/)。如果安装了 [darktable](https://www.darktable.org/install/)，则用它冲洗 RAW 文件。
+它在您的计算机上打开一个页面，显示每组包围曝光和全景的预览，将您选择的组以完整尺寸合并，并把新照片保存在其源照片旁边。它申请 `photos.read` 和 `made_from.write`。它需要 Facet 1.37.0 或更高版本、[uv](https://docs.astral.sh/uv/getting-started/installation/)、[Hugin](https://hugin.sourceforge.io/download/) 和 [ExifTool](https://exiftool.org/)。如果安装了 [darktable](https://www.darktable.org/install/)，则用它冲洗 RAW 文件。
 
 1. 下载[最新版本](https://github.com/ncoevoet/facet-merge/releases/latest)的 `.whl` 文件，然后安装：
 

@@ -38,7 +38,7 @@ It adds tags such as `plate-solved` and `orion`, draws the names over the photo,
 
 ### facet-merge
 
-It opens a page on your computer with a preview of every bracket and panorama, merges the ones you choose at full size and saves the new photo beside its frames. It asks for `photos.read` and `made_from.write`. It needs a Facet newer than 1.36.0, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Hugin](https://hugin.sourceforge.io/download/) and [ExifTool](https://exiftool.org/). When [darktable](https://www.darktable.org/install/) is installed, it develops the RAW files.
+It opens a page on your computer with a preview of every bracket and panorama, merges the ones you choose at full size and saves the new photo beside its frames. It asks for `photos.read` and `made_from.write`. It needs Facet 1.37.0 or later, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Hugin](https://hugin.sourceforge.io/download/) and [ExifTool](https://exiftool.org/). When [darktable](https://www.darktable.org/install/) is installed, it develops the RAW files.
 
 1. Download the `.whl` file of the [latest release](https://github.com/ncoevoet/facet-merge/releases/latest), then install it:
 

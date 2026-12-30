@@ -38,7 +38,7 @@ Es fügt Tags wie `plate-solved` und `orion` hinzu, zeichnet die Namen über das
 
 ### facet-merge
 
-Es öffnet auf Ihrem Computer eine Seite mit einer Vorschau jeder Belichtungsreihe und jedes Panoramas, fügt die von Ihnen gewählten in voller Größe zusammen und speichert das neue Foto neben seinen Aufnahmen. Es verlangt `photos.read` und `made_from.write`. Es braucht ein Facet neuer als 1.36.0, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Hugin](https://hugin.sourceforge.io/download/) und [ExifTool](https://exiftool.org/). Ist [darktable](https://www.darktable.org/install/) installiert, entwickelt es damit die RAW-Dateien.
+Es öffnet auf Ihrem Computer eine Seite mit einer Vorschau jeder Belichtungsreihe und jedes Panoramas, fügt die von Ihnen gewählten in voller Größe zusammen und speichert das neue Foto neben seinen Aufnahmen. Es verlangt `photos.read` und `made_from.write`. Es braucht Facet ab 1.37.0, [uv](https://docs.astral.sh/uv/getting-started/installation/), [Hugin](https://hugin.sourceforge.io/download/) und [ExifTool](https://exiftool.org/). Ist [darktable](https://www.darktable.org/install/) installiert, entwickelt es damit die RAW-Dateien.
 
 1. Laden Sie die `.whl`-Datei der [neuesten Version](https://github.com/ncoevoet/facet-merge/releases/latest) herunter und installieren Sie sie:
 
