@@ -11,7 +11,7 @@ from exiftool.exiftool_batch import parse_exif_data
 
 EXIFTOOL = shutil.which('exiftool')
 NEW_COLUMNS = ('file_size', 'exposure_compensation', 'flash', 'white_balance',
-               'metering_mode', 'artist', 'copyright')
+               'metering_mode', 'exposure_mode', 'artist', 'copyright')
 
 
 def test_schema_has_the_new_columns(tmp_path):
@@ -47,6 +47,16 @@ def test_parse_missing_values_are_none():
 def test_parse_rejects_out_of_domain(raw):
     parsed = parse_exif_data(raw)
     assert all(parsed[key] is None for key in NEW_COLUMNS)
+
+
+@pytest.mark.parametrize('code', [0, 1, 2])
+def test_parse_exposure_mode_keeps_the_standard_codes(code):
+    assert parse_exif_data({'ExposureMode': code})['exposure_mode'] == code
+
+
+@pytest.mark.parametrize('raw', [3, 'Auto bracket', 1.5])
+def test_parse_exposure_mode_rejects_a_makernotes_value(raw):
+    assert parse_exif_data({'ExposureMode': raw})['exposure_mode'] is None
 
 
 def test_parse_metering_other_is_kept():
@@ -102,14 +112,14 @@ def test_save_photos_batch_round_trips(tmp_path):
     facet.config = SimpleNamespace(version_hash='v1')
     with_values = _base_result('/p/a.jpg', 5.0)
     with_values.update(file_size=999, exposure_compensation=-1.3, flash=9, white_balance=0,
-                       metering_mode=2, artist='Ann', copyright='(c) 2024')
+                       metering_mode=2, exposure_mode=2, artist='Ann', copyright='(c) 2024')
     facet.save_photos_batch([with_values, _base_result('/p/b.jpg', 5.0)])
     with get_connection(db, row_factory=True) as conn:
         row = dict(conn.execute('SELECT * FROM photos WHERE path="/p/a.jpg"').fetchone())
         bare = dict(conn.execute('SELECT * FROM photos WHERE path="/p/b.jpg"').fetchone())
     assert {key: row[key] for key in NEW_COLUMNS} == {
         'file_size': 999, 'exposure_compensation': -1.3, 'flash': 9, 'white_balance': 0,
-        'metering_mode': 2, 'artist': 'Ann', 'copyright': '(c) 2024'}
+        'metering_mode': 2, 'exposure_mode': 2, 'artist': 'Ann', 'copyright': '(c) 2024'}
     assert all(bare[key] is None for key in NEW_COLUMNS)
 
 

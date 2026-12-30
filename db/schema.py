@@ -249,6 +249,8 @@ PHOTOS_COLUMNS = [
     ('flash', 'INTEGER'),
     ('white_balance', 'INTEGER'),
     ('metering_mode', 'INTEGER'),
+    # EXIF ExposureMode: 0 auto, 1 manual, 2 auto bracket. The bracket pass reads the 2s.
+    ('exposure_mode', 'INTEGER'),
     ('artist', 'TEXT'),
     ('copyright', 'TEXT'),
 ]
@@ -586,6 +588,9 @@ INDEXES = [
      'phash, date_taken, aggregate, face_count, eyes_open_score, expression_score, '
      'tech_sharpness, is_burst_lead, burst_group_id, duplicate_group_id, '
      'is_duplicate_lead, path'),
+    # The bracket pass reads the paths of the frames a camera marked as auto bracket
+    # (exposure_mode = 2) by this index alone, without widening idx_date_asc_cover.
+    ('idx_exposure_mode', 'photos', 'exposure_mode, path'),
     # Review progress (/api/photos/review_progress) counts the whole visible scope
     # by decision, so it reads the cover tuple plus is_kept on every gallery load.
     # No gallery index carries is_kept, and without this one the count walked the

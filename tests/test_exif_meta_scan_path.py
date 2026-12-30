@@ -151,7 +151,7 @@ def test_base_record_carries_the_new_exif_columns():
     from processing.multi_pass import ChunkedMultiPassProcessor
     proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
     exif = {'file_size': 4096, 'exposure_compensation': -0.7, 'flash': 9, 'white_balance': 1,
-            'metering_mode': 5, 'artist': 'Ann', 'copyright': '(c) 2024'}
+            'metering_mode': 5, 'exposure_mode': 2, 'artist': 'Ann', 'copyright': '(c) 2024'}
     record = proc._base_record('/p/a.jpg', {'width': 10, 'height': 20, 'exif': exif})
     assert {column: record[column] for column in EXIF_META_COLUMNS} == exif
 
@@ -171,7 +171,7 @@ def test_save_photos_partial_binds_null_for_unread_exif_columns(tmp_path):
     facet = _partial_facet(db)
     with_values = _base_result('/p/a.jpg', 5.0)
     with_values.update(file_size=999, exposure_compensation=-1.3, flash=9, white_balance=0,
-                       metering_mode=2, artist='Ann', copyright='(c) 2024')
+                       metering_mode=2, exposure_mode=2, artist='Ann', copyright='(c) 2024')
     bare = _base_result('/p/b.jpg', 5.0)
     assert not set(EXIF_META_COLUMNS) & set(bare)
     img = Image.new('RGB', (8, 8))
@@ -181,5 +181,5 @@ def test_save_photos_partial_binds_null_for_unread_exif_columns(tmp_path):
         rows = {r['path']: dict(r) for r in conn.execute('SELECT * FROM photos')}
     assert {column: rows['/p/a.jpg'][column] for column in EXIF_META_COLUMNS} == {
         'file_size': 999, 'exposure_compensation': -1.3, 'flash': 9, 'white_balance': 0,
-        'metering_mode': 2, 'artist': 'Ann', 'copyright': '(c) 2024'}
+        'metering_mode': 2, 'exposure_mode': 2, 'artist': 'Ann', 'copyright': '(c) 2024'}
     assert all(rows['/p/b.jpg'][column] is None for column in EXIF_META_COLUMNS)
