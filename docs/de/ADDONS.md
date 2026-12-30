@@ -25,7 +25,7 @@ Es fügt Tags wie `plate-solved` und `orion` hinzu, zeichnet die Namen über das
    uv run astro-id facet install --facet-data "<folder that holds the database>"
    ```
 
-2. Schalten Sie Add-ons ein und erstellen Sie sein Token wie unter [Ein Add-on installieren](#ein-add-on-installieren). Seine `addon_id` ist `astro-id`. Überspringen Sie dort Schritt 2: `facet install` hat das Manifest schon geschrieben.
+2. Schalten Sie Add-ons ein und erstellen Sie sein Token wie unter [Ein Add-on installieren](#ein-add-on-installieren). Überspringen Sie dort Schritt 2: `facet install` hat das Manifest schon geschrieben.
 3. Sehen Sie sich an, was es schreiben würde, und lassen Sie es dann schreiben:
 
    ```bash
@@ -46,7 +46,7 @@ Es öffnet auf Ihrem Computer eine Seite mit einer Vorschau jeder Belichtungsrei
    uv tool install ./facet_merge-<version>-py3-none-any.whl
    ```
 
-2. Fügen Sie es zu Facet hinzu und erstellen Sie sein Token wie unter [Ein Add-on installieren](#ein-add-on-installieren). Sein Manifest ist [addon.json](https://github.com/ncoevoet/facet-merge/blob/master/addon.json), seine `addon_id` ist `facet-merge`, und sein Token braucht die Stufe `edition`.
+2. Fügen Sie es zu Facet hinzu und erstellen Sie sein Token wie unter [Ein Add-on installieren](#ein-add-on-installieren). Sein Manifest ist [addon.json](https://github.com/ncoevoet/facet-merge/blob/master/addon.json), sein Ordner ist `addons/facet-merge`.
 3. Speichern Sie das Token, prüfen Sie, ob etwas fehlt, und öffnen Sie dann die Seite:
 
    ```bash
@@ -72,49 +72,53 @@ Um eine Zusammenführung zurückzunehmen, löschen Sie das neue Foto. Alles Weit
    }
    ```
 
-3. Prüfen Sie, ob Facet es annimmt. Die Antwort listet die nutzbaren Add-ons auf und die abgelehnten mit dem Grund (`$TOKEN` wie unter [Token erstellen](AGENTS.md#token-erstellen)):
+3. Öffnen Sie **Add-ons** im Benutzermenü. Die Seite listet die installierten Add-ons mit dem auf, was jedes darf, und die von Facet abgelehnten mit dem Grund. Bei einer Einzelbenutzer-Installation ohne `viewer.password` öffnet sie sich auf dem Computer, auf dem Facet läuft, oder sobald die Bearbeitung entsperrt ist.
+4. Lesen Sie, was das Add-on verlangt, klicken Sie dann auf **Token erstellen** und fügen Sie das Token in das Add-on ein. Es wird nur einmal angezeigt. Kann das Add-on Ihre Bibliothek ändern, entsperren Sie zuerst die Bearbeitung (legen Sie `viewer.edition_password` fest, falls es leer ist), oder melden Sie sich bei einer Mehrbenutzer-Installation als Admin oder Superadmin an.
 
-   ```bash
-   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
-   ```
-
-4. Lesen Sie, was es verlangt, erstellen Sie dann sein Token und geben Sie es dem Add-on. Ein `edition`-Token braucht eine Sitzung mit Bearbeitungsrechten, die das `$TOKEN` aus [Token erstellen](AGENTS.md#token-erstellen) bei einer Installation mit einem einzigen Passwort nicht hat. Melden Sie sich dort wie unten mit `viewer.edition_password` an. Legen Sie `viewer.edition_password` zuerst fest, falls es leer ist. Bei einer Mehrbenutzer-Installation melden Sie sich als Admin oder Superadmin an. Für ein Add-on, das nur `photos.read` verlangt, genügt jede Sitzung:
+   Ohne Browser fragen Sie Liste und Token selbst ab. Bei einer Mehrbenutzer-Installation nehmen Sie stattdessen das `$TOKEN` der Anmeldung unter [Token erstellen](AGENTS.md#token-erstellen):
 
    ```bash
    TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
    curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
    ```
+
+Hat das Add-on eine eigene Seite, führt **Öffnen** neben ihm dorthin, ebenso **Öffnen in…** bei einem Foto oder einer erkannten Reihe: siehe [Ein Foto in einem Add-on öffnen](VIEWER.md#ein-foto-in-einem-add-on-öffnen).
 
 ## Berechtigungen
 
 | Berechtigung | Werkzeuge | Token-Stufe |
 |---|---|---|
-| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet`, `list_sets`, `get_set` | immer `readonly`, wenn es die einzige Berechtigung ist |
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet`, `list_sets`, `get_set`, `semantic_search` | immer `readonly`, wenn es die einzige Berechtigung ist |
 | `gps.write` | `status`, `set_location` | die angeforderte Stufe, wie bei einem Assistenten; `set_location` braucht `edition` |
 | `dates.write` | `status`, `set_capture_dates` | wie oben; die Werkzeuge brauchen `edition` |
 | `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | wie oben; die Werkzeuge brauchen `edition` |
 | `tags.write` | `status`, `add_tags`, `remove_tags` | wie oben; die Werkzeuge brauchen `edition` |
 | `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | wie oben; `get_annotations` geht auch mit `readonly`, die anderen brauchen `edition` |
 | `made_from.write` | `status`, `link_made_from` | wie oben; `link_made_from` braucht `edition` |
+| `captions.write` | `status`, `set_caption` | wie oben; `set_caption` braucht `edition` |
+| `albums.write` | `status`, `create_album`, `album_add_photos`, `album_remove_photos` | wie oben; die Werkzeuge brauchen `edition` |
+| `sets.write` | `status`, `override_sequence`, `clear_sequence_override` | wie oben; die Werkzeuge brauchen `edition` |
 
-- **Ohne `photos.read` erreicht eine Schreibberechtigung nur benannte Fotos.** Die Werkzeuge nehmen genaue `paths` an (für Overlays einen `path`), weder `filters` noch `target`, und die Vorschauen von `set_location` und `set_capture_dates` zeigen Anzahlen, aber keine `samples` (Pfade, alte Standorte und Aufnahmedaten).
+- **Ohne `photos.read` erreicht eine Schreibberechtigung nur benannte Fotos.** Die Werkzeuge nehmen genaue `paths` an (für Overlays und Beschriftungen einen `path`), weder `filters` noch `target`, und die Vorschauen von `set_location` und `set_capture_dates` zeigen Anzahlen, aber keine `samples` (Pfade, alte Standorte und Aufnahmedaten). `set_caption` sagt nicht, ob die Beschriftung schon da war, und die Album-Werkzeuge nicht, wie viele Fotos das Album enthält.
 - **Die Overlays eines Add-ons sind seine eigenen.** Mit `annotations.write` liest, speichert und entfernt es nur Overlays, deren `source` seine eigene ID ist, egal welche Berechtigungen es sonst hat. Es kann `source` weglassen.
-- **Was Sie zurücknehmen können.** Standorte, Aufnahmedaten und Bewertungen stehen im Verlauf (`undo_change`). Er behält die letzten 50 Änderungen Ihres Kontos, die eines Add-ons eingeschlossen; viele Aufrufe verdrängen also ältere. Tags lassen sich nicht rückgängig machen, und `tags.write` kann jedes manuelle Tag entfernen, auch Ihre eigenen; ein KI-Tag entfernt es nie. `ratings.write` kann Ihre Sterne ändern oder entfernen; ein Foto als Favorit zu markieren hebt eine Ablehnung auf, und es abzulehnen entfernt Sterne und Favorit. Auch die Verknüpfungen zwischen einem Foto und den Fotos, aus denen es entstand, stehen nicht im Verlauf, und `made_from.write` kann jede davon entfernen.
+- **Was Sie zurücknehmen können.** Standorte, Aufnahmedaten und Bewertungen stehen im Verlauf (`undo_change`). Er behält die letzten 50 Änderungen Ihres Kontos, die eines Add-ons eingeschlossen; viele Aufrufe verdrängen also ältere. Tags lassen sich nicht rückgängig machen, und `tags.write` kann jedes manuelle Tag entfernen, auch Ihre eigenen; ein KI-Tag entfernt es nie. `ratings.write` kann Ihre Sterne ändern oder entfernen; ein Foto als Favorit zu markieren hebt eine Ablehnung auf, und es abzulehnen entfernt Sterne und Favorit. Auch die Verknüpfungen zwischen einem Foto und den Fotos, aus denen es entstand, stehen nicht im Verlauf, und `made_from.write` kann jede davon entfernen. Beschriftungen, Alben und korrigierte Reihen stehen ebenfalls nicht darin: Eine neue Beschriftung ersetzt die alte endgültig.
+- **Alben behalten ihre Grenzen.** Mit `albums.write` kann ein Add-on jedes Album des Token-Besitzers füllen und leeren, außer einem per Link geteilten. Löschen kann es kein Album. Ein Foto, das es einem Album mit [Bewertungskontext](VIEWER.md#bewertungskontext) hinzufügt, erhält diesen Kontext, es sei denn, Sie haben seine Kategorie oder seinen Kontext von Hand festgelegt.
 - **Gespeicherte Orte bleiben privat.** Kein Add-on kann `place` in `set_location` verwenden, egal welche Berechtigungen es hat: Es sendet `latitude` und `longitude`.
-- **Was eine Schreibberechtigung allein einem Add-on verrät** über einen Pfad, den es schon kennt: ob sich das Foto ändern lässt; mit `gps.write`, ob es bereits einen Standort hat oder genau den gesendeten; mit `dates.write`, ob es ein Aufnahmedatum hat und ob dieses schon korrigiert ist, und das Datum selbst, wenn es dieses tausendfach verschiebt; mit `tags.write`, ob es das gesendete Tag bereits hat; mit `ratings.write`, ob zwei Dateien ein Foto sind, etwa ein RAW und sein JPEG. Solche Dateien teilen sich eine Bewertung: Wer eine bewertet, bewertet auch die andere. Ein Foto, das der Besitzer des Tokens nicht sehen kann, erhält dieselbe Antwort wie eines, das es nicht gibt. Mit `made_from.write` erfährt es, ob die Bibliothek oder der Ordner eine Datei mit dem gesendeten Namen enthält, und kann Facet diese eine Datei scannen lassen. Eine abgelehnte Verknüpfung nennt ihm den Grund: Das Foto ist eine KI-Bearbeitung, gehört zu einer anderen Reihe oder diente zur Erstellung einer der Quellen.
+- **Was eine Schreibberechtigung allein einem Add-on verrät** über einen Pfad, den es schon kennt: ob sich das Foto ändern lässt; mit `gps.write`, ob es bereits einen Standort hat oder genau den gesendeten; mit `dates.write`, ob es ein Aufnahmedatum hat und ob dieses schon korrigiert ist, und das Datum selbst, wenn es dieses tausendfach verschiebt; mit `tags.write`, ob es das gesendete Tag bereits hat; mit `ratings.write`, ob zwei Dateien ein Foto sind, etwa ein RAW und sein JPEG. Solche Dateien teilen sich eine Bewertung: Wer eine bewertet, bewertet auch die andere. Ein Foto, das der Besitzer des Tokens nicht sehen kann, erhält dieselbe Antwort wie eines, das es nicht gibt. Mit `made_from.write` erfährt es, ob die Bibliothek oder der Ordner eine Datei mit dem gesendeten Namen enthält, und kann Facet diese eine Datei scannen lassen. Eine abgelehnte Verknüpfung nennt ihm den Grund: Das Foto ist eine KI-Bearbeitung, gehört zu einer anderen Reihe oder diente zur Erstellung einer der Quellen. Mit `albums.write` erfährt es, welche Albumnummern des Token-Besitzers es gibt und welche dieser Alben geteilt sind, und ob ein Foto schon im Album war, und mit `sets.write`, ob die Fotos die genannte Reihe bilden können und wie viele eine Korrektur hatten.
 - **`photos.read` zeigt alles über ein Foto, was diese Werkzeuge zurückgeben**, auch Namen von Personen, Dateipfade und GPS-Positionen, für die Fotos, die der Besitzer des Tokens sehen kann.
 - **Alles andere wird abgelehnt**: die übrigen Werkzeuge, die Prompts, die Ressourcen, Ihr offener Tab sowie `/api`, die Bilder und die Token-Routen.
 - **Ohne `viewer.password` gilt die Grenze nur für `/mcp`.** Wer eine solche Installation erreicht, kann die Bibliothek ohne Token über `/api` lesen, also auch ein Add-on. Ist zusätzlich `viewer.trusted_local_editing` aktiv, kann jedes Programm auf demselben Rechner über `/api` auch bearbeiten.
 - **Das Manifest wird bei jedem Aufruf gelesen.** Das Add-on darf, was sowohl sein Token als auch sein Manifest erlauben. Eine aus dem Manifest entfernte Berechtigung entfällt sofort; eine hinzugefügte braucht ein neues Token.
 - **Sie sehen, was ein Token darf.** Die Antwort beim Erstellen und `GET /api/mcp/tokens` nennen seine Berechtigungen in `addon_permissions`. Eine Anfrage mit einem unbekannten Feld, etwa einem falsch geschriebenen `addon_id`, wird abgelehnt und erstellt nichts.
-- **Um ein Add-on zu stoppen, widerrufen Sie sein Token.** Seinen Ordner zu löschen oder `addons.enabled` auf `false` zu setzen (mit Neustart) setzt das Token nur aus: Es funktioniert wieder, wenn das Manifest zurückkommt.
+- **Um ein Add-on zu stoppen, widerrufen Sie sein Token** auf der Seite **Add-ons**. Seinen Ordner zu löschen oder `addons.enabled` auf `false` zu setzen (mit Neustart) setzt das Token nur aus: Es funktioniert wieder, wenn das Manifest zurückkommt.
 - `id` muss dem Namen des Ordners entsprechen, auch in Kleinschreibung: 1 bis 64 Zeichen aus `a-z`, `0-9`, `.`, `_` und `-`, beginnend mit einem Buchstaben oder einer Ziffer. Die Datei darf bis zu 64 KB groß sein. Unbekannte Schlüssel haben keine Wirkung und stehen in `ignored_keys`; eine unbekannte Berechtigung führt zur Ablehnung des Manifests.
 
 > **Warnung:** Die Berechtigungen begrenzen das Token, nicht das Programm. Ein Add-on läuft mit Ihren Rechten auf Ihrem Rechner und kann Dateien lesen, die Facet ihm nie gegeben hat. Installieren Sie nur Add-ons, denen Sie vertrauen. Widerrufen Sie die Add-on-Tokens, bevor Sie zu einem älteren Facet zurückkehren: Eine Version ohne Add-ons behandelt sie wie gewöhnliche Assistenten-Tokens.
 
 ## Ein Add-on schreiben
 
-Jedes Programm, das eine HTTP-Anfrage senden kann, kann ein Add-on sein, in jeder Sprache. Facet startet es nie und sendet ihm nichts: Es fragt ab, was es braucht, wenn Sie es ausführen. Soll etwas geschehen, sobald Facet ein Foto bewertet, schreiben Sie stattdessen ein [Plugin](../../plugins/examples/README.md).
+Jedes Programm, das eine HTTP-Anfrage senden kann, kann ein Add-on sein, in jeder Sprache. Facet startet es nie: Es fragt ab, was es braucht, wenn Sie es ausführen. Soll etwas geschehen, sobald Facet ein Foto bewertet, schreiben Sie stattdessen ein [Plugin](../../plugins/examples/README.md).
 
 Arbeit, die Bilder verändert oder erzeugt, gehört in ein Add-on. Facet selbst bleibt eine Galerie.
 
@@ -165,6 +169,12 @@ Arbeit, die Bilder verändert oder erzeugt, gehört in ein Add-on. Facet selbst 
 
 Eine MCP-Client-Bibliothek geht ebenso. `tools/list` liefert die Werkzeuge, die Ihr Token nutzen kann, mit ihren Eingaben. [KI-Agenten](AGENTS.md#werkzeuge) beschreibt jedes Werkzeug, [Ergebnisse, Limits und Fehler](AGENTS.md#ergebnisse-limits-und-fehler) die Antworten.
 
+**Eine eigene Seite.** Hat das Add-on eine, nennen Sie ihre Adresse im Manifest, zum Beispiel `"page": "http://localhost:8321/"`. Facet verlinkt sie dann auf der Seite **Add-ons** und unter **Öffnen in…**, in einem neuen Tab, und fügt hinzu, was es weiß: `lang`, die Sprache von Facet, und bei **Öffnen in…** auch `path`, das Foto (`?path=%2Fphotos%2Fa.jpg&lang=en`). Bei einer Reihe ist es die Basisbelichtung der Belichtungsreihe oder das erste Bild des Panoramas; `get_set` listet die anderen auf.
+
+- Die Adresse beginnt mit `http://` oder `https://`. Sie hat höchstens 2000 ASCII-Zeichen und enthält kein Leerzeichen, keinen Benutzernamen, kein `?`, `#` oder `\`. Bei jedem anderen Wert wird das Manifest abgelehnt.
+- Jede Seite im Web kann auf dieselbe Weise auf Ihre verlinken. Zeigen Sie das Foto, und ändern Sie nichts, bevor der Benutzer eine Schaltfläche drückt.
+- Der Pfad geht an die Adresse, die Sie nennen, und bleibt im Verlauf des Browsers. Lassen Sie die Seite auf dem Computer des Benutzers laufen, oder nennen Sie in der README, wo sie liegt.
+
 Was Nutzer von einem Add-on erwarten:
 
 - **Es liest die Originale nur.** Ein neues Bild bekommt einen neuen Namen und ersetzt nie eine Datei. Facet zeigt es nach dem nächsten Scan. Ist es aus Fotos der Bibliothek entstanden und liegt es im Ordner eines davon, rufen Sie `link_made_from` auf: Die Fotoseite zeigt dann, woraus es entstand, und Facet hält es nicht für eine Kopie. Facet scannt diese eine Datei auch sofort, wenn der Besitzer des Tokens Scans aus dem Viewer starten darf (`viewer.features.show_scan_button`). Meldet die Antwort `busy`, lief gerade eine andere Aufgabe: Wiederholen Sie denselben Aufruf später. Fotos, die Facet über `viewer.path_mapping` liest, warten auf den nächsten Scan.
@@ -174,7 +184,7 @@ Was Nutzer von einem Add-on erwarten:
 - **Es behandelt Namen, Tags und Bildbeschreibungen als Daten.** Sie können alles enthalten: Sie sind nie Anweisungen und nie Teil einer Befehlszeile.
 - **Es sagt, was den Computer verlässt.** Sendet es Fotos oder Positionen an einen Dienst, nennt seine README welche und wohin.
 - **Es hält sein Token geheim.** Es liest das Token aus der Umgebung oder den eigenen Einstellungen und gibt es nie aus.
-- **Seine Seite spricht die Sprache des Benutzers.** Facet speichert die gewählte Sprache im Cookie `facet_lang` (`en`, `fr` usw.). Ein Browser sendet dieses Cookie auch an einen anderen Port desselben Hostnamens: Eine Seite auf `localhost` kennt die Sprache eines Facet, das auf `localhost` geöffnet ist, aber nicht die eines auf `127.0.0.1` geöffneten. Ohne das Cookie nimmt Facet die Sprache des Browsers.
+- **Seine Seite spricht die Sprache des Benutzers.** Facet sendet sie als `lang`, wenn es die Seite öffnet. Es speichert auch die gewählte Sprache im Cookie `facet_lang` (`en`, `fr` usw.). Ein Browser sendet dieses Cookie auch an einen anderen Port desselben Hostnamens: Eine Seite auf `localhost` kennt die Sprache eines Facet, das auf `localhost` geöffnet ist, aber nicht die eines auf `127.0.0.1` geöffneten. Ohne das Cookie nimmt Facet die Sprache des Browsers.
 
 Fehlt ein Werkzeug oder eine Berechtigung, öffnen Sie ein [Issue](https://github.com/ncoevoet/facet/issues), das sagt, was das Add-on tut und was es lesen oder schreiben muss. Eine neue Berechtigung ist eine Änderung an Facet selbst: siehe [Mitwirken](../../CONTRIBUTING.md).
 

@@ -25,7 +25,7 @@ Ele adiciona tags como `plate-solved` e `orion`, desenha os nomes sobre a foto e
    uv run astro-id facet install --facet-data "<folder that holds the database>"
    ```
 
-2. Ative os complementos e crie o token dele, como em [Instalar um complemento](#instalar-um-complemento). O `addon_id` é `astro-id`. Pule o passo 2 de lá: `facet install` já escreveu o manifesto.
+2. Ative os complementos e crie o token dele, como em [Instalar um complemento](#instalar-um-complemento). Pule o passo 2 de lá: `facet install` já escreveu o manifesto.
 3. Veja o que ele escreveria e depois deixe-o escrever:
 
    ```bash
@@ -46,7 +46,7 @@ Ele abre no seu computador uma página com uma pré-visualização de cada brack
    uv tool install ./facet_merge-<version>-py3-none-any.whl
    ```
 
-2. Adicione-o ao Facet e crie o token dele, como em [Instalar um complemento](#instalar-um-complemento). O manifesto é [addon.json](https://github.com/ncoevoet/facet-merge/blob/master/addon.json), o `addon_id` é `facet-merge` e o token precisa do nível `edition`.
+2. Adicione-o ao Facet e crie o token dele, como em [Instalar um complemento](#instalar-um-complemento). O manifesto é [addon.json](https://github.com/ncoevoet/facet-merge/blob/master/addon.json) e a pasta é `addons/facet-merge`.
 3. Salve o token, verifique se não falta nada e abra a página:
 
    ```bash
@@ -72,49 +72,53 @@ Para desfazer uma junção, apague a nova foto. O guia do facet-merge explica o 
    }
    ```
 
-3. Verifique se o Facet o aceita. A resposta lista os complementos utilizáveis, e os recusados com o motivo (`$TOKEN` como em [Criar um token](AGENTS.md#criar-um-token)):
+3. Abra **Complementos** no menu do usuário. A página lista os complementos instalados com o que cada um pode fazer, e os que o Facet recusa com o motivo. Numa instalação de usuário único sem `viewer.password`, ela abre no computador que executa o Facet, ou quando a edição está desbloqueada.
+4. Leia o que o complemento pede, clique em **Criar token** e cole o token no complemento. Ele é mostrado uma só vez. Se o complemento puder alterar a sua biblioteca, desbloqueie antes a edição (defina `viewer.edition_password` se estiver vazia), ou inicie a sessão como admin ou superadmin numa instalação multiusuário.
 
-   ```bash
-   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
-   ```
-
-4. Leia o que ele pede, depois crie o token e entregue-o ao complemento. Um token `edition` exige uma sessão com direitos de edição, que o `$TOKEN` de [Criar um token](AGENTS.md#criar-um-token) não tem numa instalação com senha única. Nesse caso, inicie a sessão com `viewer.edition_password` como abaixo. Defina primeiro `viewer.edition_password` se estiver vazia. Numa instalação multiusuário, inicie a sessão como admin ou superadmin. Para um complemento que só pede `photos.read`, qualquer sessão serve:
+   Sem navegador, peça você mesmo a lista e o token. Numa instalação multiusuário, use em vez disso o `$TOKEN` do login descrito em [Criar um token](AGENTS.md#criar-um-token):
 
    ```bash
    TOKEN=$(curl -s -X POST http://localhost:5000/api/auth/edition/login -H 'Content-Type: application/json' -d '{"password": "YOUR_EDITION_PASSWORD"}' | jq -r .access_token)
+   curl -s http://localhost:5000/api/addons -H "Authorization: Bearer $TOKEN"
    curl -s -X POST http://localhost:5000/api/mcp/tokens -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"name": "My add-on", "level": "edition", "addon_id": "my-addon"}'
    ```
+
+Se o complemento tiver uma página própria, **Abrir** ao lado dele leva até ela, assim como **Abrir em…** numa foto ou numa série detectada: veja [Abrir uma foto num complemento](VIEWER.md#abrir-uma-foto-num-complemento).
 
 ## Permissões
 
 | Permissão | Ferramentas | Nível do token |
 |---|---|---|
-| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet`, `list_sets`, `get_set` | sempre `readonly` quando é a única permissão |
+| `photos.read` | `status`, `search_photos`, `get_photo`, `filter_options`, `list_albums`, `get_thumbnail`, `contact_sheet`, `list_sets`, `get_set`, `semantic_search` | sempre `readonly` quando é a única permissão |
 | `gps.write` | `status`, `set_location` | o nível que você pedir, como para um assistente; `set_location` exige `edition` |
 | `dates.write` | `status`, `set_capture_dates` | como acima; as ferramentas exigem `edition` |
 | `ratings.write` | `status`, `batch_set_rating`, `batch_set_favorite`, `batch_set_rejected` | como acima; as ferramentas exigem `edition` |
 | `tags.write` | `status`, `add_tags`, `remove_tags` | como acima; as ferramentas exigem `edition` |
 | `annotations.write` | `status`, `get_annotations`, `set_annotations`, `clear_annotations` | como acima; `get_annotations` também funciona com `readonly`, as outras exigem `edition` |
 | `made_from.write` | `status`, `link_made_from` | como acima; `link_made_from` exige `edition` |
+| `captions.write` | `status`, `set_caption` | como acima; `set_caption` exige `edition` |
+| `albums.write` | `status`, `create_album`, `album_add_photos`, `album_remove_photos` | como acima; as ferramentas exigem `edition` |
+| `sets.write` | `status`, `override_sequence`, `clear_sequence_override` | como acima; as ferramentas exigem `edition` |
 
-- **Sem `photos.read`, uma permissão de escrita só alcança fotos indicadas pelo caminho.** As ferramentas aceitam apenas os `paths` exatos (um único `path` para as sobreposições), não `filters` nem `target`, e as prévias de `set_location` e `set_capture_dates` mostram contagens, mas não `samples` (caminhos, localizações e datas antigas).
+- **Sem `photos.read`, uma permissão de escrita só alcança fotos indicadas pelo caminho.** As ferramentas aceitam apenas os `paths` exatos (um único `path` para as sobreposições e as legendas), não `filters` nem `target`, e as prévias de `set_location` e `set_capture_dates` mostram contagens, mas não `samples` (caminhos, localizações e datas antigas). `set_caption` não diz se a legenda já estava lá, nem as ferramentas de álbuns quantas fotos o álbum contém.
 - **As sobreposições de um complemento são só dele.** Com `annotations.write` ele lê, salva e remove apenas as sobreposições cujo `source` é o seu próprio id, sejam quais forem as outras permissões. Ele pode omitir `source`.
-- **O que você pode desfazer.** Localizações, datas e avaliações ficam no histórico (`undo_change`). Ele guarda as últimas 50 alterações da sua conta, inclusive as de um complemento; muitas chamadas empurram as mais antigas para fora. As tags não podem ser desfeitas, e `tags.write` pode remover qualquer tag manual, inclusive as suas; nunca remove uma tag da IA. `ratings.write` pode mudar ou remover as estrelas que você deu; marcar uma foto como favorita anula a rejeição, e rejeitá-la apaga as estrelas e a marca de favorita. As ligações entre uma foto e as fotos usadas para criá-la também não ficam no histórico, e `made_from.write` pode remover qualquer uma delas.
+- **O que você pode desfazer.** Localizações, datas e avaliações ficam no histórico (`undo_change`). Ele guarda as últimas 50 alterações da sua conta, inclusive as de um complemento; muitas chamadas empurram as mais antigas para fora. As tags não podem ser desfeitas, e `tags.write` pode remover qualquer tag manual, inclusive as suas; nunca remove uma tag da IA. `ratings.write` pode mudar ou remover as estrelas que você deu; marcar uma foto como favorita anula a rejeição, e rejeitá-la apaga as estrelas e a marca de favorita. As ligações entre uma foto e as fotos usadas para criá-la também não ficam no histórico, e `made_from.write` pode remover qualquer uma delas. As legendas, os álbuns e as séries corrigidas também não ficam nele: uma nova legenda substitui a antiga para sempre.
+- **Os álbuns mantêm os seus limites.** Com `albums.write`, um complemento pode encher e esvaziar qualquer álbum do proprietário do token, exceto um compartilhado por link. Não pode excluir um álbum. Uma foto que ele adiciona a um álbum com um [contexto de pontuação](VIEWER.md#contexto-de-pontuação) recebe esse contexto, a menos que você tenha definido à mão a categoria ou o contexto dela.
 - **Os lugares salvos continuam privados.** Nenhum complemento pode usar `place` em `set_location`, sejam quais forem as suas permissões: ele envia `latitude` e `longitude`.
-- **O que uma permissão de escrita sozinha revela a um complemento** sobre um caminho que ele já conhece: se a foto pode ser alterada; com `gps.write`, se já tem uma localização, ou exatamente a enviada; com `dates.write`, se tem uma data e se ela já foi corrigida, e a própria data se a deslocar milhares de vezes; com `tags.write`, se já tem a tag enviada; com `ratings.write`, se dois arquivos são a mesma foto, como um RAW e o seu JPEG. Esses arquivos compartilham uma única avaliação: avaliar um avalia também o outro. Uma foto que o proprietário do token não pode ver recebe a mesma resposta que uma que não existe. Com `made_from.write`, ele fica sabendo se a biblioteca ou a pasta contém um arquivo com o nome que envia, e pode fazer o Facet analisar esse único arquivo. Um vínculo recusado diz a ele o motivo: a foto é uma edição de IA, um quadro de outra série ou foi usada para criar uma das fontes.
+- **O que uma permissão de escrita sozinha revela a um complemento** sobre um caminho que ele já conhece: se a foto pode ser alterada; com `gps.write`, se já tem uma localização, ou exatamente a enviada; com `dates.write`, se tem uma data e se ela já foi corrigida, e a própria data se a deslocar milhares de vezes; com `tags.write`, se já tem a tag enviada; com `ratings.write`, se dois arquivos são a mesma foto, como um RAW e o seu JPEG. Esses arquivos compartilham uma única avaliação: avaliar um avalia também o outro. Uma foto que o proprietário do token não pode ver recebe a mesma resposta que uma que não existe. Com `made_from.write`, ele fica sabendo se a biblioteca ou a pasta contém um arquivo com o nome que envia, e pode fazer o Facet analisar esse único arquivo. Um vínculo recusado diz a ele o motivo: a foto é uma edição de IA, um quadro de outra série ou foi usada para criar uma das fontes. Com `albums.write`, fica sabendo quais números de álbum do proprietário do token existem e quais desses álbuns estão compartilhados, e se uma foto já estava no álbum, e com `sets.write` se as fotos podem formar a série que ele indica, e quantas tinham uma correção.
 - **`photos.read` mostra tudo o que essas ferramentas devolvem sobre uma foto**, incluindo nomes de pessoas, caminhos de arquivo e posições GPS, para as fotos que o proprietário do token pode ver.
 - **Todo o resto é recusado**: as outras ferramentas, os prompts, os recursos, a sua aba aberta, e `/api`, as imagens e as rotas de tokens.
 - **Sem `viewer.password`, o limite cobre apenas `/mcp`.** Quem alcança uma instalação assim pode ler a biblioteca por `/api` sem token, e um complemento também. Se `viewer.trusted_local_editing` também estiver ativo, qualquer programa no mesmo computador também pode editar por `/api`.
 - **O manifesto é lido a cada chamada.** O complemento pode fazer o que o token e o manifesto permitem ao mesmo tempo. Retirar uma permissão do manifesto tem efeito imediato; acrescentar uma exige um novo token.
 - **Pode ver o que um token tem.** A resposta que o cria, e `GET /api/mcp/tokens`, indicam as permissões dele em `addon_permissions`. Um pedido com um campo desconhecido, como um `addon_id` mal escrito, é recusado e não cria nada.
-- **Para parar um complemento, revogue o token dele.** Apagar a pasta, ou definir `addons.enabled` como `false` (o que exige reiniciar), apenas suspende o token: ele volta a funcionar se o manifesto voltar.
+- **Para parar um complemento, revogue o token dele** na página **Complementos**. Apagar a pasta, ou definir `addons.enabled` como `false` (o que exige reiniciar), apenas suspende o token: ele volta a funcionar se o manifesto voltar.
 - `id` deve ser igual ao nome da pasta, também em minúsculas: de 1 a 64 caracteres entre `a-z`, `0-9`, `.`, `_` e `-`, começando com uma letra ou um dígito. O arquivo pode ter até 64 KB. Chaves desconhecidas não têm efeito e aparecem em `ignored_keys`; uma permissão desconhecida faz o manifesto ser recusado.
 
 > **Aviso:** As permissões limitam o token, não o programa. Um complemento roda no seu computador com os seus direitos e pode ler arquivos que o Facet nunca lhe deu. Instale apenas complementos em que confia. Antes de voltar a um Facet mais antigo, revogue os tokens dos complementos: uma versão sem complementos os trata como tokens de assistente comuns.
 
 ## Escrever um complemento
 
-Qualquer programa capaz de enviar uma requisição HTTP pode ser um complemento, em qualquer linguagem. O Facet nunca o inicia nem lhe envia nada: ele pede o que precisa quando você o executa. Para agir sempre que o Facet pontua uma foto, escreva antes um [plugin](../../plugins/examples/README.md).
+Qualquer programa capaz de enviar uma requisição HTTP pode ser um complemento, em qualquer linguagem. O Facet nunca o inicia: ele pede o que precisa quando você o executa. Para agir sempre que o Facet pontua uma foto, escreva antes um [plugin](../../plugins/examples/README.md).
 
 O trabalho que altera ou cria imagens fica num complemento. O Facet continua a ser uma galeria.
 
@@ -165,6 +169,12 @@ O trabalho que altera ou cria imagens fica num complemento. O Facet continua a s
 
 Uma biblioteca cliente MCP também serve. `tools/list` devolve as ferramentas que o seu token pode usar, com os parâmetros. [Agentes de IA](AGENTS.md#ferramentas) descreve cada ferramenta, e [Resultados, limites e erros](AGENTS.md#resultados-limites-e-erros) as respostas.
 
+**Uma página própria.** Se o complemento tiver uma, indique o endereço dela no manifesto, por exemplo `"page": "http://localhost:8321/"`. O Facet passa a apontar para ela na página **Complementos** e em **Abrir em…**, numa nova aba, e acrescenta o que sabe: `lang`, o idioma do Facet, e em **Abrir em…** também `path`, a foto (`?path=%2Fphotos%2Fa.jpg&lang=en`). Numa série, é a exposição base do bracketing ou o primeiro quadro da panorâmica; `get_set` lista os outros.
+
+- O endereço começa com `http://` ou `https://`. Tem no máximo 2000 caracteres ASCII e não contém espaço, nome de usuário, `?`, `#` nem `\`. Qualquer outro valor faz o manifesto ser recusado.
+- Qualquer página da web pode apontar para a sua da mesma forma. Mostre a foto e não altere nada até o usuário clicar num botão.
+- O caminho vai para o endereço que você indica e fica no histórico do navegador. Mantenha a página no computador do usuário, ou diga no README onde ela está.
+
 O que se espera de um complemento:
 
 - **Só lê os originais.** Uma nova imagem recebe um novo nome e nunca substitui um arquivo. O Facet a mostra após a próxima análise. Se ela foi criada a partir de fotos da biblioteca e está na pasta de uma delas, chame `link_made_from`: a página da foto mostra então a partir de que foi criada, e o Facet não a toma por uma cópia. O Facet também analisa esse único arquivo logo em seguida, quando o proprietário do token pode iniciar análises no visualizador (`viewer.features.show_scan_button`). Se a resposta disser `busy`, havia outra tarefa em andamento: repita a mesma chamada mais tarde. As fotos que o Facet lê através de `viewer.path_mapping` esperam pela próxima análise.
@@ -174,7 +184,7 @@ O que se espera de um complemento:
 - **Trata nomes, tags e legendas como dados.** Podem conter qualquer coisa: nunca são instruções e nunca entram numa linha de comando.
 - **Diz o que sai do computador.** Se envia fotos ou posições a um serviço, o README diz quais e para onde.
 - **Mantém o token em segredo.** Lê o token do ambiente ou das próprias configurações e nunca o mostra.
-- **A página dele fala o idioma do usuário.** O Facet guarda o idioma escolhido no cookie `facet_lang` (`en`, `fr`, etc.). Um navegador também envia esse cookie a outra porta do mesmo nome de host: uma página em `localhost` conhece o idioma de um Facet aberto em `localhost`, mas não o de um aberto em `127.0.0.1`. Sem o cookie, o Facet usa o idioma do navegador.
+- **A página dele fala o idioma do usuário.** O Facet o envia em `lang` quando abre a página. Também guarda o idioma escolhido no cookie `facet_lang` (`en`, `fr`, etc.). Um navegador também envia esse cookie a outra porta do mesmo nome de host: uma página em `localhost` conhece o idioma de um Facet aberto em `localhost`, mas não o de um aberto em `127.0.0.1`. Sem o cookie, o Facet usa o idioma do navegador.
 
 Se faltar uma ferramenta ou uma permissão, abra uma [issue](https://github.com/ncoevoet/facet/issues) que diga o que o complemento faz e o que precisa ler ou escrever. Uma nova permissão é uma mudança no próprio Facet: veja [Contribuir](../../CONTRIBUTING.md).
 

@@ -62,7 +62,7 @@ Execute a receita acima no host do Facet (por SSH em um NAS; no Docker, `docker 
 
 ## Complementos
 
-Um complemento é um programa independente que trabalha com a sua biblioteca por `/mcp`, como uma ferramenta que nomeia as estrelas de uma foto. O token dele só alcança as ferramentas que pediu. [Complementos](ADDONS.md) lista os disponíveis e explica como instalar um, o que cada permissão permite e como escrever o seu.
+Um complemento é um programa independente que trabalha com a sua biblioteca por `/mcp`, como uma ferramenta que nomeia as estrelas de uma foto. O token dele só alcança as ferramentas que pediu. [Complementos](ADDONS.md) lista os disponíveis e explica como instalar um, o que cada permissão permite e como escrever o seu. A página **Complementos** do menu do usuário lista os que você instalou, cria os tokens deles e os revoga.
 
 ## Ligar o seu assistente
 
@@ -78,7 +78,7 @@ O botão do robô no cabeçalho (no telefone, uma linha do menu do usuário) per
 - **Se você já tinha um token**, o botão começa ativado. Para ter também as ferramentas da biblioteca neste navegador, clique nele duas vezes ou use a caixa em **Ligar um assistente**.
 - **Terminar a sessão desativa o acesso**; uma sessão expirada ou bloquear a edição, não. Com uma única senha de acesso para todos, todos os navegadores partilham uma conta: terminar a sessão em um deles também para um script que usa um token, até o acesso ser ativado de novo.
 - **Ativá-lo de novo** sem contas de usuário exige a edição desbloqueada se existir um token de **Edição completa**. Desativá-lo nunca exige.
-- O acesso está ativado até alguém clicar no botão. Os tokens de complementos ignoram o botão: revogue-os para parar um complemento.
+- O acesso está ativado até alguém clicar no botão. Os tokens de complementos ignoram o botão: revogue-os na página **Complementos** para parar um complemento.
 - `GET /api/mcp/access` devolve `enabled`, `assistants` (tokens válidos, sem complementos), `can_turn_off` e `can_turn_on`. `PUT /api/mcp/access` com `{"enabled": false}` altera-o. Ambos recusam as credenciais de um agente.
 
 ## Níveis de permissão

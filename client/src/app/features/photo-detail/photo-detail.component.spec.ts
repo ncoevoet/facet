@@ -21,6 +21,8 @@ import { MatSelect, MatSelectModule } from '@angular/material/select';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { ANNOTATIONS_ENABLED_KEY } from './annotations';
 import { PhotoAnnotationsState } from './photo-annotations.state';
+import type { AddonItem } from '../../core/api/types';
+import { AddonsService } from '../../core/services/addons.service';
 import { ApiService } from '../../core/services/api.service';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -337,6 +339,24 @@ describe('PhotoDetailComponent', () => {
     expect(zoom.disabled).toBe(true);
   });
 
+  it('opens the photo in an add-on that has a page', async () => {
+    const view = renderDetail();
+    const addons = TestBed.inject(AddonsService);
+    view.componentInstance.photo.set(makePhoto({ path: samplePhoto.path }));
+    view.detectChanges();
+    await view.whenStable();
+    const root = view.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-open-in]')).toBeNull();
+    addons.addons.set([{ id: 'merge', name: 'Merge', page: 'http://127.0.0.1:5072/' } as AddonItem]);
+    addons.state.set('ready');
+    view.detectChanges();
+    const trigger = root.querySelector<HTMLButtonElement>('[data-open-in]')!;
+    expect(trigger.getAttribute('aria-label')).toBe('addons.open_in');
+    trigger.click();
+    view.detectChanges();
+    expect(document.querySelector('[data-addon-link="merge"]')?.getAttribute('href')).toBe('http://127.0.0.1:5072/?path=%2Fphotos%2Ftest.jpg&lang=en');
+  });
+
   it('retries failed face and object overlay reads independently from the photo canvas', async () => {
     const previousMode = localStorage.getItem(FACE_BOX_MODE_KEY);
     localStorage.setItem(FACE_BOX_MODE_KEY, 'always');
@@ -641,7 +661,7 @@ describe('PhotoDetailComponent', () => {
   describe('Keep and Undecided for a non-edition multi-user account', () => {
     beforeEach(() => {
       mockAuth.isEdition.set(false);
-      mockAuth.status.set({ multi_user: true, authenticated: true });
+      mockAuth.status.set({ multi_user: true, authenticated: true, features: {} });
     });
 
     it('hides Keep and Undecided but keeps the rating, favourite and reject controls on an ordinary photo', () => {
@@ -3049,7 +3069,7 @@ describe('PhotoDetailComponent', () => {
 
     it('lets a non-edition multi-user account update both representations without physical history', async () => {
       mockAuth.isEdition.set(false);
-      mockAuth.status.set({ multi_user: true, authenticated: true });
+      mockAuth.status.set({ multi_user: true, authenticated: true, features: {} });
       createComponent();
       const state = { asset_id: 'asset', group_revision: 1, revision: 0, input_token: 'old', source_path: samplePhoto.path,
         values: { star_rating: 3, is_favorite: 0, is_kept: 0, is_rejected: 0 },

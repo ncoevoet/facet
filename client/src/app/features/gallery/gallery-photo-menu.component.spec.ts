@@ -3,6 +3,8 @@ import { Component, signal, ChangeDetectionStrategy } from '@angular/core';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { MatContextMenuTrigger, MatMenuModule } from '@angular/material/menu';
 import { By } from '@angular/platform-browser';
+import { AddonItem } from '../../core/api/types';
+import { AddonsService } from '../../core/services/addons.service';
 import { I18nService } from '../../core/services/i18n.service';
 import { I18N } from '../../core/i18n/keys';
 import { Photo } from '../../shared/models/photo.model';
@@ -76,6 +78,7 @@ describe('GalleryPhotoMenuComponent', () => {
             t: (key: string) => key,
             translations: signal<Record<string, unknown>>({}),
             lang: signal('en'),
+            locale: signal('fr'),
           },
         },
       ],
@@ -97,6 +100,12 @@ describe('GalleryPhotoMenuComponent', () => {
     fixture.nativeElement.querySelector('#trigger').dispatchEvent(ev);
     fixture.detectChanges();
     return ev;
+  }
+
+  function installAddonWithPage(): void {
+    const addons = TestBed.inject(AddonsService);
+    addons.addons.set([{ id: 'merge', name: 'Merge', page: 'http://127.0.0.1:5072/' } as AddonItem]);
+    addons.state.set('ready');
   }
 
   function itemEls(): HTMLButtonElement[] {
@@ -126,6 +135,20 @@ describe('GalleryPhotoMenuComponent', () => {
   }
 
   describe('layout', () => {
+    it('opens one photo in an add-on that has a page', () => {
+      installAddonWithPage();
+      openMenu(makePhoto({ path: '/d/é & b.jpg' }), false);
+      find(I18N.addons.open_in).click();
+      fixture.detectChanges();
+      expect(overlay.querySelector('[data-addon-link="merge"]')?.getAttribute('href')).toBe('http://127.0.0.1:5072/?path=%2Fd%2F%C3%A9%20%26%20b.jpg&lang=fr');
+    });
+
+    it.each([['no add-on has a page', false], ['several photos are selected', true]])('does not offer add-ons when %s', (_, bulk) => {
+      if (bulk) installAddonWithPage();
+      openMenu(makePhoto(), bulk);
+      expect(labels()).not.toContain(I18N.addons.open_in);
+    });
+
     it('bulk shows the set and compare items and none of the single-photo ones', () => {
       openMenu(makePhoto(), true);
       const l = labels();

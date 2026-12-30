@@ -62,7 +62,7 @@ Ejecuta la receta anterior en el host de Facet (por SSH en un NAS; en Docker, `d
 
 ## Complementos
 
-Un complemento es un programa independiente que trabaja con tu biblioteca a través de `/mcp`, como una herramienta que nombra las estrellas de una foto. Su token solo alcanza las herramientas que pidió. [Complementos](ADDONS.md) lista los disponibles y explica cómo instalar uno, qué permite cada permiso y cómo escribir el tuyo.
+Un complemento es un programa independiente que trabaja con tu biblioteca a través de `/mcp`, como una herramienta que nombra las estrellas de una foto. Su token solo alcanza las herramientas que pidió. [Complementos](ADDONS.md) lista los disponibles y explica cómo instalar uno, qué permite cada permiso y cómo escribir el tuyo. La página **Complementos** del menú de usuario lista los que has instalado, crea sus tokens y los revoca.
 
 ## Conectar tu asistente
 
@@ -78,7 +78,7 @@ El botón del robot en la cabecera (en un teléfono, una línea del menú de usu
 - **Si ya tenías un token**, el botón empieza activado. Para tener también las herramientas de la biblioteca en este navegador, púlsalo dos veces o usa la casilla de **Conectar un asistente**.
 - **Cerrar sesión desactiva el acceso**; una sesión caducada o bloquear la edición, no. Con una única contraseña de acceso para todos, todos los navegadores comparten una cuenta: cerrar sesión en uno detiene también un script que usa un token, hasta que el acceso se active de nuevo.
 - **Volver a activarlo** sin cuentas de usuario requiere la edición desbloqueada si existe un token de **Edición completa**. Desactivarlo nunca lo requiere.
-- El acceso está activado hasta que alguien pulse el botón. Los tokens de complementos ignoran el interruptor: revócalos para detener un complemento.
+- El acceso está activado hasta que alguien pulse el botón. Los tokens de complementos ignoran el interruptor: revócalos en la página **Complementos** para detener un complemento.
 - `GET /api/mcp/access` devuelve `enabled`, `assistants` (tokens válidos, sin complementos), `can_turn_off` y `can_turn_on`. `PUT /api/mcp/access` con `{"enabled": false}` lo cambia. Ambos rechazan las credenciales de un agente.
 
 ## Niveles de permiso

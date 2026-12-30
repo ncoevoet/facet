@@ -1,9 +1,11 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, viewChild } from '@angular/core';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatIconModule } from '@angular/material/icon';
 import { MatMenu, MatMenuModule } from '@angular/material/menu';
 import { i18nKeys } from '../../core/i18n/keys';
+import { AddonsService } from '../../core/services/addons.service';
 import { Album } from '../../core/services/album.service';
+import { AddonMenuComponent } from '../../shared/components/addon-menu/addon-menu.component';
 import { Photo } from '../../shared/models/photo.model';
 import { SequenceKindIconPipe } from '../../shared/pipes/sequence-kind.pipe';
 import { TranslatePipe } from '../../shared/pipes/translate.pipe';
@@ -68,7 +70,7 @@ const RATINGS = [1, 2, 3, 4, 5].map(value => ({ value, label: '★'.repeat(value
 @Component({
   selector: 'app-gallery-photo-menu',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [MatMenuModule, MatIconModule, MatDividerModule, TranslatePipe, SequenceKindIconPipe],
+  imports: [AddonMenuComponent, MatMenuModule, MatIconModule, MatDividerModule, TranslatePipe, SequenceKindIconPipe],
   host: {
     '(document:contextmenu)': 'onDocumentContextMenu($event)',
   },
@@ -139,11 +141,19 @@ const RATINGS = [1, 2, 3, 4, 5].map(value => ({ value, label: '★'.repeat(value
           </button>
         </mat-menu>
 
+        <app-addon-menu #addonMenu="addonMenu" [path]="photo.path" />
+
         @if (!bulk) {
           <button mat-menu-item (click)="emit({ kind: 'open' }, photo, bulk)">
             <mat-icon>open_in_full</mat-icon>
             <span>{{ I18N.shortcuts.open_detail | translate }}</span>
           </button>
+          @if (addons.pages().length) {
+            <button mat-menu-item data-open-in [matMenuTriggerFor]="addonMenu.menu()">
+              <mat-icon>extension</mat-icon>
+              <span>{{ I18N.addons.open_in | translate }}</span>
+            </button>
+          }
           @if (showSimilar()) {
             <button mat-menu-item [matMenuTriggerFor]="similarMenu">
               <mat-icon>image_search</mat-icon>
@@ -290,6 +300,7 @@ const RATINGS = [1, 2, 3, 4, 5].map(value => ({ value, label: '★'.repeat(value
 })
 export class GalleryPhotoMenuComponent {
   protected readonly I18N = i18nKeys();
+  protected readonly addons = inject(AddonsService);
   protected readonly ratings = RATINGS;
 
   readonly isEdition = input.required<boolean>();

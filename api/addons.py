@@ -11,11 +11,13 @@ Manifests are read when they are needed and never cached, so there is nothing to
 closed: a manifest that breaks a rule is refused as a whole, with its reason.
 """
 
+import ipaddress
 import json
 import os
 import re
 from dataclasses import dataclass
 from typing import Collection, Mapping, Optional
+from urllib.parse import urlsplit
 
 from db.connection import DEFAULT_DB_PATH
 
@@ -26,7 +28,13 @@ MAX_MANIFEST_BYTES = 64 * 1024
 ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 MAX_NAME_LENGTH = 64
 MAX_VERSION_LENGTH = 32
-_KEYS = frozenset({"id", "name", "version", "facet_api", "permissions"})
+MAX_PAGE_LENGTH = 2000
+# Printable ASCII. Facet adds the query itself, and a browser reads a backslash as a slash.
+_PAGE_RE = re.compile(r"https?://[!-~]+")
+_HOST_RE = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?")
+# A browser reads a name whose last part is a number as an IPv4 address.
+_NUMBER_LAST_RE = re.compile(r"(.*\.)?([0-9]+|0x[0-9a-f]*)\.?")
+_KEYS = frozenset({"id", "name", "version", "facet_api", "permissions", "page"})
 
 # What each manifest permission lets an add-on call. The one table: a tool that is not named here is out of
 # reach for every add-on. Never name a destructive tool or a ``ui_*`` one (a test refuses both). A tool here
@@ -37,16 +45,18 @@ _KEYS = frozenset({"id", "name", "version", "facet_api", "permissions"})
 # where the per-photo tools write one per photo and would push the user's own out of it.
 PERMISSION_TOOLS: Mapping[str, frozenset[str]] = {
     "photos.read": frozenset({"status", "search_photos", "get_photo", "filter_options", "list_albums",
-                              "get_thumbnail", "contact_sheet", "list_sets", "get_set"}),
+                              "get_thumbnail", "contact_sheet", "list_sets", "get_set", "semantic_search"}),
     "gps.write": frozenset({"status", "set_location"}),
     "dates.write": frozenset({"status", "set_capture_dates"}),
     "ratings.write": frozenset({"status", "batch_set_rating", "batch_set_favorite", "batch_set_rejected"}),
     "tags.write": frozenset({"status", "add_tags", "remove_tags"}),
     "annotations.write": frozenset({"status", "get_annotations", "set_annotations", "clear_annotations"}),
     "made_from.write": frozenset({"status", "link_made_from"}),
+    "captions.write": frozenset({"status", "set_caption"}),
+    "albums.write": frozenset({"status", "create_album", "album_add_photos", "album_remove_photos"}),
+    "sets.write": frozenset({"status", "override_sequence", "clear_sequence_override"}),
 }
-WRITE_PERMISSIONS = frozenset({"gps.write", "dates.write", "ratings.write", "tags.write", "annotations.write",
-                               "made_from.write"})
+WRITE_PERMISSIONS = PERMISSION_TOOLS.keys() - {"photos.read"}
 
 
 @dataclass(frozen=True)
@@ -66,6 +76,8 @@ class Addon:
     permissions: tuple[str, ...]
     # Keys this version does not know. They have no effect and do not refuse the manifest.
     ignored_keys: tuple[str, ...] = ()
+    # The add-on's own page. Facet only links to it, with the path of a photo and the language.
+    page: Optional[str] = None
 
     @property
     def writes(self) -> bool:
@@ -87,6 +99,30 @@ def _is_text(value: object, limit: int) -> bool:
     return isinstance(value, str) and bool(value.strip()) and len(value) <= limit and value.isprintable()
 
 
+def _is_host(host: str) -> bool:
+    """Whether a browser can open this host, given in lower case and without the brackets of an IPv6 address."""
+    try:
+        if ":" in host:
+            return ipaddress.IPv6Address(host).scope_id is None
+        if _NUMBER_LAST_RE.fullmatch(host):
+            ipaddress.IPv4Address(host)
+    except ValueError:
+        return False
+    return _HOST_RE.fullmatch(host) is not None
+
+
+def _is_page(value: object) -> bool:
+    if not isinstance(value, str) or len(value) > MAX_PAGE_LENGTH or not _PAGE_RE.fullmatch(value) \
+            or not set(value).isdisjoint("?#\\"):
+        return False
+    try:
+        address = urlsplit(value)
+        # Reading the port raises when it is not a number up to 65535.
+        return _is_host(address.hostname or "") and "@" not in address.netloc and address.port != 0
+    except ValueError:
+        return False
+
+
 def _parse(data: object, folder: str) -> Addon | Refused:
     if not isinstance(data, dict):
         return Refused("the manifest must be a JSON object")
@@ -106,8 +142,13 @@ def _parse(data: object, folder: str) -> Addon | Refused:
     for key, limit in (("name", MAX_NAME_LENGTH), ("version", MAX_VERSION_LENGTH)):
         if not _is_text(data.get(key), limit):
             return Refused(f"{key} must be printable text of 1 to {limit} characters")
+    page = data.get("page")
+    if "page" in data and not _is_page(page):
+        return Refused(f"page must be an address of up to {MAX_PAGE_LENGTH} ASCII characters that starts with http:// or https://, "
+                       "without a space, a user name, '?', '#' or '\\'")
     ignored = sorted(key[:MAX_NAME_LENGTH] for key in data.keys() - _KEYS if key.isprintable())
-    return Addon(addon_id, data["name"].strip(), data["version"].strip(), tuple(sorted(set(permissions))), tuple(ignored))
+    return Addon(addon_id, data["name"].strip(), data["version"].strip(), tuple(sorted(set(permissions))), tuple(ignored),
+                 page)
 
 
 def _folders() -> list[str]:

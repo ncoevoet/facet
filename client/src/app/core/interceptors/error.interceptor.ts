@@ -5,7 +5,7 @@ import { catchError, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { I18nService } from '../services/i18n.service';
 import { I18N } from '../i18n/keys';
-import { HANDLE_SERVER_ERROR_LOCALLY } from '../utils/http-error-context';
+import { HANDLE_REFUSAL_LOCALLY, HANDLE_SERVER_ERROR_LOCALLY } from '../utils/http-error-context';
 import { extractErrorDetail, isLibraryBusyError } from '../utils/http-error.util';
 
 import { HANDLE_PLACE_SEARCH_ERRORS_LOCALLY, isExpectedPlaceSearchError } from '../utils/place-search-error.util';
@@ -64,6 +64,7 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
         const hadEdition = auth.isEdition();
         const detail = extractErrorDetail(error);
         void auth.revalidate().then(() => {
+          if (req.context.get(HANDLE_REFUSAL_LOCALLY)) return;
           const lostEdition = hadEdition && !auth.isEdition();
           const base = i18n.t(lostEdition ? I18N.errors.edition_expired : I18N.errors.access_denied);
           // The detail is the server's own (untranslated) prose, so it is

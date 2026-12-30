@@ -377,6 +377,12 @@
               {{ I18N.dialog.connect_assistant.menu | translate }}
             </button>
           }
+          @if (auth.features()['addons']) {
+            <a mat-menu-item routerLink="/addons" data-testid="addons-item">
+              <mat-icon>extension</mat-icon>
+              {{ I18N.addons.title | translate }}
+            </a>
+          }
           <button mat-menu-item (click)="openKeymapDialog()">
             <mat-icon>keyboard</mat-icon>
             {{ I18N.shortcuts.keymap_title | translate }}

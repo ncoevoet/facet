@@ -11,6 +11,8 @@ import { MatDialog } from '@angular/material/dialog';
 import { provideNativeDateAdapter } from '@angular/material/core';
 import { ActivatedRoute, Router, provideRouter } from '@angular/router';
 import type { components } from '../../core/api/schema';
+import type { AddonItem } from '../../core/api/types';
+import { AddonsService } from '../../core/services/addons.service';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
 import { I18nService } from '../../core/services/i18n.service';
@@ -2893,6 +2895,24 @@ describe('BurstCullingComponent', () => {
     const byAriaLabel = (fixture: ComponentFixture<BurstCullingComponent>, label: string) =>
       [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
         .find(el => el.getAttribute('aria-label') === label);
+
+    it('opens a set in an add-on that has a page, but no other group', async () => {
+      const addons = TestBed.inject(AddonsService);
+      const byTime = { ...bracketGroup, photos: bracketGroup.photos.map((photo, index) => ({ ...photo, sequence_ev_offset: index === 1 ? 0 : -2 })) };
+      const { fixture, teardown } = await renderList([structuredClone(burstGroup), byTime]);
+      const root = fixture.nativeElement as HTMLElement;
+      expect(root.querySelector('[data-open-in]')).toBeNull();
+      addons.addons.set([{ id: 'merge', name: 'Merge', page: 'http://127.0.0.1:5072/' } as AddonItem]);
+      addons.state.set('ready');
+      fixture.detectChanges();
+      const triggers = root.querySelectorAll<HTMLButtonElement>('[data-open-in]');
+      expect(triggers).toHaveLength(1);
+      expect(triggers[0].getAttribute('aria-label')).toBe('addons.open_in');
+      triggers[0].click();
+      fixture.detectChanges();
+      expect(document.querySelector('[data-addon-link="merge"]')?.getAttribute('href')).toBe('http://127.0.0.1:5072/?path=%2Fk1.jpg&lang=en');
+      teardown();
+    });
 
     it('offers "Mark as bracket" for a plain burst group, with the panorama-trigger accessible name', async () => {
       const { fixture, teardown } = await renderList([structuredClone(burstGroup)]);

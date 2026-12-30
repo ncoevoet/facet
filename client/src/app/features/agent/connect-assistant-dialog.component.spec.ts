@@ -106,6 +106,12 @@ describe('ConnectAssistantDialogComponent', () => {
     expect(text()).not.toContain('SECRET');
   });
 
+  it('marks the token of an add-on', async () => {
+    listMcpTokens.mockReturnValue(of({ tokens: [TOKEN_ROW, { ...TOKEN_ROW, id: 9, name: 'Merge', addon_id: 'facet-merge' }] }));
+    await create();
+    expect(queryAll('[data-testid="token-row"]').map(row => row.querySelector('[data-testid="addon-badge"]')?.textContent)).toEqual([undefined, 'addons.badge']);
+  });
+
   it('shows the per-browser in-page opt-in unchecked and persists a change through the registry', async () => {
     await create();
     const box = query<HTMLInputElement>('[data-testid="inpage-optin"] input')!;

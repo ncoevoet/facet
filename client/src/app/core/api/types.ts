@@ -54,6 +54,14 @@ export type McpTokenList = components['schemas']['McpTokenList'];
 
 export type McpTokenRevoked = components['schemas']['McpTokenRevoked'];
 
+export type AddonItem = components['schemas']['AddonItem'];
+
+export type AddonPermission = AddonItem['permissions'][number];
+
+export type RefusedAddon = components['schemas']['RefusedAddon'];
+
+export type AddonList = components['schemas']['AddonList'];
+
 export type McpAccess = components['schemas']['McpAccess'];
 
 export type McpAccessUpdate = components['schemas']['McpAccessUpdate'];

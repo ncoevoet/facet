@@ -10,7 +10,7 @@ import {
 import { EMPTY, throwError } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { errorInterceptor } from './error.interceptor';
-import { HANDLE_SERVER_ERROR_LOCALLY } from '../utils/http-error-context';
+import { HANDLE_REFUSAL_LOCALLY, HANDLE_SERVER_ERROR_LOCALLY } from '../utils/http-error-context';
 import { AuthService } from '../services/auth.service';
 import { I18nService } from '../services/i18n.service';
 
@@ -59,6 +59,25 @@ describe('errorInterceptor', () => {
         error: () => {
           expect(authMock.logout).toHaveBeenCalled();
           resolve();
+        },
+      });
+    }));
+
+  it('leaves a 403 to a caller that explains it itself', () =>
+    new Promise<void>((resolve) => {
+      const context = new HttpContext().set(HANDLE_REFUSAL_LOCALLY, true);
+      const error = new HttpErrorResponse({ status: 403, url: '/api/addons' });
+      next.mockReturnValue(throwError(() => error));
+
+      runInterceptor(new HttpRequest('GET', '/api/addons', null, { context })).subscribe({
+        error: (received: unknown) => {
+          expect(received).toBe(error);
+          // The page must learn when the edition password was changed, or it offers no way to unlock again.
+          expect(authMock.revalidate).toHaveBeenCalledTimes(1);
+          setTimeout(() => {
+            expect(snackBarMock.open).not.toHaveBeenCalled();
+            resolve();
+          });
         },
       });
     }));

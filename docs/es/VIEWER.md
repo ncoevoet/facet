@@ -374,7 +374,7 @@ Haz clic en una foto para abrirla. Para seleccionar, pulsa **Seleccionar** en la
 **Menú contextual.** Haz clic derecho en una foto, o enfócala y pulsa Shift+F10 / la tecla Menú.
 
 - En una foto dentro de una selección de varias, actúa sobre toda la selección con las acciones de la barra (salvo Invertir y Seleccionar todo), incluida **Editar etiquetas**.
-- En cualquier otra foto, actúa solo sobre esa foto y añade Abrir foto, Buscar similares, ¿Por qué esta puntuación?, Escribir metadatos en el archivo y Asignar rostro a persona (cuando la foto tiene rostros sin asignar), según sus condiciones.
+- En cualquier otra foto, actúa solo sobre esa foto y añade Abrir foto, Abrir en… (cuando un [complemento](#abrir-una-foto-en-un-complemento) tiene una página), Buscar similares, ¿Por qué esta puntuación?, Escribir metadatos en el archivo y Asignar rostro a persona (cuando la foto tiene rostros sin asignar), según sus condiciones.
 - Descartar una foto desde el menú quita de la selección solo esa foto.
 - No se ofrece en dispositivos táctiles (`hover: none` y `pointer: coarse`); usa allí la hoja de Acciones.
 
@@ -431,6 +431,14 @@ Un complemento que une fotos, como [facet-merge](ADDONS.md#facet-merge), indica 
 - Una foto así queda sola: Facet no la oculta como duplicado de las fotos con las que se creó ni la pone en su ráfaga, bracketing o panorámica, y **Selección** nunca la ofrece como alternativa a ellas. Si ya estaba en uno de sus grupos cuando el complemento la enlaza, sale de él enseguida, salvo de un bracketing o una panorámica donde la hayas puesto tú.
 - Facet escanea la foto nueva enseguida si puedes iniciar escaneos desde el visor (`viewer.features.show_scan_button`); si no, con el siguiente escaneo.
 - Facet en sí no une nada.
+
+### Abrir una foto en un complemento
+
+**Abrir en…** entrega una foto a un [complemento](ADDONS.md) que tiene una página propia, por ejemplo para unirla. Está en la página de la foto, en el menú contextual de una foto de la galería, y en los bracketings y panorámicas de **Selección**. La página se abre en una pestaña nueva con la ruta de la foto (en una serie, la de una de sus fotos) y el idioma de Facet.
+
+- Aparece cuando un complemento instalado indica una página, y solo donde la página **Complementos** del menú de usuario también se abre para ti.
+- Un complemento cuya página está en `localhost` solo se abre en un navegador del equipo que lo ejecuta.
+- Facet no inicia ningún complemento: si la página no carga, inicia antes el complemento.
 
 ### Lista fijada por el asistente
 

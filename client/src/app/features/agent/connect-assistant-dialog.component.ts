@@ -132,6 +132,9 @@ interface LevelOption {
             @if (token.level === 'edition') {
               <span class="rounded bg-amber-500/20 px-1.5 text-xs text-amber-800 dark:text-amber-300" data-testid="edition-badge">{{ I18N.dialog.connect_assistant.level_edition_badge | translate }}</span>
             }
+            @if (token.addon_id) {
+              <span class="rounded bg-[var(--mat-sys-surface-container-highest)] px-1.5 text-xs" [title]="token.addon_id" data-testid="addon-badge">{{ I18N.addons.badge | translate }}</span>
+            }
             <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">{{ I18N.dialog.connect_assistant.col_created | translate }} {{ token.created_at | timestamp: locale(): 'date' }}</span>
             <span class="text-xs text-[var(--mat-sys-on-surface-variant)]">
               {{ I18N.dialog.connect_assistant.col_last_used | translate }}

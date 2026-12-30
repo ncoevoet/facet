@@ -9,6 +9,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 
+from api.addons import addons_enabled
 from api.agent import tokens
 from api.auth import (
     create_access_token, verify_password, verify_legacy_password,
@@ -266,10 +267,11 @@ def auth_status(user: Optional[CurrentUser] = Depends(get_optional_user)):
         user_id=user.user_id if user else None,
         user_role=user.role if user else None,
         display_name=user.display_name if user else None,
-        # features.mcp is derived, not stored: the master switch lives in viewer.mcp.enabled.
+        # Derived, not stored: the switches live in viewer.mcp and addons.enabled.
         features={
             **VIEWER_CONFIG.get('features', {}),
             'mcp': mcp_settings()['enabled'],
+            'addons': mcp_settings()['enabled'] and addons_enabled(),
             'mcp_bridge': mcp_settings()['enabled'] and mcp_settings()['bridge'],
             'mcp_inpage': mcp_settings()['enabled'] and mcp_settings()['inpage_tools'],
         },

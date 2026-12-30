@@ -4,6 +4,16 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **A page for your add-ons** ([Install an add-on](docs/ADDONS.md#install-an-add-on)). **Add-ons** in the user menu lists the installed add-ons with what each may do, says why Facet refuses one, and creates and revokes their tokens. Until now this took `curl`.
+- **"Open in…" hands a photo or a detected set to an add-on** ([Open a photo in an add-on](docs/VIEWER.md#open-a-photo-in-an-add-on)). It is on the photo page, in the context menu of the gallery and on the brackets and panoramas in Culling, once an installed add-on names a page of its own. The page opens in a new tab with the path of the photo and the language of Facet. Facet still starts no add-on.
+- **Add-ons can ask for three more permissions** ([Permissions](docs/ADDONS.md#permissions)): `captions.write` writes captions, `albums.write` creates, fills and empties albums, and `sets.write` corrects detected brackets and panoramas. `photos.read` now includes the search by meaning, also for tokens made before.
+
+### Fixed
+
+- **Adding photos to an album leaves out those your account cannot see.** On a multi-user install, a path in another account's folder was stored in the album and counted as added.
+
 ## [1.37.0] "Ligne d'horizon" — 2026-12-30
 
 ### Added

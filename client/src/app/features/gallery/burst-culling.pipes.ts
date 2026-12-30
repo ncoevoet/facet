@@ -555,6 +555,14 @@ export class GroupOverridePipe implements PipeTransform {
   }
 }
 
+/** The frame that stands for a set: the base exposure of a bracket, else the first frame. */
+@Pipe({ name: 'setFrame' })
+export class SetFramePipe implements PipeTransform {
+  transform(group: CullingGroup): CullingPhoto | undefined {
+    return group.photos.find(photo => photo.sequence_ev_offset === 0) ?? group.photos[0];
+  }
+}
+
 /**
  * A group's correction that the detector has not applied yet, or ''.
  *

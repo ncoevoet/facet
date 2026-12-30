@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
 import { Observable, map } from 'rxjs';
-import type { McpAccess, McpAccessUpdate, McpTokenCreate, McpTokenCreated, McpTokenList, McpTokenRevoked } from '../api/types';
+import type { AddonList, McpAccess, McpAccessUpdate, McpTokenCreate, McpTokenCreated, McpTokenList, McpTokenRevoked } from '../api/types';
 import { thumbnailUrl, imageUrl, faceThumbnailUrl, personThumbnailUrl } from '../../shared/pipes/thumbnail-url.pipe';
 import { SavedFile, attachmentName } from '../../shared/utils/download';
 
@@ -39,8 +39,13 @@ export class ApiService {
   }
 
   /** The caller's agent access tokens (metadata only, never the secret). */
-  listMcpTokens(): Observable<McpTokenList> {
-    return this.get<McpTokenList>('/mcp/tokens');
+  listMcpTokens(context?: HttpContext): Observable<McpTokenList> {
+    return this.get<McpTokenList>('/mcp/tokens', undefined, context);
+  }
+
+  /** The installed add-ons, and the folders the server does not accept as one. */
+  listAddons(context?: HttpContext): Observable<AddonList> {
+    return this.get<AddonList>('/addons', undefined, context);
   }
 
   /** Mint an agent access token; the response carries the plaintext exactly once. */

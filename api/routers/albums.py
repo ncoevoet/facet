@@ -63,6 +63,8 @@ class UpdateAlbumRequest(BaseModel):
 
 class AlbumPhotosRequest(BaseModel):
     photo_paths: list[str]
+    # Refuse the change when the album is shared by link. Add-ons send it: what they add would be public at once.
+    if_unshared: bool = False
 
 
 class AlbumScoringContextRequest(BaseModel):
@@ -113,6 +115,16 @@ def _check_album_access(conn, album_id, user_id):
         raise HTTPException(status_code=404, detail="Album not found")
     if not _may_open_album(album, user_id):
         raise HTTPException(status_code=403, detail="Access denied")
+    return album
+
+
+def _album_to_change(conn, album_id, user_id, body: AlbumPhotosRequest):
+    """The album row, for a change of its photos. With ``if_unshared`` nobody can share it before that change is stored."""
+    if body.if_unshared:
+        conn.execute('BEGIN IMMEDIATE')
+    album = _check_album_access(conn, album_id, user_id)
+    if body.if_unshared and album['share_token']:
+        raise HTTPException(status_code=412, detail="This album is shared, so its photos were not changed")
     return album
 
 
@@ -1006,18 +1018,23 @@ def add_photos_to_album(
 ):
     """Add photos to an album (batch).
 
-    Only paths that exist in the library are added: ``album_photos`` has no foreign key to ``photos`` and the
-    insert is ``OR IGNORE``, so an unknown path used to be stored and counted as added. The rest come back as
-    ``skipped`` (capped at ``BY_PATHS_MISSING_CAP``, ``skipped_count`` is the full number).
+    Only photos of the library that the user can see are added: ``album_photos`` has no foreign key to ``photos``
+    and the insert is ``OR IGNORE``, so any other path would be stored and counted as added. The rest come back as
+    ``skipped`` (capped at ``BY_PATHS_MISSING_CAP``, ``skipped_count`` is the full number), whether they are
+    missing or belong to another account.
     """
     if not body.photo_paths:
         raise HTTPException(status_code=400, detail="photo_paths must not be empty")
     with get_db() as conn:
         user_id = _get_user_id(user)
-        _check_album_access(conn, album_id, user_id)
+        _album_to_change(conn, album_id, user_id, body)
         requested = list(dict.fromkeys(body.photo_paths))
-        existing = _existing_photo_paths(conn, requested)
-        known = set(existing)
+        from db.connection import select_in_chunks
+        visibility, visibility_params = get_visibility_clause(user_id)
+        known = {row['path'] for row in select_in_chunks(
+            conn, f"SELECT path FROM photos WHERE path IN ({{placeholders}}) AND {visibility}", requested,
+            after=visibility_params)}
+        existing = [path for path in requested if path in known]
         skipped = [path for path in requested if path not in known]
         added = append_album_photos(conn, album_id, existing)
         conn.commit()
@@ -1058,7 +1075,7 @@ def remove_photos_from_album(
         raise HTTPException(status_code=400, detail="photo_paths must not be empty")
     with get_db() as conn:
         user_id = _get_user_id(user)
-        album = _check_album_access(conn, album_id, user_id)
+        album = _album_to_change(conn, album_id, user_id, body)
 
         if album['is_smart']:
             return {'ok': True, 'photo_count': 0}

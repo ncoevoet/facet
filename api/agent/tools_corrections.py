@@ -15,7 +15,7 @@ from api.agent import photo_io
 from api.types import SEQUENCE_OVERRIDE_SUPPRESSED
 from api.agent.internal_client import InternalClient, err, ok
 from api.agent.runtime import run_tool
-from api.agent.tools_common import READ_ANNOTATIONS, WRITE_ANNOTATIONS, register_tool
+from api.agent.tools_common import READ_ANNOTATIONS, WRITE_ANNOTATIONS, reads_photos, register_tool
 from api.agent.tools_write import WRITE_TOOL_LEVELS
 
 SEQUENCE_PATHS_CAP = 500
@@ -38,8 +38,10 @@ def _round(value: Any) -> Any:
     return round(value, 2) if isinstance(value, (int, float)) else value
 
 
-async def _echo(client: InternalClient, grant: Any, paths: list[str], timeout: float) -> dict:
+async def _echo(client: InternalClient, grant: Any, resolved: Any, paths: list[str], timeout: float) -> dict:
     """What the library now says about the first few paths, so the agent reports the data, not the assumption."""
+    if not reads_photos(resolved):
+        return {}
     failure, photos = await photo_io.read_photos(client, grant, paths[:ECHO_CAP], timeout)
     if failure is not None:
         return {}
@@ -79,11 +81,14 @@ def register_correction_tools(server: MCPServer, client: InternalClient) -> None
                            "(only kind=suppress and clear_sequence_override accept a single path)")
             timeout = settings["call_timeout_s"]
             upstream = await photo_io.apply_sequence(client, grant, timeout, named, _sequence_value(kind))
+            if upstream.get("error") == "invalid_input" and not reads_photos(resolved):
+                # The route's reason names exposures and dates, also of photos the add-on did not name.
+                return err("invalid_input", f"These photos cannot form a {kind}")
             if not upstream["ok"]:
                 return upstream
             body = upstream["data"] or {}
             return ok({"overridden": body.get("overridden", 0), "skipped": body.get("skipped", 0), "kind": kind,
-                       "pending": True, "next": PENDING_NEXT, **await _echo(client, grant, named, timeout)})
+                       "pending": True, "next": PENDING_NEXT, **await _echo(client, grant, resolved, named, timeout)})
         return await run_tool(ctx, "override_sequence", handler, write=True)
 
     async def clear_sequence_override(
@@ -96,7 +101,7 @@ def register_correction_tools(server: MCPServer, client: InternalClient) -> None
             if not upstream["ok"]:
                 return upstream
             return ok({"cleared": (upstream["data"] or {}).get("cleared", 0), "next": CLEARED_NEXT,
-                       **await _echo(client, grant, named, timeout)})
+                       **await _echo(client, grant, resolved, named, timeout)})
         return await run_tool(ctx, "clear_sequence_override", handler, write=True)
 
     keyed = ("Keyed on the member paths you name, never on a group id (ids are renumbered on every detection "
