@@ -14,6 +14,10 @@ All notable changes to Facet are documented in this file.
 
 - **Adding photos to an album leaves out those your account cannot see.** On a multi-user install, a path in another account's folder was stored in the album and counted as added.
 
+### Security
+
+- **Dependency bumps closing the open Dependabot alerts.** `pyarrow` 27.0.0 in the Docker images and the macOS app, as on Windows already, for an out-of-bounds write in the Brotli decoder it bundles. Facet reads no file through `pyarrow`; it comes with other packages. `minimatch` 11.0.31 in the build tools of the client, for a slow compile of crafted patterns.
+
 ## [1.37.0] "Ligne d'horizon" — 2026-12-30
 
 ### Added

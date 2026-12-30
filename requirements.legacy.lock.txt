@@ -91,13 +91,11 @@ pillow==13.0.0
 pillow_heif==1.8.1
 propcache==0.5.4
 protobuf==7.37.1
-# Windows skips pyarrow 24.0.0, which crashed every scan of a native install on one machine in
-# 2026-10 (0xc0000005 in arrow.dll, loaded through pandas). 27.0.0 scans clean, but 24.0.0 no longer
-# crashed either when both were tried on 2026-12-22, so it is not a proven fix. If the crash comes
-# back, 23.0.1 is the version known to work; it needs datasets 5.0.1, huggingface_hub 1.x and
-# transformers 5.20.x with it. Linux and the Docker images keep 24.0.0.
-pyarrow==27.0.0 ; sys_platform == "win32"
-pyarrow==24.0.0 ; sys_platform != "win32"
+# pyarrow 24.0.0 crashed every scan of a native Windows install on one machine in 2026-10
+# (0xc0000005 in arrow.dll, loaded through pandas) and bundles a Brotli with an out-of-bounds
+# write; 26.0.1 is the first version without it. 27.0.0 scans clean on that machine, but 24.0.0 no
+# longer crashed either when both were tried on 2026-12-22, so it is not a proven fix for the crash.
+pyarrow==27.0.0
 pycparser==3.11
 pydantic==2.14.4
 pydantic_core==2.50.5
