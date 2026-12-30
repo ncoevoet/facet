@@ -55,6 +55,8 @@ Apre sul tuo computer una pagina con un'anteprima di ogni bracket e panorama, un
    facet-merge serve
    ```
 
+Da Facet 1.38.0 e facet-merge 1.1.0, **Apri in…** su una foto o su una serie rilevata apre questa pagina con la sola serie, mentre `facet-merge serve` è in esecuzione. Se aggiorni da facet-merge 1.0.0, copia di nuovo il suo `addon.json`: quello vecchio non indica la pagina.
+
 Per annullare un'unione, elimina la nuova foto. Il resto è nella guida di facet-merge.
 
 ## Installare un componente

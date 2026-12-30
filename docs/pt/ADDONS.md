@@ -55,6 +55,8 @@ Ele abre no seu computador uma página com uma pré-visualização de cada brack
    facet-merge serve
    ```
 
+A partir do Facet 1.38.0 e do facet-merge 1.1.0, **Abrir em…** numa foto ou numa série detectada abre esta página só com essa série, enquanto `facet-merge serve` estiver em execução. Se você vem do facet-merge 1.0.0, copie de novo o seu `addon.json`: o antigo não indica a página.
+
 Para desfazer uma junção, apague a nova foto. O guia do facet-merge explica o resto.
 
 ## Instalar um complemento

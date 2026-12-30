@@ -34,13 +34,11 @@ updates:
       # of the 1.13.1 lock against the 2.11.0 base plans torch 2.6.0 plus 13 CUDA
       # 12.4 wheels. This pin moves only when the base image does (issue #119).
       - dependency-name: "sympy"
-      # pyarrow is pinned twice in each lock, split by a sys_platform marker: 27.0.0 on
-      # Windows (24.0.0 crashed native scans there; the note beside the pin has the details)
-      # and 24.0.0 elsewhere. Dependabot can bump both lines alike or fold them into one, so
-      # both pins move by hand, after a native Windows scan.
+      # pyarrow 24.0.0 crashed native scans on Windows (the note beside the pin has the
+      # details), so the pin moves by hand, after a native Windows scan.
       - dependency-name: "pyarrow"
       # datasets sets pyarrow's floor (5.1.0 requires pyarrow>=24.0.0), so a bump on its own
-      # can ask for a pyarrow that one platform does not pin. It moves by hand, with pyarrow.
+      # can ask for a pyarrow the locks do not pin. It moves by hand, with pyarrow.
       - dependency-name: "datasets"
       # Held below the limit explained in requirements.txt; raising it is a verified upgrade.
       - dependency-name: "torch"

@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.38.0] "Hors-champ" — 2026-12-30
+
 ### Added
 
 - **A page for your add-ons** ([Install an add-on](docs/ADDONS.md#install-an-add-on)). **Add-ons** in the user menu lists the installed add-ons with what each may do, says why Facet refuses one, and creates and revokes their tokens. Until now this took `curl`.
@@ -13,6 +15,10 @@ All notable changes to Facet are documented in this file.
 ### Fixed
 
 - **Adding photos to an album leaves out those your account cannot see.** On a multi-user install, a path in another account's folder was stored in the album and counted as added.
+
+### Security
+
+- **Dependency bumps closing the open Dependabot alerts.** `pyarrow` 27.0.0 in the Docker images and the macOS app, as on Windows already, for an out-of-bounds write in the Brotli decoder it bundles. Facet reads no file through `pyarrow`; it comes with other packages. `minimatch` 11.0.31 in the build tools of the client, for a slow compile of crafted patterns.
 
 ## [1.37.0] "Ligne d'horizon" — 2026-12-30
 

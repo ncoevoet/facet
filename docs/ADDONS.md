@@ -55,6 +55,8 @@ It opens a page on your computer with a preview of every bracket and panorama, m
    facet-merge serve
    ```
 
+From Facet 1.38.0 and facet-merge 1.1.0 on, **Open in…** on a photo or a detected set opens this page with that set alone, while `facet-merge serve` runs. If you update from facet-merge 1.0.0, copy its `addon.json` again: the old one does not name the page.
+
 To take back a merge, delete the new photo. The guide of facet-merge covers the rest.
 
 ## Install an add-on

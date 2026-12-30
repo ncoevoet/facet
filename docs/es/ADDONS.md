@@ -55,6 +55,8 @@ Abre en tu ordenador una página con una vista previa de cada bracketing y panor
    facet-merge serve
    ```
 
+Desde Facet 1.38.0 y facet-merge 1.1.0, **Abrir en…** en una foto o una serie detectada abre esta página solo con esa serie, mientras `facet-merge serve` está en marcha. Si actualizas desde facet-merge 1.0.0, copia de nuevo su `addon.json`: el antiguo no indica la página.
+
 Para deshacer una unión, borra la foto nueva. La guía de facet-merge explica el resto.
 
 ## Instalar un complemento
