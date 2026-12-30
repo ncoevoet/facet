@@ -661,7 +661,7 @@ describe('PhotoDetailComponent', () => {
   describe('Keep and Undecided for a non-edition multi-user account', () => {
     beforeEach(() => {
       mockAuth.isEdition.set(false);
-      mockAuth.status.set({ multi_user: true, authenticated: true });
+      mockAuth.status.set({ multi_user: true, authenticated: true, features: {} });
     });
 
     it('hides Keep and Undecided but keeps the rating, favourite and reject controls on an ordinary photo', () => {
@@ -3069,7 +3069,7 @@ describe('PhotoDetailComponent', () => {
 
     it('lets a non-edition multi-user account update both representations without physical history', async () => {
       mockAuth.isEdition.set(false);
-      mockAuth.status.set({ multi_user: true, authenticated: true });
+      mockAuth.status.set({ multi_user: true, authenticated: true, features: {} });
       createComponent();
       const state = { asset_id: 'asset', group_revision: 1, revision: 0, input_token: 'old', source_path: samplePhoto.path,
         values: { star_rating: 3, is_favorite: 0, is_kept: 0, is_rejected: 0 },
