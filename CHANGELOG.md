@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.37.0] "Ligne d'horizon" — 2026-12-30
+
 ### Added
 
 - **Add-ons and assistants can list the detected sets.** `list_sets` names every bracket, panorama and HDR panorama, and `get_set` lists all its frames with their exposure. Both need only the `photos.read` permission.
