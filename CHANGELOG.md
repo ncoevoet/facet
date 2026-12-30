@@ -4,6 +4,8 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+## [1.38.0] "Hors-champ" — 2026-12-30
+
 ### Added
 
 - **A page for your add-ons** ([Install an add-on](docs/ADDONS.md#install-an-add-on)). **Add-ons** in the user menu lists the installed add-ons with what each may do, says why Facet refuses one, and creates and revokes their tokens. Until now this took `curl`.
