@@ -78,7 +78,7 @@ describe('Suggested stacks routed darkroom', () => {
         { path: 'blocked', component: GalleryDestination, canActivate: [() => false] },
         { path: 'load-failed', loadComponent: async () => { throw new Error('Chunk download failed'); } },
         { path: '', component: GalleryDestination }, { path: 'album/:id', component: GalleryDestination }]),
-      { provide: AuthService, useValue: { identity, status, isEdition: edition, isAuthenticated: authenticated } },
+      { provide: AuthService, useValue: { identity, status, session: identity, isEdition: edition, isAuthenticated: authenticated } },
       { provide: GalleryStore, useValue: { config: () => null, refreshPaths: async () => undefined } },
       { provide: AssistantChangesService, useValue: { batch$: changes } },
       { provide: UndoService, useValue: { register: (command: UndoableCommand) => commands.push(command), track: <T>(work: Promise<T>) => work, waitFor: <T>(work: Promise<T>) => work, offer: () => () => undefined } },

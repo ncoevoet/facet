@@ -21,6 +21,8 @@ import { MatSelect, MatSelectModule } from '@angular/material/select';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { ANNOTATIONS_ENABLED_KEY } from './annotations';
 import { PhotoAnnotationsState } from './photo-annotations.state';
+import type { AddonItem } from '../../core/api/types';
+import { AddonsService } from '../../core/services/addons.service';
 import { ApiService } from '../../core/services/api.service';
 import { PhotoActionsService } from '../../core/services/photo-actions.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -335,6 +337,24 @@ describe('PhotoDetailComponent', () => {
     expect(undecided.getAttribute('aria-pressed')).toBe('false');
     const zoom = root.querySelector<HTMLButtonElement>('app-rendition-readout button[aria-label="gallery.compare.rendition.zoom_out"]')!;
     expect(zoom.disabled).toBe(true);
+  });
+
+  it('opens the photo in an add-on that has a page', async () => {
+    const view = renderDetail();
+    const addons = TestBed.inject(AddonsService);
+    view.componentInstance.photo.set(makePhoto({ path: samplePhoto.path }));
+    view.detectChanges();
+    await view.whenStable();
+    const root = view.nativeElement as HTMLElement;
+    expect(root.querySelector('[data-open-in]')).toBeNull();
+    addons.addons.set([{ id: 'merge', name: 'Merge', page: 'http://127.0.0.1:5072/' } as AddonItem]);
+    addons.state.set('ready');
+    view.detectChanges();
+    const trigger = root.querySelector<HTMLButtonElement>('[data-open-in]')!;
+    expect(trigger.getAttribute('aria-label')).toBe('addons.open_in');
+    trigger.click();
+    view.detectChanges();
+    expect(document.querySelector('[data-addon-link="merge"]')?.getAttribute('href')).toBe('http://127.0.0.1:5072/?path=%2Fphotos%2Ftest.jpg&lang=en');
   });
 
   it('retries failed face and object overlay reads independently from the photo canvas', async () => {

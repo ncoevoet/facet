@@ -4,6 +4,7 @@ import { test, expect } from '../fixtures';
 // answer (the `gate` fixture fails the flow on any of them) and stays on its own URL: a route that
 // bounces to /login or to the 404 catch-all is a regression the unit tests cannot see.
 const ROUTES = [
+  '/addons',
   '/albums',
   '/capsules',
   '/compare',

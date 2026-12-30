@@ -24,6 +24,8 @@ import { MatDialog } from '@angular/material/dialog';
 import type { components } from '../../core/api/schema';
 import { ApiService } from '../../core/services/api.service';
 import { AuthService } from '../../core/services/auth.service';
+import { AddonsService } from '../../core/services/addons.service';
+import { AddonMenuComponent } from '../../shared/components/addon-menu/addon-menu.component';
 import { bindScopeAlbums, Album } from '../../core/services/album.service';
 import { GalleryStore } from './gallery.store';
 import { SceneDatePipe, MomentLabelPipe, MomentUncertainPipe } from '../scenes/scenes.pipes';
@@ -227,6 +229,7 @@ interface SceneSummary {
     CanMarkBracketPipe,
     CanStackGroupPipe,
     SequenceKindLabelPipe,
+    AddonMenuComponent,
     InfiniteScrollDirective,
     NgTemplateOutlet,
     CdkTrapFocus,
@@ -912,6 +915,14 @@ interface SceneSummary {
                           <mat-icon>undo</mat-icon>{{ I18N.culling.panorama.clear_correction | translate }}
                         </button>
                       </mat-menu>
+                    }
+                    @if (addons.pages().length && group.sequence_kind && group.photos[0]; as frame) {
+                      <button data-open-in class="${TOUCH_ICON_BUTTON}" mat-icon-button [matMenuTriggerFor]="addonMenu.menu()"
+                              [matTooltip]="I18N.addons.open_in | translate"
+                              [attr.aria-label]="I18N.addons.open_in | translate">
+                        <mat-icon>extension</mat-icon>
+                      </button>
+                      <app-addon-menu #addonMenu="addonMenu" [path]="frame.path" />
                     }
                     <button data-culling-open class="${TOUCH_ICON_BUTTON}" mat-icon-button (click)="openLightbox(group, 0)"
                             [matTooltip]="I18N.culling.darkroom_tooltip | translate"
@@ -1702,6 +1713,7 @@ export class BurstCullingComponent implements OnDestroy {
   private readonly stackActions = inject(StackActionsService);
   private stacking = false;
   protected readonly auth = inject(AuthService);
+  protected readonly addons = inject(AddonsService);
   protected readonly store = inject(GalleryStore);
   private readonly dialog = inject(MatDialog);
   private readonly openDialog = injectLazyDialog();

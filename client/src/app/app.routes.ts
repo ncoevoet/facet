@@ -120,6 +120,13 @@ export const routes: Routes = [
     canActivate: [authGuard],
   },
   {
+    path: 'addons',
+    title: I18N.addons.title,
+    loadComponent: () =>
+      import('./features/addons/addons.component').then(m => m.AddonsComponent),
+    canActivate: [authGuard],
+  },
+  {
     path: 'timeline',
     title: I18N.timeline.title,
     loadComponent: () =>

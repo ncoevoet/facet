@@ -5,7 +5,7 @@ import { catchError, throwError } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 import { I18nService } from '../services/i18n.service';
 import { I18N } from '../i18n/keys';
-import { HANDLE_SERVER_ERROR_LOCALLY } from '../utils/http-error-context';
+import { HANDLE_REFUSAL_LOCALLY, HANDLE_SERVER_ERROR_LOCALLY } from '../utils/http-error-context';
 import { extractErrorDetail, isLibraryBusyError } from '../utils/http-error.util';
 
 import { HANDLE_PLACE_SEARCH_ERRORS_LOCALLY, isExpectedPlaceSearchError } from '../utils/place-search-error.util';
@@ -53,7 +53,7 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
         // retype. A global toast saying the same thing is the second copy, and
         // it outlives the dialog that explains it.
         snackBar.open(i18n.t(I18N.errors.rate_limited), '', { duration: 5000 });
-      } else if (error.status === 403 && !isAuthUrl(req.url)) {
+      } else if (error.status === 403 && !isAuthUrl(req.url) && !req.context.get(HANDLE_REFUSAL_LOCALLY)) {
         // The server refused rights the cached status still advertises. Either
         // the edition password was rotated — which strips the edition claim
         // from every token minted under the old one — or this session simply
