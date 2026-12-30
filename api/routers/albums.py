@@ -1006,9 +1006,10 @@ def add_photos_to_album(
 ):
     """Add photos to an album (batch).
 
-    Only paths that exist in the library are added: ``album_photos`` has no foreign key to ``photos`` and the
-    insert is ``OR IGNORE``, so an unknown path used to be stored and counted as added. The rest come back as
-    ``skipped`` (capped at ``BY_PATHS_MISSING_CAP``, ``skipped_count`` is the full number).
+    Only photos of the library that the user can see are added: ``album_photos`` has no foreign key to ``photos``
+    and the insert is ``OR IGNORE``, so any other path would be stored and counted as added. The rest come back as
+    ``skipped`` (capped at ``BY_PATHS_MISSING_CAP``, ``skipped_count`` is the full number), whether they are
+    missing or belong to another account.
     """
     if not body.photo_paths:
         raise HTTPException(status_code=400, detail="photo_paths must not be empty")
@@ -1016,8 +1017,12 @@ def add_photos_to_album(
         user_id = _get_user_id(user)
         _check_album_access(conn, album_id, user_id)
         requested = list(dict.fromkeys(body.photo_paths))
-        existing = _existing_photo_paths(conn, requested)
-        known = set(existing)
+        from db.connection import select_in_chunks
+        visibility, visibility_params = get_visibility_clause(user_id)
+        known = {row['path'] for row in select_in_chunks(
+            conn, f"SELECT path FROM photos WHERE path IN ({{placeholders}}) AND {visibility}", requested,
+            after=visibility_params)}
+        existing = [path for path in requested if path in known]
         skipped = [path for path in requested if path not in known]
         added = append_album_photos(conn, album_id, existing)
         conn.commit()
