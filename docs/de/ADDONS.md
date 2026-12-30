@@ -55,6 +55,8 @@ Es öffnet auf Ihrem Computer eine Seite mit einer Vorschau jeder Belichtungsrei
    facet-merge serve
    ```
 
+Ab Facet 1.38.0 und facet-merge 1.1.0 öffnet **Öffnen in…** bei einem Foto oder einer erkannten Reihe diese Seite mit nur dieser Reihe, solange `facet-merge serve` läuft. Wenn Sie von facet-merge 1.0.0 kommen, kopieren Sie dessen `addon.json` noch einmal: Die alte nennt die Seite nicht.
+
 Um eine Zusammenführung zurückzunehmen, löschen Sie das neue Foto. Alles Weitere steht in der Anleitung von facet-merge.
 
 ## Ein Add-on installieren

@@ -55,6 +55,8 @@ Il ouvre sur votre ordinateur une page avec un aperçu de chaque bracketing et p
    facet-merge serve
    ```
 
+À partir de Facet 1.38.0 et de facet-merge 1.1.0, **Ouvrir dans…** sur une photo ou une série détectée ouvre cette page avec cette seule série, tant que `facet-merge serve` tourne. Si vous venez de facet-merge 1.0.0, copiez de nouveau son `addon.json` : l'ancien ne nomme pas la page.
+
 Pour revenir sur une fusion, supprimez la nouvelle photo. Le guide de facet-merge décrit le reste.
 
 ## Installer un module

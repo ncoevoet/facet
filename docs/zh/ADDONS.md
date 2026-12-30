@@ -55,6 +55,8 @@
    facet-merge serve
    ```
 
+从 Facet 1.38.0 和 facet-merge 1.1.0 起，在 `facet-merge serve` 运行期间，对照片或检测到的照片组使用**打开方式…**，会打开此页面并只显示该组。如果从 facet-merge 1.0.0 更新，请重新复制它的 `addon.json`：旧文件没有写明该页面。
+
 要撤回一次合并，删除新照片即可。其余内容见 facet-merge 的指南。
 
 ## 安装附加组件
