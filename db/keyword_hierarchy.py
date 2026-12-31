@@ -101,6 +101,11 @@ def parse_imported_path(value):
     return normalize_path(value.split('|'))
 
 
+def _check_identity(name, name_key):
+    if normalize_segment(name) != name or name.casefold() != name_key:
+        raise HierarchyError('Keyword identity is inconsistent')
+
+
 def _graph(conn, node_ids=None, *, schema='main'):
     if schema not in {'main', 'src'}:
         raise HierarchyError('Unsupported keyword database namespace')
@@ -119,8 +124,7 @@ def _graph(conn, node_ids=None, *, schema='main'):
             if {row[0] for row in rows} != pending:
                 raise HierarchyError('Keyword ancestry is incomplete')
         for node_id, parent, name, key in rows:
-            if normalize_segment(name) != name or name.casefold() != key:
-                raise HierarchyError('Keyword identity is inconsistent')
+            _check_identity(name, key)
             graph[node_id] = {'id': node_id, 'parent_id': parent, 'name': name, 'name_key': key}
         if len(graph) > MAX_NODES:
             raise HierarchyError('Keyword vocabulary exceeds the supported node limit')
@@ -155,7 +159,7 @@ def _path_key(chain):
     return json.dumps([node['name_key'] for node in chain], ensure_ascii=True, separators=(',', ':'))
 
 
-def ensure_path(conn, segments, *, local=True):
+def ensure_path(conn, segments):
     names = normalize_path(segments)
     with savepoint(conn):
         parent = None
@@ -174,63 +178,39 @@ def ensure_path(conn, segments, *, local=True):
             conn.execute('INSERT INTO keyword_nodes(id,parent_id,name,name_key) VALUES(?,?,?,?)',
                          (node_id, parent, name, name.casefold()))
             count += 1
-            if local:
-                conn.execute("INSERT INTO keyword_node_edits(node_id,action) VALUES(?,'edit')", (node_id,))
+            conn.execute("INSERT INTO keyword_node_edits(node_id,action) VALUES(?,'edit')", (node_id,))
             parent = node_id
         _ancestry(_graph(conn, [parent]), parent)
     return parent
 
 
-def assign_node(conn, photo_path, node_id, *, source='user', created_by=None, imported_path=None):
-    if source not in {'user', 'xmp', 'catalog'} or (imported_path is not None and source != 'xmp'):
-        raise HierarchyError('Unsupported keyword assignment origin')
+def assign_node(conn, photo_path, node_id, *, created_by=None):
+    """Assign a node by hand. Sidecar imports write through ``ImportVocabulary``."""
     with savepoint(conn):
         chain = _ancestry(_graph(conn, [node_id]), node_id)
-        signature = None
-        if imported_path is not None:
-            names = parse_imported_path(imported_path)
-            if [name.casefold() for name in names] != [node['name_key'] for node in chain]:
-                raise HierarchyError('Imported hierarchy does not identify this node')
-            signature = _signature(chain)
         if not conn.execute('SELECT 1 FROM photos WHERE path=?', (photo_path,)).fetchone():
             raise HierarchyError('Photo not found')
         key = _path_key(chain)
         deleted = conn.execute('SELECT 1 FROM keyword_assignment_deletions WHERE photo_path=? AND (path_key=? OR node_id=?)',
                                (photo_path, key, node_id)).fetchone()
-        if deleted and source != 'user':
-            return False
-        intent_changed = bool(deleted and source == 'user')
-        if source == 'user':
-            conn.execute('DELETE FROM keyword_assignment_deletions WHERE photo_path=? AND path_key=?', (photo_path, key))
-            # Reassigning the current concept does not reinstate its old names.
-            conn.execute('UPDATE keyword_assignment_deletions SET node_id=NULL WHERE photo_path=? AND node_id=?', (photo_path, node_id))
-        existing = conn.execute('SELECT source,imported_path,imported_signature FROM photo_keyword_nodes '
-                                'WHERE photo_path=? AND node_id=?', (photo_path, node_id)).fetchone()
+        conn.execute('DELETE FROM keyword_assignment_deletions WHERE photo_path=? AND path_key=?', (photo_path, key))
+        # Reassigning the current concept does not reinstate its old names.
+        conn.execute('UPDATE keyword_assignment_deletions SET node_id=NULL WHERE photo_path=? AND node_id=?', (photo_path, node_id))
+        existing = conn.execute('SELECT source FROM photo_keyword_nodes WHERE photo_path=? AND node_id=?',
+                                (photo_path, node_id)).fetchone()
         if existing:
-            if existing[0] == 'user' or (source == existing[0] and imported_path == existing[1] and signature == existing[2]):
-                return intent_changed
-            conn.execute('UPDATE photo_keyword_nodes SET source=?,origin_source=NULL,created_by=?,imported_path=?,imported_signature=?, '
-                         "created_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE photo_path=? AND node_id=?",
-                         (source, created_by, imported_path, signature, photo_path, node_id))
+            if existing[0] == 'user':
+                return bool(deleted)
+            conn.execute("UPDATE photo_keyword_nodes SET source='user',origin_source=NULL,created_by=?,imported_path=NULL,"
+                         "imported_signature=NULL,created_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+                         'WHERE photo_path=? AND node_id=?', (created_by, photo_path, node_id))
             return True
         count = conn.execute('SELECT COUNT(*) FROM photo_keyword_nodes WHERE photo_path=?', (photo_path,)).fetchone()[0]
         if count >= MAX_ASSIGNMENTS:
             raise HierarchyError('A photo can carry at most 50 directly assigned hierarchy nodes')
-        conn.execute('INSERT INTO photo_keyword_nodes(photo_path,node_id,source,created_by,imported_path,imported_signature) '
-                     'VALUES(?,?,?,?,?,?)', (photo_path, node_id, source, created_by, imported_path, signature))
+        conn.execute("INSERT INTO photo_keyword_nodes(photo_path,node_id,source,created_by) VALUES(?,?,'user',?)",
+                     (photo_path, node_id, created_by))
     return True
-
-
-def assign_path(conn, photo_path, segments, *, source='user', created_by=None, imported_path=None):
-    with savepoint(conn):
-        node_id = ensure_path(conn, segments, local=source == 'user')
-        changed = assign_node(conn, photo_path, node_id, source=source, created_by=created_by, imported_path=imported_path)
-    return node_id, changed
-
-
-def photo_hierarchies(conn, photo_path, *, has_table=None):
-    """Read old schemas without migrating; no invented hierarchy from flat tags."""
-    return load_hierarchy_map(conn, [photo_path], has_table=has_table).get(photo_path, [])
 
 
 class ImportVocabulary:
@@ -288,21 +268,16 @@ class ImportVocabulary:
         return cursor.rowcount
 
 
-def plan_path_import(conn, photo_path, paths, *, pending_prefixes=None, tables_snapshot=None, vocabulary=None):
+def plan_path_import(conn, photo_path, paths, vocabulary):
     """Read-only additive import plan, also valid on released schemas.
 
     Do not create speculative nodes for protected removals. The caller applies
     this plan under its writer transaction; previews never allocate identities.
-    Standalone calls can share ``pending_prefixes`` and ``tables_snapshot``.
-    A bulk import supplies a vocabulary loaded for this batch of photos.
+    ``vocabulary`` is loaded for a batch holding this photo, and carries the node
+    budget from one photo to the next.
     """
     if not paths:
         return [], []
-    if vocabulary is None:
-        if tables_snapshot is None:
-            tables_snapshot = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        vocabulary = ImportVocabulary(has_table='photo_keyword_nodes' in tables_snapshot)
-        vocabulary.load_batch(conn, [photo_path])
     current = vocabulary.current.get(photo_path, ())
     assigned = {tuple(name.casefold() for name in item['segments']): item for item in current}
     tombstones = vocabulary.deletions.get(photo_path, ())
@@ -331,8 +306,7 @@ def plan_path_import(conn, photo_path, paths, *, pending_prefixes=None, tables_s
                     row = conn.execute('SELECT id,name FROM keyword_nodes WHERE parent_id IS ? AND name_key=?',
                                        (parent, key[index])).fetchone()
                 if row:
-                    if normalize_segment(row[1]) != row[1] or row[1].casefold() != key[index]:
-                        raise HierarchyError('Keyword identity is inconsistent')
+                    _check_identity(row[1], key[index])
                     node = vocabulary.nodes[prefix] = {'id': row[0], 'name': row[1]}
                 else:
                     node = candidate[prefix] = {'id': None, 'name': name, 'new': True}
@@ -355,14 +329,11 @@ def plan_path_import(conn, photo_path, paths, *, pending_prefixes=None, tables_s
         # Count only missing prefixes of accepted paths, shared across siblings.
         new_nodes.update(candidate)
         proposed.append((names, raw))
-    reserved = len(new_nodes) if pending_prefixes is None else len(pending_prefixes.union(new_nodes))
-    if len(current) + added > MAX_ASSIGNMENTS or vocabulary.count + reserved > MAX_NODES:
+    if len(current) + added > MAX_ASSIGNMENTS or vocabulary.count + len(new_nodes) > MAX_NODES:
         diagnostics.append({'field': 'hierarchy', 'reason': 'hierarchy_cap', 'proposed': len(proposed)})
         return [], diagnostics
     vocabulary.nodes.update(new_nodes)
     vocabulary.count += len(new_nodes)
-    if pending_prefixes is not None:
-        pending_prefixes.update(new_nodes)
     return proposed, diagnostics
 
 

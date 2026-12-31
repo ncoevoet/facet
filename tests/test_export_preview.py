@@ -295,7 +295,8 @@ def test_credential_rotation_refuses_confirmation_without_writing(edition_client
 
 
 def test_explicit_hierarchy_is_in_preview_and_structure_changes_invalidate_confirmation(edition_client, library):
-    from db.keyword_hierarchy import assign_path, change_node
+    from db.keyword_hierarchy import change_node
+    from tests._keyword_helpers import assign_path
     paths, target = library
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         leaf, _ = assign_path(conn, str(paths[0]), ['Places', 'City, Coast'])
@@ -319,7 +320,7 @@ def test_explicit_hierarchy_is_in_preview_and_structure_changes_invalidate_confi
 
 
 def test_byte_copy_preview_does_not_materialize_unwritten_hierarchy_metadata(edition_client, library):
-    from db.keyword_hierarchy import assign_path
+    from tests._keyword_helpers import assign_path
     paths, target = library
     with sqlite3.connect(DEFAULT_DB_PATH) as conn:
         node, _ = assign_path(conn, str(paths[0]), ['Places', 'Coast'])

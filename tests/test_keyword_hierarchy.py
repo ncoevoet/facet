@@ -5,9 +5,10 @@ import sqlite3
 import pytest
 
 from db.keyword_hierarchy import (
-    HierarchyError, assign_node, assign_path, change_node, create_keyword_hierarchy_schema,
-    delete_branch, ensure_path, normalize_path, photo_hierarchies, plan_path_import, remove_assignment,
+    HierarchyError, assign_node, change_node, create_keyword_hierarchy_schema,
+    delete_branch, ensure_path, normalize_path, plan_path_import, remove_assignment,
 )
+from tests._keyword_helpers import assign_path, load_vocabulary, photo_hierarchies
 
 
 @pytest.fixture
@@ -47,8 +48,9 @@ def test_rename_move_preserve_ids_and_do_not_restore_old_imported_assignments(ca
     assert change_node(catalog, parent, writable_paths={'a'}, parent_id=root, created_by='alice') == ['a']
     assert photo_hierarchies(catalog, 'a') == [
         {'node_id': leaf, 'segments': ['Archive', 'Wildlife', 'Cat'], 'source': 'user', 'exported_path': 'Archive|Wildlife|Cat'}]
-    old, changed = assign_path(catalog, 'a', ['Animals', 'Wild', 'Cat'], source='xmp', imported_path='Animals|Wild|Cat')
-    assert old != leaf and changed is False
+    assert assign_path(catalog, 'a', ['Animals', 'Wild', 'Cat'], source='xmp') == (None, False)
+    old = ensure_path(catalog, ['Animals', 'Wild', 'Cat'])
+    assert old != leaf
     assert len(photo_hierarchies(catalog, 'a')) == 1
     assert assign_node(catalog, 'a', old) is True  # Explicit reassign clears the deletion record.
     assert len(photo_hierarchies(catalog, 'a')) == 2
@@ -82,7 +84,7 @@ def test_cycles_collisions_and_overdepth_moves_refuse_before_mutation(catalog):
 @pytest.mark.parametrize('failure', ['ABORT', 'ROLLBACK'])
 def test_late_assignment_failure_rolls_back_node_and_deletion_records(catalog, failure):
     leaf, _ = assign_path(catalog, 'a', ['Animals', 'Cat'], source='xmp', imported_path='Animals|Cat')
-    assign_node(catalog, 'b', leaf, source='xmp', imported_path='Animals|Cat')
+    assign_path(catalog, 'b', ['Animals', 'Cat'], source='xmp')
     catalog.execute("CREATE TRIGGER hierarchy_failure BEFORE UPDATE ON photo_keyword_nodes "
                     f"WHEN OLD.photo_path='b' BEGIN SELECT RAISE({failure},'fixture'); END")
     before = snapshot(catalog)
@@ -96,7 +98,7 @@ def test_photo_move_delete_and_branch_delete_never_delete_another_photo(catalog,
     catalog.execute(f'PRAGMA foreign_keys={int(foreign_keys)}')
     leaf, _ = assign_path(catalog, 'a', ['Animals', 'Cat'])
     assert remove_assignment(catalog, 'a', leaf)
-    assert assign_node(catalog, 'a', leaf, source='xmp', imported_path='Animals|Cat') is False
+    assert assign_path(catalog, 'a', ['Animals', 'Cat'], source='xmp') == (None, False)
     assert assign_node(catalog, 'a', leaf) is True
     catalog.execute("UPDATE photos SET path='moved' WHERE path='a'")
     assert photo_hierarchies(catalog, 'a') == []
@@ -115,7 +117,7 @@ def test_assignment_cap_rolls_back_new_vocabulary_and_user_origin_survives_impor
         assign_path(catalog, 'a', ['New', 'Branch'])
     assert snapshot(catalog) == before
     node = ensure_path(catalog, ['Tag0'])
-    assert assign_node(catalog, 'a', node, source='xmp', imported_path='TAG0') is False
+    assert assign_path(catalog, 'a', ['TAG0'], source='xmp') == (None, False)
     assert next(row for row in photo_hierarchies(catalog, 'a') if row['node_id'] == node)['source'] == 'user'
 
 
@@ -152,7 +154,7 @@ def test_existing_keyword_path_lookup_does_not_scan_the_vocabulary(catalog, oper
         if operation == 'ensure':
             assert ensure_path(catalog, ['ANIMALS', 'cat']) == leaf
         else:
-            proposed, diagnostics = plan_path_import(catalog, 'a', ['ANIMALS|cat'])
+            proposed, diagnostics = plan_path_import(catalog, 'a', ['ANIMALS|cat'], load_vocabulary(catalog, 'a'))
             assert proposed == [(['ANIMALS', 'cat'], 'ANIMALS|cat')]
             assert diagnostics == []
     finally:

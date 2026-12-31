@@ -17,10 +17,10 @@ import db.vec
 import facet
 from db import maintenance, thumbnails
 from db.connection import HAS_SQLITE_VEC, load_sqlite_vec
-from db.keyword_hierarchy import assign_path
 from db.problems import database_problem
 from db.schema import init_database, missing_photo_indexes
 from facet import LIBRARY_JOB_MAINTENANCE
+from tests._keyword_helpers import assign_path
 from tests._released_library import PHOTOS, make_released_library
 
 

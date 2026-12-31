@@ -7,7 +7,8 @@ import pytest
 
 from api import config
 from db import DEFAULT_DB_PATH
-from db.keyword_hierarchy import assign_node, assign_path, photo_hierarchies
+from db.keyword_hierarchy import assign_node
+from tests._keyword_helpers import assign_path, photo_hierarchies
 
 ROOT = '/api/manual_tags/hierarchy'
 

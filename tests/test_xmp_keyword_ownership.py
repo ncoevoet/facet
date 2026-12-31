@@ -8,7 +8,7 @@ import pytest
 
 from tests import exiftool_fake
 
-from db.manual_tags import delete_manual_tag, insert_manual_tag, load_manual_tags
+from db.manual_tags import delete_manual_tag, insert_manual_tag, load_manual_tags_map
 from db.schema import init_database
 from processing.xmp_export import NS_DC, NS_RDF, XmpRating, build_xmp, export_sidecars, exiftool_available, write_metadata
 from processing.xmp_import import import_sidecars, parse_sidecar
@@ -137,7 +137,7 @@ def test_deleted_manual_keyword_can_be_readded_externally_and_foreign_nodes_surv
         # External editors often preserve private markers while copying subjects.
         add_external_keyword(sidecar, 'DELETE-ME')
         import_sidecars(conn)
-        assert load_manual_tags(conn, str(image)) == ['delete-me', 'foreign']
+        assert load_manual_tags_map(conn, [str(image)]).get(str(image), []) == ['delete-me', 'foreign']
         export_sidecars(conn, reconcile_keywords=True)
         assert set(packet_keywords(sidecar)) == {'foreign', 'machine', 'DELETE-ME'}
         assert parse_sidecar(str(sidecar))['keyword_state']['deleted'] == []
@@ -173,7 +173,7 @@ def test_real_external_readd_survives_export_before_import(tmp_path, reconcile):
         assert packet_keywords(sidecar) == ['BEACH']
         assert parse_sidecar(str(sidecar))['keyword_state']['deleted'] == []
         import_sidecars(conn)
-        assert load_manual_tags(conn, str(image)) == ['beach']
+        assert load_manual_tags_map(conn, [str(image)]).get(str(image), []) == ['beach']
     finally:
         conn.close()
 
@@ -195,7 +195,7 @@ def test_retag_does_not_turn_previous_ai_into_manual_and_manual_duplicate_restor
         conn.commit()
         # An old exported AI label must not become a permanent manual label.
         import_sidecars(conn)
-        assert load_manual_tags(conn, str(image)) == ['manual', 'shared']
+        assert load_manual_tags_map(conn, [str(image)]).get(str(image), []) == ['manual', 'shared']
         export_sidecars(conn, reconcile_keywords=True)
         assert set(packet_keywords(sidecar)) == {'new-ai', 'manual', 'shared'}
         # Re-addition expires deletion authority, not the AI provenance that
@@ -204,7 +204,7 @@ def test_retag_does_not_turn_previous_ai_into_manual_and_manual_duplicate_restor
         conn.execute('DELETE FROM photo_manual_tags')
         conn.commit()
         import_sidecars(conn)
-        assert load_manual_tags(conn, str(image)) == ['manual', 'shared']
+        assert load_manual_tags_map(conn, [str(image)]).get(str(image), []) == ['manual', 'shared']
     finally:
         conn.close()
 
@@ -220,7 +220,7 @@ def test_fallback_tracks_ai_and_manual_provenance_without_exiftool(tmp_path, mon
         conn.execute('INSERT INTO photos(path) VALUES (?)', (str(image),))
         conn.commit()
         import_sidecars(conn)
-        assert load_manual_tags(conn, str(image)) == ['manual']
+        assert load_manual_tags_map(conn, [str(image)]).get(str(image), []) == ['manual']
         before = Path(str(image) + '.xmp').read_bytes()
         with pytest.raises(RuntimeError, match='requires ExifTool'):
             write_metadata(str(image), XmpRating(), reconcile_keywords=True)
@@ -245,7 +245,7 @@ def test_provenance_and_external_readds_follow_selected_naming_policy(tmp_path, 
         conn.execute('INSERT INTO photos(path,tags) VALUES (?,?)', (str(image), 'new-ai'))
         conn.commit()
         assert import_sidecars(conn, sidecar_naming=naming)['tags_added'] == 1
-        assert load_manual_tags(conn, str(image)) == ['restored']
+        assert load_manual_tags_map(conn, [str(image)]).get(str(image), []) == ['restored']
     finally:
         conn.close()
 
@@ -271,7 +271,7 @@ def test_keyword_reconciliation_respects_user_visibility(tmp_path, monkeypatch):
         assert packet_keywords(Path(str(visible) + '.xmp')) == ['new']
         assert Path(str(hidden) + '.xmp').read_bytes() == hidden_packet
         import_sidecars(conn, user_id='alice')
-        assert load_manual_tags(conn, str(hidden)) == []
+        assert load_manual_tags_map(conn, [str(hidden)]).get(str(hidden), []) == []
     finally:
         conn.close()
 

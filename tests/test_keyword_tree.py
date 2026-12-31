@@ -10,7 +10,8 @@ import pytest
 
 from api import config
 from db import DEFAULT_DB_PATH
-from db.keyword_hierarchy import assign_node, assign_path, ensure_path
+from db.keyword_hierarchy import assign_node, ensure_path
+from tests._keyword_helpers import assign_path
 
 
 @pytest.fixture

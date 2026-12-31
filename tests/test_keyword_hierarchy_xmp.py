@@ -9,13 +9,14 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from db.keyword_hierarchy import (
-    HierarchyError, assign_path, create_keyword_hierarchy_schema, load_hierarchy_map,
-    photo_hierarchies, remove_assignment,
+    HierarchyError, create_keyword_hierarchy_schema, load_hierarchy_map,
+    remove_assignment,
 )
 from processing.xmp_export import (
     NS_DC, NS_FACET, NS_LR, NS_RDF, XmpRating, build_xmp, exiftool_available, write_metadata,
 )
 from processing.xmp_import import import_sidecars
+from tests._keyword_helpers import assign_path, load_vocabulary, photo_hierarchies
 
 
 def values(root, namespace, field):
@@ -185,25 +186,12 @@ def test_import_cap_and_user_authority_refuse_without_creating_speculative_nodes
         create_keyword_hierarchy_schema(conn)
         assign_path(conn, 'photo', ['Owned', 'Cat'])
         before = list(conn.iterdump())
-        plan, diagnostics = plan_path_import(conn, 'photo', ['owned|CAT'])
+        plan, diagnostics = plan_path_import(conn, 'photo', ['owned|CAT'], load_vocabulary(conn, 'photo'))
         assert plan == [] and diagnostics[0]['reason'] == 'local_hierarchy_edit'
-        plan, diagnostics = plan_path_import(conn, 'photo', [f'New|Tag{i}' for i in range(50)])
+        plan, diagnostics = plan_path_import(conn, 'photo', [f'New|Tag{i}' for i in range(50)],
+                                             load_vocabulary(conn, 'photo'))
         assert plan == [] and diagnostics[-1]['reason'] == 'hierarchy_cap'
         assert list(conn.iterdump()) == before
-
-
-def test_standalone_plans_can_still_share_a_pending_prefix_budget(monkeypatch):
-    from db.keyword_hierarchy import plan_path_import
-
-    monkeypatch.setattr('db.keyword_hierarchy.MAX_NODES', 3)
-    with sqlite3.connect(':memory:') as conn:
-        pending = set()
-        for path in ('Places|Lake', 'PLACES|Coast'):
-            plan, diagnostics = plan_path_import(conn, 'photo', [path], pending_prefixes=pending)
-            assert plan == [(path.split('|'), path)] and not diagnostics
-        plan, diagnostics = plan_path_import(conn, 'photo', ['Another'], pending_prefixes=pending)
-        assert not plan and diagnostics[0]['reason'] == 'hierarchy_cap'
-        assert pending == {('places',), ('places', 'lake'), ('places', 'coast')}
 
 
 def test_generated_path_formatting_changes_do_not_mint_manual_classifications(tmp_path):
@@ -459,3 +447,46 @@ def test_hierarchy_schema_probe_runs_once_per_import(tmp_path):
         assert result['hierarchy_updated'] == 2
         # Two hierarchised photos, ONE probe.
         assert conn.master_probes == 1
+
+
+@pytest.mark.parametrize('max_nodes,refused', [(50_000, False), (2, True)])
+def test_hierarchy_prefixes_and_cap_are_shared_across_photo_batches(tmp_path, monkeypatch, max_nodes, refused):
+    from db.schema import init_database
+
+    monkeypatch.setattr('db.keyword_hierarchy.MAX_NODES', max_nodes)
+    db = tmp_path / 'catalog.db'
+    init_database(str(db))
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        # One more than a batch, so the last photo is planned with a new batch loaded.
+        for i in range(501):
+            image = tmp_path / f'{i:03}.jpg'
+            keyword = 'Places|A' if i < 500 else 'Places|B'
+            Path(str(image) + '.xmp').write_text(build_xmp(XmpRating(hierarchy_paths=[keyword])), encoding='utf-8')
+            conn.execute('INSERT INTO photos(path) VALUES (?)', (str(image),))
+        conn.commit()
+        for preview in (True, False):
+            result = import_sidecars(conn, fields=['keywords'], dry_run=preview)
+            assert result['hierarchy_updated'] == (500 if refused else 501)
+            assert [d['reason'] for d in result['entries'][-1]['diagnostics']] == (['hierarchy_cap'] if refused else [])
+        assert sorted(row[0] for row in conn.execute('SELECT name FROM keyword_nodes')) == (
+            ['A', 'Places'] if refused else ['A', 'B', 'Places'])
+        assert conn.execute('SELECT COUNT(*) FROM photo_keyword_nodes').fetchone()[0] == (500 if refused else 501)
+
+
+def test_import_refuses_an_inconsistent_keyword_identity(tmp_path):
+    from db.schema import init_database
+
+    image = str(tmp_path / 'photo.jpg')
+    Path(image + '.xmp').write_text(build_xmp(XmpRating(hierarchy_paths=['Places'])), encoding='utf-8')
+    db = tmp_path / 'catalog.db'
+    init_database(str(db))
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute('INSERT INTO photos(path) VALUES(?)', (image,))
+        conn.execute("INSERT INTO keyword_nodes VALUES('x', NULL, 'Other', 'places')")
+        conn.commit()
+        with pytest.raises(HierarchyError, match='inconsistent'):
+            import_sidecars(conn, fields=['keywords'])
+        assert not conn.in_transaction
+        assert conn.execute('SELECT COUNT(*) FROM photo_keyword_nodes').fetchone()[0] == 0

@@ -66,23 +66,6 @@ def _table_exists(conn, name='photo_manual_tags'):
     ).fetchone() is not None
 
 
-def load_manual_tags(conn, photo_path, *, has_table=None):
-    """Manual tags of one photo, sorted; ``[]`` when the table does not exist yet.
-
-    ``has_table`` is a caller-held schema snapshot (an import probing once
-    for its whole run instead of per photo, inside its write transaction).
-    """
-    if has_table is None:
-        has_table = _table_exists(conn)
-    if not has_table:
-        return []
-    return sorted(
-        row[0] for row in conn.execute(
-            "SELECT tag FROM photo_manual_tags WHERE photo_path = ?", (photo_path,)
-        )
-    )
-
-
 def load_manual_tags_map(conn, photo_paths, *, has_table=None):
     """``{path: [tags sorted]}`` for the paths that have any (absent = none)."""
     paths = list(dict.fromkeys(photo_paths))
