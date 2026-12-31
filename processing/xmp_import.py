@@ -631,7 +631,7 @@ def _apply_updates(conn, updates, vocabulary, per_user, user_id):
     return tags_added, hierarchy_updated
 
 
-# Plans thrown away because the library or a sidecar changed, before the one made under the lock.
+# Plans thrown away because the library or a sidecar changed, before one is made under the lock.
 _MAX_REPLANS = 2
 
 
@@ -681,13 +681,12 @@ def import_sidecars(conn, root: str | None = None, *, user_id: str | None = None
         owns_transaction = not conn.in_transaction
         replans = 0
         while True:
-            # Edits or sidecar changes that never stop must not starve the import: the last
-            # plan is made under the write lock and applied without another check. The files
-            # are already parsed, so the viewer waits only for the database work.
-            last = replans == _MAX_REPLANS
-            lock_first = last and owns_transaction and not dry_run
+            # Edits or sidecar changes that never stop must not starve the import: after
+            # _MAX_REPLANS the write lock keeps the library still while planning. It does not
+            # hold the files, so a sidecar changed since is dropped by one more plan.
+            locked = replans >= _MAX_REPLANS and owns_transaction and not dry_run
             try:
-                if lock_first:
+                if locked and not conn.in_transaction:
                     conn.execute('BEGIN IMMEDIATE')
                 # All batched reads must see the same assignments, ancestors and edit clocks.
                 with savepoint(conn):
@@ -696,17 +695,17 @@ def import_sidecars(conn, root: str | None = None, *, user_id: str | None = None
                         conn, root, packets, spool, per_user=per_user, user_id=user_id, fields=selected,
                         overwrite_manual_gps=overwrite_manual_gps, overwrite_review=overwrite_review,
                         dry_run=dry_run, sidecar_naming=sidecar_naming)
-                if not last and _recheck_packets(packets, sidecar_naming, reported):
+                if replans <= _MAX_REPLANS and _recheck_packets(packets, sidecar_naming, reported):
                     # Discarded paths can free capacity for another photo.
                     replans += 1
                     continue
                 if dry_run or (not updates and owns_transaction):
-                    if lock_first:
+                    if locked:
                         conn.rollback()
                     return result
-                if owns_transaction and not lock_first:
+                if owns_transaction and not locked:
                     conn.execute('BEGIN IMMEDIATE')
-                if not last and version() != before:
+                if replans < _MAX_REPLANS and version() != before:
                     if owns_transaction:
                         conn.rollback()
                     replans += 1

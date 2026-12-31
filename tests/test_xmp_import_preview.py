@@ -234,7 +234,7 @@ def test_import_completes_under_continuous_edits(tmp_path):
         assert [row[0] for row in conn.execute('SELECT tag FROM photo_manual_tags')] == ['trip']
 
 
-def test_sidecars_that_keep_changing_are_replanned_twice_at_most(tmp_path):
+def test_sidecars_that_keep_changing_are_dropped_in_a_bounded_number_of_plans(tmp_path):
     with _library(tmp_path) as (conn, path, _):
         photos = [path, *(tmp_path / f'{i}.jpg' for i in range(5))]
         conn.executemany('INSERT INTO photos(path,star_rating) VALUES (?,1)', [(str(photo),) for photo in photos[1:]])
@@ -251,8 +251,10 @@ def test_sidecars_that_keep_changing_are_replanned_twice_at_most(tmp_path):
         conn.set_trace_callback(replace_one)
         result = import_sidecars(conn)
         conn.set_trace_callback(None)
-        assert plans == 3
-        assert (result['skipped'], result['updated']) == (2, 4)
+        # Two plans without the lock, one under it, and one more without the file changed during that one.
+        assert plans == 4
+        assert (result['skipped'], result['updated']) == (3, 3)
+        assert not conn.in_transaction
 
 
 @pytest.mark.parametrize('change', ['deleted', 'claimed'])
