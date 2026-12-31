@@ -128,6 +128,10 @@ def _build_tools_once():
 with contextlib.suppress(ImportError):  # without the ``mcp`` package the app has no tools
     _build_tools_once()
 
+# ``create_app`` imports the routers. A first call inside a test that patches ``api.auth`` would bind
+# the patch in them (``from api.auth import is_multi_user_enabled``) for the rest of the process.
+create_app()
+
 
 def remove_test_directory(directory):
     """Delete a folder made for a test database. A file still held (Windows) gets one more try;

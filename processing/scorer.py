@@ -122,7 +122,7 @@ _PARTIAL_CORE_COLUMNS = (
     'camera_model', 'lens_model', 'iso', 'f_stop', 'shutter_speed',
     'focal_length', 'focal_length_35mm', 'gps_latitude', 'gps_longitude',
     'file_size', 'exposure_compensation', 'flash', 'white_balance', 'metering_mode',
-    'artist', 'copyright',
+    'exposure_mode', 'artist', 'copyright',
     'phash', 'config_version', 'raw_companion',
 )
 
@@ -341,10 +341,10 @@ def _apply_exif_rotation(img, orientation):
 _EXIF_NUMERIC_FIELDS = (
     'iso', 'f_stop', 'focal_length', 'focal_length_35mm',
     'gps_latitude', 'gps_longitude', 'file_size', 'exposure_compensation',
-    'flash', 'white_balance', 'metering_mode',
+    'flash', 'white_balance', 'metering_mode', 'exposure_mode',
 )
 
-_EXIF_INT_FIELDS = ('iso', 'flash', 'white_balance', 'metering_mode', 'file_size')
+_EXIF_INT_FIELDS = ('iso', 'flash', 'white_balance', 'metering_mode', 'exposure_mode', 'file_size')
 
 
 def _stat_size(image_path):
@@ -2914,7 +2914,8 @@ class Facet:
             'iso': None, 'f_stop': None, 'shutter_speed': None, 'focal_length': None,
             'focal_length_35mm': None, 'gps_latitude': None, 'gps_longitude': None,
             'file_size': None, 'exposure_compensation': None, 'flash': None,
-            'white_balance': None, 'metering_mode': None, 'artist': None, 'copyright': None,
+            'white_balance': None, 'metering_mode': None, 'exposure_mode': None,
+            'artist': None, 'copyright': None,
         }
 
         # 1. Try persistent ExifTool (fastest - no subprocess spawn)
@@ -2986,11 +2987,13 @@ class Facet:
                 except (ValueError, IndexError, ZeroDivisionError):
                     pass
                 for column, tag in (('flash', 'EXIF Flash'), ('white_balance', 'EXIF WhiteBalance'),
-                                    ('metering_mode', 'EXIF MeteringMode')):
+                                    ('metering_mode', 'EXIF MeteringMode'),
+                                    ('exposure_mode', 'EXIF ExposureMode')):
                     try:
                         if tag in tags:
-                            exif_data[column] = int(tags[tag].values[0])
-                    except (ValueError, IndexError, TypeError):
+                            # Not int(): clamp_exif_domains must still see a fraction to reject it.
+                            exif_data[column] = float(tags[tag].values[0])
+                    except (ValueError, IndexError, TypeError, ZeroDivisionError):
                         pass
                 for column, tag in (('artist', 'Image Artist'), ('copyright', 'Image Copyright')):
                     if tag in tags:
@@ -3030,13 +3033,15 @@ class Facet:
                         exif_data['focal_length'] = float(value)
                     elif decoded == 'FocalLengthIn35mmFilm':
                         exif_data['focal_length_35mm'] = float(value)
-                    elif decoded in ('ExposureBiasValue', 'Flash', 'WhiteBalance', 'MeteringMode'):
+                    elif decoded in ('ExposureBiasValue', 'Flash', 'WhiteBalance', 'MeteringMode', 'ExposureMode'):
                         # Guarded per field: a malformed value must not stop the loop
                         # before the tags that follow it (focal length, lens).
-                        key, cast = {'ExposureBiasValue': ('exposure_compensation', float), 'Flash': ('flash', int),
-                                     'WhiteBalance': ('white_balance', int), 'MeteringMode': ('metering_mode', int)}[decoded]
+                        # Not int(): clamp_exif_domains must still see a fraction to reject it.
+                        key = {'ExposureBiasValue': 'exposure_compensation', 'Flash': 'flash',
+                               'WhiteBalance': 'white_balance', 'MeteringMode': 'metering_mode',
+                               'ExposureMode': 'exposure_mode'}[decoded]
                         try:
-                            exif_data[key] = cast(value)
+                            exif_data[key] = float(value)
                         except (TypeError, ValueError, ZeroDivisionError):
                             pass
                     elif decoded in ('Artist', 'Copyright'):
@@ -3158,7 +3163,7 @@ class Facet:
                         form_symmetry, form_balance, form_edge_entropy, form_fractal, color_harmony,
                         gps_latitude, gps_longitude, raw_companion,
                         file_size, exposure_compensation, flash, white_balance, metering_mode,
-                        artist, copyright, scanned_at, render_version, date_added
+                        exposure_mode, artist, copyright, scanned_at, render_version, date_added
                     )
                     VALUES (
                         :path, :filename, :category, :image_width, :image_height,
@@ -3181,7 +3186,7 @@ class Facet:
                         :form_symmetry, :form_balance, :form_edge_entropy, :form_fractal, :color_harmony,
                         :gps_latitude, :gps_longitude, :raw_companion,
                         :file_size, :exposure_compensation, :flash, :white_balance, :metering_mode,
-                        :artist, :copyright, datetime('now'), {DISPLAY_RENDER_VERSION}, {DATE_ADDED_NOW_SQL}
+                        :exposure_mode, :artist, :copyright, datetime('now'), {DISPLAY_RENDER_VERSION}, {DATE_ADDED_NOW_SQL}
                     )
                 '''), res)
                 # A full save replaces the observation even when two scans land

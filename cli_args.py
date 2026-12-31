@@ -213,7 +213,7 @@ Configuration:
                         help='Backfill focal_length_35mm from EXIF for photos missing it')
     db_group.add_argument('--backfill-exif-meta', action='store_true',
                         help='Backfill file size, exposure compensation, flash, white balance, '
-                             'metering mode, artist and copyright from EXIF for photos not read yet '
+                             'metering mode, exposure mode, artist and copyright from EXIF for photos not read yet '
                              '(needs exiftool; resumable)')
     db_group.add_argument('--backfill-clipping', action='store_true',
                         help='Derive per-channel clipping percentages from stored histograms. '

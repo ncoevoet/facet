@@ -1036,12 +1036,14 @@ Labels exposure brackets so they are not treated as competing takes. The exposur
 
 A run is a bracket when its frames:
 - come from the same camera, each within `max_gap_seconds` of the previous one;
-- keep the same framing (`max_hamming` on the pHash);
+- keep the same framing (`max_hamming` on the pHash), unless the camera marked both frames as auto bracket (see below);
 - form an evenly spaced ladder of distinct exposures in any capture order (base-first `0, -, +` works like dark-to-bright) spanning `min_span_stops`, over at least `min_frames` frames.
 
 Each frame gets `sequence_ev_offset`, its exposure relative to the base frame, signed like a camera's AEB labels (`-2` dark, `+2` bright). The base is the middle rung. With an even frame count, the base is the middle frame that clips fewer ends of its histogram (the earlier one on a tie); an odd set such as `(-2, 0, +2)` always uses its middle frame. When a burst group is exactly one bracket, the gallery shows its base frame.
 
 Run via `--detect-sequences`; it also runs at the end of every scan, after burst grouping.
+
+**The camera's own bracket flag.** A scan stores the EXIF `ExposureMode` of each photo. The pHash of a frame several stops over is as far from the base frame's as an unrelated photo's, so a wide set (±3 or ±6 stops) used to lose its bright frames. When two neighbouring frames both carry `Auto bracket`, the second may match any marked frame of the run. It passes the framing test without a match in two cases: it has blown highlights (by default, more than 10% of its pixels are near white) and is brighter than every marked frame before it; or it is darker than all of them and they all have blown highlights (a set shot bright-first). The time, camera and ladder tests still apply, and a marked frame less than `min_step_stops` from a marked frame already shot starts the next set. Photos scanned before this was stored have no flag until they are scanned again with `--force`; `--backfill-exif-meta` fills it only for photos whose file size is still empty.
 
 **Manual corrections cover brackets too.** Mark a missed bracket by hand from the gallery or the culling darkroom (*Mark as bracket*). It needs ≥2 frames, each with usable exposure data, no two at the same exposure. See [docs/VIEWER.md — Panoramas and exposure brackets](VIEWER.md#panoramas-and-exposure-brackets).
 

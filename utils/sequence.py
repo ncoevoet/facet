@@ -15,8 +15,9 @@ from values already stored per photo:
 
     EV = log2(N^2 / t) - log2(ISO / 100)
 
-so no EXIF re-read and no rescan is needed -- an existing library is labelled by
-arithmetic over columns it already has. A run qualifies as a bracket when it
+so an existing library is labelled by arithmetic over columns it already has.
+The one input a scan has to have stored is the camera's own auto bracket flag
+(EXIF ExposureMode), which lets a blown frame into its set. A run qualifies as a bracket when it
 is long enough and its EVs -- sorted ascending, not taken in capture order,
 since cameras commonly shoot the base exposure first -- form a ladder of
 distinct exposures that spans a real difference and is evenly sized: a hand-held sequence through
@@ -55,6 +56,11 @@ from utils.selection import lead_columns_sql, pick_burst_lead
 logger = logging.getLogger("facet.sequence")
 
 BRACKET = 'bracket'
+
+# EXIF ExposureMode of a frame the camera shot as part of an auto bracket.
+AUTO_BRACKET_EXPOSURE_MODE = 2
+# Index-only through `idx_exposure_mode` (db/schema.py).
+_AUTO_BRACKET_PATHS_SQL = "SELECT path FROM photos WHERE exposure_mode = ?"
 
 # HAVING condition over a group of photos: they are exactly one bracket.
 ONE_WHOLE_BRACKET_SQL = f"MIN(sequence_kind IS '{BRACKET}') = 1 AND COUNT(DISTINCT sequence_group_id) = 1"
@@ -150,7 +156,34 @@ def _hamming(hash_a, hash_b):
         return 999
 
 
-def _extends_run(previous, candidate, settings):
+def _framed_alike(previous, candidate, settings, marked):
+    """Whether `candidate` shows what the run `previous` ends shows.
+
+    `marked` holds the run's frames the camera marked as auto bracket. Between two
+    such frames the pHash of a frame several stops over says nothing: it is as far
+    from the base frame's as an unrelated photo's. So a marked frame may match any
+    marked frame of the run, and two cases pass without a match:
+
+    - a frame with blown highlights, brighter than every marked frame before it;
+    - a frame darker than every marked frame before it, when all of those are blown
+      (a set shot bright-first has nothing to compare with yet).
+
+    The exposure has to agree because `highlight_clipped` alone is weak evidence: a
+    bright sky sets it too, on the first frame of another scene's set.
+    """
+    limit = settings['max_hamming']
+    if _hamming(previous['phash'], candidate['phash']) <= limit:
+        return True
+    if not (previous['auto_bracket'] and candidate['auto_bracket']):
+        return False
+    if any(_hamming(frame['phash'], candidate['phash']) <= limit for frame in marked):
+        return True
+    if candidate['highlight_clipped'] and all(candidate['ev'] < frame['ev'] for frame in marked):
+        return True
+    return all(frame['highlight_clipped'] and candidate['ev'] > frame['ev'] for frame in marked)
+
+
+def _extends_run(previous, candidate, settings, marked):
     """Whether `candidate` continues the run `previous` ends.
 
     Same body, taken moments later, framed the same, at a materially different
@@ -164,9 +197,22 @@ def _extends_run(previous, candidate, settings):
     gap = (candidate['captured_at'] - previous['captured_at']).total_seconds()
     if gap < 0 or gap > settings['max_gap_seconds']:
         return False
-    if _hamming(previous['phash'], candidate['phash']) > settings['max_hamming']:
+    if not _framed_alike(previous, candidate, settings, marked):
         return False
     return abs(candidate['ev'] - previous['ev']) >= settings['min_step_stops']
+
+
+def _starts_next_set(previous, candidate, marked, settings):
+    """Whether `candidate` opens a second auto bracket shot straight after the first.
+
+    Two sets of one scene shot within `max_gap_seconds` are framed alike, so only
+    the exposure can separate them. A frame less than one minimum step from a rung
+    already shot is not a new rung of this ladder. Only the `marked` frames of the
+    run count: a plain shot taken before the set is not one of its rungs.
+    """
+    if not (previous['auto_bracket'] and candidate['auto_bracket']):
+        return False
+    return any(abs(candidate['ev'] - frame['ev']) < settings['min_step_stops'] for frame in marked)
 
 
 def _is_bracket(run, settings):
@@ -196,13 +242,18 @@ def _find_bracket_runs(photos: Iterable[dict], settings: dict) -> Iterator[list[
     current: list[dict] | None = []
     previous = None
     exposures: set[float] = set()
+    marked: list[dict] = []  # this run's frames the camera marked as auto bracket
     for photo in photos:
-        if previous is not None and not _extends_run(previous, photo, settings):
+        if previous is not None and (not _extends_run(previous, photo, settings, marked)
+                                     or _starts_next_set(previous, photo, marked, settings)):
             if current and _is_bracket(current, settings):
                 yield current
             current = []
             exposures.clear()
+            marked.clear()
         previous = photo
+        if photo['auto_bracket']:
+            marked.append(photo)
         if current is None:
             continue
         if photo['ev'] in exposures and settings['min_step_stops'] > 0:
@@ -298,6 +349,7 @@ def _load_photos(conn: sqlite3.Connection, *, forced_only: bool = False) -> Iter
     # Corrections are read after detection. Revisit only those paths by key,
     # including forced sets the chronological detector missed entirely.
     alone = set()
+    auto_bracket = {row['path'] for row in conn.execute(_AUTO_BRACKET_PATHS_SQL, (AUTO_BRACKET_EXPOSURE_MODE,))}
     if forced_only:
         rows = conn.execute(
             _PHOTO_COLUMNS_SQL + " WHERE path IN "
@@ -322,6 +374,7 @@ def _load_photos(conn: sqlite3.Connection, *, forced_only: bool = False) -> Iter
             'phash': row['phash'],
             'captured_at': captured_at,
             'ev': ev,
+            'auto_bracket': row['path'] in auto_bracket,
             'shadow_clipped': row['shadow_clipped'],
             'highlight_clipped': row['highlight_clipped'],
         }

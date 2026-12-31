@@ -23,6 +23,7 @@ from processing.scorer import process_bursts
 from tests.test_post_scan_indexes import IDX_DATE_ASC_COVER, MIN_COVERING_SQLITE
 from utils.duplicate import detect_duplicates
 from utils.sequence import (
+    _AUTO_BRACKET_PATHS_SQL,
     _LOAD_PHOTOS_SQL,
     DEFAULTS,
     _base_frame,
@@ -38,13 +39,14 @@ BASE_TIME = datetime(2025, 4, 15, 19, 59, 5)
 
 
 def _frame(index, ev, gap_seconds=1.0, phash='ff00ff00ff00ff00', camera='Canon EOS R6',
-           shadow_clipped=None, highlight_clipped=None):
+           shadow_clipped=None, highlight_clipped=None, auto_bracket=False):
     return {
         'path': f'/photo-{index}.jpg',
         'camera_model': camera,
         'phash': phash,
         'captured_at': BASE_TIME + timedelta(seconds=index * gap_seconds),
         'ev': ev,
+        'auto_bracket': auto_bracket,
         'shadow_clipped': shadow_clipped,
         'highlight_clipped': highlight_clipped,
     }
@@ -190,6 +192,78 @@ class TestFindBracketRuns:
             + [_frame(30, 6.0), _frame(31, 8.0), _frame(32, 10.0)]
         )
         assert len(list(_find_bracket_runs(photos, DEFAULTS))) == 2
+
+    def test_a_marked_frame_with_blown_highlights_stays_in_its_set(self):
+        # A +-6 stop set in Sony's order (0, -3, +3, -6, +6). The two bright frames
+        # are mostly white: their hashes match nothing, and -6 follows one of them.
+        base = 'ff00ff00ff00ff00'
+        shots = [(10.0, base, 0), (13.0, base, 0), (7.0, '0123456789abcdef', 1),
+                 (16.0, base, 0), (4.0, 'fedcba9876543210', 1)]
+        photos = [_frame(i, ev, phash=phash, highlight_clipped=blown, auto_bracket=True)
+                  for i, (ev, phash, blown) in enumerate(shots)]
+        runs = list(_find_bracket_runs(photos, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [[10.0, 13.0, 7.0, 16.0, 4.0]]
+
+    def test_another_scene_marked_straight_after_is_its_own_set(self):
+        first = [_frame(i, ev, auto_bracket=True) for i, ev in enumerate([9.0, 10.0, 11.0])]
+        second = [_frame(3 + i, ev, phash='00ff00ff00ff00ff', auto_bracket=True)
+                  for i, ev in enumerate([12.0, 13.0, 14.0])]
+        runs = list(_find_bracket_runs(first + second, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [[9.0, 10.0, 11.0], [12.0, 13.0, 14.0]]
+
+    def test_two_marked_sets_shot_straight_after_each_other_stay_two_sets(self):
+        # Base first, as Sony orders it, and the second set a second later: no gap
+        # and no framing test between them, and the light moved a little.
+        first = [_frame(i, ev, auto_bracket=True) for i, ev in enumerate([10.0, 13.0, 7.0])]
+        second = [_frame(3 + i, ev, auto_bracket=True) for i, ev in enumerate([10.2, 13.2, 7.2])]
+        runs = list(_find_bracket_runs(first + second, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [[10.0, 13.0, 7.0], [10.2, 13.2, 7.2]]
+
+    @pytest.mark.parametrize('evs', [[7.0, 10.0, 13.0], [4.0, 7.0, 10.0, 13.0, 16.0]])
+    def test_a_marked_set_shot_bright_first_keeps_its_blown_frames(self, evs):
+        # (+, 0, -) order: the first normal frame has only blown frames before it.
+        foreign = {4.0: 'fedcba9876543210', 7.0: '0123456789abcdef'}
+        photos = [_frame(i, ev, phash=foreign.get(ev, 'ff00ff00ff00ff00'), highlight_clipped=int(ev in foreign),
+                         auto_bracket=True)
+                  for i, ev in enumerate(evs)]
+        runs = list(_find_bracket_runs(photos, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [evs]
+
+    @pytest.mark.parametrize('evs', [[12.0, 13.0, 11.0], [12.5, 13.5, 11.5]])
+    def test_a_bright_sky_does_not_join_another_scene_to_the_set_before(self, evs):
+        # A bright sky sets highlight_clipped on a well exposed frame too.
+        first = [_frame(i, ev, auto_bracket=True) for i, ev in enumerate([10.0, 11.0, 9.0])]
+        second = [_frame(3 + i, ev, phash='00ff00ff00ff00ff', highlight_clipped=blown, auto_bracket=True)
+                  for i, (ev, blown) in enumerate(zip(evs, (1, 0, 1)))]
+        runs = list(_find_bracket_runs(first + second, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [[10.0, 11.0, 9.0], evs]
+
+    def test_a_brighter_frame_does_not_join_the_blown_one_before_it(self):
+        # Only a darker frame is taken on trust after blown ones: this one opens another scene's set.
+        photos = [_frame(0, 10.0, highlight_clipped=1, auto_bracket=True)]
+        photos += [_frame(1 + i, ev, phash='00ff00ff00ff00ff', auto_bracket=True) for i, ev in enumerate([9.0, 8.0, 7.0])]
+        runs = list(_find_bracket_runs(photos, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [[9.0, 8.0, 7.0]]
+
+    def test_a_plain_shot_before_a_marked_set_does_not_take_the_place_of_a_rung(self):
+        photos = [_frame(0, 7.0)] + [_frame(1 + i, ev, auto_bracket=True) for i, ev in enumerate([10.0, 13.0, 7.0])]
+        assert list(_find_bracket_runs(photos, DEFAULTS)) == []
+
+    @pytest.mark.parametrize('marked', [(True, True, False), (False, False, True)])
+    def test_an_unmarked_neighbour_still_has_to_be_framed_alike(self, marked):
+        # The flag vouches for a pair only when both frames carry it.
+        shots = [(12.0, 'ff00ff00ff00ff00', 0), (10.0, 'ff00ff00ff00ff00', 0), (8.0, '00ff00ff00ff00ff', 1)]
+        photos = [_frame(i, ev, phash=phash, highlight_clipped=blown, auto_bracket=flag)
+                  for i, ((ev, phash, blown), flag) in enumerate(zip(shots, marked))]
+        assert list(_find_bracket_runs(photos, DEFAULTS)) == []
+
+    def test_an_earlier_set_does_not_vouch_for_a_frame_of_a_later_one(self):
+        # Frame 0 is long past: the last frame looks like it, not like its own neighbours.
+        photos = [_frame(0, 16.0, auto_bracket=True),
+                  _frame(10, 10.0, phash='00ff00ff00ff00ff', auto_bracket=True),
+                  _frame(11, 11.0, phash='00ff00ff00ff00ff', auto_bracket=True),
+                  _frame(12, 12.0, auto_bracket=True)]
+        assert list(_find_bracket_runs(photos, DEFAULTS)) == []
 
 
 class TestCompensationOffset:
@@ -366,6 +440,22 @@ class TestDetectSequencesEndToEnd:
         assert rows['/b1.jpg']['is_burst_lead'] == 1
         assert rows['/b0.jpg']['is_burst_lead'] == 0
         assert rows['/b2.jpg']['is_burst_lead'] == 0
+
+    def test_reads_the_auto_bracket_flag_the_scan_stored(self, tmp_path):
+        db = tmp_path / 'seq.db'
+        # The bright frame is blown: its hash matches nothing, and the scan flagged its highlights.
+        rows = _bracket_rows()
+        rows[2] = (*rows[2][:7], '0123456789abcdef', *rows[2][8:])
+        # (shadow_clipped, highlight_clipped, exposure_mode)
+        _seed(db, [(*row, 0, blown, 2) for row, blown in zip(rows, (0, 0, 1))],
+              _CLIPPED_COLUMNS + ('exposure_mode',))
+
+        assert detect_sequences(str(db))['frames'] == 3
+
+        # The same frames shot in plain auto exposure: the blown one is not seen to belong.
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE photos SET exposure_mode = 0")
+        assert detect_sequences(str(db))['frames'] == 0
 
     def test_is_idempotent(self, tmp_path):
         db = tmp_path / 'seq.db'
@@ -1094,6 +1184,15 @@ def test_load_photos_sql_is_an_index_only_read_with_no_sorter(tmp_path):
         conn.commit()
     degraded = _plan_lines(db_path, _LOAD_PHOTOS_SQL)
     assert not _covers(degraded), degraded
+
+
+@pytest.mark.skipif(
+    sqlite3.sqlite_version_info < MIN_COVERING_SQLITE,
+    reason=f"SQLite {sqlite3.sqlite_version} is older than {MIN_COVERING_SQLITE}")
+def test_auto_bracket_paths_sql_is_an_index_only_read(tmp_path):
+    db_path = _analyzed_library(tmp_path, "flag.db")
+    plan = _plan_lines(db_path, _AUTO_BRACKET_PATHS_SQL.replace('?', '2'))
+    assert any("COVERING INDEX idx_exposure_mode" in line for line in plan), plan
 
 
 def _parity_rows():

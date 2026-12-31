@@ -81,7 +81,7 @@ class _Tag:
 
 def _exifread_tags(**overrides):
     tags = {'Image Model': 'Cam', 'EXIF FocalLengthIn35mmFilm': 50, 'EXIF ExposureBiasValue': 0.7,
-            'EXIF Flash': 1, 'EXIF WhiteBalance': 1, 'EXIF MeteringMode': 5,
+            'EXIF Flash': 1, 'EXIF WhiteBalance': 1, 'EXIF MeteringMode': 5, 'EXIF ExposureMode': 2,
             'Image Artist': 'Ann', 'Image Copyright': '(c) 2024'}
     tags.update(overrides)
     return {name: _Tag(value) for name, value in tags.items()}
@@ -102,18 +102,23 @@ def test_exifread_fallback_reads_the_new_fields(tmp_path, monkeypatch):
     assert data['camera_model'] == 'Cam'
     assert data['file_size'] == path.stat().st_size
     assert data['exposure_compensation'] == 0.7
-    assert (data['flash'], data['white_balance'], data['metering_mode']) == (1, 1, 5)
+    assert (data['flash'], data['white_balance'], data['metering_mode'], data['exposure_mode']) == (1, 1, 5, 2)
     assert (data['artist'], data['copyright']) == ('Ann', '(c) 2024')
     assert data['focal_length_35mm'] == 50
 
 
 def test_exifread_fallback_clamps_out_of_domain_values(tmp_path, monkeypatch):
     tags = _exifread_tags(**{'EXIF ExposureBiasValue': 20.0, 'EXIF Flash': 200, 'EXIF WhiteBalance': 2,
-                             'EXIF MeteringMode': 7, 'EXIF FocalLengthIn35mmFilm': 0})
+                             'EXIF MeteringMode': 7, 'EXIF ExposureMode': 3, 'EXIF FocalLengthIn35mmFilm': 0})
     data, _ = _exifread_read(tmp_path, monkeypatch, tags)
     assert data['camera_model'] == 'Cam'
     assert all(data[key] is None for key in ('exposure_compensation', 'flash', 'white_balance',
-                                             'metering_mode', 'focal_length_35mm'))
+                                             'metering_mode', 'exposure_mode', 'focal_length_35mm'))
+
+
+def test_exifread_fallback_drops_a_fractional_code(tmp_path, monkeypatch):
+    data, _ = _exifread_read(tmp_path, monkeypatch, _exifread_tags(**{'EXIF ExposureMode': 2.5}))
+    assert (data['metering_mode'], data['exposure_mode']) == (5, None)
 
 
 def _pillow_read(tmp_path, monkeypatch, ifd0, exif_ifd):
@@ -130,19 +135,24 @@ def _pillow_read(tmp_path, monkeypatch, ifd0, exif_ifd):
 
 def test_pillow_fallback_reads_the_new_fields(tmp_path, monkeypatch):
     data, path = _pillow_read(tmp_path, monkeypatch, {0x013B: 'Ann', 0x8298: '(c) 2024'},
-                              {0x9204: -1.0, 0x9209: 16, 0xA403: 0, 0x9207: 2, 0xA405: 28})
+                              {0x9204: -1.0, 0x9209: 16, 0xA403: 0, 0x9207: 2, 0xA402: 2, 0xA405: 28})
     assert data['file_size'] == path.stat().st_size
     assert (data['artist'], data['copyright']) == ('Ann', '(c) 2024')
     assert data['exposure_compensation'] == -1.0
-    assert (data['flash'], data['white_balance'], data['metering_mode']) == (16, 0, 2)
+    assert (data['flash'], data['white_balance'], data['metering_mode'], data['exposure_mode']) == (16, 0, 2, 2)
     assert data['focal_length_35mm'] == 28
 
 
 def test_pillow_fallback_clamps_out_of_domain_values(tmp_path, monkeypatch):
     data, _ = _pillow_read(tmp_path, monkeypatch, {},
-                           {0x9204: 18.0, 0x9209: 300, 0xA403: 3, 0x9207: 9, 0xA405: 0})
+                           {0x9204: 18.0, 0x9209: 300, 0xA403: 3, 0x9207: 9, 0xA402: 3, 0xA405: 0})
     assert all(data[key] is None for key in ('exposure_compensation', 'flash', 'white_balance',
-                                             'metering_mode', 'focal_length_35mm'))
+                                             'metering_mode', 'exposure_mode', 'focal_length_35mm'))
+
+
+def test_pillow_fallback_drops_a_fractional_code(tmp_path, monkeypatch):
+    data, _ = _pillow_read(tmp_path, monkeypatch, {}, {0x9207: 2, 0xA402: 2.5})
+    assert (data['metering_mode'], data['exposure_mode']) == (2, None)
 
 
 def test_base_record_carries_the_new_exif_columns():
@@ -151,7 +161,7 @@ def test_base_record_carries_the_new_exif_columns():
     from processing.multi_pass import ChunkedMultiPassProcessor
     proc = ChunkedMultiPassProcessor.__new__(ChunkedMultiPassProcessor)
     exif = {'file_size': 4096, 'exposure_compensation': -0.7, 'flash': 9, 'white_balance': 1,
-            'metering_mode': 5, 'artist': 'Ann', 'copyright': '(c) 2024'}
+            'metering_mode': 5, 'exposure_mode': 2, 'artist': 'Ann', 'copyright': '(c) 2024'}
     record = proc._base_record('/p/a.jpg', {'width': 10, 'height': 20, 'exif': exif})
     assert {column: record[column] for column in EXIF_META_COLUMNS} == exif
 
@@ -171,7 +181,7 @@ def test_save_photos_partial_binds_null_for_unread_exif_columns(tmp_path):
     facet = _partial_facet(db)
     with_values = _base_result('/p/a.jpg', 5.0)
     with_values.update(file_size=999, exposure_compensation=-1.3, flash=9, white_balance=0,
-                       metering_mode=2, artist='Ann', copyright='(c) 2024')
+                       metering_mode=2, exposure_mode=2, artist='Ann', copyright='(c) 2024')
     bare = _base_result('/p/b.jpg', 5.0)
     assert not set(EXIF_META_COLUMNS) & set(bare)
     img = Image.new('RGB', (8, 8))
@@ -181,5 +191,5 @@ def test_save_photos_partial_binds_null_for_unread_exif_columns(tmp_path):
         rows = {r['path']: dict(r) for r in conn.execute('SELECT * FROM photos')}
     assert {column: rows['/p/a.jpg'][column] for column in EXIF_META_COLUMNS} == {
         'file_size': 999, 'exposure_compensation': -1.3, 'flash': 9, 'white_balance': 0,
-        'metering_mode': 2, 'artist': 'Ann', 'copyright': '(c) 2024'}
+        'metering_mode': 2, 'exposure_mode': 2, 'artist': 'Ann', 'copyright': '(c) 2024'}
     assert all(rows['/p/b.jpg'][column] is None for column in EXIF_META_COLUMNS)
