@@ -2991,8 +2991,9 @@ class Facet:
                                     ('exposure_mode', 'EXIF ExposureMode')):
                     try:
                         if tag in tags:
-                            exif_data[column] = int(tags[tag].values[0])
-                    except (ValueError, IndexError, TypeError):
+                            # Not int(): clamp_exif_domains must still see a fraction to reject it.
+                            exif_data[column] = float(tags[tag].values[0])
+                    except (ValueError, IndexError, TypeError, ZeroDivisionError):
                         pass
                 for column, tag in (('artist', 'Image Artist'), ('copyright', 'Image Copyright')):
                     if tag in tags:
@@ -3035,11 +3036,12 @@ class Facet:
                     elif decoded in ('ExposureBiasValue', 'Flash', 'WhiteBalance', 'MeteringMode', 'ExposureMode'):
                         # Guarded per field: a malformed value must not stop the loop
                         # before the tags that follow it (focal length, lens).
-                        key, cast = {'ExposureBiasValue': ('exposure_compensation', float), 'Flash': ('flash', int),
-                                     'WhiteBalance': ('white_balance', int), 'MeteringMode': ('metering_mode', int),
-                                     'ExposureMode': ('exposure_mode', int)}[decoded]
+                        # Not int(): clamp_exif_domains must still see a fraction to reject it.
+                        key = {'ExposureBiasValue': 'exposure_compensation', 'Flash': 'flash',
+                               'WhiteBalance': 'white_balance', 'MeteringMode': 'metering_mode',
+                               'ExposureMode': 'exposure_mode'}[decoded]
                         try:
-                            exif_data[key] = cast(value)
+                            exif_data[key] = float(value)
                         except (TypeError, ValueError, ZeroDivisionError):
                             pass
                     elif decoded in ('Artist', 'Copyright'):
