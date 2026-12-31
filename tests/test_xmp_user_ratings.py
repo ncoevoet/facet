@@ -9,6 +9,7 @@ import sqlite3
 import pytest
 
 from db.schema import init_database
+from processing.rating_writer import upsert_rating_state
 from processing.xmp_export import export_sidecars
 from processing.xmp_import import import_sidecars
 
@@ -70,6 +71,12 @@ class TestImportPerUser:
                 'SELECT star_rating,is_favorite FROM user_preferences ORDER BY photo_path'
             )] == [(4, None), (0, None), (5, 0)]
             assert not any(q.lstrip().upper().startswith('SELECT') for q in sql[sql.index('BEGIN IMMEDIATE'):])
+
+    def test_per_user_clear_without_a_row_inserts_nothing(self, tmp_path):
+        with _test_db(tmp_path) as conn:
+            conn.execute("INSERT INTO photos(path) VALUES('/p.jpg')")
+            upsert_rating_state(conn, '/p.jpg', 'alice', star_rating=0, is_favorite=False, per_user=True)
+            assert conn.execute('SELECT COUNT(*) FROM user_preferences').fetchone()[0] == 0
 
     def test_writes_user_preferences_not_global(self, tmp_path, monkeypatch):
         monkeypatch.setattr("api.config.is_multi_user_enabled", lambda: True)
