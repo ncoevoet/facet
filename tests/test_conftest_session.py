@@ -49,6 +49,20 @@ def test_a_tool_with_another_signature_is_built_again():
     assert list(new_class.parameters["$defs"]["Kind"]["properties"]) == ["y"]
 
 
+def test_a_patch_active_during_the_first_app_does_not_stay_in_the_routers():
+    script = ("from unittest import mock\n"
+              "import tests.conftest\n"
+              "import api.auth\n"
+              "real = api.auth.is_multi_user_enabled\n"
+              "with mock.patch('api.auth.is_multi_user_enabled'):\n"
+              "    api.create_app()\n"
+              "from api.routers import stacks\n"
+              "assert stacks.is_multi_user_enabled is real\n")
+    run = subprocess.run([sys.executable, "-c", script], cwd=os.path.dirname(os.path.dirname(__file__)),
+                         capture_output=True, text=True, timeout=300)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_fails_on_request():
     assert not os.environ.get("FACET_TEST_FAIL_ON_PURPOSE")
 
