@@ -219,10 +219,50 @@ class TestFindBracketRuns:
         runs = list(_find_bracket_runs(first + second, DEFAULTS))
         assert [[p['ev'] for p in run] for run in runs] == [[10.0, 13.0, 7.0], [10.2, 13.2, 7.2]]
 
-    def test_an_unmarked_neighbour_still_has_to_be_framed_alike(self):
+    @pytest.mark.parametrize('evs', [[7.0, 10.0, 13.0], [4.0, 7.0, 10.0, 13.0, 16.0]])
+    def test_a_marked_set_shot_bright_first_keeps_its_blown_frames(self, evs):
+        # (+, 0, -) order: the first normal frame has only blown frames before it.
+        foreign = {4.0: 'fedcba9876543210', 7.0: '0123456789abcdef'}
+        photos = [_frame(i, ev, phash=foreign.get(ev, 'ff00ff00ff00ff00'), highlight_clipped=int(ev in foreign),
+                         auto_bracket=True)
+                  for i, ev in enumerate(evs)]
+        runs = list(_find_bracket_runs(photos, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [evs]
+
+    @pytest.mark.parametrize('evs', [[12.0, 13.0, 11.0], [12.5, 13.5, 11.5]])
+    def test_a_bright_sky_does_not_join_another_scene_to_the_set_before(self, evs):
+        # A bright sky sets highlight_clipped on a well exposed frame too.
+        first = [_frame(i, ev, auto_bracket=True) for i, ev in enumerate([10.0, 11.0, 9.0])]
+        second = [_frame(3 + i, ev, phash='00ff00ff00ff00ff', highlight_clipped=blown, auto_bracket=True)
+                  for i, (ev, blown) in enumerate(zip(evs, (1, 0, 1)))]
+        runs = list(_find_bracket_runs(first + second, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [[10.0, 11.0, 9.0], evs]
+
+    def test_a_brighter_frame_does_not_join_the_blown_one_before_it(self):
+        # Only a darker frame is taken on trust after blown ones: this one opens another scene's set.
+        photos = [_frame(0, 10.0, highlight_clipped=1, auto_bracket=True)]
+        photos += [_frame(1 + i, ev, phash='00ff00ff00ff00ff', auto_bracket=True) for i, ev in enumerate([9.0, 8.0, 7.0])]
+        runs = list(_find_bracket_runs(photos, DEFAULTS))
+        assert [[p['ev'] for p in run] for run in runs] == [[9.0, 8.0, 7.0]]
+
+    def test_a_plain_shot_before_a_marked_set_does_not_take_the_place_of_a_rung(self):
+        photos = [_frame(0, 7.0)] + [_frame(1 + i, ev, auto_bracket=True) for i, ev in enumerate([10.0, 13.0, 7.0])]
+        assert list(_find_bracket_runs(photos, DEFAULTS)) == []
+
+    @pytest.mark.parametrize('marked', [(True, True, False), (False, False, True)])
+    def test_an_unmarked_neighbour_still_has_to_be_framed_alike(self, marked):
         # The flag vouches for a pair only when both frames carry it.
-        photos = [_frame(0, 8.0, auto_bracket=True), _frame(1, 10.0, auto_bracket=True),
-                  _frame(2, 12.0, phash='00ff00ff00ff00ff')]
+        shots = [(12.0, 'ff00ff00ff00ff00', 0), (10.0, 'ff00ff00ff00ff00', 0), (8.0, '00ff00ff00ff00ff', 1)]
+        photos = [_frame(i, ev, phash=phash, highlight_clipped=blown, auto_bracket=flag)
+                  for i, ((ev, phash, blown), flag) in enumerate(zip(shots, marked))]
+        assert list(_find_bracket_runs(photos, DEFAULTS)) == []
+
+    def test_an_earlier_set_does_not_vouch_for_a_frame_of_a_later_one(self):
+        # Frame 0 is long past: the last frame looks like it, not like its own neighbours.
+        photos = [_frame(0, 16.0, auto_bracket=True),
+                  _frame(10, 10.0, phash='00ff00ff00ff00ff', auto_bracket=True),
+                  _frame(11, 11.0, phash='00ff00ff00ff00ff', auto_bracket=True),
+                  _frame(12, 12.0, auto_bracket=True)]
         assert list(_find_bracket_runs(photos, DEFAULTS)) == []
 
 

@@ -156,25 +156,34 @@ def _hamming(hash_a, hash_b):
         return 999
 
 
-def _framed_alike(previous, candidate, settings, marked_hashes):
+def _framed_alike(previous, candidate, settings, marked):
     """Whether `candidate` shows what the run `previous` ends shows.
 
-    Between two frames the camera itself marked as auto bracket, a frame with
-    blown highlights passes unseen: it is mostly white, so its pHash is as far
-    from the base frame's as an unrelated photo's. A marked frame that follows
-    one is compared with the marked frames before it (`marked_hashes`), since
-    the frame just ahead of it has nothing to compare with.
+    `marked` holds the run's frames the camera marked as auto bracket. Between two
+    such frames the pHash of a frame several stops over says nothing: it is as far
+    from the base frame's as an unrelated photo's. So a marked frame may match any
+    marked frame of the run, and two cases pass without a match:
+
+    - a frame with blown highlights, brighter than every marked frame before it;
+    - a frame darker than every marked frame before it, when all of those are blown
+      (a set shot bright-first has nothing to compare with yet).
+
+    The exposure has to agree because `highlight_clipped` alone is weak evidence: a
+    bright sky sets it too, on the first frame of another scene's set.
     """
     limit = settings['max_hamming']
     if _hamming(previous['phash'], candidate['phash']) <= limit:
         return True
     if not (previous['auto_bracket'] and candidate['auto_bracket']):
         return False
-    return bool(candidate['highlight_clipped']) or any(
-        _hamming(phash, candidate['phash']) <= limit for phash in marked_hashes)
+    if any(_hamming(frame['phash'], candidate['phash']) <= limit for frame in marked):
+        return True
+    if candidate['highlight_clipped'] and all(candidate['ev'] < frame['ev'] for frame in marked):
+        return True
+    return all(frame['highlight_clipped'] and candidate['ev'] > frame['ev'] for frame in marked)
 
 
-def _extends_run(previous, candidate, settings, marked_hashes=()):
+def _extends_run(previous, candidate, settings, marked):
     """Whether `candidate` continues the run `previous` ends.
 
     Same body, taken moments later, framed the same, at a materially different
@@ -188,21 +197,22 @@ def _extends_run(previous, candidate, settings, marked_hashes=()):
     gap = (candidate['captured_at'] - previous['captured_at']).total_seconds()
     if gap < 0 or gap > settings['max_gap_seconds']:
         return False
-    if not _framed_alike(previous, candidate, settings, marked_hashes):
+    if not _framed_alike(previous, candidate, settings, marked):
         return False
     return abs(candidate['ev'] - previous['ev']) >= settings['min_step_stops']
 
 
-def _starts_next_set(previous, candidate, exposures, settings):
+def _starts_next_set(previous, candidate, marked, settings):
     """Whether `candidate` opens a second auto bracket shot straight after the first.
 
     Two sets of one scene shot within `max_gap_seconds` are framed alike, so only
     the exposure can separate them. A frame less than one minimum step from a rung
-    already shot is not a new rung of this ladder.
+    already shot is not a new rung of this ladder. Only the `marked` frames of the
+    run count: a plain shot taken before the set is not one of its rungs.
     """
     if not (previous['auto_bracket'] and candidate['auto_bracket']):
         return False
-    return any(abs(candidate['ev'] - ev) < settings['min_step_stops'] for ev in exposures)
+    return any(abs(candidate['ev'] - frame['ev']) < settings['min_step_stops'] for frame in marked)
 
 
 def _is_bracket(run, settings):
@@ -232,18 +242,18 @@ def _find_bracket_runs(photos: Iterable[dict], settings: dict) -> Iterator[list[
     current: list[dict] | None = []
     previous = None
     exposures: set[float] = set()
-    marked_hashes: list[str] = []  # pHashes of this run's frames the camera marked as auto bracket
+    marked: list[dict] = []  # this run's frames the camera marked as auto bracket
     for photo in photos:
-        if previous is not None and (not _extends_run(previous, photo, settings, marked_hashes)
-                                     or _starts_next_set(previous, photo, exposures, settings)):
+        if previous is not None and (not _extends_run(previous, photo, settings, marked)
+                                     or _starts_next_set(previous, photo, marked, settings)):
             if current and _is_bracket(current, settings):
                 yield current
             current = []
             exposures.clear()
-            marked_hashes.clear()
+            marked.clear()
         previous = photo
         if photo['auto_bracket']:
-            marked_hashes.append(photo['phash'])
+            marked.append(photo)
         if current is None:
             continue
         if photo['ev'] in exposures and settings['min_step_stops'] > 0:
