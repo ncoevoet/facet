@@ -297,7 +297,7 @@ than a copy. The semantics you cannot read off a column name:
   embeddings inline, so any full-table read reads about 10 KB per photo. `idx_post_scan` (bursts, duplicates) and `idx_date_asc_cover`
   (the gallery's date-ascending page, bracket and panorama candidate reads, panorama
   signatures) and `idx_burst_members` (the burst feed's count and the similar feed's
-  unscoped lone-frame pass; an album or date scope reads rows) and `idx_file_size` (the size check of every
+  unscoped lone-frame pass; an album or date scope reads rows) and `idx_exposure_mode` (the bracket pass's read of the frames a camera marked as auto bracket) and `idx_file_size` (the size check of every
   scan) and `idx_gallery_raw_companion` (its RAW companion check, and the gallery filter) exist for
   that; their column lists in `db/schema.py` are the contract, and a
   test plans each production SELECT (skipped below the SQLite floor: 3.31.1, or 3.41.2 for

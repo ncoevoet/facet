@@ -260,7 +260,7 @@ def get_exiftool():
 
 EXIF_META_COLUMNS = (
     'file_size', 'exposure_compensation', 'flash', 'white_balance', 'metering_mode',
-    'artist', 'copyright',
+    'exposure_mode', 'artist', 'copyright',
 )
 """The file and exposure fields every EXIF reader (exiftool, exifread, Pillow) fills."""
 
@@ -268,6 +268,7 @@ EXIF_CODE_DOMAINS = {
     'flash': range(0, 128),
     'white_balance': (0, 1),
     'metering_mode': (0, 1, 2, 3, 4, 5, 6, 255),
+    'exposure_mode': (0, 1, 2),
 }
 """Standard EXIF code domains; a value outside one is a MakerNotes collision and is stored as NULL."""
 
@@ -437,6 +438,7 @@ def parse_exif_data(raw_data):
         'flash': coded_exif_int(raw_data.get('Flash'), EXIF_CODE_DOMAINS['flash']),
         'white_balance': coded_exif_int(raw_data.get('WhiteBalance'), EXIF_CODE_DOMAINS['white_balance']),
         'metering_mode': coded_exif_int(raw_data.get('MeteringMode'), EXIF_CODE_DOMAINS['metering_mode']),
+        'exposure_mode': coded_exif_int(raw_data.get('ExposureMode'), EXIF_CODE_DOMAINS['exposure_mode']),
         'artist': clean_exif_text(raw_data.get('Artist')),
         'copyright': clean_exif_text(raw_data.get('Copyright')),
     }
@@ -498,7 +500,8 @@ def get_exif_single(image_path):
             'iso': None, 'f_stop': None, 'shutter_speed': None, 'focal_length': None,
             'focal_length_35mm': None, 'gps_latitude': None, 'gps_longitude': None,
             'file_size': None, 'exposure_compensation': None, 'flash': None,
-            'white_balance': None, 'metering_mode': None, 'artist': None, 'copyright': None,
+            'white_balance': None, 'metering_mode': None, 'exposure_mode': None,
+            'artist': None, 'copyright': None,
         }
 
     raw_data = exiftool.get_metadata(str(image_path))
