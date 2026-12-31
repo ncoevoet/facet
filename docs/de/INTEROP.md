@@ -301,6 +301,10 @@ Schlägt die Prüfung der ExifTool-Version fehl, wiederholt Facet sie beim näch
 
 Führen Sie `--import-sidecars /path --dry-run` aus, um vor dem Schreiben den JSON-Plan zu sehen: das gewählte Sidecar, Vorher/Nachher-Felder, hinzuzufügende Stichwörter, Quellzeit sowie Überspringungs- und Konfliktgründe. Die Vorschau öffnet die Datenbank schreibgeschützt und ändert sie nie. Anwenden liest alles erneut, die Vorschau ist also kein Token zum Wiederverwenden.
 
+Facet liest und analysiert die Sidecars, bevor es die Schreibsperre der Datenbank übernimmt. Sie können also im Viewer weiterarbeiten. Nach der Planung prüft Facet die gewählten Dateien erneut und überspringt eine Datei, wenn es eine Änderung erkennt. Hat sich nur die ersatzweise gelesene Bewertung des Editors geändert, kann das Haupt-Sidecar weiterhin Stichwörter und GPS liefern. Große Importe können temporären Speicherplatz für die gelesenen Metadaten belegen.
+
+Das Anwenden speichert die Änderungen in einer einzigen Transaktion. Speichert eine andere Verbindung während der Planung eine Änderung, prüft Facet den Plan erneut anhand der aktualisierten Bibliothek. Nach zwei unterbrochenen Plänen erstellt Facet den letzten, während es die Schreibsperre hält. So wird der Import auch dann fertig, wenn Sie weiterarbeiten. Änderungen im Viewer warten während dieses Schritts. Bei einem sehr großen Import kann eine davon nach 5 Sekunden fehlschlagen; speichern Sie sie dann erneut.
+
 Fehlt die Datenbank, ist sie nicht lesbar oder ungültig, endet die Vorschau mit Exitcode 1 und erstellt oder repariert sie nicht. `--dry-run-count` begrenzt nur Scan-Stichproben, nicht Importvorschauen.
 
 `--sidecar-fields review,gps,keywords` wählt, welche Gruppen importiert werden; lassen Sie eine Gruppe weg, um sie zu überspringen.

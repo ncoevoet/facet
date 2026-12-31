@@ -301,6 +301,10 @@ Si la vérification de version d'ExifTool échoue, Facet la retente la fois suiv
 
 Lancez `--import-sidecars /path --dry-run` pour voir le plan JSON avant d'écrire : le sidecar choisi, les champs avant/après, les mots-clés à ajouter, la date de la source et les motifs d'ignorance ou de conflit. L'aperçu ouvre la base en lecture seule et ne la modifie jamais. L'application relit tout, donc l'aperçu n'est pas un jeton à rejouer.
 
+Facet lit et analyse les sidecars avant de prendre le verrou d'écriture de la base : vous pouvez donc continuer à modifier vos photos dans le visualiseur. Il revérifie les fichiers choisis après la planification et ignore un fichier s'il détecte un changement. Quand seule la notation de secours de l'éditeur a changé, le sidecar principal peut toujours fournir les mots-clés et le GPS. Les gros imports peuvent utiliser de l'espace disque temporaire pour les métadonnées analysées.
+
+L'application enregistre les changements en une seule transaction. Si une autre connexion enregistre une modification pendant la planification, Facet revérifie le plan avec la base à jour. Après deux plans interrompus, Facet établit le dernier en gardant le verrou d'écriture : l'import se termine donc même si vous continuez vos modifications. Celles faites dans le visualiseur attendent pendant cette étape. Lors d'un très gros import, l'une d'elles peut échouer après 5 secondes : enregistrez-la de nouveau.
+
 Si la base est absente, illisible ou invalide, l'aperçu se termine avec le code 1 et ne la crée ni ne la répare. `--dry-run-count` limite uniquement les échantillons de scan, pas les aperçus d'import.
 
 `--sidecar-fields review,gps,keywords` sélectionne les groupes à importer ; omettez un groupe pour l'ignorer.

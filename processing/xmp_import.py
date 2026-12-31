@@ -41,7 +41,8 @@ record the changed fields and source packet, not a guessed human author. Old
 untracked rows that hold a review retain the legacy scan-time policy with an explicit diagnostic;
 no pre-upgrade edit timestamps are invented. dry_run=True returns a read-only
 plan. Apply reads the files afresh before taking the writer lock and checks
-that its database snapshot is still current before writing.
+that its database snapshot is still current before writing. After two plans
+that an edit made stale, it makes the last one under the lock.
 
 By default imports write
 the global ``photos.*`` rating columns; pass ``user_id`` (CLI ``--user``) in
@@ -55,7 +56,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import sqlite3
 import tempfile
 import unicodedata
 from dataclasses import dataclass
@@ -631,13 +631,33 @@ def _apply_updates(conn, updates, vocabulary, per_user, user_id):
     return tags_added, hierarchy_updated
 
 
+# Plans thrown away because the library or a sidecar changed, before the one made under the lock.
+_MAX_REPLANS = 2
+
+
 def import_sidecars(conn, root: str | None = None, *, user_id: str | None = None,
                     overwrite_manual_gps: bool = False, dry_run: bool = False,
                     fields=None, overwrite_review: bool = False, sidecar_naming: str = "full") -> dict:
-    """Preview or apply scoped sidecars; previews perform only SELECTs.
+    """Preview or apply scoped ``<image>.xmp`` sidecars; previews perform only SELECTs.
 
     Fields are review (stars/favorite/reject/Keep together), gps, and keywords.
     Apply always makes a fresh plan. A preview is not a write token.
+
+    ``root`` limits the import to photos whose path is, or is under, that path.
+    By default ratings are written to the global ``photos`` columns. When
+    ``user_id`` is given and multi-user mode is enabled, ratings are read from and
+    written to that user's ``user_preferences`` row instead. Foreign keywords are
+    written to the global ``photo_manual_tags`` (``source='xmp'``), never to
+    ``photos.tags``. Returns counts: ``updated`` / ``unchanged`` / ``missing`` (no
+    sidecar) / ``skipped`` (unparseable, unreadable or ambiguous) / ``tags_added``.
+    ``ambiguous`` is a subset of skipped; ``naming_mismatch`` is a subset of missing;
+    ``full_ignored`` counts photos whose full-name sidecar was ignored under ``basename``;
+    ``basename_ignored`` counts photos whose basename packet was ignored under ``full``.
+    ``sidecar_naming`` selects ``full`` (default: newest of ``<image>.xmp`` and
+    ``<image>.facet.xmp``), ``basename`` (strip image extension), or ``auto``
+    (accept one family only). Basename packets also claimed by another image's
+    basename, full name or fallback are refused even when only one photo is in
+    scope. No sidecars are rewritten.
     """
     if sidecar_naming not in {"full", "basename", "auto"}:
         raise ValueError("sidecar_naming must be full, basename, or auto")
@@ -659,29 +679,37 @@ def import_sidecars(conn, root: str | None = None, *, user_id: str | None = None
     with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as spool:
         packets = _read_packets(conn, root, user_id, selected, sidecar_naming, reported, spool)
         owns_transaction = not conn.in_transaction
-        retries = 0
+        replans = 0
         while True:
-            # All batched reads must see the same assignments, ancestors and edit clocks.
-            with savepoint(conn):
-                before = version()
-                result, updates, vocabulary = _plan_import(
-                    conn, root, packets, spool, per_user=per_user, user_id=user_id, fields=selected,
-                    overwrite_manual_gps=overwrite_manual_gps, overwrite_review=overwrite_review,
-                    dry_run=dry_run, sidecar_naming=sidecar_naming)
-            if _recheck_packets(packets, sidecar_naming, reported):
-                # Discarded paths can free capacity for another photo.
-                continue
-            if dry_run or (not updates and owns_transaction):
-                return result
+            # Edits or sidecar changes that never stop must not starve the import: the last
+            # plan is made under the write lock and applied without another check. The files
+            # are already parsed, so the viewer waits only for the database work.
+            last = replans == _MAX_REPLANS
+            lock_first = last and owns_transaction and not dry_run
             try:
-                if owns_transaction:
+                if lock_first:
                     conn.execute('BEGIN IMMEDIATE')
-                if version() != before:
+                # All batched reads must see the same assignments, ancestors and edit clocks.
+                with savepoint(conn):
+                    before = version()
+                    result, updates, vocabulary = _plan_import(
+                        conn, root, packets, spool, per_user=per_user, user_id=user_id, fields=selected,
+                        overwrite_manual_gps=overwrite_manual_gps, overwrite_review=overwrite_review,
+                        dry_run=dry_run, sidecar_naming=sidecar_naming)
+                if not last and _recheck_packets(packets, sidecar_naming, reported):
+                    # Discarded paths can free capacity for another photo.
+                    replans += 1
+                    continue
+                if dry_run or (not updates and owns_transaction):
+                    if lock_first:
+                        conn.rollback()
+                    return result
+                if owns_transaction and not lock_first:
+                    conn.execute('BEGIN IMMEDIATE')
+                if not last and version() != before:
                     if owns_transaction:
                         conn.rollback()
-                    retries += 1
-                    if retries >= 3:
-                        raise sqlite3.OperationalError('Library changed repeatedly during sidecar import. Retry the import.')
+                    replans += 1
                     continue
                 with savepoint(conn):
                     result['tags_added'], result['hierarchy_updated'] = _apply_updates(
@@ -731,23 +759,10 @@ def _photo_state(conn, rows, packets, tables, fields, clock_scope, vocabulary):
 
 def _plan_import(conn, root, packets, spool, *, per_user, user_id, overwrite_manual_gps, dry_run, fields,
                  overwrite_review, sidecar_naming):
-    """Import ``<image>.xmp`` sidecars into the ``photos`` table.
+    """Compare the parsed sidecars with the library, without writing.
 
-    ``root`` limits the import to photos whose path is, or is under, that path.
-    By default ratings are written to the global ``photos`` columns. When
-    ``user_id`` is given and multi-user mode is enabled, ratings are read from and
-    written to that user's ``user_preferences`` row instead. Foreign keywords are
-    written to the global ``photo_manual_tags`` (``source='xmp'``), never to
-    ``photos.tags``. Returns counts: ``updated`` / ``unchanged`` / ``missing`` (no
-    sidecar) / ``skipped`` (unparseable, unreadable or ambiguous) / ``tags_added``.
-    ``ambiguous`` is a subset of skipped; ``naming_mismatch`` is a subset of missing;
-    ``full_ignored`` counts photos whose full-name sidecar was ignored under ``basename``;
-    ``basename_ignored`` counts photos whose basename packet was ignored under ``full``.
-    ``sidecar_naming`` selects ``full`` (default: newest of ``<image>.xmp`` and
-    ``<image>.facet.xmp``), ``basename`` (strip image extension), or ``auto``
-    (accept one family only). Basename packets also claimed by another image's
-    basename, full name or fallback are refused even when only one photo is in
-    scope. No sidecars are rewritten.
+    Returns ``(result, updates, vocabulary)``: the counts and entries of
+    ``import_sidecars``, and the changes for ``_apply_updates``.
     """
     # A read-only preview must inspect released schemas without migrating them.
     # Keep did not exist there; an absent decision is explicitly undecided.
