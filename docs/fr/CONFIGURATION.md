@@ -1036,13 +1036,15 @@ Facet désactive les statistiques d'utilisation des bibliothèques Hugging Face,
 
 Une suite est un bracketing lorsque ses vues :
 - viennent du même appareil, chacune à moins de `max_gap_seconds` de la précédente ;
-- gardent le même cadrage (`max_hamming` sur le pHash) ;
+- gardent le même cadrage (`max_hamming` sur le pHash), sauf si l'appareil a marqué les deux vues comme bracketing automatique (voir plus bas) ;
 - forment une échelle régulière d'expositions distinctes, dans n'importe quel ordre de prise (base d'abord `0, -, +` fonctionne comme du sombre au clair), couvrant `min_span_stops`, sur au moins `min_frames` vues.
 
 Chaque vue reçoit `sequence_ev_offset`, son exposition relative à la vue de base, signée comme les étiquettes AEB d'un boîtier (`-2` sombre, `+2` clair). La base est le barreau du milieu. Avec un nombre pair de vues, la base est la vue centrale qui écrête le moins d'extrémités de son histogramme (la plus ancienne en cas d'égalité) ; un jeu impair comme `(-2, 0, +2)` utilise toujours sa vue centrale. Lorsqu'un groupe de rafale est exactement un bracketing, la galerie montre sa vue de base.
 
 Lancé par `--detect-sequences` ; s'exécute aussi à la fin de chaque scan, après le
 regroupement des rafales.
+
+**Le marquage de l'appareil.** Un scan enregistre l'`ExposureMode` EXIF de chaque photo. Le pHash d'une vue surexposée de plusieurs diaphragmes est aussi éloigné de celui de la vue de base que celui d'une photo sans rapport : un jeu large (±3 ou ±6 diaphragmes) perdait donc ses vues claires. Lorsque deux vues voisines portent toutes deux `Auto bracket`, la seconde peut correspondre à n'importe quelle vue marquée de la suite. Elle passe le test de cadrage sans correspondance dans deux cas : elle a des hautes lumières brûlées (par défaut, plus de 10 % de ses pixels sont presque blancs) et elle est plus claire que toutes les vues marquées qui la précèdent ; ou elle est plus sombre qu'elles toutes et elles ont toutes des hautes lumières brûlées (un jeu commencé par la vue claire). Les tests de temps, d'appareil et d'échelle s'appliquent toujours, et une vue marquée à moins de `min_step_stops` d'une vue marquée déjà prise ouvre le jeu suivant. Les photos scannées avant cet enregistrement n'ont pas de marquage tant qu'elles ne sont pas scannées à nouveau avec `--force` ; `--backfill-exif-meta` ne le remplit que pour les photos dont la taille de fichier est encore vide.
 
 **Les corrections manuelles couvrent aussi les bracketings.** Marquez un bracketing manqué à la main depuis la galerie ou la salle de tri (*Marquer comme bracket*). Il faut ≥ 2 vues, chacune avec des données d'exposition exploitables, sans deux vues à la même exposition. Voir [docs/VIEWER.md — Panoramas et bracketings d'exposition](VIEWER.md#panoramas-et-bracketings-dexposition).
 

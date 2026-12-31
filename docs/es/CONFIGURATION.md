@@ -1038,13 +1038,15 @@ Etiqueta los horquillados de exposición para que no se traten como tomas rivale
 
 Una serie es un horquillado cuando sus fotogramas:
 - proceden de la misma cámara, cada uno a menos de `max_gap_seconds` del anterior;
-- mantienen el mismo encuadre (`max_hamming` sobre el pHash);
+- mantienen el mismo encuadre (`max_hamming` sobre el pHash), salvo que la cámara haya marcado ambos fotogramas como horquillado automático (véase más abajo);
 - forman una escalera regular de exposiciones distintas, en cualquier orden de captura (empezar por la base `0, -, +` funciona igual que de oscura a clara), que abarca `min_span_stops`, en al menos `min_frames` fotogramas.
 
 Cada fotograma recibe `sequence_ev_offset`, su exposición respecto a la toma base, con el signo de las etiquetas AEB de una cámara (`-2` oscura, `+2` clara). La base es el peldaño central. Con un número par de fotogramas, la base es el fotograma central que recorta menos extremos de su histograma (el más antiguo en caso de empate); una serie impar como `(-2, 0, +2)` usa siempre su fotograma medio. Cuando un grupo de ráfaga es exactamente un horquillado, la galería muestra su fotograma base.
 
 Se ejecuta con `--detect-sequences`; también corre al final de cada escaneo, después de
 agrupar las ráfagas.
+
+**La marca de la propia cámara.** Un escaneo guarda el `ExposureMode` EXIF de cada foto. El pHash de un fotograma sobreexpuesto varios pasos está tan lejos del de la toma base como el de una foto sin relación, así que una serie amplia (±3 o ±6 pasos) perdía sus fotogramas claros. Cuando dos fotogramas vecinos llevan ambos `Auto bracket`, el segundo puede coincidir con cualquier fotograma marcado de la serie. Supera la prueba de encuadre sin coincidencia en dos casos: tiene las altas luces quemadas (por defecto, más del 10 % de sus píxeles son casi blancos) y es más claro que todos los fotogramas marcados anteriores; o es más oscuro que todos ellos y todos tienen las altas luces quemadas (una serie que empieza por la toma clara). Las pruebas de tiempo, cámara y escalera se siguen aplicando, y un fotograma marcado a menos de `min_step_stops` de otro marcado ya tomado inicia la serie siguiente. Las fotos escaneadas antes no tienen la marca hasta que se escanean de nuevo con `--force`; `--backfill-exif-meta` solo la rellena en las fotos cuyo tamaño de archivo sigue vacío.
 
 **Las correcciones manuales también cubren los horquillados.** Marca a mano un horquillado que la detección pasó por alto, desde la galería o el estudio de descarte (*Marcar como bracketing*). Necesita ≥2 fotogramas, cada uno con datos de exposición utilizables y sin dos con la misma exposición. Véase [docs/VIEWER.md — Panorámicas y bracketing de exposición](VIEWER.md#panorámicas-y-bracketing-de-exposición).
 

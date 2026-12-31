@@ -3682,7 +3682,7 @@ def main():
         exit()
 
     # Backfill file size and the extra EXIF fields (exposure compensation, flash,
-    # white balance, metering, artist, copyright). Only rows whose file_size is still
+    # white balance, metering, exposure mode, artist, copyright). Only rows whose file_size is still
     # NULL (no EXIF reader has run since the column was added) are re-read.
     if args.backfill_exif_meta:
         import shutil

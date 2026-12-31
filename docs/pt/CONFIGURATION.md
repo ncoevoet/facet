@@ -1033,12 +1033,14 @@ Dá nome aos bracketings de exposição para que não sejam tratados como tomada
 
 Uma série é um bracketing quando os seus quadros:
 - vêm da mesma câmera, cada um dentro de `max_gap_seconds` do anterior;
-- mantêm o mesmo enquadramento (`max_hamming` sobre o pHash);
+- mantêm o mesmo enquadramento (`max_hamming` sobre o pHash), exceto se a câmera marcou os dois quadros como bracketing automático (veja abaixo);
 - formam uma escada regular de exposições distintas, em qualquer ordem de captura (começar pela foto base, `0, -, +`, vale como do escuro para o claro), abrangendo `min_span_stops`, em pelo menos `min_frames` quadros.
 
 Cada quadro recebe `sequence_ev_offset`, a sua exposição face ao quadro base, com o sinal dos rótulos AEB de uma câmera (`-2` escuro, `+2` claro). A base é o degrau central. Com um número par de quadros, a base é o quadro central que corta menos extremos do seu histograma (o mais antigo em caso de empate); uma série ímpar como `(-2, 0, +2)` usa sempre o quadro do meio. Quando um grupo de rajada é exatamente um bracketing, a galeria mostra o seu quadro base.
 
 Executa-se com `--detect-sequences`; roda também no fim de cada varredura, depois do agrupamento das rajadas.
+
+**A marca da própria câmera.** Uma varredura guarda o `ExposureMode` EXIF de cada foto. O pHash de um quadro superexposto em vários pontos fica tão longe do quadro base quanto o de uma foto sem relação, por isso uma série ampla (±3 ou ±6 pontos) perdia os seus quadros claros. Quando dois quadros vizinhos têm ambos `Auto bracket`, o segundo pode corresponder a qualquer quadro marcado da série. Ele passa no teste de enquadramento sem correspondência em dois casos: tem altas-luzes estouradas (por padrão, mais de 10% dos seus pixels são quase brancos) e é mais claro que todos os quadros marcados anteriores; ou é mais escuro que todos eles e todos têm altas-luzes estouradas (uma série que começa pela foto clara). Os testes de tempo, câmera e escada continuam a valer, e um quadro marcado a menos de `min_step_stops` de outro marcado já feito inicia a série seguinte. As fotos varridas antes não têm a marca até serem varridas de novo com `--force`; `--backfill-exif-meta` só a preenche nas fotos cujo tamanho de ficheiro continua vazio.
 
 **As correções manuais também cobrem bracketings.** Marque à mão um bracketing que a detecção falhou, a partir da galeria ou do laboratório de triagem («Marcar como série de exposição»). Exige ≥2 quadros, cada um com dados de exposição utilizáveis, sem dois com a mesma exposição. Veja [docs/VIEWER.md — Panorâmicas e brackets de exposição](VIEWER.md#panorâmicas-e-brackets-de-exposição).
 

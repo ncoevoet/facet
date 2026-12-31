@@ -1040,13 +1040,15 @@ Etichetta i bracketing di esposizione perché non vengano trattati come scatti i
 
 Una serie è un bracketing quando i suoi fotogrammi:
 - provengono dalla stessa fotocamera, ciascuno entro `max_gap_seconds` dal precedente;
-- mantengono la stessa inquadratura (`max_hamming` sul pHash);
+- mantengono la stessa inquadratura (`max_hamming` sul pHash), a meno che la fotocamera non abbia contrassegnato entrambi i fotogrammi come bracketing automatico (vedi sotto);
 - formano una scala regolare di esposizioni distinte, in qualsiasi ordine di scatto (con lo scatto base per primo `0, -, +` funziona come dallo scuro al chiaro), che copre `min_span_stops`, su almeno `min_frames` fotogrammi.
 
 Ogni fotogramma riceve `sequence_ev_offset`, la sua esposizione rispetto al fotogramma di base, con il segno delle etichette AEB di una fotocamera (`-2` scuro, `+2` chiaro). La base è il piolo centrale. Con un numero pari di fotogrammi, la base è il fotogramma centrale che taglia meno estremi del proprio istogramma (il più vecchio in caso di parità); una serie dispari come `(-2, 0, +2)` usa sempre il suo fotogramma centrale. Quando un gruppo di raffica è esattamente un bracketing, la galleria mostra il suo fotogramma di base.
 
 Si avvia con `--detect-sequences`; viene eseguito anche al termine di ogni scansione, dopo il
 raggruppamento delle raffiche.
+
+**Il contrassegno della fotocamera.** Una scansione salva l'`ExposureMode` EXIF di ogni foto. Il pHash di un fotogramma sovraesposto di diversi stop è lontano da quello del fotogramma di base quanto quello di una foto estranea, quindi una serie ampia (±3 o ±6 stop) perdeva i suoi fotogrammi chiari. Quando due fotogrammi vicini portano entrambi `Auto bracket`, il secondo può corrispondere a qualsiasi fotogramma contrassegnato della serie. Supera la prova di inquadratura senza corrispondenza in due casi: ha le alte luci bruciate (per impostazione predefinita, più del 10% dei suoi pixel è quasi bianco) ed è più chiaro di tutti i fotogrammi contrassegnati precedenti; oppure è più scuro di tutti questi e tutti hanno le alte luci bruciate (una serie che inizia dallo scatto chiaro). Le prove di tempo, fotocamera e scala valgono ancora, e un fotogramma contrassegnato a meno di `min_step_stops` da uno contrassegnato già scattato apre la serie successiva. Le foto scansionate in precedenza non hanno il contrassegno finché non vengono scansionate di nuovo con `--force`; `--backfill-exif-meta` lo compila solo per le foto la cui dimensione del file è ancora vuota.
 
 **Le correzioni manuali coprono anche i bracket.** Segna a mano un bracket sfuggito dalla galleria o dalla selezione (« Segna come bracket »). Servono ≥2 fotogrammi, ciascuno con dati di esposizione utilizzabili, mai due alla stessa esposizione. Vedi [docs/VIEWER.md — Panorami e bracket di esposizione](VIEWER.md#panorami-e-bracket-di-esposizione).
 

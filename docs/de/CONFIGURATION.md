@@ -1040,13 +1040,15 @@ Benennt Belichtungsreihen, damit sie nicht als konkurrierende Aufnahmen behandel
 Eine Folge ist eine Belichtungsreihe, wenn ihre Aufnahmen:
 
 - von derselben Kamera stammen und jeweils innerhalb von `max_gap_seconds` auf die vorherige folgen;
-- denselben Bildausschnitt behalten (`max_hamming` auf dem pHash);
+- denselben Bildausschnitt behalten (`max_hamming` auf dem pHash), außer die Kamera hat beide Aufnahmen als automatische Belichtungsreihe markiert (siehe unten);
 - in beliebiger Aufnahmereihenfolge (eine Folge, die mit der Basisbelichtung beginnt, `0, -, +`, zählt wie von dunkel nach hell) eine gleichmäßige Leiter unterschiedlicher Belichtungen über `min_span_stops` bilden, aus mindestens `min_frames` Aufnahmen.
 
 Jede Aufnahme erhält `sequence_ev_offset`, ihre Belichtung relativ zur Basisaufnahme, vorzeichenrichtig wie die AEB-Bezeichnungen einer Kamera (`-2` dunkel, `+2` hell). Die Basis ist die mittlere Sprosse. Bei gerader Anzahl Aufnahmen ist die Basis die mittlere Aufnahme, die weniger Enden ihres Histogramms beschneidet (bei Gleichstand die frühere); eine ungerade Reihe wie `(-2, 0, +2)` verwendet immer ihre mittlere Aufnahme. Besteht eine Serienbild-Gruppe genau aus einer Belichtungsreihe, zeigt die Galerie deren Basisaufnahme.
 
 Aufruf über `--detect-sequences`; läuft außerdem am Ende jedes Scans, nach der
 Serienbildung.
+
+**Die Markierung der Kamera.** Ein Scan speichert den EXIF-Wert `ExposureMode` jedes Fotos. Der pHash einer um mehrere Blenden überbelichteten Aufnahme ist von dem der Basisaufnahme so weit entfernt wie der eines fremden Fotos; eine weite Reihe (±3 oder ±6 Blenden) verlor deshalb ihre hellen Aufnahmen. Tragen zwei benachbarte Aufnahmen beide `Auto bracket`, darf die zweite zu jeder markierten Aufnahme der Folge passen. Ohne Übereinstimmung besteht sie die Prüfung des Bildausschnitts in zwei Fällen: Sie hat ausgefressene Lichter (standardmäßig sind mehr als 10 % ihrer Pixel fast weiß) und ist heller als jede markierte Aufnahme davor; oder sie ist dunkler als alle diese und alle haben ausgefressene Lichter (eine Reihe, die mit der hellen Aufnahme beginnt). Die Prüfungen von Zeit, Kamera und Leiter gelten weiterhin, und eine markierte Aufnahme, die weniger als `min_step_stops` von einer bereits gemachten markierten Aufnahme entfernt ist, beginnt die nächste Reihe. Früher gescannte Fotos haben keine Markierung, bis sie mit `--force` erneut gescannt werden; `--backfill-exif-meta` trägt sie nur für Fotos nach, deren Dateigröße noch leer ist.
 
 **Manuelle Korrekturen decken auch Belichtungsreihen ab.** Markieren Sie eine übersehene Belichtungsreihe von Hand in der Galerie oder in der Culling-Dunkelkammer („Als Belichtungsreihe markieren“). Sie braucht ≥2 Aufnahmen, jede mit verwertbaren Belichtungsdaten, keine zwei mit derselben Belichtung. Siehe [docs/VIEWER.md — Panoramen und Belichtungsreihen](VIEWER.md#panoramen-und-belichtungsreihen).
 
