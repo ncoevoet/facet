@@ -4,6 +4,10 @@ All notable changes to Facet are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Viewer edits can be saved while Facet reads XMP sidecars.** [Sidecar import](docs/INTEROP.md#sidecar-import-preview-and-review-conflicts) batches database lookups and checks for concurrent edits before writing the changes together.
+
 ## [1.38.0] "Hors-champ" — 2026-12-30
 
 ### Added

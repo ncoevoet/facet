@@ -40,7 +40,8 @@ changes are refused together to preserve Keep/reject invariants. XMP receipts
 record the changed fields and source packet, not a guessed human author. Old
 untracked rows that hold a review retain the legacy scan-time policy with an explicit diagnostic;
 no pre-upgrade edit timestamps are invented. dry_run=True returns a read-only
-plan; apply always replans inside the writer transaction.
+plan. Apply reads the files afresh before taking the writer lock and checks
+that its database snapshot is still current before writing.
 
 By default imports write
 the global ``photos.*`` rating columns; pass ``user_id`` (CLI ``--user``) in
@@ -51,22 +52,29 @@ per-user); ``user_id`` is recorded as ``created_by``.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import sqlite3
+import tempfile
 import unicodedata
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from xml.etree import ElementTree as ET
 
+from db.connection import select_in_chunks
 from db.manual_tags import (
     MAX_TAGS_PER_PHOTO,
     SOURCE_XMP,
     ManualTagError,
     insert_manual_tag,
     is_ai_tag,
-    load_manual_tags,
+    load_manual_tags_map,
     normalize_manual_tag,
 )
-from db.keyword_hierarchy import HierarchyError, assign_path, parse_imported_path, plan_path_import
+from db.keyword_hierarchy import HierarchyError, ImportVocabulary, parse_imported_path, plan_path_import
+from db.metadata_edits import REVIEW_FIELDS, record_sidecar_receipt
+from db.transactions import savepoint
 from processing.rating_writer import upsert_rating_state
 from processing.xmp_export import (
     FAVORITE_TAKEN_BACK,
@@ -233,26 +241,33 @@ def _sidecar_identity(info: os.stat_result) -> tuple[int, int, int, int, int]:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def _read_sidecar_snapshot(path: str) -> tuple[dict, float]:
-    """Pair packet bytes with their own mtime and reject a detected change."""
-    with open(path, "rb") as handle:
-        opened = os.fstat(handle.fileno())
-        data = handle.read()
-    parsed = _parse_sidecar_data(data)
-    # Read the fallback timestamp only from the opened file, not from the
-    # name, which an editor/sync client may have replaced in the meantime.
-    # Also reject an observable move or in-place edit before planning this row.
+def _current_identity(path: str):
     if _WINDOWS:
         # Windows' path stat can expose creation time as st_ctime_ns while
         # fstat exposes metadata change time. Compare like with like without
         # reading the replacement's content or using its clock.
         with open(path, "rb") as handle:
-            current = os.fstat(handle.fileno())
-    else:
-        current = os.stat(path)
-    if _sidecar_identity(current) != _sidecar_identity(opened):
+            return _sidecar_identity(os.fstat(handle.fileno()))
+    return _sidecar_identity(os.stat(path))
+
+
+@dataclass(slots=True)
+class _Snapshot:
+    parsed: dict
+    mtime: float
+    identity: tuple[int, int, int, int, int]
+
+
+def _read_sidecar_snapshot(path: str) -> _Snapshot:
+    """Pair packet bytes with their own mtime and reject a detected change."""
+    with open(path, "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        data = handle.read()
+    parsed = _parse_sidecar_data(data)
+    identity = _sidecar_identity(opened)
+    if _current_identity(path) != identity:
         raise _SidecarChanged
-    return parsed, opened.st_mtime
+    return _Snapshot(parsed, opened.st_mtime, identity)
 
 
 def _holds_review(parsed: dict) -> bool:
@@ -267,7 +282,7 @@ def _read_failure(ex: Exception) -> str:
 
 
 def _editor_review(image_path: str, sidecar: str, parsed: dict,
-                   diagnostics: list[dict]) -> tuple[dict, str, float] | None:
+                   diagnostics: list[dict]) -> _Snapshot | None:
     """The review of ``<image>.xmp`` where Facet's own newer ``sidecar`` holds none.
 
     Without ExifTool, Facet writes ``<image>.facet.xmp`` beside an editor's sidecar and,
@@ -279,7 +294,7 @@ def _editor_review(image_path: str, sidecar: str, parsed: dict,
         return None
     editors = image_path + ".xmp"
     try:
-        review, mtime = _read_sidecar_snapshot(editors)
+        review = _read_sidecar_snapshot(editors)
     except FileNotFoundError:
         return None
     except (ET.ParseError, OSError, _SidecarChanged) as ex:
@@ -287,27 +302,25 @@ def _editor_review(image_path: str, sidecar: str, parsed: dict,
         logger.warning("Importing %s without the review in %s (%s)", image_path, editors, reason)
         diagnostics.append({"field": "review", "reason": reason, "sidecar": editors})
         return None
-    return (review, editors, mtime) if _holds_review(review) else None
+    return review if _holds_review(review.parsed) else None
 
 
-def _person_names(conn, path: str) -> set[str]:
-    """Normalized names of the persons recognised in one photo."""
-    names: set[str] = set()
-    for (name,) in conn.execute(
-        "SELECT pe.name FROM faces f JOIN persons pe ON f.person_id = pe.id "
-        "WHERE f.photo_path = ? AND pe.name IS NOT NULL",
-        (path,),
+def _person_names(conn, paths):
+    """Normalized names of the persons recognised in each requested photo."""
+    names: dict[str, set[str]] = {}
+    for path, name in select_in_chunks(
+        conn, "SELECT f.photo_path, pe.name FROM faces f JOIN persons pe ON f.person_id = pe.id "
+        "WHERE f.photo_path IN ({placeholders}) AND pe.name IS NOT NULL", paths,
     ):
         try:
-            names.add(normalize_manual_tag(name))
+            names.setdefault(path, set()).add(normalize_manual_tag(name))
         except ManualTagError:
             continue
     return names
 
 
-def _foreign_keywords(conn, path: str, ai_tags, keywords: list[str], diagnostics=None) -> list[str]:
+def _foreign_keywords(path: str, ai_tags, keywords: list[str], people, diagnostics=None) -> list[str]:
     """Normalized literal flat keywords, excluding AI tags and person names."""
-    people: set[str] | None = None
     foreign: list[str] = []
     for keyword in keywords:
         try:
@@ -321,8 +334,6 @@ def _foreign_keywords(conn, path: str, ai_tags, keywords: list[str], diagnostics
             if diagnostics is not None:
                 diagnostics.append({"field": "keywords", "value": keyword, "reason": "ai_or_duplicate"})
             continue
-        if people is None:
-            people = _person_names(conn, path)
         if tag not in people:
             foreign.append(tag)
         elif diagnostics is not None:
@@ -490,41 +501,197 @@ def _sidecar_review(parsed, held, wins):
     return star, int(favorite), int(rejected), int(kept)
 
 
+@dataclass(slots=True)
+class _Packet:
+    path: str
+    sidecar: str | None
+    reason: str | None
+    source_identity: tuple | None = None
+    editor_identity: tuple | None = None
+    offset: int = 0
+    has_tags: bool = False
+    has_hierarchy: bool = False
+    editor_diagnostics: list[dict] | None = None
+    error: str | None = None
+
+    def store(self, spool, source, editor):
+        self.source_identity = source.identity
+        self.editor_identity = editor.identity if editor else None
+        self.has_tags = bool(source.parsed['tags'])
+        self.has_hierarchy = bool(source.parsed['hierarchy_paths'])
+        self.offset = spool.tell()
+        # The import only uses the manual and AI lists from the two ownership markers.
+        for key in ('keyword_state', 'hierarchy_state'):
+            state = source.parsed[key]
+            if state is not None:
+                source.parsed[key] = {'manual': state['manual'], 'ai': state['ai']}
+        data = (source.parsed, source.mtime, editor.parsed if editor else None, editor.mtime if editor else None)
+        spool.write(json.dumps(data, default=datetime.isoformat, separators=(',', ':')).encode('ascii') + b'\n')
+
+    def load(self, spool):
+        spool.seek(self.offset)
+        parsed, mtime, editor, editor_mtime = json.loads(spool.readline())
+        if parsed['gps'] is not None:
+            parsed['gps'] = tuple(parsed['gps'])
+        review = editor if self.editor_identity else parsed
+        review['metadata_date'] = _parse_date(review['metadata_date'])
+        return parsed, review, editor_mtime if self.editor_identity else mtime
+
+
+def _read_packets(conn, root, user_id, fields, naming, reported, spool):
+    """Finish the scope query before touching the filesystem, including slow network shares."""
+    where, params = sidecar_scope(root, user_id)
+    paths = [row[0] for row in conn.execute(f"SELECT photos.path FROM photos {where}", params)]
+    shared = _shared_indexed_stems(conn) if naming != "full" else set()
+    directories: dict[str, dict[str, set[str]]] = {}
+    packets = {}
+    for path in paths:
+        try:
+            sidecar, reason = _discover_sidecar(path, naming, shared, directories, reported)
+        except OSError as ex:
+            logger.warning("Skipping %s: cannot inspect sidecars or image siblings: %s", path, ex)
+            packets[path] = _Packet(path, None, None, error="sidecar_inspection_failed")
+            continue
+        packet = packets[path] = _Packet(path, sidecar, reason)
+        if sidecar is None:
+            continue
+        try:
+            source = _read_sidecar_snapshot(sidecar)
+        except (ET.ParseError, OSError, _SidecarChanged) as ex:
+            packet.error = _read_failure(ex)
+            logger.warning("Skipping %s: %s (%s)", path, sidecar, packet.error)
+            continue
+        editor = None
+        if 'review' in fields and sidecar.endswith('.facet.xmp'):
+            packet.editor_diagnostics = []
+            editor = _editor_review(path, sidecar, source.parsed, packet.editor_diagnostics)
+        packet.store(spool, source, editor)
+    return packets
+
+
+def _recheck_packets(packets, naming, reported):
+    """Discard changed inputs before applying the plan. Indexed siblings are checked by the plan."""
+    directories: dict[str, dict[str, set[str]]] = {}
+    changed = False
+    for packet in packets.values():
+        if packet.source_identity is None or packet.error:
+            continue
+        path = packet.path
+        try:
+            current, reason = _discover_sidecar(path, naming, set(), directories, reported)
+            if reason == 'ambiguous':
+                packets[path] = _Packet(path, None, reason)
+                changed = True
+                continue
+            if current != packet.sidecar or _current_identity(current) != packet.source_identity:
+                raise _SidecarChanged
+        except (OSError, _SidecarChanged) as ex:
+            packet.error = _read_failure(ex)
+            logger.warning("Skipping %s: %s (%s)", path, packet.sidecar, packet.error)
+            changed = True
+            continue
+        if packet.editor_identity:
+            editor = path + '.xmp'
+            try:
+                if _current_identity(editor) != packet.editor_identity:
+                    raise _SidecarChanged
+            except (OSError, _SidecarChanged) as ex:
+                packet.editor_identity = None
+                packet.editor_diagnostics = [{'field': 'review', 'reason': _read_failure(ex), 'sidecar': editor}]
+                changed = True
+    return changed
+
+
+@dataclass(slots=True)
+class _Update:
+    path: str
+    keywords: list[str]
+    review: dict
+    review_path: str
+    source_at: str
+    gps: tuple | None
+
+
+def _apply_updates(conn, updates, vocabulary, per_user, user_id):
+    created_by = user_id if per_user else None
+    created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    hierarchy_updated = vocabulary.apply(conn, created_by)
+    tags_added = 0
+    for change in updates:
+        for tag in change.keywords:
+            if insert_manual_tag(conn, change.path, tag, SOURCE_XMP, created_by, created_at):
+                tags_added += 1
+        if change.review:
+            upsert_rating_state(conn, change.path, user_id, per_user=per_user, **change.review)
+            record_sidecar_receipt(conn, change.path, created_by or '', change.review,
+                                   change.review_path, change.source_at)
+        if change.gps is not None:
+            conn.execute("UPDATE photos SET gps_latitude=?, gps_longitude=?, gps_manually_set=1 WHERE path=?",
+                         (*change.gps, change.path))
+    return tags_added, hierarchy_updated
+
+
 def import_sidecars(conn, root: str | None = None, *, user_id: str | None = None,
                     overwrite_manual_gps: bool = False, dry_run: bool = False,
                     fields=None, overwrite_review: bool = False, sidecar_naming: str = "full") -> dict:
     """Preview or apply scoped sidecars; previews perform only SELECTs.
 
     Fields are review (stars/favorite/reject/Keep together), gps, and keywords.
-    Apply replans under the writer transaction; a preview is not a write token.
+    Apply always makes a fresh plan. A preview is not a write token.
     """
     if sidecar_naming not in {"full", "basename", "auto"}:
         raise ValueError("sidecar_naming must be full, basename, or auto")
     selected = frozenset(SIDECAR_FIELDS if fields is None else fields)
     if not selected or not selected <= set(SIDECAR_FIELDS):
         raise ValueError('fields must select review, gps and/or keywords')
-    if dry_run:
-        return _import_sidecars(conn, root, user_id=user_id, overwrite_manual_gps=overwrite_manual_gps,
-                                dry_run=True, fields=selected, overwrite_review=overwrite_review,
-                                sidecar_naming=sidecar_naming)
-    owns_transaction = not conn.in_transaction
-    if owns_transaction:
-        conn.execute('BEGIN IMMEDIATE')
-    conn.execute('SAVEPOINT sidecar_import')
-    try:
-        result = _import_sidecars(conn, root, user_id=user_id, overwrite_manual_gps=overwrite_manual_gps,
-                                  dry_run=False, fields=selected, overwrite_review=overwrite_review,
-                                  sidecar_naming=sidecar_naming)
-        conn.execute('RELEASE sidecar_import')
-        conn.commit()
-        return result
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute('ROLLBACK TO sidecar_import')
-            conn.execute('RELEASE sidecar_import')
-            if owns_transaction:
-                conn.rollback()
-        raise
+    per_user = False
+    if user_id:
+        from api.config import is_multi_user_enabled
+        per_user = is_multi_user_enabled()
+    reported: set[str] = set()
+    # data_version observes commits by other connections, total_changes our own.
+    # Compare on this same connection after BEGIN has waited for any viewer write.
+    def version():
+        return conn.execute('PRAGMA data_version').fetchone()[0], conn.total_changes
+
+    # Bound the parsed payloads retained in memory. A conflicting viewer write
+    # can then be retried without reopening or parsing the library's sidecars.
+    with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as spool:
+        packets = _read_packets(conn, root, user_id, selected, sidecar_naming, reported, spool)
+        owns_transaction = not conn.in_transaction
+        retries = 0
+        while True:
+            # All batched reads must see the same assignments, ancestors and edit clocks.
+            with savepoint(conn):
+                before = version()
+                result, updates, vocabulary = _plan_import(
+                    conn, root, packets, spool, per_user=per_user, user_id=user_id, fields=selected,
+                    overwrite_manual_gps=overwrite_manual_gps, overwrite_review=overwrite_review,
+                    dry_run=dry_run, sidecar_naming=sidecar_naming)
+            if _recheck_packets(packets, sidecar_naming, reported):
+                # Discarded paths can free capacity for another photo.
+                continue
+            if dry_run or (not updates and owns_transaction):
+                return result
+            try:
+                if owns_transaction:
+                    conn.execute('BEGIN IMMEDIATE')
+                if version() != before:
+                    if owns_transaction:
+                        conn.rollback()
+                    retries += 1
+                    if retries >= 3:
+                        raise sqlite3.OperationalError('Library changed repeatedly during sidecar import. Retry the import.')
+                    continue
+                with savepoint(conn):
+                    result['tags_added'], result['hierarchy_updated'] = _apply_updates(
+                        conn, updates, vocabulary, per_user, user_id)
+                conn.commit()
+                return result
+            except BaseException:
+                if owns_transaction:
+                    conn.rollback()
+                raise
 
 
 _PLAN_DETAIL_LIMIT = 1000
@@ -538,7 +705,32 @@ def _plan_entry(entries: list[dict], path: str, sidecar: str | None, changes: di
                         "diagnostics": diagnostics, **extra})
 
 
-def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fields, overwrite_review, sidecar_naming):
+def _photo_state(conn, rows, packets, tables, fields, clock_scope, vocabulary):
+    """Keep the tag, face and edit-clock lookups bounded to one batch of readable packets."""
+    while chunk := rows.fetchmany(500):
+        # Only files discovered in the original scope and still visible can be imported.
+        batch = [row for row in chunk if row['path'] in packets]
+        paths = [row['path'] for row in batch if packets[row['path']].source_identity is not None
+                 and not packets[row['path']].error]
+        tagged = [path for path in paths if packets[path].has_tags] if 'keywords' in fields else []
+        hierarchies = [path for path in paths if packets[path].has_hierarchy] if 'keywords' in fields else []
+        vocabulary.load_batch(conn, hierarchies)
+        tags = load_manual_tags_map(conn, tagged, has_table='photo_manual_tags' in tables)
+        people = _person_names(conn, tagged)
+        edits: dict[str, dict] = {}
+        if 'photo_metadata_edits' in tables:
+            for edit in select_in_chunks(
+                conn, 'SELECT * FROM photo_metadata_edits WHERE photo_path IN ({placeholders}) AND user_id=?',
+                paths, after=[clock_scope],
+            ):
+                edits.setdefault(edit['photo_path'], {})[edit['field']] = dict(edit)
+        for row in batch:
+            path = row['path']
+            yield row, packets[path], tags.get(path, ()), people.get(path, ()), edits.get(path, {})
+
+
+def _plan_import(conn, root, packets, spool, *, per_user, user_id, overwrite_manual_gps, dry_run, fields,
+                 overwrite_review, sidecar_naming):
     """Import ``<image>.xmp`` sidecars into the ``photos`` table.
 
     ``root`` limits the import to photos whose path is, or is under, that path.
@@ -557,12 +749,6 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
     basename, full name or fallback are refused even when only one photo is in
     scope. No sidecars are rewritten.
     """
-    # Global imports need no viewer state or authentication-secret bootstrap.
-    per_user = False
-    if user_id:
-        from api.config import is_multi_user_enabled
-        per_user = is_multi_user_enabled()
-
     # A read-only preview must inspect released schemas without migrating them.
     # Keep did not exist there; an absent decision is explicitly undecided.
     photo_columns = {row[1] for row in conn.execute('PRAGMA table_info(photos)')}
@@ -582,41 +768,33 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             f"FROM photos LEFT JOIN user_preferences up "
             f"ON up.photo_path = photos.path AND up.user_id = ? {where}",
             [user_id] + params,
-        ).fetchall()
+        )
     else:
         rows = conn.execute(
             f"SELECT path, tags, star_rating, is_favorite, is_rejected, {global_keep}, scanned_at, "
             f"gps_latitude, gps_longitude, gps_manually_set "
             f"FROM photos {where}",
             params,
-        ).fetchall()
-
-    from db.metadata_edits import REVIEW_FIELDS, record_sidecar_receipt, review_edit_state
+        )
 
     updated = unchanged = missing = skipped = tags_added = conflicts = legacy_review_warnings = ambiguous = naming_mismatch = full_ignored = basename_ignored = older_than_scan = 0
     hierarchy_updated = 0
-    projected_prefixes: set[tuple[str, ...]] = set()
+    updates = []
     entries: list[dict] = []
     shared_stems = _shared_indexed_stems(conn) if sidecar_naming != "full" else set()
-    directory_images: dict[str, dict[str, set[str]]] = {}
-    reported: set[str] = set()
-    created_by = user_id if per_user else None
-    created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    # One schema snapshot for the whole import: the per-photo helpers each used
-    # to re-probe sqlite_master inside the write transaction -- several probes
-    # per photo, 50k sidecars meant 200k queries stretching the import's lock.
+    clock_scope = user_id if per_user else ''
     schema_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     hierarchy_table = 'photo_keyword_nodes' in schema_tables
-    manual_tags_table = 'photo_manual_tags' in schema_tables
-    metadata_edits_table = 'photo_metadata_edits' in schema_tables
-    for row in rows:
-        try:
-            sidecar, reason = _discover_sidecar(row["path"], sidecar_naming, shared_stems, directory_images, reported)
-        except OSError as ex:
-            logger.warning("Skipping %s: cannot inspect sidecars or image siblings: %s", row["path"], ex)
+    vocabulary = ImportVocabulary(has_table=hierarchy_table)
+    for row, packet, existing, people, clocks in _photo_state(conn, rows, packets, schema_tables, fields, clock_scope, vocabulary):
+        sidecar, reason = packet.sidecar, packet.reason
+        if sidecar is None and packet.error:
             skipped += 1
-            _plan_entry(entries, row["path"], None, {}, [{"reason": "sidecar_inspection_failed"}])
+            _plan_entry(entries, row["path"], None, {}, [{"reason": packet.error}])
             continue
+        if (shared_stems and sidecar == os.path.splitext(row['path'])[0] + '.xmp'
+                and _sidecar_stems(row['path'])[0] in shared_stems):
+            sidecar, reason = None, "ambiguous"
         if sidecar is None:
             if reason == "ambiguous":
                 ambiguous += 1
@@ -633,30 +811,27 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
         elif reason == "basename_ignored":
             basename_ignored += 1
         diagnostics = [{"reason": reason}] if reason in ("full_ignored", "basename_ignored") else []
-        try:
-            parsed, packet_mtime = _read_sidecar_snapshot(sidecar)
-        except (ET.ParseError, OSError, _SidecarChanged) as ex:
-            diagnostic = _read_failure(ex)
-            logger.warning("Skipping %s: %s (%s)", row["path"], sidecar, diagnostic)
+        if packet.error:
             skipped += 1
-            diagnostics.append({"reason": diagnostic})
+            diagnostics.append({"reason": packet.error})
             _plan_entry(entries, row["path"], sidecar, {}, diagnostics)
             continue
 
-        existing = set(load_manual_tags(conn, row["path"], has_table=manual_tags_table))
-        marker = parsed.get("keyword_state") or {}
-        manual = {keyword_key(tag) for tag in marker.get("manual", [])}
-        # Present subjects supersede stale deletion markers: another editor
-        # may have re-added them without updating our private packet state.
-        # AI provenance remains independent of deletion/re-addition.
-        excluded = {keyword_key(tag) for tag in marker.get("ai", []) if keyword_key(tag) not in manual}
-        # A literal flat pipe/slash remains a flat tag. Only an explicitly
-        # returned LR path identifies its duplicate flat compatibility spelling.
-        hierarchy_keys = {key for path in parsed['hierarchy_paths'] if (key := _hierarchy_key(path)) is not None}
-        keywords = [tag for tag in parsed["tags"] if keyword_key(tag) not in excluded
-                    and _hierarchy_key(tag) not in hierarchy_keys]
+        parsed, review, packet_mtime = packet.load(spool)
+        new_keywords = []
         hierarchy_plan = []
         if 'keywords' in fields:
+            marker = parsed.get("keyword_state") or {}
+            manual = {keyword_key(tag) for tag in marker.get("manual", [])}
+            # Present subjects supersede stale deletion markers: another editor
+            # may have re-added them without updating our private packet state.
+            # AI provenance remains independent of deletion/re-addition.
+            excluded = {keyword_key(tag) for tag in marker.get("ai", []) if keyword_key(tag) not in manual}
+            # A literal flat pipe/slash remains a flat tag. Only an explicitly
+            # returned LR path identifies its duplicate flat compatibility spelling.
+            hierarchy_keys = {key for path in parsed['hierarchy_paths'] if (key := _hierarchy_key(path)) is not None}
+            keywords = [tag for tag in parsed["tags"] if keyword_key(tag) not in excluded
+                        and _hierarchy_key(tag) not in hierarchy_keys]
             hierarchy_marker = parsed['hierarchy_state'] or {}
             explicit = {key for path in hierarchy_marker.get('manual', []) if (key := _hierarchy_key(path)) is not None}
             generated = {key for path in hierarchy_marker.get('ai', []) if (key := _hierarchy_key(path)) is not None} - explicit
@@ -673,39 +848,35 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
                         diagnostics.append({'field': 'hierarchy', 'value': path, 'reason': 'legacy_generated_path'})
             if parsed['hierarchy_state_invalid']:
                 diagnostics.append({'field': 'hierarchy', 'reason': 'invalid_hierarchy_ownership'})
-            else:
+            elif parsed['hierarchy_paths']:
                 hierarchy_plan, hierarchy_diagnostics = plan_path_import(
                     conn, row['path'], [
                         path for path in parsed['hierarchy_paths'] if _hierarchy_key(path) not in generated],
-                    pending_prefixes=projected_prefixes if dry_run else None,
-                    tables_snapshot=schema_tables)
+                    vocabulary=vocabulary)
                 diagnostics.extend(hierarchy_diagnostics)
-        new_keywords = [
-            tag for tag in _foreign_keywords(conn, row["path"], row["tags"], keywords, diagnostics)
-            if tag not in existing
-        ]
-        room = max(0, MAX_TAGS_PER_PHOTO - len(existing))
-        if len(new_keywords) > room:
-            logger.info("Skipping %d keyword(s) on %s: photo is at the %d-tag cap",
-                        len(new_keywords) - room, row["path"], MAX_TAGS_PER_PHOTO)
-            diagnostics.extend({"field": "keywords", "value": tag, "reason": "tag_cap"} for tag in new_keywords[room:])
-            new_keywords = new_keywords[:room]
-        if "keywords" not in fields:
-            new_keywords = []
+            new_keywords = [
+                tag for tag in _foreign_keywords(row["path"], row["tags"], keywords, people, diagnostics)
+                if tag not in existing
+            ]
+            room = max(0, MAX_TAGS_PER_PHOTO - len(existing))
+            if len(new_keywords) > room:
+                logger.info("Skipping %d keyword(s) on %s: photo is at the %d-tag cap",
+                            len(new_keywords) - room, row["path"], MAX_TAGS_PER_PHOTO)
+                diagnostics.extend({"field": "keywords", "value": tag, "reason": "tag_cap"} for tag in new_keywords[room:])
+                new_keywords = new_keywords[:room]
         original_review = {field: row[field] or 0 for field in REVIEW_FIELDS}
         held = tuple(original_review.values())
         untouched = not any(held)
 
-        review, review_path = parsed, sidecar
-        if "review" in fields and (editors := _editor_review(row["path"], sidecar, parsed, diagnostics)):
-            review, review_path, packet_mtime = editors
+        review_path = sidecar
+        if packet.editor_diagnostics:
+            diagnostics.extend(packet.editor_diagnostics)
+        if packet.editor_identity:
+            review_path = row['path'] + '.xmp'
             diagnostics.append({"field": "review", "reason": "review_from_editor_sidecar", "sidecar": review_path})
         metadata_epoch = _to_epoch(review["metadata_date"])
         sidecar_epoch = packet_mtime if metadata_epoch is None else metadata_epoch
         photo_epoch = _to_epoch(_parse_date(row["scanned_at"]))
-        clock_scope = user_id if per_user else ''
-        clocks = review_edit_state(conn, row['path'], clock_scope,
-                                   has_table=metadata_edits_table)
         # A row with edit receipts is judged by them (the stale check below), and
         # one without any review has nothing to protect. Only an untracked review
         # falls back to the legacy scan-time gate.
@@ -777,20 +948,11 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
         else:
             if hierarchy_plan and not hierarchy_table:
                 raise HierarchyError('Initialize the database schema before importing keyword hierarchies')
-            for segments, raw in hierarchy_plan:
-                _, changed = assign_path(conn, row['path'], segments, source='xmp',
-                                         created_by=created_by, imported_path=raw)
-                hierarchy_updated += int(changed)
-            for tag in new_keywords:
-                if insert_manual_tag(conn, row['path'], tag, SOURCE_XMP, created_by, created_at):
-                    tags_added += 1
-            if review_changes:
-                upsert_rating_state(conn, row['path'], user_id, per_user=per_user,
-                                    **{field: values['after'] for field, values in review_changes.items()})
-                record_sidecar_receipt(conn, row['path'], clock_scope, review_changes, review_path, source_at)
-            if gps_changed:
-                conn.execute("UPDATE photos SET gps_latitude=?, gps_longitude=?, gps_manually_set=1 WHERE path=?",
-                             (*gps, row['path']))
+            if hierarchy_plan:
+                vocabulary.prepare(row['path'], hierarchy_plan)
+            updates.append(_Update(packet.path, new_keywords,
+                                   {field: values['after'] for field, values in review_changes.items()},
+                                   review_path, source_at, gps if gps_changed else None))
         updated += 1
 
     return {"updated": updated, "unchanged": unchanged, "missing": missing, "skipped": skipped,
@@ -799,4 +961,4 @@ def _import_sidecars(conn, root, *, user_id, overwrite_manual_gps, dry_run, fiel
             "basename_ignored": basename_ignored, "conflicts": conflicts, "legacy_review_warnings": legacy_review_warnings,
             "older_than_scan": older_than_scan,
             "dry_run": dry_run, "entries": entries,
-            "details_truncated": max(0, len(rows) - len(entries))}
+            "details_truncated": updated + unchanged + missing + skipped - len(entries)}, updates, vocabulary

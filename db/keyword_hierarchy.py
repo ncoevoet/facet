@@ -12,6 +12,7 @@ import re
 import unicodedata
 from uuid import UUID, uuid4
 
+from db.connection import select_in_chunks
 from db.transactions import savepoint
 
 MAX_DEPTH = 16
@@ -158,17 +159,21 @@ def ensure_path(conn, segments, *, local=True):
     names = normalize_path(segments)
     with savepoint(conn):
         parent = None
+        count = None
         for name in names:
             row = conn.execute('SELECT id FROM keyword_nodes WHERE parent_id IS ? AND name_key=?',
                                (parent, name.casefold())).fetchone()
             if row:
                 parent = row[0]
                 continue
-            if conn.execute('SELECT COUNT(*) FROM keyword_nodes').fetchone()[0] >= MAX_NODES:
+            if count is None:
+                count = conn.execute('SELECT COUNT(*) FROM keyword_nodes').fetchone()[0]
+            if count >= MAX_NODES:
                 raise HierarchyError('Keyword vocabulary exceeds the supported node limit')
             node_id = str(uuid4())
             conn.execute('INSERT INTO keyword_nodes(id,parent_id,name,name_key) VALUES(?,?,?,?)',
                          (node_id, parent, name, name.casefold()))
+            count += 1
             if local:
                 conn.execute("INSERT INTO keyword_node_edits(node_id,action) VALUES(?,'edit')", (node_id,))
             parent = node_id
@@ -228,25 +233,82 @@ def photo_hierarchies(conn, photo_path, *, has_table=None):
     return load_hierarchy_map(conn, [photo_path], has_table=has_table).get(photo_path, [])
 
 
-def plan_path_import(conn, photo_path, paths, *, pending_prefixes=None, tables_snapshot=None):
+class ImportVocabulary:
+    """Resolved prefixes and accepted writes for a single, consistent import snapshot."""
+
+    def __init__(self, *, has_table):
+        self.has_table = has_table
+        self.count = None if has_table else 0
+        self.nodes = {}
+        self.inserts = []
+        self.assignments = []
+
+    def load_batch(self, conn, paths):
+        """Keep only this batch's assignments and removal intent, sharing the node budget."""
+        self.current = load_hierarchy_map(conn, paths, max_bytes=None, has_table=self.has_table)
+        self.deletions = {}
+        if not paths or not self.has_table:
+            return
+        if self.count is None:
+            self.count = conn.execute('SELECT COUNT(*) FROM keyword_nodes').fetchone()[0]
+        for path, key, node in select_in_chunks(
+                conn, 'SELECT photo_path,path_key,node_id FROM keyword_assignment_deletions '
+                'WHERE photo_path IN ({placeholders})', paths):
+            self.deletions.setdefault(path, []).append((key, node))
+
+    def prepare(self, photo_path, plan):
+        """Allocate identities only for accepted paths on apply, in parent-first order."""
+        for names, raw in plan:
+            key = tuple(name.casefold() for name in names)
+            chain = [self.nodes[key[:i + 1]] for i in range(len(key))]
+            parent = None
+            for node in chain:
+                if node['id'] is None:
+                    node['id'] = str(uuid4())
+                    self.inserts.append((node['id'], parent, node['name'], node['name'].casefold()))
+                parent = node['id']
+            self.assignments.append((photo_path, parent, raw, _signature(chain)))
+
+    def apply(self, conn, created_by):
+        """The caller has locked and verified the snapshot used by plan_path_import."""
+        if not self.assignments:
+            return 0
+        nodes = conn.executemany('INSERT INTO keyword_nodes(id,parent_id,name,name_key) VALUES(?,?,?,?)', self.inserts)
+        if nodes.rowcount != len(self.inserts):
+            raise HierarchyError('Keyword node import is incomplete')
+        cursor = conn.executemany(
+            "INSERT INTO photo_keyword_nodes(photo_path,node_id,imported_path,imported_signature,created_by,source) "
+            "VALUES(?,?,?,?,?,'xmp') ON CONFLICT(photo_path,node_id) DO UPDATE SET "
+            "source='xmp',origin_source=NULL,created_by=excluded.created_by,created_at=excluded.created_at,"
+            "imported_path=excluded.imported_path,imported_signature=excluded.imported_signature "
+            "WHERE photo_keyword_nodes.source!='user'",
+            ((*item, created_by) for item in self.assignments))
+        if cursor.rowcount != len(self.assignments):
+            raise HierarchyError('Keyword assignment import is incomplete')
+        return cursor.rowcount
+
+
+def plan_path_import(conn, photo_path, paths, *, pending_prefixes=None, tables_snapshot=None, vocabulary=None):
     """Read-only additive import plan, also valid on released schemas.
 
     Do not create speculative nodes for protected removals. The caller applies
     this plan under its writer transaction; previews never allocate identities.
-    ``tables_snapshot`` (the set of table names) lets a bulk importer probe the
-    schema once for its whole run instead of once per photo.
+    Standalone calls can share ``pending_prefixes`` and ``tables_snapshot``.
+    A bulk import supplies a vocabulary loaded for this batch of photos.
     """
-    tables = tables_snapshot
-    if tables is None:
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    supported = 'photo_keyword_nodes' in tables
-    current = photo_hierarchies(conn, photo_path, has_table=True) if supported else []
+    if not paths:
+        return [], []
+    if vocabulary is None:
+        if tables_snapshot is None:
+            tables_snapshot = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        vocabulary = ImportVocabulary(has_table='photo_keyword_nodes' in tables_snapshot)
+        vocabulary.load_batch(conn, [photo_path])
+    current = vocabulary.current.get(photo_path, ())
     assigned = {tuple(name.casefold() for name in item['segments']): item for item in current}
-    tombstones = list(conn.execute('SELECT path_key,node_id FROM keyword_assignment_deletions WHERE photo_path=?',
-                                   (photo_path,))) if supported else []
+    tombstones = vocabulary.deletions.get(photo_path, ())
     deleted_paths = {row[0] for row in tombstones}
     deleted_ids = {row[1] for row in tombstones if row[1] is not None}
-    new_prefixes, seen, proposed, diagnostics = set(), set(), [], []
+    new_nodes, seen, proposed, diagnostics = {}, set(), [], []
     added = 0
     for raw in paths:
         try:
@@ -258,35 +320,49 @@ def plan_path_import(conn, photo_path, paths, *, pending_prefixes=None, tables_s
         if key in seen:
             continue
         seen.add(key)
-        node_id, candidate_prefixes = None, set()
-        missing = not supported
+        candidate, chain = {}, []
         for index, name in enumerate(names):
-            row = None if missing else conn.execute('SELECT id FROM keyword_nodes WHERE parent_id IS ? AND name_key=?',
-                                                    (node_id, name.casefold())).fetchone()
-            if row is None:
-                missing = True
-                candidate_prefixes.add(key[:index + 1])
-            else:
-                node_id = row[0]
+            prefix = key[:index + 1]
+            node = vocabulary.nodes.get(prefix) or new_nodes.get(prefix)
+            if node is None:
+                parent = chain[-1]['id'] if chain else None
+                row = None
+                if vocabulary.has_table and (not chain or not chain[-1].get('new')):
+                    row = conn.execute('SELECT id,name FROM keyword_nodes WHERE parent_id IS ? AND name_key=?',
+                                       (parent, key[index])).fetchone()
+                if row:
+                    if normalize_segment(row[1]) != row[1] or row[1].casefold() != key[index]:
+                        raise HierarchyError('Keyword identity is inconsistent')
+                    node = vocabulary.nodes[prefix] = {'id': row[0], 'name': row[1]}
+                else:
+                    node = candidate[prefix] = {'id': None, 'name': name, 'new': True}
+            chain.append(node)
         path_key = json.dumps(key, ensure_ascii=True, separators=(',', ':'))
         existing = assigned.get(key)
-        if path_key in deleted_paths or (not missing and node_id in deleted_ids) or (existing and existing['source'] == 'user'):
+        if path_key in deleted_paths or chain[-1]['id'] in deleted_ids or (existing and existing['source'] == 'user'):
             diagnostics.append({'field': 'hierarchy', 'value': raw, 'reason': 'local_hierarchy_edit'})
             continue
         if existing and existing['source'] == 'xmp' and existing['exported_path'] == raw:
             continue
+        try:
+            # A shared prefix can have a longer display spelling than this packet.
+            normalize_path([node['name'] for node in chain])
+        except HierarchyError as exc:
+            diagnostics.append({'field': 'hierarchy', 'value': raw, 'reason': 'invalid_hierarchy', 'detail': str(exc)})
+            continue
         if not existing:
             added += 1
         # Count only missing prefixes of accepted paths, shared across siblings.
-        new_prefixes.update(candidate_prefixes)
+        new_nodes.update(candidate)
         proposed.append((names, raw))
-    node_count = conn.execute('SELECT COUNT(*) FROM keyword_nodes').fetchone()[0] if supported else 0
-    projected = new_prefixes | (pending_prefixes or set())
-    if len(current) + added > MAX_ASSIGNMENTS or node_count + len(projected) > MAX_NODES:
+    reserved = len(new_nodes) if pending_prefixes is None else len(pending_prefixes.union(new_nodes))
+    if len(current) + added > MAX_ASSIGNMENTS or vocabulary.count + reserved > MAX_NODES:
         diagnostics.append({'field': 'hierarchy', 'reason': 'hierarchy_cap', 'proposed': len(proposed)})
         return [], diagnostics
+    vocabulary.nodes.update(new_nodes)
+    vocabulary.count += len(new_nodes)
     if pending_prefixes is not None:
-        pending_prefixes.update(new_prefixes)
+        pending_prefixes.update(new_nodes)
     return proposed, diagnostics
 
 
@@ -320,9 +396,10 @@ def load_hierarchy_map(conn, photo_paths, *, max_bytes=8 * 1024 * 1024, has_tabl
             names = [node['name'] for node in chain]
             exported = imported if imported is not None and signature == _signature(chain) else '|'.join(names)
             item = {'node_id': node_id, 'segments': names, 'source': source, 'exported_path': exported}
-            size += len(json.dumps(item, ensure_ascii=True).encode())
-            if max_bytes is not None and size > max_bytes:
-                raise HierarchyError('Keyword hierarchy preview exceeds its response budget')
+            if max_bytes is not None:
+                size += len(json.dumps(item, ensure_ascii=True).encode())
+                if size > max_bytes:
+                    raise HierarchyError('Keyword hierarchy preview exceeds its response budget')
             assigned.append(item)
     for assigned in result.values():
         assigned.sort(key=lambda item: (item['exported_path'].casefold(), item['node_id']))

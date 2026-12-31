@@ -123,11 +123,10 @@ class TestInvariants:
         assert _manual(conn, img) == [("fine", "xmp")]
         assert "a, b" in caplog.text
 
-    def test_unit_separator_dropped(self, tmp_path):
+    def test_unit_separator_dropped(self):
         # XML 1.0 cannot carry \x1f, so a sidecar never delivers it; the filter
         # still refuses it (it is the GROUP_CONCAT separator) if a caller does.
-        _, conn, img = _setup(tmp_path, [])
-        assert _foreign_keywords(conn, img, "", ["a\x1fb", "ok"]) == ["ok"]
+        assert _foreign_keywords("photo.jpg", "", ["a\x1fb", "ok"], people=()) == ["ok"]
 
     def test_format_character_keywords_dropped(self, tmp_path, caplog):
         # Category Cf (RLO, ZWSP, isolates, BOM) is invisible or reorders text.

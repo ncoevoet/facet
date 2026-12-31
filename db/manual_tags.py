@@ -83,11 +83,13 @@ def load_manual_tags(conn, photo_path, *, has_table=None):
     )
 
 
-def load_manual_tags_map(conn, photo_paths):
+def load_manual_tags_map(conn, photo_paths, *, has_table=None):
     """``{path: [tags sorted]}`` for the paths that have any (absent = none)."""
     paths = list(dict.fromkeys(photo_paths))
     result = {}
-    if not paths or not _table_exists(conn):
+    if not paths or has_table is False:
+        return result
+    if has_table is None and not _table_exists(conn):
         return result
     for start in range(0, len(paths), _CHUNK):
         chunk = paths[start:start + _CHUNK]
