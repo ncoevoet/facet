@@ -301,6 +301,10 @@ Si falla la comprobación de la versión de ExifTool, Facet la reintenta la pró
 
 Ejecuta `--import-sidecars /path --dry-run` para ver el plan en JSON antes de escribir: el sidecar elegido, los campos antes/después, las palabras clave a añadir, la hora de origen y los motivos de omisión/conflicto. La vista previa abre la base de datos en solo lectura y nunca la modifica. Aplicar vuelve a leer todo, así que la vista previa no es un token que se reutilice.
 
+Facet lee y analiza los sidecars antes de tomar el bloqueo de escritura de la base de datos, así que puedes seguir editando en el visor. Tras la planificación vuelve a comprobar los archivos elegidos y omite un archivo si detecta un cambio. Cuando solo ha cambiado la valoración de reserva del editor, el sidecar principal aún puede aportar palabras clave y GPS. Las importaciones grandes pueden usar espacio temporal en disco para los metadatos analizados.
+
+Aplicar guarda los cambios en una sola transacción. Si otra conexión guarda una edición durante la planificación, Facet vuelve a comprobar el plan con la biblioteca actualizada. Tras dos planes interrumpidos, Facet prepara el último manteniendo el bloqueo de escritura, así que la importación termina aunque sigas editando. Las ediciones hechas en el visor esperan durante ese paso. En una importación muy grande, alguna puede fallar tras 5 segundos; guárdala de nuevo.
+
 Si la base de datos falta, es ilegible o no es válida, la vista previa termina con el código 1 y no la crea ni la repara. `--dry-run-count` limita solo las muestras del escaneo, no las vistas previas de importación.
 
 `--sidecar-fields review,gps,keywords` selecciona qué grupos importar; deja fuera un grupo para omitirlo.

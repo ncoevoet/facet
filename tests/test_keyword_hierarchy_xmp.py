@@ -9,13 +9,14 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from db.keyword_hierarchy import (
-    HierarchyError, assign_path, create_keyword_hierarchy_schema, load_hierarchy_map,
-    photo_hierarchies, remove_assignment,
+    HierarchyError, create_keyword_hierarchy_schema, load_hierarchy_map,
+    remove_assignment,
 )
 from processing.xmp_export import (
     NS_DC, NS_FACET, NS_LR, NS_RDF, XmpRating, build_xmp, exiftool_available, write_metadata,
 )
 from processing.xmp_import import import_sidecars
+from tests._keyword_helpers import assign_path, load_vocabulary, photo_hierarchies
 
 
 def values(root, namespace, field):
@@ -185,9 +186,10 @@ def test_import_cap_and_user_authority_refuse_without_creating_speculative_nodes
         create_keyword_hierarchy_schema(conn)
         assign_path(conn, 'photo', ['Owned', 'Cat'])
         before = list(conn.iterdump())
-        plan, diagnostics = plan_path_import(conn, 'photo', ['owned|CAT'])
+        plan, diagnostics = plan_path_import(conn, 'photo', ['owned|CAT'], load_vocabulary(conn, 'photo'))
         assert plan == [] and diagnostics[0]['reason'] == 'local_hierarchy_edit'
-        plan, diagnostics = plan_path_import(conn, 'photo', [f'New|Tag{i}' for i in range(50)])
+        plan, diagnostics = plan_path_import(conn, 'photo', [f'New|Tag{i}' for i in range(50)],
+                                             load_vocabulary(conn, 'photo'))
         assert plan == [] and diagnostics[-1]['reason'] == 'hierarchy_cap'
         assert list(conn.iterdump()) == before
 
@@ -234,6 +236,113 @@ def test_multi_photo_preview_reserves_vocabulary_budget_and_deduplicates_shared_
         assert preview['hierarchy_updated'] == applied['hierarchy_updated'] == expected
         assert [entry['changes'] for entry in preview['entries']] == [entry['changes'] for entry in applied['entries']]
         assert conn.execute('SELECT COUNT(*) FROM keyword_nodes').fetchone()[0] == cap
+
+
+def test_import_replans_after_a_concurrent_branch_deletion(tmp_path, monkeypatch):
+    from db import keyword_hierarchy
+    from db.schema import init_database
+
+    image = str(tmp_path / 'photo.jpg')
+    Path(image + '.xmp').write_text(build_xmp(XmpRating(hierarchy_paths=['Places', 'Other'])), encoding='utf-8')
+    db = tmp_path / 'catalog.db'
+    init_database(str(db))
+    with sqlite3.connect(db) as conn, sqlite3.connect(db, timeout=0) as viewer:
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('INSERT INTO photos(path) VALUES(?)', (image,))
+        node, _ = assign_path(conn, image, ['Places'])
+        conn.commit()
+        graph = keyword_hierarchy._graph
+
+        def delete_before_ancestry_read(connection, node_ids):
+            monkeypatch.setattr(keyword_hierarchy, '_graph', graph)
+            keyword_hierarchy.delete_branch(viewer, node, writable_paths={image})
+            viewer.commit()
+            return graph(connection, node_ids)
+
+        monkeypatch.setattr(keyword_hierarchy, '_graph', delete_before_ancestry_read)
+        result = import_sidecars(conn, fields=['keywords'])
+        assert result['hierarchy_updated'] == 1
+        assert result['entries'][0]['diagnostics'][0]['reason'] == 'local_hierarchy_edit'
+        assert [r[0] for r in conn.execute('SELECT name FROM keyword_nodes')] == ['Other']
+
+
+def test_import_counts_the_vocabulary_once_and_reserves_only_accepted_paths(tmp_path, monkeypatch):
+    from db.schema import init_database
+
+    monkeypatch.setattr('db.keyword_hierarchy.MAX_NODES', 5)
+    db = tmp_path / 'catalog.db'
+    init_database(str(db))
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("INSERT INTO keyword_nodes VALUES ('existing', NULL, 'Existing', 'existing')")
+        for i, paths in enumerate([['Places|Coast'], ['PLACES|Hills'], ['Too|Many'], ['Last']]):
+            image = tmp_path / f'{i}.jpg'
+            Path(str(image) + '.xmp').write_text(build_xmp(XmpRating(hierarchy_paths=paths)), encoding='utf-8')
+            conn.execute('INSERT INTO photos(path) VALUES (?)', (str(image),))
+        conn.commit()
+        for preview in (True, False):
+            sql = []
+            conn.set_trace_callback(sql.append)
+            result = import_sidecars(conn, fields=['keywords'], dry_run=preview)
+            conn.set_trace_callback(None)
+            assert result['hierarchy_updated'] == 3
+            assert result['entries'][2]['diagnostics'][-1]['reason'] == 'hierarchy_cap'
+            assert sum('count(*) from keyword_nodes' in q.lower() for q in sql) == 1
+            for table in ('photo_keyword_nodes', 'keyword_assignment_deletions'):
+                assert sum(q.startswith('SELECT') and f'from {table}' in q.lower() for q in sql) == 1
+            if not preview:
+                assert not any(q.lstrip().upper().startswith('SELECT') for q in sql[sql.index('BEGIN IMMEDIATE'):])
+            assert conn.execute('SELECT COUNT(*) FROM keyword_nodes').fetchone()[0] == (1 if preview else 5)
+        assert {row[0] for row in conn.execute('SELECT name FROM keyword_nodes')} == {
+            'Existing', 'Places', 'Coast', 'Hills', 'Last'}
+        assert import_sidecars(conn, fields=['keywords'])['updated'] == 0
+
+
+@pytest.mark.parametrize('table', ['keyword_nodes', 'photo_keyword_nodes'])
+def test_import_rolls_back_if_a_planned_hierarchy_insert_is_ignored(tmp_path, table):
+    from db.schema import init_database
+
+    image = str(tmp_path / 'photo.jpg')
+    Path(image + '.xmp').write_text(build_xmp(XmpRating(hierarchy_paths=['Places|Lake'])), encoding='utf-8')
+    db = tmp_path / 'catalog.db'
+    init_database(str(db))
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA foreign_keys=OFF')
+        conn.execute('INSERT INTO photos(path) VALUES(?)', (image,))
+        conn.execute(f'CREATE TRIGGER refuse BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END')
+        conn.commit()
+        with pytest.raises(HierarchyError, match='incomplete'):
+            import_sidecars(conn, fields=['keywords'])
+        assert not conn.in_transaction
+        assert conn.execute('SELECT COUNT(*) FROM keyword_nodes').fetchone()[0] == 0
+        assert conn.execute('SELECT COUNT(*) FROM photo_keyword_nodes').fetchone()[0] == 0
+        conn.execute('DROP TRIGGER refuse')
+        assert import_sidecars(conn, fields=['keywords'])['hierarchy_updated'] == 1
+
+
+def test_shared_prefix_length_uses_the_first_accepted_spelling_in_preview_and_apply(tmp_path):
+    from db.schema import init_database
+
+    db = tmp_path / 'catalog.db'
+    init_database(str(db))
+    # Both fit as written. The second exceeds the limit with the existing casefold-equivalent root.
+    shared = ['a' * 64] * 14
+    paths = ['|'.join(['SS' * 32, *shared]), '|'.join(['ß' * 32, *shared, 'b' * 64])]
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        for i, path in enumerate(paths):
+            image = str(tmp_path / f'{i}.jpg')
+            Path(image + '.xmp').write_text(build_xmp(XmpRating(hierarchy_paths=[path])), encoding='utf-8')
+            conn.execute('INSERT INTO photos(path) VALUES(?)', (image,))
+        conn.commit()
+        for preview in (True, False):
+            result = import_sidecars(conn, fields=['keywords'], dry_run=preview)
+            assert result['hierarchy_updated'] == 1
+            assert result['entries'][1]['diagnostics'][-1]['reason'] == 'invalid_hierarchy'
+        assert conn.execute('SELECT COUNT(*) FROM keyword_nodes').fetchone()[0] == 15
+        assert import_sidecars(conn, fields=['keywords'])['updated'] == 0
 
 
 @pytest.mark.skipif(not exiftool_available(), reason='requires ExifTool')
@@ -338,3 +447,46 @@ def test_hierarchy_schema_probe_runs_once_per_import(tmp_path):
         assert result['hierarchy_updated'] == 2
         # Two hierarchised photos, ONE probe.
         assert conn.master_probes == 1
+
+
+@pytest.mark.parametrize('max_nodes,refused', [(50_000, False), (2, True)])
+def test_hierarchy_prefixes_and_cap_are_shared_across_photo_batches(tmp_path, monkeypatch, max_nodes, refused):
+    from db.schema import init_database
+
+    monkeypatch.setattr('db.keyword_hierarchy.MAX_NODES', max_nodes)
+    db = tmp_path / 'catalog.db'
+    init_database(str(db))
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        # One more than a batch, so the last photo is planned with a new batch loaded.
+        for i in range(501):
+            image = tmp_path / f'{i:03}.jpg'
+            keyword = 'Places|A' if i < 500 else 'Places|B'
+            Path(str(image) + '.xmp').write_text(build_xmp(XmpRating(hierarchy_paths=[keyword])), encoding='utf-8')
+            conn.execute('INSERT INTO photos(path) VALUES (?)', (str(image),))
+        conn.commit()
+        for preview in (True, False):
+            result = import_sidecars(conn, fields=['keywords'], dry_run=preview)
+            assert result['hierarchy_updated'] == (500 if refused else 501)
+            assert [d['reason'] for d in result['entries'][-1]['diagnostics']] == (['hierarchy_cap'] if refused else [])
+        assert sorted(row[0] for row in conn.execute('SELECT name FROM keyword_nodes')) == (
+            ['A', 'Places'] if refused else ['A', 'B', 'Places'])
+        assert conn.execute('SELECT COUNT(*) FROM photo_keyword_nodes').fetchone()[0] == (500 if refused else 501)
+
+
+def test_import_refuses_an_inconsistent_keyword_identity(tmp_path):
+    from db.schema import init_database
+
+    image = str(tmp_path / 'photo.jpg')
+    Path(image + '.xmp').write_text(build_xmp(XmpRating(hierarchy_paths=['Places'])), encoding='utf-8')
+    db = tmp_path / 'catalog.db'
+    init_database(str(db))
+    with sqlite3.connect(db) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute('INSERT INTO photos(path) VALUES(?)', (image,))
+        conn.execute("INSERT INTO keyword_nodes VALUES('x', NULL, 'Other', 'places')")
+        conn.commit()
+        with pytest.raises(HierarchyError, match='inconsistent'):
+            import_sidecars(conn, fields=['keywords'])
+        assert not conn.in_transaction
+        assert conn.execute('SELECT COUNT(*) FROM photo_keyword_nodes').fetchone()[0] == 0

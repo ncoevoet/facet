@@ -9,6 +9,7 @@ import sqlite3
 import pytest
 
 from db.schema import init_database
+from processing.rating_writer import upsert_rating_state
 from processing.xmp_export import export_sidecars
 from processing.xmp_import import import_sidecars
 
@@ -50,6 +51,33 @@ def _test_db(tmp_path):
 
 
 class TestImportPerUser:
+    def test_per_user_review_writes_use_the_planned_fields_without_rereading_preferences(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("api.config.is_multi_user_enabled", lambda: True)
+        with _test_db(tmp_path) as conn:
+            for name, rating in [('new', 5), ('clear', 0), ('change', 4)]:
+                img = str(tmp_path / (name + '.jpg'))
+                _write(tmp_path, name + '.jpg.xmp', _attr_xmp(rating=rating))
+                conn.execute('INSERT INTO photos(path) VALUES(?)', (img,))
+                if name != 'new':
+                    conn.execute("INSERT INTO user_preferences(user_id,photo_path,star_rating,is_favorite) "
+                                 "VALUES('alice',?,3,NULL)", (img,))
+            conn.commit()
+            sql = []
+            conn.set_trace_callback(sql.append)
+            result = import_sidecars(conn, user_id='alice', overwrite_review=True)
+            conn.set_trace_callback(None)
+            assert result['updated'] == 3
+            assert [tuple(row) for row in conn.execute(
+                'SELECT star_rating,is_favorite FROM user_preferences ORDER BY photo_path'
+            )] == [(4, None), (0, None), (5, 0)]
+            assert not any(q.lstrip().upper().startswith('SELECT') for q in sql[sql.index('BEGIN IMMEDIATE'):])
+
+    def test_per_user_clear_without_a_row_inserts_nothing(self, tmp_path):
+        with _test_db(tmp_path) as conn:
+            conn.execute("INSERT INTO photos(path) VALUES('/p.jpg')")
+            upsert_rating_state(conn, '/p.jpg', 'alice', star_rating=0, is_favorite=False, per_user=True)
+            assert conn.execute('SELECT COUNT(*) FROM user_preferences').fetchone()[0] == 0
+
     def test_writes_user_preferences_not_global(self, tmp_path, monkeypatch):
         monkeypatch.setattr("api.config.is_multi_user_enabled", lambda: True)
         img = str(tmp_path / "p.jpg")

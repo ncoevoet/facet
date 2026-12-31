@@ -6,6 +6,7 @@ All notable changes to Facet are documented in this file.
 
 ### Fixed
 
+- **Viewer edits can be saved while Facet reads XMP sidecars.** [Sidecar import](docs/INTEROP.md#sidecar-import-preview-and-review-conflicts) batches database lookups and checks for concurrent edits before writing the changes together.
 - **A wide exposure bracket keeps its outer frames** ([Sequence detection](docs/CONFIGURATION.md#sequence-detection)). The frames far over failed the framing test and were left to burst culling as poor takes. A scan now stores the EXIF exposure mode, and between two frames the camera marked as auto bracket, a frame with blown highlights no longer has to pass that test. Photos already in the library get the flag on a scan with `--force`.
 
 ## [1.38.0] "Hors-champ" — 2026-12-30

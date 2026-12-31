@@ -1,5 +1,6 @@
 """Read-only import plans and exact review-edit conflict clocks on real SQLite."""
 import json
+import os
 import pytest
 import sqlite3
 import subprocess
@@ -132,6 +133,268 @@ def test_apply_replans_after_an_intervening_manual_edit(tmp_path):
         result = import_sidecars(conn)
         assert result['conflicts'] == 1
         assert conn.execute('SELECT star_rating FROM photos').fetchone()[0] == 2
+
+
+def test_viewer_can_edit_during_parsing_and_its_changes_win(tmp_path, monkeypatch):
+    from processing import xmp_import
+
+    with _library(tmp_path) as (conn, path, db):
+        _write_sidecar(path, tags=['Alice', 'trip', 'new'], gps=True)
+        parse = xmp_import._parse_sidecar_data
+
+        def edit_while_reading(data):
+            with sqlite3.connect(db, timeout=0) as viewer:
+                viewer.execute('UPDATE photos SET star_rating=3, gps_latitude=4, gps_longitude=5, gps_manually_set=1')
+                viewer.execute("INSERT INTO persons(id,name) VALUES (1,'Alice')")
+                viewer.execute("INSERT INTO faces(photo_path,face_index,embedding,person_id) VALUES (?,0,X'',1)", (str(path),))
+                viewer.execute("INSERT INTO photo_manual_tags(photo_path,tag,source) VALUES (?,'trip','user')", (str(path),))
+            return parse(data)
+
+        monkeypatch.setattr(xmp_import, '_parse_sidecar_data', edit_while_reading)
+        result = import_sidecars(conn)
+        assert result['conflicts'] == result['tags_added'] == 1
+        assert result['entries'][0]['changes'] == {'keywords': {'added': ['new']}}
+        assert conn.execute('SELECT star_rating,gps_latitude,gps_longitude FROM photos').fetchone()[:] == (3, 4, 5)
+        assert review_edit_state(conn, str(path), '')['star_rating']['source'] == 'local'
+        assert [tuple(r) for r in conn.execute('SELECT tag,source FROM photo_manual_tags ORDER BY tag')] == [
+            ('new', 'xmp'), ('trip', 'user')]
+
+
+@pytest.mark.parametrize('dry_run', [True, False])
+def test_import_loads_photo_state_in_batches_and_only_writes_after_planning(tmp_path, dry_run):
+    with _library(tmp_path, rating=0) as (conn, path, _):
+        paths = [path, *(tmp_path / f'{i}.jpg' for i in range(24))]
+        conn.executemany('INSERT INTO photos(path) VALUES (?)', [(str(p),) for p in paths[1:]])
+        conn.commit()
+        for photo in paths:
+            _write_sidecar(photo, tags=['trip'])
+        sql = []
+        conn.set_trace_callback(sql.append)
+        result = import_sidecars(conn, dry_run=dry_run)
+        conn.set_trace_callback(None)
+        assert result['updated'] == result['tags_added'] == len(paths)
+        reads = [q.lower() for q in sql if q.lstrip().upper().startswith('SELECT')]
+        for table in ('photo_manual_tags', 'faces', 'photo_metadata_edits'):
+            assert sum(f'from {table}' in q for q in reads) == 1, table
+        assert not any('from keyword_nodes' in q for q in reads)
+        if not dry_run:
+            start = sql.index('BEGIN IMMEDIATE')
+            assert not any(q.lstrip().upper().startswith('SELECT') for q in sql[start:])
+            assert conn.execute('SELECT COUNT(*) FROM photos WHERE star_rating=5').fetchone()[0] == len(paths)
+
+
+def test_edit_before_writer_lock_invalidates_the_plan(tmp_path):
+    with _library(tmp_path) as (conn, path, db):
+        _write_sidecar(path)
+
+        class EditBeforeBegin:
+            edited = False
+
+            def execute(self, sql, *args):
+                if sql == 'BEGIN IMMEDIATE' and not self.edited:
+                    self.edited = True
+                    with sqlite3.connect(db, timeout=0) as viewer:
+                        viewer.execute('UPDATE photos SET star_rating=4')
+                return conn.execute(sql, *args)
+
+            def __getattr__(self, name):
+                return getattr(conn, name)
+
+        wrapped = EditBeforeBegin()
+        result = import_sidecars(wrapped)
+        assert wrapped.edited
+        assert result['updated'] == 0 and result['conflicts'] == 1
+        assert conn.execute('SELECT star_rating FROM photos').fetchone()[0] == 4
+        assert review_edit_state(conn, str(path), '')['star_rating']['source'] == 'local'
+
+
+def test_import_completes_under_continuous_edits(tmp_path):
+    with _library(tmp_path, rating=0) as (conn, path, db):
+        _write_sidecar(path, tags=['trip'])
+        plans = 0
+
+        def edit(sql):
+            nonlocal plans
+            if sql == 'PRAGMA table_info(photos)':
+                plans += 1
+                if plans == 3:
+                    # The last plan holds the write lock, so no edit can make it stale.
+                    with sqlite3.connect(db, timeout=0) as viewer, pytest.raises(sqlite3.OperationalError, match='locked'):
+                        viewer.execute("UPDATE photos SET caption='too late'")
+            if sql == 'BEGIN IMMEDIATE':
+                with sqlite3.connect(db, timeout=0) as viewer:
+                    viewer.execute("UPDATE photos SET caption=COALESCE(caption,'') || '+'")
+
+        conn.set_trace_callback(edit)
+        result = import_sidecars(conn)
+        conn.set_trace_callback(None)
+        assert plans == 3 and result['updated'] == 1
+        assert not conn.in_transaction
+        assert conn.execute('SELECT star_rating,caption FROM photos').fetchone()[:] == (5, '+++')
+        assert [row[0] for row in conn.execute('SELECT tag FROM photo_manual_tags')] == ['trip']
+
+
+def test_sidecars_that_keep_changing_are_dropped_in_a_bounded_number_of_plans(tmp_path):
+    with _library(tmp_path) as (conn, path, _):
+        photos = [path, *(tmp_path / f'{i}.jpg' for i in range(5))]
+        conn.executemany('INSERT INTO photos(path,star_rating) VALUES (?,1)', [(str(photo),) for photo in photos[1:]])
+        conn.commit()
+        sidecars = [_write_sidecar(photo) for photo in photos]
+        plans = 0
+
+        def replace_one(sql):
+            nonlocal plans
+            if sql == 'PRAGMA table_info(photos)':
+                sidecars[plans].write_bytes(b'replaced')
+                plans += 1
+
+        conn.set_trace_callback(replace_one)
+        result = import_sidecars(conn)
+        conn.set_trace_callback(None)
+        # Two plans without the lock, one under it, and one more without the file changed during that one.
+        assert plans == 4
+        assert (result['skipped'], result['updated']) == (3, 3)
+        assert not conn.in_transaction
+
+
+@pytest.mark.parametrize('change', ['deleted', 'claimed'])
+def test_sidecar_deleted_or_claimed_during_planning_is_not_applied(tmp_path, change):
+    with _library(tmp_path) as (conn, path, _):
+        sidecar = _write_sidecar(path).rename(path.with_suffix('.xmp'))
+
+        def change_during_plan(sql):
+            if sql == 'PRAGMA table_info(photos)':
+                if change == 'deleted':
+                    sidecar.unlink(missing_ok=True)
+                else:
+                    path.with_suffix('.cr2').touch()
+
+        conn.set_trace_callback(change_during_plan)
+        result = import_sidecars(conn, sidecar_naming='basename')
+        conn.set_trace_callback(None)
+        assert (result['updated'], result['skipped'], result['ambiguous']) == (0, 1, int(change == 'claimed'))
+        assert [d['reason'] for d in result['entries'][0]['diagnostics']] == [
+            'sidecar_changed_during_read' if change == 'deleted' else 'ambiguous']
+        assert conn.execute('SELECT star_rating FROM photos').fetchone()[0] == 1
+        assert not review_edit_state(conn, str(path), '')
+
+
+def test_stem_claimed_by_a_newly_indexed_photo_is_refused(tmp_path, monkeypatch):
+    from processing import xmp_import
+
+    with _library(tmp_path) as (conn, path, db):
+        _write_sidecar(path).rename(path.with_suffix('.xmp'))
+        parse = xmp_import._parse_sidecar_data
+
+        def index_another(data):
+            with sqlite3.connect(db) as scanner:
+                scanner.execute('INSERT INTO photos(path) VALUES (?)', (str(path.with_suffix('.cr2')),))
+            return parse(data)
+
+        monkeypatch.setattr(xmp_import, '_parse_sidecar_data', index_another)
+        result = import_sidecars(conn, sidecar_naming='basename')
+        assert (result['updated'], result['ambiguous']) == (0, 1)
+        assert conn.execute('SELECT star_rating FROM photos WHERE path=?', (str(path),)).fetchone()[0] == 1
+        assert not review_edit_state(conn, str(path), '')
+
+
+def test_interruption_on_acquiring_writer_lock_releases_it(tmp_path):
+    class Interrupted(sqlite3.Connection):
+        def execute(self, sql, *args):
+            result = super().execute(sql, *args)
+            if sql == 'BEGIN IMMEDIATE':
+                raise KeyboardInterrupt
+            return result
+
+    with _library(tmp_path) as (viewer, path, db):
+        _write_sidecar(path)
+        conn = sqlite3.connect(db, factory=Interrupted)
+        conn.row_factory = sqlite3.Row
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                import_sidecars(conn)
+            assert not conn.in_transaction
+            viewer.execute('PRAGMA busy_timeout=0')
+            viewer.execute('BEGIN IMMEDIATE')
+            viewer.rollback()
+        finally:
+            conn.close()
+
+
+def test_sidecar_replaced_while_reading_another_photo_is_not_applied(tmp_path, monkeypatch):
+    from processing import xmp_import
+
+    with _library(tmp_path) as (conn, path, _):
+        other = tmp_path / 'second.jpg'
+        conn.execute('INSERT INTO photos(path,star_rating) VALUES (?,1)', (str(other),))
+        conn.commit()
+        for photo in (path, other):
+            _write_sidecar(photo, tags=['old'])
+        read = xmp_import._read_sidecar_snapshot
+        seen = []
+
+        def replace_first(filename):
+            if seen:
+                Path(seen[0]).write_bytes(b'replaced')
+            seen.append(filename)
+            return read(filename)
+
+        monkeypatch.setattr(xmp_import, '_read_sidecar_snapshot', replace_first)
+        result = import_sidecars(conn)
+        assert result['skipped'] == result['updated'] == result['tags_added'] == 1
+        assert result['entries'][0]['diagnostics'] == [{'reason': 'sidecar_changed_during_read'}]
+        first = result['entries'][0]['path']
+        assert conn.execute('SELECT star_rating FROM photos WHERE path=?', (first,)).fetchone()[0] == 1
+        assert not review_edit_state(conn, first, '')
+
+
+@pytest.mark.parametrize('editor_only', [False, True])
+def test_sidecar_replaced_during_planning_drops_only_its_own_changes(tmp_path, editor_only):
+    with _library(tmp_path) as (conn, path, _):
+        editor = _write_sidecar(path, tags=['old'])
+        if editor_only:
+            os.utime(editor, (1, 1))
+            primary = XmpRating(reviewed_fields=frozenset(), tags=['stable'])
+            Path(str(path) + '.facet.xmp').write_text(build_xmp(primary), encoding='utf-8')
+
+        def replace_during_plan(sql):
+            if sql == 'PRAGMA table_info(photos)':
+                editor.write_bytes(b'replaced')
+                os.utime(editor, (2, 2))
+
+        conn.set_trace_callback(replace_during_plan)
+        result = import_sidecars(conn)
+        conn.set_trace_callback(None)
+        assert editor.read_bytes() == b'replaced'
+        assert result['skipped'] == int(not editor_only)
+        assert result['entries'][0]['diagnostics'][0]['reason'] == 'sidecar_changed_during_read'
+        assert conn.execute('SELECT star_rating FROM photos').fetchone()[0] == 1
+        assert not review_edit_state(conn, str(path), '')
+        assert [r[0] for r in conn.execute('SELECT tag FROM photo_manual_tags')] == (['stable'] if editor_only else [])
+
+
+def test_review_only_does_not_plan_or_report_unselected_keywords(tmp_path):
+    with _library(tmp_path, rating=0) as (conn, path, _):
+        _write_sidecar(path, tags=['bad,tag'])
+        for preview in (True, False):
+            result = import_sidecars(conn, fields=['review'], dry_run=preview)
+            assert result['entries'][0]['diagnostics'] == []
+            assert result['entries'][0]['changes'] == {'star_rating': {'before': 0, 'after': 5}}
+        assert conn.execute('SELECT star_rating FROM photos').fetchone()[0] == 5
+
+
+def test_staging_preserves_unicode_and_escaped_keyword_state(tmp_path):
+    from processing.xmp_export import NS_FACET
+
+    with _library(tmp_path, rating=0) as (conn, path, _):
+        packet = ET.fromstring(build_xmp(XmpRating(star_rating=5, tags=['湖', 'generated'])))
+        marker = {'version': 1, 'owned': [], 'deleted': [], 'ai': ['generated', '\ud800'], 'manual': []}
+        packet.find(f'.//{{{NS_RDF}}}Description').set(f'{{{NS_FACET}}}KeywordState', json.dumps(marker))
+        Path(str(path) + '.xmp').write_bytes(ET.tostring(packet))
+        assert import_sidecars(conn, dry_run=True)['entries'][0]['changes']['keywords'] == {'added': ['湖']}
+        assert import_sidecars(conn)['tags_added'] == 1
+        assert conn.execute('SELECT star_rating FROM photos').fetchone()[0] == 5
+        assert conn.execute('SELECT tag FROM photo_manual_tags').fetchone()[0] == '湖'
 
 
 def test_selected_fields_do_not_import_review_or_gps_and_preview_does_not_commit_caller(tmp_path):
@@ -356,6 +619,31 @@ def test_photo_deletion_cascades_preferences_without_recreating_edit_receipts(tm
         conn.commit()
         assert conn.execute('SELECT COUNT(*) FROM photo_metadata_edits').fetchone()[0] == 0
         assert conn.execute('SELECT COUNT(*) FROM user_preferences').fetchone()[0] == 0
+
+
+def test_cancelled_import_rolls_back_all_fields_inside_caller_transaction(tmp_path, monkeypatch):
+    with _library(tmp_path, rating=0) as (conn, path, _):
+        packet = XmpRating(star_rating=4, tags=['trip'], hierarchy_paths=['Places|Lake'])
+        Path(str(path) + '.xmp').write_text(build_xmp(packet), encoding='utf-8')
+        conn.execute("UPDATE photos SET caption='pending'")
+
+        def interrupt(*args):
+            assert conn.execute('SELECT COUNT(*) FROM photo_keyword_nodes').fetchone()[0] == 1
+            assert conn.execute('SELECT COUNT(*) FROM photo_manual_tags').fetchone()[0] == 1
+            assert conn.execute('SELECT star_rating FROM photos').fetchone()[0] == 4
+            raise KeyboardInterrupt
+
+        with monkeypatch.context() as patch:
+            patch.setattr('processing.xmp_import.record_sidecar_receipt', interrupt)
+            with pytest.raises(KeyboardInterrupt):
+                import_sidecars(conn)
+        assert conn.in_transaction
+        assert conn.execute('SELECT star_rating,caption FROM photos').fetchone()[:] == (0, 'pending')
+        for table in ('photo_metadata_edits', 'photo_manual_tags', 'photo_keyword_nodes', 'keyword_nodes'):
+            assert conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] == 0
+        conn.rollback()
+        result = import_sidecars(conn)
+        assert result['hierarchy_updated'] == result['tags_added'] == result['updated'] == 1
 
 
 def test_failed_apply_rolls_back_tags_and_releases_its_writer_transaction(tmp_path, monkeypatch):
@@ -818,7 +1106,7 @@ def test_failed_viewer_sync_restores_existing_local_reset_and_receipt_snapshot(t
 @pytest.mark.parametrize('per_user', [False, True])
 @pytest.mark.parametrize('fields', [frozenset({'keywords'}), frozenset({'review', 'gps', 'keywords'})])
 def test_preview_and_apply_share_keyword_provenance_without_overriding_review_clocks(tmp_path, monkeypatch, per_user, fields):
-    from db.manual_tags import load_manual_tags
+    from db.manual_tags import load_manual_tags_map
     from processing.xmp_export import NS_FACET
     from processing.xmp_keywords import serialize_keyword_state
 
@@ -852,7 +1140,7 @@ def test_preview_and_apply_share_keyword_provenance_without_overriding_review_cl
         applied = import_sidecars(conn, str(path), user_id=user, fields=fields)
         assert applied['entries'] == preview['entries']
         assert applied['tags_added'] == 3
-        assert load_manual_tags(conn, str(path)) == ['a|hierarchy', 'restored', 'shared']
+        assert load_manual_tags_map(conn, [str(path)])[str(path)] == ['a|hierarchy', 'restored', 'shared']
         assert review_edit_state(conn, str(path), user or '') == clock
         assert conn.execute('SELECT gps_latitude,gps_longitude FROM photos').fetchone()[:] == (10, 20)
         assert import_sidecars(conn, str(path), user_id=user, fields=fields)['tags_added'] == 0

@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 
 from db.keyword_hierarchy import (
-    HierarchyError, assign_node, assign_path, change_node, photo_hierarchies, remove_assignment,
+    HierarchyError, assign_node, change_node, remove_assignment,
 )
 from db.keyword_hierarchy_sync import prepare_hierarchy_sync
 from db.maintenance import export_viewer_db
 from db.schema import init_database
+from tests._keyword_helpers import assign_path, photo_hierarchies
 
 
 @pytest.fixture

@@ -57,40 +57,33 @@ def upsert_rating_state(conn, photo_path, user_id, *,
     elif is_kept is not UNSET and is_kept:
         is_rejected = False
 
+    fields = (("star_rating", star_rating), ("is_favorite", is_favorite),
+              ("is_rejected", is_rejected), ("is_kept", is_kept))
     if per_user:
-        row = conn.execute(
-            "SELECT star_rating, is_favorite, is_rejected, is_kept FROM user_preferences "
-            "WHERE user_id = ? AND photo_path = ?",
-            (user_id, photo_path),
-        ).fetchone()
-        exists = row is not None
-        cur_star = row["star_rating"] if row else 0
-        cur_fav = row["is_favorite"] if row else 0
-        cur_rej = row["is_rejected"] if row else 0
-
-        new_star = cur_star if star_rating is UNSET else int(star_rating)
-        new_fav = cur_fav if is_favorite is UNSET else int(bool(is_favorite))
-        new_rej = cur_rej if is_rejected is UNSET else int(bool(is_rejected))
-        new_kept = (row["is_kept"] if row else 0) if is_kept is UNSET else int(bool(is_kept))
-
-        if not exists and new_star == 0 and not new_fav and not new_rej and not new_kept:
+        # Write only supplied fields. A clear can update an existing row without
+        # probing for it or inserting a new all-zero preference.
+        changes = {column: int(value) if column == 'star_rating' else int(bool(value))
+                   for column, value in fields if value is not UNSET}
+        if not changes:
             return
-
+        if not any(changes.values()):
+            clear = ', '.join(f'{column} = 0' for column in changes)
+            conn.execute(f'UPDATE user_preferences SET {clear} WHERE user_id = ? AND photo_path = ?',
+                         (user_id, photo_path))
+            return
+        assignments = ', '.join(f'{column} = excluded.{column}' for column in changes)
         conn.execute(
             "INSERT INTO user_preferences "
             "(user_id, photo_path, star_rating, is_favorite, is_rejected, is_kept) "
             "VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(user_id, photo_path) DO UPDATE SET "
-            "star_rating = excluded.star_rating, is_favorite = excluded.is_favorite, "
-            "is_rejected = excluded.is_rejected, is_kept = excluded.is_kept",
-            (user_id, photo_path, new_star, new_fav, new_rej, new_kept),
+            f"ON CONFLICT(user_id, photo_path) DO UPDATE SET {assignments}",
+            (user_id, photo_path, *(changes.get(column, 0) for column, _ in fields)),
         )
         return
 
     sets = []
     params = []
-    for column, value in (("star_rating", star_rating), ("is_favorite", is_favorite),
-                          ("is_rejected", is_rejected), ("is_kept", is_kept)):
+    for column, value in fields:
         if value is UNSET:
             continue
         # MIN keeps NULL: a zero for a field nobody reviewed is no review of it.

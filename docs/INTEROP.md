@@ -301,6 +301,10 @@ If the ExifTool version check fails, Facet retries it next time. While the versi
 
 Run `--import-sidecars /path --dry-run` to see the JSON plan before writing: the chosen sidecar, before/after fields, keywords to add, source time and skip/conflict reasons. Preview opens the database read-only and never changes it. Apply re-reads everything, so the preview is not a token you replay.
 
+Facet reads and parses the sidecars before taking the database write lock, so you can keep editing in the viewer. It rechecks the selected files after planning and skips a file if it detects a change. When only the editor's fallback review has changed, the main sidecar can still supply keywords and GPS. Large imports may use temporary disk space for parsed metadata.
+
+Apply saves the changes in one transaction. If another connection commits an edit during planning, Facet checks the plan again against the updated library. After two interrupted plans, Facet makes the last one while holding the write lock, so the import completes even while you keep editing. Edits made in the viewer wait during that step. In a very large import, one can fail after 5 seconds; save it again.
+
 If the database is missing, unreadable or invalid, preview exits with code 1 and does not create or repair it. `--dry-run-count` limits scan samples only, not import previews.
 
 `--sidecar-fields review,gps,keywords` selects which groups to import; leave a group out to skip it.
