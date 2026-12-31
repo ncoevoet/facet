@@ -65,7 +65,7 @@ jsonschema-specifications==2025.9.1
 kernels==0.19.3
 kiwisolver==1.5.1
 kornia==0.8.3
-kornia_rs==0.2.0
+kornia_rs==0.2.1
 lazy-loader==0.6
 llvmlite==0.50.0
 markdown-it-py==4.4.0
